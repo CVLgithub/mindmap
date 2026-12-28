@@ -1,0 +1,486 @@
+import Foundation
+
+public let mindmapFormatVersion: Int = 1
+
+/// Branch and node color identifiers matching FORMAT.md and DESIGN.md section 3.
+public enum NodeColorId: String, Codable, CaseIterable, Hashable {
+    case blue
+    case teal
+    case green
+    case amber
+    case orange
+    case red
+    case purple
+    case slate
+
+    /// German display name shown in tooltips, menus and accessibility labels.
+    public var displayName: String {
+        switch self {
+        case .blue: return "Blau"
+        case .teal: return "Petrol"
+        case .green: return "Grün"
+        case .amber: return "Ocker"
+        case .orange: return "Kupfer"
+        case .red: return "Ziegel"
+        case .purple: return "Violett"
+        case .slate: return "Schiefer"
+        }
+    }
+
+    /// Picks the next color in the 1..8 sequence, preferring one not yet used on main branches.
+    public static func nextBranchColor(usedColors: [NodeColorId]) -> NodeColorId {
+        let all = NodeColorId.allCases
+        let usedSet = Set(usedColors)
+        if let unused = all.first(where: { !usedSet.contains($0) }) {
+            return unused
+        }
+        return all[usedColors.count % all.count]
+    }
+}
+
+public enum LayoutDirection: String, Codable, Equatable {
+    case balanced
+    case right
+}
+
+public enum NodeSide: String, Codable, Equatable {
+    case left
+    case right
+    case center
+}
+
+public enum NavigationDirection: Equatable {
+    case up
+    case down
+    case left
+    case right
+}
+
+public struct NodeTask: Codable, Equatable {
+    public var checked: Bool
+
+    public init(checked: Bool = false) {
+        self.checked = checked
+    }
+}
+
+public struct CanvasPoint: Codable, Equatable {
+    public var x: Double
+    public var y: Double
+
+    public init(x: Double, y: Double) {
+        self.x = x
+        self.y = y
+    }
+
+    public static let zero = CanvasPoint(x: 0, y: 0)
+}
+
+public struct CanvasSize: Codable, Equatable {
+    public var width: Double
+    public var height: Double
+
+    public init(width: Double, height: Double) {
+        self.width = width
+        self.height = height
+    }
+}
+
+public struct CanvasRect: Equatable {
+    public var left: Double
+    public var top: Double
+    public var right: Double
+    public var bottom: Double
+
+    public init(left: Double, top: Double, right: Double, bottom: Double) {
+        self.left = left
+        self.top = top
+        self.right = right
+        self.bottom = bottom
+    }
+
+    public var width: Double { max(0, right - left) }
+    public var height: Double { max(0, bottom - top) }
+    public var midX: Double { (left + right) / 2 }
+    public var midY: Double { (top + bottom) / 2 }
+
+    public func intersects(_ other: CanvasRect, tolerance: Double = 0) -> Bool {
+        return left + tolerance < other.right
+            && right - tolerance > other.left
+            && top + tolerance < other.bottom
+            && bottom - tolerance > other.top
+    }
+}
+
+public enum AttachmentType: String, Codable, Equatable {
+    case image
+    case sketch
+}
+
+public struct NodeAttachment: Codable, Equatable {
+    public var id: String
+    public var type: AttachmentType
+    public var filename: String
+    public var mimeType: String
+    public var width: Double?
+    public var height: Double?
+    public var alt: String?
+    public var createdAt: String
+
+    public init(
+        id: String,
+        type: AttachmentType,
+        filename: String,
+        mimeType: String,
+        width: Double? = nil,
+        height: Double? = nil,
+        alt: String? = nil,
+        createdAt: String
+    ) {
+        self.id = id
+        self.type = type
+        self.filename = filename
+        self.mimeType = mimeType
+        self.width = width
+        self.height = height
+        self.alt = alt
+        self.createdAt = createdAt
+    }
+}
+
+public struct PaperlessLink: Codable, Equatable {
+    public var documentId: Int
+    public var title: String
+    public var correspondent: String?
+    public var documentType: String?
+
+    public init(
+        documentId: Int,
+        title: String,
+        correspondent: String? = nil,
+        documentType: String? = nil
+    ) {
+        self.documentId = documentId
+        self.title = title
+        self.correspondent = correspondent
+        self.documentType = documentType
+    }
+}
+
+public struct MindmapNode: Codable, Equatable {
+    public var id: String
+    public var parentId: String?
+    public var childIds: [String]
+    public var text: String
+    public var color: NodeColorId?
+    public var collapsed: Bool
+    public var side: NodeSide?
+    public var task: NodeTask?
+    public var position: CanvasPoint
+    public var size: CanvasSize
+    public var attachments: [NodeAttachment]
+    public var paperlessLinks: [PaperlessLink]
+    public var note: String?
+    public var createdAt: String
+    public var updatedAt: String
+
+    public init(
+        id: String,
+        parentId: String?,
+        childIds: [String] = [],
+        text: String,
+        color: NodeColorId? = nil,
+        collapsed: Bool = false,
+        side: NodeSide? = nil,
+        task: NodeTask? = nil,
+        position: CanvasPoint = .zero,
+        size: CanvasSize = CanvasSize(width: 140, height: 42),
+        attachments: [NodeAttachment] = [],
+        paperlessLinks: [PaperlessLink] = [],
+        note: String? = nil,
+        createdAt: String,
+        updatedAt: String
+    ) {
+        self.id = id
+        self.parentId = parentId
+        self.childIds = childIds
+        self.text = text
+        self.color = color
+        self.collapsed = collapsed
+        self.side = side
+        self.task = task
+        self.position = position
+        self.size = size
+        self.attachments = attachments
+        self.paperlessLinks = paperlessLinks
+        self.note = note
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, parentId, childIds, text, color, collapsed, side, task
+        case position, size, attachments, paperlessLinks, note, createdAt, updatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        parentId = try c.decodeIfPresent(String.self, forKey: .parentId)
+        childIds = try c.decode([String].self, forKey: .childIds)
+        text = try c.decode(String.self, forKey: .text)
+        color = try c.decodeIfPresent(NodeColorId.self, forKey: .color)
+        collapsed = try c.decode(Bool.self, forKey: .collapsed)
+        side = try c.decodeIfPresent(NodeSide.self, forKey: .side)
+        task = try c.decodeIfPresent(NodeTask.self, forKey: .task)
+        position = try c.decode(CanvasPoint.self, forKey: .position)
+        size = try c.decode(CanvasSize.self, forKey: .size)
+        attachments = try c.decodeIfPresent([NodeAttachment].self, forKey: .attachments) ?? []
+        paperlessLinks = try c.decodeIfPresent([PaperlessLink].self, forKey: .paperlessLinks) ?? []
+        note = try c.decodeIfPresent(String.self, forKey: .note)
+        createdAt = try c.decode(String.self, forKey: .createdAt)
+        updatedAt = try c.decode(String.self, forKey: .updatedAt)
+    }
+
+    /// Encodes `parentId`, `color` and `task` explicitly as JSON `null` when `nil` to satisfy map.json v1 validation.
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(parentId, forKey: .parentId)
+        try c.encode(childIds, forKey: .childIds)
+        try c.encode(text, forKey: .text)
+        try c.encode(color, forKey: .color)
+        try c.encode(collapsed, forKey: .collapsed)
+        try c.encodeIfPresent(side, forKey: .side)
+        try c.encode(task, forKey: .task)
+        try c.encode(position, forKey: .position)
+        try c.encode(size, forKey: .size)
+        try c.encode(attachments, forKey: .attachments)
+        try c.encode(paperlessLinks, forKey: .paperlessLinks)
+        try c.encodeIfPresent(note, forKey: .note)
+        try c.encode(createdAt, forKey: .createdAt)
+        try c.encode(updatedAt, forKey: .updatedAt)
+    }
+}
+
+public struct CrossLink: Codable, Equatable {
+    public var id: String
+    public var fromId: String
+    public var toId: String
+    public var label: String
+    public var color: NodeColorId?
+
+    public init(id: String, fromId: String, toId: String, label: String = "", color: NodeColorId? = nil) {
+        self.id = id
+        self.fromId = fromId
+        self.toId = toId
+        self.label = label
+        self.color = color
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, fromId, toId, label, color
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        fromId = try c.decode(String.self, forKey: .fromId)
+        toId = try c.decode(String.self, forKey: .toId)
+        label = try c.decode(String.self, forKey: .label)
+        color = try c.decodeIfPresent(NodeColorId.self, forKey: .color)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(fromId, forKey: .fromId)
+        try c.encode(toId, forKey: .toId)
+        try c.encode(label, forKey: .label)
+        try c.encode(color, forKey: .color)
+    }
+}
+
+public struct LayoutSettings: Codable, Equatable {
+    public var direction: LayoutDirection
+    public var horizontalGap: Double
+    public var verticalGap: Double
+
+    public init(direction: LayoutDirection = .balanced, horizontalGap: Double = 72, verticalGap: Double = 20) {
+        self.direction = direction
+        self.horizontalGap = horizontalGap
+        self.verticalGap = verticalGap
+    }
+
+    public static let `default` = LayoutSettings(direction: .balanced, horizontalGap: 72, verticalGap: 20)
+}
+
+public struct MindmapDocument: Codable, Equatable {
+    public var formatVersion: Int
+    public var id: String
+    public var title: String
+    public var createdAt: String
+    public var updatedAt: String
+    public var revision: Int
+    public var rootId: String
+    public var layout: LayoutSettings
+    public var nodes: [String: MindmapNode]
+    public var crossLinks: [CrossLink]
+
+    public init(
+        formatVersion: Int = mindmapFormatVersion,
+        id: String,
+        title: String,
+        createdAt: String,
+        updatedAt: String,
+        revision: Int = 1,
+        rootId: String,
+        layout: LayoutSettings = .default,
+        nodes: [String: MindmapNode],
+        crossLinks: [CrossLink] = []
+    ) {
+        self.formatVersion = formatVersion
+        self.id = id
+        self.title = title
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.revision = revision
+        self.rootId = rootId
+        self.layout = layout
+        self.nodes = nodes
+        self.crossLinks = crossLinks
+    }
+}
+
+public struct TaskProgress: Equatable {
+    public let done: Int
+    public let total: Int
+
+    public init(done: Int, total: Int) {
+        self.done = done
+        self.total = total
+    }
+
+    public var isAllDone: Bool { total > 0 && done == total }
+    public var label: String { "\(done)/\(total)" }
+}
+
+// MARK: - API Summary & Trash DTOs
+
+public struct HealthResponse: Codable, Equatable {
+    public let status: String
+    public let formatVersion: Int
+
+    public init(status: String, formatVersion: Int) {
+        self.status = status
+        self.formatVersion = formatVersion
+    }
+}
+
+public struct MapSummary: Codable, Equatable {
+    public let id: String
+    public let title: String
+    public let createdAt: String
+    public let updatedAt: String
+    public let revision: Int
+    public let nodeCount: Int
+
+    public init(id: String, title: String, createdAt: String, updatedAt: String, revision: Int, nodeCount: Int) {
+        self.id = id
+        self.title = title
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.revision = revision
+        self.nodeCount = nodeCount
+    }
+}
+
+public struct TrashItem: Codable, Equatable {
+    public let id: String
+    public let originalId: String
+    public let title: String
+    public let deletedAt: String
+    public let revision: Int
+    public let nodeCount: Int
+
+    public init(id: String, originalId: String, title: String, deletedAt: String, revision: Int, nodeCount: Int) {
+        self.id = id
+        self.originalId = originalId
+        self.title = title
+        self.deletedAt = deletedAt
+        self.revision = revision
+        self.nodeCount = nodeCount
+    }
+}
+
+public struct RestoreTrashResult: Codable, Equatable {
+    public let map: MindmapDocument
+    public let restoredFrom: String
+    public let renamed: Bool
+
+    public init(map: MindmapDocument, restoredFrom: String, renamed: Bool) {
+        self.map = map
+        self.restoredFrom = restoredFrom
+        self.renamed = renamed
+    }
+}
+
+// MARK: - ID & Timestamp Helpers
+
+public enum MindmapIdentifiers {
+    /// Matches FORMAT.md: `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$`
+    public static func isValidId(_ value: String) -> Bool {
+        let scalars = Array(value.unicodeScalars)
+        guard !scalars.isEmpty, scalars.count <= 128 else { return false }
+        func isAlphaNum(_ s: UnicodeScalar) -> Bool {
+            (s.value >= 48 && s.value <= 57)
+                || (s.value >= 65 && s.value <= 90)
+                || (s.value >= 97 && s.value <= 122)
+        }
+        guard isAlphaNum(scalars[0]) else { return false }
+        for scalar in scalars.dropFirst() {
+            if !isAlphaNum(scalar) && scalar.value != 45 && scalar.value != 95 {
+                return false
+            }
+        }
+        return true
+    }
+
+    public static func generateId(prefix: String = "n") -> String {
+        let uuid = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        let short = String(uuid.prefix(12))
+        let candidate = "\(prefix)_\(short)"
+        return isValidId(candidate) ? candidate : "n_\(short)"
+    }
+
+    public static func isoTimestamp(from date: Date = Date()) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        return formatter.string(from: date)
+    }
+
+    public static func parseISOTimestamp(_ string: String) -> Date? {
+        let withFrac = ISO8601DateFormatter()
+        withFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = withFrac.date(from: string) { return date }
+        let plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+        return plain.date(from: string)
+    }
+
+    public static func formatGermanDateTime(_ isoString: String) -> String {
+        guard let date = parseISOTimestamp(isoString) else { return isoString }
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "de_DE")
+        df.dateFormat = "dd.MM.yyyy, HH:mm"
+        return df.string(from: date)
+    }
+
+    public static func formatGermanShortDate(_ date: Date = Date()) -> String {
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "de_DE")
+        df.dateFormat = "dd.MM."
+        return df.string(from: date)
+    }
+}

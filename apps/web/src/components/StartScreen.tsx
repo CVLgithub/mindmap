@@ -1,0 +1,378 @@
+import React, { useMemo, useState } from 'react';
+import type { MapSummary } from '../api/client';
+import type { MapMetaCache, ThemePreference } from '../state/storage';
+import {
+  formatRelativeTime,
+  getBranchDotVar,
+} from '../utils/format';
+import {
+  IconCheck,
+  IconChevronRight,
+  IconDuplicate,
+  IconHelp,
+  IconMore,
+  IconPlus,
+  IconQuickNote,
+  IconSearch,
+  IconTrash,
+} from './Icons';
+
+export interface StartScreenProps {
+  maps: MapSummary[];
+  metaById: Record<string, MapMetaCache>;
+  trashCount: number;
+  lastOpenedMapId: string | null;
+  loading: boolean;
+  offline: boolean;
+  theme: ThemePreference;
+  onSetTheme: (t: ThemePreference) => void;
+  onOpenMap: (id: string) => void;
+  onCreateMap: () => void;
+  onQuickNote: () => void;
+  onDeleteMap: (map: MapSummary) => void;
+  onDuplicateMap: (map: MapSummary) => void;
+  onOpenTrash: () => void;
+  onOpenShortcuts: () => void;
+}
+
+export function StartScreen({
+  maps,
+  metaById,
+  trashCount,
+  lastOpenedMapId,
+  loading,
+  offline,
+  theme,
+  onSetTheme,
+  onOpenMap,
+  onCreateMap,
+  onQuickNote,
+  onDeleteMap,
+  onDuplicateMap,
+  onOpenTrash,
+  onOpenShortcuts,
+}: StartScreenProps): React.ReactElement {
+  const [query, setQuery] = useState('');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [rowMenuId, setRowMenuId] = useState<string | null>(null);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return maps;
+    return maps.filter((m) => m.title.toLowerCase().includes(q));
+  }, [maps, query]);
+
+  const quickNotesMap = useMemo(
+    () =>
+      filtered.find(
+        (m) => m.id === 'schnellnotizen' || m.title.toLowerCase() === 'schnellnotizen',
+      ) ?? null,
+    [filtered],
+  );
+
+  const regularMaps = useMemo(
+    () => filtered.filter((m) => !quickNotesMap || m.id !== quickNotesMap.id),
+    [filtered, quickNotesMap],
+  );
+
+  const lastOpenedMap = useMemo(() => {
+    if (!lastOpenedMapId || query.trim().length > 0) return null;
+    return maps.find((m) => m.id === lastOpenedMapId) ?? null;
+  }, [lastOpenedMapId, maps, query]);
+
+  const renderMapRow = (map: MapSummary, isLast: boolean) => {
+    const meta = metaById[map.id];
+    const dots = meta?.branchColors ?? [];
+    const hasTasks = Boolean(meta && meta.taskTotal > 0);
+    const allDone = Boolean(meta && meta.taskTotal > 0 && meta.taskDone === meta.taskTotal);
+    const rowMenuActive = rowMenuId === map.id;
+
+    return (
+      <div
+        key={map.id}
+        className={`mm-list-row${isLast ? ' mm-list-row--last' : ''}`}
+      >
+        <button
+          type="button"
+          className="mm-list-row-main"
+          onClick={() => onOpenMap(map.id)}
+        >
+          <span className="mm-list-dots" aria-hidden="true">
+            {dots.length > 0 ? (
+              dots.map((c) => (
+                <span
+                  key={c}
+                  className="mm-list-dot"
+                  style={{ backgroundColor: getBranchDotVar(c) }}
+                />
+              ))
+            ) : (
+              <span
+                className="mm-list-dot"
+                style={{ backgroundColor: getBranchDotVar(null) }}
+              />
+            )}
+          </span>
+          <span className="mm-list-row-text">
+            <span className="mm-list-row-title">{map.title}</span>
+            <span className="mm-list-row-meta">
+              {formatRelativeTime(map.updatedAt)} · {map.nodeCount}{' '}
+              {map.nodeCount === 1 ? 'Knoten' : 'Knoten'}
+            </span>
+          </span>
+          {hasTasks && meta && (
+            <span
+              className={`mm-progress-pill${allDone ? ' mm-progress-pill--done' : ''}`}
+              aria-label={`${meta.taskDone} von ${meta.taskTotal} erledigt`}
+            >
+              {allDone && <IconCheck size={10} />}
+              <span>
+                {meta.taskDone}/{meta.taskTotal}
+              </span>
+            </span>
+          )}
+        </button>
+
+        <div className="mm-list-row-actions">
+          <button
+            type="button"
+            className="mm-list-row-more"
+            aria-label={`Optionen für ${map.title}`}
+            aria-expanded={rowMenuActive}
+            onClick={(e) => {
+              e.stopPropagation();
+              setRowMenuId((prev) => (prev === map.id ? null : map.id));
+            }}
+          >
+            <IconMore size={18} />
+          </button>
+
+          {rowMenuActive && (
+            <div className="mm-popover mm-glass--sheet mm-list-row-menu" role="menu">
+              <button
+                type="button"
+                role="menuitem"
+                className="mm-menu-item"
+                onClick={() => {
+                  setRowMenuId(null);
+                  onDuplicateMap(map);
+                }}
+              >
+                <IconDuplicate size={16} />
+                <span>Duplizieren</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="mm-menu-item mm-menu-item--danger"
+                onClick={() => {
+                  setRowMenuId(null);
+                  onDeleteMap(map);
+                }}
+              >
+                <IconTrash size={16} />
+                <span>In den Papierkorb</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div
+      className="mm-chrome-page"
+      onClick={() => {
+        if (menuOpen) setMenuOpen(false);
+        if (rowMenuId) setRowMenuId(null);
+      }}
+    >
+      <div className="mm-chrome-fade" aria-hidden="true" />
+      <div className="mm-chrome-container">
+        <header className="mm-home-header">
+          <h1 className="mm-large-title">Mindmaps</h1>
+          <div className="mm-home-header-actions">
+            <button
+              type="button"
+              className="mm-btn mm-btn--tonal mm-home-desktop-btn"
+              onClick={onQuickNote}
+            >
+              <IconQuickNote size={16} />
+              <span>Schnellnotiz</span>
+            </button>
+            <button
+              type="button"
+              className="mm-btn mm-btn--primary mm-home-desktop-btn"
+              onClick={onCreateMap}
+            >
+              <IconPlus size={16} />
+              <span>Neue Mindmap</span>
+            </button>
+            <div className="mm-popover-anchor">
+              <button
+                type="button"
+                className="mm-circle-btn mm-glass"
+                aria-label="Menü öffnen"
+                aria-expanded={menuOpen}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setMenuOpen((v) => !v);
+                }}
+              >
+                <IconMore size={20} />
+              </button>
+              {menuOpen && (
+                <div
+                  className="mm-popover mm-glass--sheet mm-home-menu"
+                  role="menu"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="mm-menu-section-label">Erscheinungsbild</div>
+                  <div className="mm-segmented mm-menu-segmented">
+                    {(['system', 'light', 'dark'] as const).map((pref) => (
+                      <button
+                        key={pref}
+                        type="button"
+                        className={`mm-segmented-btn${theme === pref ? ' is-active' : ''}`}
+                        onClick={() => onSetTheme(pref)}
+                      >
+                        {pref === 'system' ? 'System' : pref === 'light' ? 'Hell' : 'Dunkel'}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="mm-menu-divider" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="mm-menu-item"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenTrash();
+                    }}
+                  >
+                    <IconTrash size={16} />
+                    <span>Papierkorb{trashCount > 0 ? ` · ${trashCount}` : ''}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="mm-menu-item"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenShortcuts();
+                    }}
+                  >
+                    <IconHelp size={16} />
+                    <span>Tastenkürzel</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </header>
+
+        <div className="mm-search-wrap">
+          <IconSearch size={16} className="mm-search-icon" />
+          <input
+            type="search"
+            className="mm-search-input"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Suchen"
+            aria-label="Mindmaps suchen"
+          />
+        </div>
+
+        {offline && (
+          <div className="mm-inline-banner" role="status">
+            <span className="mm-status-dot mm-status-dot--offline" aria-hidden="true" />
+            <span>Offline-Modus: lokale Änderungen werden automatisch übertragen.</span>
+          </div>
+        )}
+
+        {lastOpenedMap && (
+          <section className="mm-list-section" aria-label="Weiterarbeiten">
+            <h2 className="mm-section-heading">Weiterarbeiten</h2>
+            <div className="mm-list-group">
+              {renderMapRow(lastOpenedMap, true)}
+            </div>
+          </section>
+        )}
+
+        {quickNotesMap && (
+          <section className="mm-list-section" aria-label="Schnellnotizen">
+            <h2 className="mm-section-heading">Schnellnotizen</h2>
+            <div className="mm-list-group">
+              {renderMapRow(quickNotesMap, true)}
+            </div>
+          </section>
+        )}
+
+        <section className="mm-list-section" aria-label="Zuletzt">
+          <h2 className="mm-section-heading">Zuletzt</h2>
+          {loading && maps.length === 0 ? (
+            <div className="mm-empty-state">
+              <p className="mm-empty-desc">Lade Mindmaps…</p>
+            </div>
+          ) : regularMaps.length === 0 && !quickNotesMap ? (
+            <div className="mm-empty-state">
+              <p className="mm-empty-title">
+                {query.trim() ? 'Keine Treffer' : 'Noch keine Mindmap'}
+              </p>
+              <p className="mm-empty-desc">
+                {query.trim()
+                  ? 'Versuche einen anderen Suchbegriff.'
+                  : 'Tippe unten auf Neue Mindmap.'}
+              </p>
+            </div>
+          ) : (
+            regularMaps.length > 0 && (
+              <div className="mm-list-group">
+                {regularMaps.map((m, i) => renderMapRow(m, i === regularMaps.length - 1))}
+              </div>
+            )
+          )}
+        </section>
+
+        <section className="mm-list-section">
+          <div className="mm-list-group">
+            <button
+              type="button"
+              className="mm-trash-link-row"
+              onClick={onOpenTrash}
+            >
+              <span className="mm-trash-link-left">
+                <IconTrash size={18} />
+                <span>
+                  Papierkorb{trashCount > 0 ? ` · ${trashCount}` : ''}
+                </span>
+              </span>
+              <IconChevronRight size={18} />
+            </button>
+          </div>
+        </section>
+      </div>
+
+      {/* Bottom floating glass bar for iPhone / touch (DESIGN.md §5.1) */}
+      <div className="mm-home-bottom-bar mm-glass" role="toolbar" aria-label="Schnellaktionen">
+        <button
+          type="button"
+          className="mm-home-cta mm-home-cta--primary"
+          onClick={onCreateMap}
+        >
+          <IconPlus size={18} />
+          <span>Neue Mindmap</span>
+        </button>
+        <button
+          type="button"
+          className="mm-home-cta mm-home-cta--secondary"
+          onClick={onQuickNote}
+        >
+          <IconQuickNote size={18} />
+          <span>Schnellnotiz</span>
+        </button>
+      </div>
+    </div>
+  );
+}

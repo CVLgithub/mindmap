@@ -1,0 +1,187 @@
+import AppKit
+import MindmapCore
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let state = AppState()
+    private var mainWindowController: MainWindowController?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        buildMainMenu()
+        applyAppearance()
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(applyAppearance),
+            name: AppState.appearanceDidChangeNotification,
+            object: state
+        )
+
+        let controller = MainWindowController(state: state)
+        mainWindowController = controller
+
+        // Headless CI screenshot mode: `MindmapMac --render-demo-screenshots /path/to/dir`
+        if let dirPath = argumentValue(after: "--render-demo-screenshots") {
+            let outputURL = URL(fileURLWithPath: dirPath, isDirectory: true)
+            controller.captureDemoScreenshots(to: outputURL) { success in
+                exit(success ? 0 : 1)
+            }
+            return
+        }
+
+        controller.showWindow(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        return argumentValue(after: "--render-demo-screenshots") == nil
+    }
+
+    @objc private func applyAppearance() {
+        switch state.appearanceMode {
+        case .system: NSApp.appearance = nil
+        case .light: NSApp.appearance = NSAppearance(named: .aqua)
+        case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
+        }
+    }
+
+    private func argumentValue(after flag: String) -> String? {
+        let args = CommandLine.arguments
+        guard let idx = args.firstIndex(of: flag), idx + 1 < args.count else {
+            return nil
+        }
+        return args[idx + 1]
+    }
+
+    // MARK: - German Main Menu (DESIGN.md §6.4 & §7.2)
+
+    private func buildMainMenu() {
+        let mainMenu = NSMenu()
+
+        // 1. Mindmap (App menu)
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu(title: "Mindmap")
+        appMenu.addItem(withTitle: "Über Mindmap", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        let prefs = NSMenuItem(title: "Einstellungen…", action: #selector(menuOpenSettings), keyEquivalent: ",")
+        prefs.target = self
+        appMenu.addItem(prefs)
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Mindmap ausblenden", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let hideOthers = NSMenuItem(title: "Andere ausblenden", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        hideOthers.keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(hideOthers)
+        appMenu.addItem(withTitle: "Alle einblenden", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Mindmap beenden", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+        mainMenu.addItem(appItem)
+
+        // 2. Ablage
+        let fileItem = NSMenuItem()
+        let fileMenu = NSMenu(title: "Ablage")
+        addItem(to: fileMenu, title: "Neue Mindmap", action: #selector(menuNewMap), key: "n")
+        addItem(to: fileMenu, title: "Neue Schnellnotiz", action: #selector(menuQuickNote), key: "N", modifiers: [.command, .shift])
+        fileMenu.addItem(.separator())
+        fileMenu.addItem(withTitle: "Fenster schließen", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        fileItem.submenu = fileMenu
+        mainMenu.addItem(fileItem)
+
+        // 3. Bearbeiten
+        let editItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Bearbeiten")
+        addItem(to: editMenu, title: "Rückgängig", action: #selector(menuUndo), key: "z")
+        addItem(to: editMenu, title: "Wiederholen", action: #selector(menuRedo), key: "Z", modifiers: [.command, .shift])
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Ausschneiden", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Kopieren", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Einsetzen", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Alles auswählen", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = editMenu
+        mainMenu.addItem(editItem)
+
+        // 4. Knoten (unmodified single keys like Tab, Return, Backspace are handled by MindmapCanvasView.keyDown
+        // so they never hijack typing in text fields)
+        let nodeItem = NSMenuItem()
+        let nodeMenu = NSMenu(title: "Knoten")
+        addItem(to: nodeMenu, title: "Unterknoten anlegen (Tab)", action: #selector(menuAddChild), key: "")
+        addItem(to: nodeMenu, title: "Geschwisterknoten anlegen (↵)", action: #selector(menuAddSibling), key: "")
+        addItem(to: nodeMenu, title: "Knoten bearbeiten (Leertaste)", action: #selector(menuEditNode), key: "")
+        nodeMenu.addItem(.separator())
+        addItem(to: nodeMenu, title: "Als erledigt umschalten", action: #selector(menuToggleDone), key: "\r", modifiers: [.command])
+        addItem(to: nodeMenu, title: "Teilbaum ein-/ausklappen", action: #selector(menuToggleCollapse), key: "")
+        addItem(to: nodeMenu, title: "Querverbindung anlegen", action: #selector(menuStartCrossLink), key: "l")
+        nodeMenu.addItem(.separator())
+        addItem(to: nodeMenu, title: "Knoten löschen (⌫)", action: #selector(menuDeleteNode), key: "")
+        nodeItem.submenu = nodeMenu
+        mainMenu.addItem(nodeItem)
+
+        // 5. Ansicht
+        let viewItem = NSMenuItem()
+        let viewMenu = NSMenu(title: "Ansicht")
+        addItem(to: viewMenu, title: "Seitenleiste ein-/ausblenden", action: #selector(menuToggleSidebar), key: "s", modifiers: [.command, .option])
+        addItem(to: viewMenu, title: "Inspektor ein-/ausblenden", action: #selector(menuToggleInspector), key: "i", modifiers: [.command, .option])
+        addItem(to: viewMenu, title: "Glas-Effekt ein-/ausschalten", action: #selector(menuToggleGlass), key: "g", modifiers: [.command, .option])
+        viewMenu.addItem(.separator())
+        addItem(to: viewMenu, title: "Vergrößern", action: #selector(menuZoomIn), key: "+")
+        addItem(to: viewMenu, title: "Verkleinern", action: #selector(menuZoomOut), key: "-")
+        addItem(to: viewMenu, title: "Originalgröße (100 %)", action: #selector(menuZoomReset), key: "0")
+        addItem(to: viewMenu, title: "Einpassen (⇧1)", action: #selector(menuFit), key: "0", modifiers: [.command, .option])
+        viewItem.submenu = viewMenu
+        mainMenu.addItem(viewItem)
+
+        // 6. Fenster
+        let windowItem = NSMenuItem()
+        let windowMenu = NSMenu(title: "Fenster")
+        windowMenu.addItem(withTitle: "Im Dock ablegen", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowMenu.addItem(withTitle: "Zoomen", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        windowItem.submenu = windowMenu
+        mainMenu.addItem(windowItem)
+        NSApp.windowsMenu = windowMenu
+
+        // 7. Hilfe
+        let helpItem = NSMenuItem()
+        let helpMenu = NSMenu(title: "Hilfe")
+        addItem(to: helpMenu, title: "Tastenkürzel anzeigen (?)", action: #selector(menuShowShortcuts), key: "/", modifiers: [.command, .shift])
+        helpItem.submenu = helpMenu
+        mainMenu.addItem(helpItem)
+        NSApp.helpMenu = helpMenu
+
+        NSApp.mainMenu = mainMenu
+    }
+
+    private func addItem(
+        to menu: NSMenu,
+        title: String,
+        action: Selector,
+        key: String,
+        modifiers: NSEvent.ModifierFlags = [.command]
+    ) {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        item.keyEquivalentModifierMask = modifiers
+        item.target = self
+        menu.addItem(item)
+    }
+
+    // MARK: - Menu Dispatch
+
+    @objc private func menuOpenSettings() { mainWindowController?.openServerSettings() }
+    @objc private func menuNewMap() { mainWindowController?.createNewMap() }
+    @objc private func menuQuickNote() { mainWindowController?.createQuickNote() }
+    @objc private func menuUndo() { mainWindowController?.performUndo() }
+    @objc private func menuRedo() { mainWindowController?.performRedo() }
+    @objc private func menuAddChild() { mainWindowController?.addChildToSelected() }
+    @objc private func menuAddSibling() { mainWindowController?.addSiblingToSelected() }
+    @objc private func menuEditNode() { mainWindowController?.editSelectedNode() }
+    @objc private func menuToggleDone() { mainWindowController?.toggleSelectedTaskChecked() }
+    @objc private func menuToggleCollapse() { mainWindowController?.toggleSelectedCollapse() }
+    @objc private func menuStartCrossLink() { mainWindowController?.startCrossLinkFromSelected() }
+    @objc private func menuDeleteNode() { mainWindowController?.deleteSelectedNode() }
+    @objc private func menuToggleSidebar() { mainWindowController?.toggleSidebar() }
+    @objc private func menuToggleInspector() { mainWindowController?.toggleInspector() }
+    @objc private func menuToggleGlass() { mainWindowController?.toggleGlassEffect() }
+    @objc private func menuZoomIn() { mainWindowController?.zoomInCanvas() }
+    @objc private func menuZoomOut() { mainWindowController?.zoomOutCanvas() }
+    @objc private func menuZoomReset() { mainWindowController?.resetZoomCanvas() }
+    @objc private func menuFit() { mainWindowController?.fitCanvasToVisibleArea() }
+    @objc private func menuShowShortcuts() { mainWindowController?.showShortcutsHelp() }
+}

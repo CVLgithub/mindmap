@@ -1,0 +1,29 @@
+# Abhängigkeiten & Build-Ausgaben
+node_modules
+**/node_modules
+dist
+**/dist
+coverage
+*.tsbuildinfo
+
+# Lokale Daten & Umgebung
+daten
+.env
+.env.*
+!.env.example
+
+# Plattform-/Repo-Dateien, die nicht ins Server-Image gehören
+macos
+.git
+.gitignore
+.github
+*.log
+.DS_Store
+
+# Dokumentation & Docker-Konfiguration
+README.md
+DESIGN.md
+FORMAT.md
+Dockerfile
+.dockerignore
+docker-compose.yml

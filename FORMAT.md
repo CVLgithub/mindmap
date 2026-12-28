@@ -1,0 +1,190 @@
+# Datenformat-Spezifikation (`FORMAT.md`)
+
+Dieses Dokument beschreibt das offene, dateibasierte Speicherformat der Mindmap-Anwendung (Formatversion `1`).
+Alle Mindmaps werden ohne Datenbank direkt als menschenlesbare Dateien im Dateisystem abgelegt.
+
+---
+
+## 1. Ordnerstruktur
+
+Innerhalb des konfigurierten Datenverzeichnisses (`DATA_DIR`, Standard `./daten`) liegt jede Mindmap in einem eigenen Ordner mit ihrer eindeutigen `<id>`:
+
+```text
+<DATA_DIR>/
+  <id>/
+    map.json           # Kanonische Mindmap-Struktur (Formatversion 1)
+    map.md             # Automatisch generierte, ohne App lesbare Markdown-Ansicht
+    assets/            # Lokale Anhänge (Bilder, Skizzen) zu Knoten dieser Map
+    .history/          # Automatische Versionsstände (maximal die letzten 20 Stände)
+      rev-000001-<timestamp>-<seq>-<rand>.json
+  .trash/              # Papierkorb für gelöschte Mindmaps
+    <trashId>/
+      map.json
+      map.md
+      assets/
+      .history/
+      .trash-meta.json # Metadaten zum Löschzeitpunkt & ursprünglicher ID
+```
+
+### ID-Regeln & Pfadsicherheit
+
+Alle Map-IDs, Knoten-IDs, Querverbindungs-IDs und Versions-IDs müssen strikt dem regulären Ausdruck
+
+```text
+^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$
+```
+
+entsprechen. Dadurch sind versteckte Namen (`.trash`, `.history`), Pfadtrenner (`/`, `\`) sowie Path-Traversal-Sequenzen (`..`) ausgeschlossen.
+
+---
+
+## 2. `map.json` (Formatversion 1)
+
+`map.json` ist UTF-8-kodiertes, lesbar eingerücktes JSON.
+
+### Top-Level-Felder (`MindmapDocument`)
+
+| Feld | Typ | Beschreibung |
+| --- | --- | --- |
+| `formatVersion` | `1` | Feste Formatversion (`FORMAT_VERSION = 1`). |
+| `id` | `string` | Eindeutige ID der Mindmap (entspricht dem Ordnernamen). |
+| `title` | `string` | Anzeigename der Mindmap in der Übersicht. |
+| `createdAt` | `string` | Erstellungszeitpunkt als ISO-8601-Zeitstempel (UTC). |
+| `updatedAt` | `string` | Zeitpunkt der letzten Änderung als ISO-8601-Zeitstempel (UTC). |
+| `revision` | `number` | Monoton steigende Ganzzahl (startet bei `1`), vom Server bei jedem Speichern um `1` erhöht. Dient der optimistischen Konflikterkennung (`expectedRevision`). |
+| `rootId` | `string` | ID des zentralen Wurzelknotens (muss in `nodes` existieren und `parentId: null` haben). |
+| `layout` | `LayoutSettings` | Layout-Einstellungen: `{ direction: "balanced" \| "right", horizontalGap: number, verticalGap: number }`. |
+| `nodes` | `Record<string, MindmapNode>` | Alle Knoten der Mindmap als Map von `node.id` auf `MindmapNode`. Muss einen zusammenhängenden, zyklenfreien Baum mit Wurzel `rootId` bilden. |
+| `crossLinks` | `CrossLink[]` | Liste optionaler Querverbindungen zwischen zwei beliebigen unterschiedlichen Knoten. |
+
+### Knoten (`MindmapNode`)
+
+| Feld | Typ | Beschreibung |
+| --- | --- | --- |
+| `id` | `string` | Eindeutige Knoten-ID (muss dem Schlüssel in `nodes` entsprechen). |
+| `parentId` | `string \| null` | ID des Elternknotens (`null` ausschließlich beim Wurzelknoten). |
+| `childIds` | `string[]` | Geordnete Liste der Kind-IDs (konsistent mit `child.parentId === node.id`, keine Duplikate). |
+| `text` | `string` | Knotenbeschriftung (kann Zeilenumbrüche und später auch Formelsyntax enthalten). |
+| `color` | `NodeColorId \| null` | Optionale Farbkodierung: `"blue" \| "teal" \| "green" \| "amber" \| "orange" \| "red" \| "purple" \| "slate"` oder `null`. |
+| `collapsed` | `boolean` | Ob der Teilbaum unterhalb dieses Knotens eingeklappt ist. |
+| `side` | `"left" \| "right" \| "center"` (optional) | Seite relativ zum Wurzelknoten (`"center"` für Root, `"left"`/`"right"` für Äste). |
+| `task` | `{ checked: boolean } \| null` | Aufgabenstatus. `null` bedeutet normaler Knoten; `{ checked: false \| true }` aktiviert die Checkbox. |
+| `position` | `{ x: number, y: number }` | **Mittelpunkt** der Knoten-Bounding-Box in Canvas-Koordinaten. Der Wurzelknoten liegt bei `{ x: 0, y: 0 }`. |
+| `size` | `{ width: number, height: number }` | Breite und Höhe der Bounding-Box in Canvas-Einheiten (Standard-Heuristik je Text, überschreibbar durch exakt gemessene Größen, z. B. für KaTeX-Formeln oder Anhänge). |
+| `attachments` | `NodeAttachment[]` | Vorbereitetes Feld für lokale Bilder und Skizzen im Ordner `assets/`. |
+| `paperlessLinks` | `PaperlessLink[]` | Vorbereitetes Feld für Verknüpfungen zu Paperless-ngx-Dokumenten. |
+| `note` | `string` (optional) | Längere optionale Notiz zum Knoten. |
+| `createdAt` | `string` | Erstellungszeitpunkt (ISO-8601). |
+| `updatedAt` | `string` | Änderungszeitpunkt (ISO-8601). |
+
+### Vorbereitete Erweiterungsfelder
+
+#### `NodeAttachment` (Bilder & Skizzen)
+
+```json
+{
+  "id": "att_01",
+  "type": "image",
+  "filename": "skizze-01.png",
+  "mimeType": "image/png",
+  "width": 640,
+  "height": 480,
+  "alt": "Systemskizze",
+  "createdAt": "2026-12-29T00:00:00.000Z"
+}
+```
+
+- `type`: `"image"` oder `"sketch"`.
+- `filename`: Dateiname relativ zum Ordner `<id>/assets/` (ohne Pfadtrenner und ohne `..`).
+
+#### `PaperlessLink` (Paperless-ngx-Referenzen)
+
+```json
+{
+  "documentId": 128,
+  "title": "Jahresabrechnung 2026",
+  "correspondent": "Stadtwerke",
+  "documentType": "Rechnung"
+}
+```
+
+- `documentId`: Positive Ganzzahl (ID in Paperless-ngx).
+- `title`: Dokumenttitel zum Zeitpunkt der Verknüpfung (bleibt auch offline lesbar).
+- `correspondent` / `documentType`: Optionale Metadaten (`string | null`).
+
+#### Formeln (z. B. KaTeX)
+
+Formeln werden direkt im `text`-Feld (z. B. in LaTeX-Notation) gespeichert. Da die gerenderte Formelgröße von der Textheuristik abweichen kann, schreibt der Client die gemessenen Abmessungen in `node.size` (`width`, `height`), sodass das automatische Layout ohne Überlappung neu berechnet wird.
+
+### Querverbindungen (`CrossLink`)
+
+```json
+{
+  "id": "link_01",
+  "fromId": "n_a",
+  "toId": "n_b",
+  "label": "hängt ab von",
+  "color": "amber"
+}
+```
+
+- `fromId` und `toId` müssen existierende, voneinander verschiedene Knoten-IDs sein.
+- Beim Löschen eines Knotens (oder Teilbaums) werden alle Querverbindungen entfernt, deren Endpunkte gelöscht wurden.
+
+### Koordinatenkonvention
+
+- `node.position` bezeichnet immer den **Mittelpunkt** `(x, y)` des Knotens.
+- Die Bounding-Box eines Knotens ist dementsprechend:
+  `[x - size.width / 2, x + size.width / 2] × [y - size.height / 2, y + size.height / 2]`.
+- Der Wurzelknoten liegt stets bei `(0, 0)`.
+
+---
+
+## 3. `map.md` (Automatische Markdown-Ansicht)
+
+Bei jedem Anlegen, Speichern und Wiederherstellen erzeugt der Server parallel zu `map.json` atomar die Datei `map.md`. Sie bleibt vollständig ohne die Mindmap-App lesbar:
+
+- Der Wurzelknoten bildet die Hauptüberschrift (`# <Root-Text>`).
+- Kinder und Unteräste werden als mit jeweils **2 Leerzeichen** eingerückte Listenpunkte dargestellt:
+  - Normale Knoten: `- Text`
+  - Offene Aufgaben: `- [ ] Text`
+  - Erledigte Aufgaben: `- [x] Text`
+- Optionale Knotennotizen werden eingerückt als Blockzitat (`> Notiz`) unter dem Knoten ausgegeben.
+- Existieren Querverbindungen, folgt am Ende ein Abschnitt `## Querverbindungen` mit Einträgen der Form `- Knoten A → Knoten B (Beschriftung)` (ohne Klammern, falls keine Beschriftung gesetzt ist).
+
+---
+
+## 4. Atomares Schreiben & Konfliktschutz
+
+### Atomares Schreiben (`writeFileAtomic`)
+
+Jeder Schreibvorgang auf `map.json`, `map.md`, `.history/*.json` und `.trash-meta.json` erfolgt strikt atomar:
+
+1. Eine temporäre Datei im **selben Verzeichnis** anlegen (`<dir>/.<dateiname>.tmp.<pid>.<zufall>`).
+2. Vollständigen Inhalt schreiben und mittels `fsync` (`FileHandle.sync()`) auf den Datenträger flushen.
+3. Datei schließen und per atomarem `rename()` über die Zieldatei schieben.
+4. Im Fehlerfall wird die temporäre Datei sofort entfernt; die bisherige Zieldatei bleibt unbeschädigt.
+
+### Konflikterkennung (`expectedRevision`)
+
+Bei `PUT /api/maps/:id` übermittelt der Client `{ map, expectedRevision }`. Stimmt `expectedRevision` nicht mit der aktuellen `revision` auf dem Server überein, lehnt der Server das Speichern mit **HTTP 409 Conflict** ab und liefert `{ error: "conflict", serverMap, serverRevision, expectedRevision }` zurück. Der gespeicherte Stand auf der Platte wird dabei niemals stillschweigend überschrieben.
+
+---
+
+## 5. Versionsverlauf (`.history/`)
+
+- Vor jedem Überschreiben von `map.json` (sowie vor dem Wiederherstellen eines älteren Standes) wird der bisherige Inhalt von `map.json` atomar im Ordner `<id>/.history/` gesichert.
+- Dateinamen folgen dem chronologisch sortierbaren Schema:
+  `rev-<6-stellige-Revision>-<epochMs>-<seq>-<rand>.json`
+- Nach jedem Snapshot wird `.history/` automatisch so gestutzt, dass **maximal die letzten 20 Stände** erhalten bleiben.
+- Über `GET /api/maps/:id/history` lassen sich die gespeicherten Stände abrufen und über `POST /api/maps/:id/history/:versionId/restore` wiederherstellen. Die Wiederherstellung erhöht die `revision` um `1` und aktualisiert `map.md` ebenfalls atomar.
+
+---
+
+## 6. Papierkorb (`.trash/`)
+
+- `DELETE /api/maps/:id` löscht keine Daten sofort, sondern verschiebt den gesamten Map-Ordner (`map.json`, `map.md`, `assets/`, `.history/`) atomar nach `<DATA_DIR>/.trash/<trashId>/`.
+- Im verschobenen Ordner wird atomar `.trash-meta.json` mit `id`, `originalId`, `title`, `deletedAt`, `revision` und `nodeCount` abgelegt.
+- `GET /api/trash` listet alle Einträge im Papierkorb.
+- `POST /api/trash/:id/restore` verschiebt den Ordner zurück nach `<DATA_DIR>/`. Ist die ursprüngliche ID zwischenzeitlich neu vergeben worden, wird automatisch ein freier Suffix (`-2`, `-3`, …) angehängt, `map.json` entsprechend aktualisiert, `.trash-meta.json` entfernt und `map.md` neu erzeugt.
+- Erst `DELETE /api/trash/:id` entfernt den Ordner endgültig vom Dateisystem.

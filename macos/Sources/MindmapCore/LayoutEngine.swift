@@ -1,0 +1,292 @@
+import Foundation
+
+/// Automatic, overlap-free tree layout engine supporting `balanced` and `right` directions.
+public enum LayoutEngine {
+
+    /// Estimates node bounding box dimensions from text and node metadata (matching DESIGN.md §4.2).
+    public static func estimateNodeSize(
+        text: String,
+        depth: Int,
+        hasTask: Bool = false,
+        hasProgressPill: Bool = false
+    ) -> CanvasSize {
+        let minWidth: Double
+        let minHeight: Double
+        let maxTextWidth: Double
+        let padH: Double
+        let padV: Double
+        let charWidth: Double
+        let lineHeight: Double
+
+        if depth == 0 {
+            minWidth = 160
+            minHeight = 56
+            maxTextWidth = 360
+            padH = 20
+            padV = 14
+            charWidth = 11.2
+            lineHeight = 28
+        } else if depth == 1 {
+            minWidth = 112
+            minHeight = 44
+            maxTextWidth = 320
+            padH = 16
+            padV = 10
+            charWidth = 9.4
+            lineHeight = 22
+        } else {
+            minWidth = 56
+            minHeight = 36
+            maxTextWidth = 280
+            padH = 12
+            padV = 8
+            charWidth = 8.6
+            lineHeight = 22
+        }
+
+        let extraWidth: Double = (hasTask ? 26 : 0) + (hasProgressPill ? 46 : 0)
+        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
+        let rawLines = normalized.isEmpty ? [""] : normalized.components(separatedBy: "\n")
+
+        var maxLinePixelWidth: Double = 0
+        var wrappedLineCount = 0
+
+        for line in rawLines {
+            let lineWidth = Double(line.count) * charWidth
+            if lineWidth <= maxTextWidth {
+                wrappedLineCount += 1
+                maxLinePixelWidth = max(maxLinePixelWidth, lineWidth)
+            } else {
+                let wraps = Int(ceil(lineWidth / maxTextWidth))
+                wrappedLineCount += max(1, wraps)
+                maxLinePixelWidth = maxTextWidth
+            }
+        }
+
+        let width = max(minWidth, ceil(maxLinePixelWidth + padH * 2 + extraWidth))
+        let height = max(minHeight, ceil(Double(max(1, wrappedLineCount)) * lineHeight + padV * 2))
+        return CanvasSize(width: width, height: height)
+    }
+
+    public static func nodeRect(for node: MindmapNode) -> CanvasRect {
+        let halfW = node.size.width / 2
+        let halfH = node.size.height / 2
+        return CanvasRect(
+            left: node.position.x - halfW,
+            top: node.position.y - halfH,
+            right: node.position.x + halfW,
+            bottom: node.position.y + halfH
+        )
+    }
+
+    /// Computes bounding box covering all visible nodes in the document.
+    public static func boundingBox(of doc: MindmapDocument) -> CanvasRect {
+        let visible = MindmapOperations.visibleNodeIds(in: doc)
+        var minX = Double.greatestFiniteMagnitude
+        var minY = Double.greatestFiniteMagnitude
+        var maxX = -Double.greatestFiniteMagnitude
+        var maxY = -Double.greatestFiniteMagnitude
+
+        for id in visible {
+            guard let node = doc.nodes[id] else { continue }
+            let r = nodeRect(for: node)
+            minX = min(minX, r.left)
+            minY = min(minY, r.top)
+            maxX = max(maxX, r.right)
+            maxY = max(maxY, r.bottom)
+        }
+
+        if minX == Double.greatestFiniteMagnitude {
+            return CanvasRect(left: -100, top: -50, right: 100, bottom: 50)
+        }
+        return CanvasRect(left: minX, top: minY, right: maxX, bottom: maxY)
+    }
+
+    /// Recomputes `position` (center) and `side` for every node in `doc` without overlap.
+    /// Existing `node.size` values are preserved (only clamped to positive minimums).
+    public static func computeLayout(_ doc: MindmapDocument) -> MindmapDocument {
+        guard var root = doc.nodes[doc.rootId] else { return doc }
+
+        var nodes = doc.nodes
+        let verticalGap = max(8.0, doc.layout.verticalGap)
+        let horizontalGap = max(24.0, doc.layout.horizontalGap)
+        let subHorizontalGap = max(24.0, min(horizontalGap, 56.0))
+
+        // Ensure positive sizes for all nodes.
+        for (id, var node) in nodes {
+            if node.size.width < 40 || node.size.height < 28 {
+                let depth = MindmapOperations.nodeDepth(in: doc, nodeId: id)
+                let progress = MindmapOperations.taskProgress(in: doc, for: id)
+                node.size = estimateNodeSize(
+                    text: node.text,
+                    depth: depth,
+                    hasTask: node.task != nil,
+                    hasProgressPill: progress.total > 0
+                )
+                nodes[id] = node
+            }
+        }
+
+        root = nodes[doc.rootId] ?? root
+        root.position = .zero
+        root.side = .center
+        nodes[doc.rootId] = root
+
+        // Compute subtree heights bottom-up (cycle-safe via visited set).
+        var subtreeHeights: [String: Double] = [:]
+
+        func computeSubtreeHeight(_ nodeId: String, visited: inout Set<String>) -> Double {
+            if let cached = subtreeHeights[nodeId] { return cached }
+            guard let node = nodes[nodeId], !visited.contains(nodeId) else { return 0 }
+            visited.insert(nodeId)
+
+            let ownHeight = node.size.height
+            if node.collapsed || node.childIds.isEmpty {
+                subtreeHeights[nodeId] = ownHeight
+                return ownHeight
+            }
+
+            var childrenTotal: Double = 0
+            var validCount = 0
+            for childId in node.childIds {
+                guard nodes[childId] != nil else { continue }
+                let h = computeSubtreeHeight(childId, visited: &visited)
+                childrenTotal += h
+                validCount += 1
+            }
+
+            if validCount > 1 {
+                childrenTotal += Double(validCount - 1) * verticalGap
+            }
+
+            let height = max(ownHeight, childrenTotal)
+            subtreeHeights[nodeId] = height
+            return height
+        }
+
+        // Split top-level branches into right and left groups.
+        var rightBranches: [String] = []
+        var leftBranches: [String] = []
+
+        if !root.collapsed {
+            var visited: Set<String> = [root.id]
+            for childId in root.childIds {
+                guard nodes[childId] != nil else { continue }
+                _ = computeSubtreeHeight(childId, visited: &visited)
+            }
+
+            switch doc.layout.direction {
+            case .right:
+                rightBranches = root.childIds.filter { nodes[$0] != nil }
+            case .balanced:
+                var rightCount = 0
+                var leftCount = 0
+                for childId in root.childIds {
+                    guard let child = nodes[childId] else { continue }
+                    if child.side == .right {
+                        rightBranches.append(childId)
+                        rightCount += 1
+                    } else if child.side == .left {
+                        leftBranches.append(childId)
+                        leftCount += 1
+                    } else if rightCount <= leftCount {
+                        rightBranches.append(childId)
+                        rightCount += 1
+                    } else {
+                        leftBranches.append(childId)
+                        leftCount += 1
+                    }
+                }
+            }
+        }
+
+        // Place a subtree recursively given its horizontal anchor edge and vertical slot [topY, topY + height].
+        func placeSubtree(
+            nodeId: String,
+            side: NodeSide,
+            edgeX: Double,
+            topY: Double,
+            visited: inout Set<String>
+        ) {
+            guard var node = nodes[nodeId], !visited.contains(nodeId) else { return }
+            visited.insert(nodeId)
+
+            let slotHeight = subtreeHeights[nodeId] ?? node.size.height
+            let centerY = topY + slotHeight / 2.0
+            let centerX: Double = (side == .left)
+                ? (edgeX - node.size.width / 2.0)
+                : (edgeX + node.size.width / 2.0)
+
+            node.position = CanvasPoint(x: centerX, y: centerY)
+            node.side = side
+            nodes[nodeId] = node
+
+            let validChildren = node.childIds.filter { nodes[$0] != nil && !visited.contains($0) }
+            guard !validChildren.isEmpty else { return }
+
+            // Even if collapsed, keep children positioned cleanly right next to parent so expanding animates naturally.
+            if node.collapsed {
+                func collapsePositions(_ parentId: String, anchor: CanvasPoint, side: NodeSide, seen: inout Set<String>) {
+                    guard let p = nodes[parentId] else { return }
+                    for cid in p.childIds where !seen.contains(cid) {
+                        seen.insert(cid)
+                        if var child = nodes[cid] {
+                            child.position = anchor
+                            child.side = side
+                            nodes[cid] = child
+                            collapsePositions(cid, anchor: anchor, side: side, seen: &seen)
+                        }
+                    }
+                }
+                var collapsedSeen = visited
+                collapsePositions(nodeId, anchor: node.position, side: side, seen: &collapsedSeen)
+                return
+            }
+
+            var childrenTotalHeight: Double = 0
+            for (idx, cid) in validChildren.enumerated() {
+                childrenTotalHeight += subtreeHeights[cid] ?? (nodes[cid]?.size.height ?? 36)
+                if idx > 0 { childrenTotalHeight += verticalGap }
+            }
+
+            var cursorY = centerY - childrenTotalHeight / 2.0
+            let nextEdgeX: Double = (side == .left)
+                ? (centerX - node.size.width / 2.0 - subHorizontalGap)
+                : (centerX + node.size.width / 2.0 + subHorizontalGap)
+
+            for cid in validChildren {
+                let childSlot = subtreeHeights[cid] ?? (nodes[cid]?.size.height ?? 36)
+                placeSubtree(nodeId: cid, side: side, edgeX: nextEdgeX, topY: cursorY, visited: &visited)
+                cursorY += childSlot + verticalGap
+            }
+        }
+
+        func placeSideGroup(_ branchIds: [String], side: NodeSide) {
+            guard !branchIds.isEmpty else { return }
+            var totalHeight: Double = 0
+            for (idx, id) in branchIds.enumerated() {
+                totalHeight += subtreeHeights[id] ?? (nodes[id]?.size.height ?? 44)
+                if idx > 0 { totalHeight += verticalGap }
+            }
+
+            var cursorY = -totalHeight / 2.0
+            let startEdgeX: Double = (side == .left)
+                ? (-root.size.width / 2.0 - horizontalGap)
+                : (root.size.width / 2.0 + horizontalGap)
+
+            var visited: Set<String> = [root.id]
+            for id in branchIds {
+                let slot = subtreeHeights[id] ?? (nodes[id]?.size.height ?? 44)
+                placeSubtree(nodeId: id, side: side, edgeX: startEdgeX, topY: cursorY, visited: &visited)
+                cursorY += slot + verticalGap
+            }
+        }
+
+        placeSideGroup(rightBranches, side: .right)
+        placeSideGroup(leftBranches, side: .left)
+
+        var updated = doc
+        updated.nodes = nodes
+        return updated
+    }
+}

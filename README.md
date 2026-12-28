@@ -2,4 +2,185 @@
 
 # Mindmap
 
-Created in [T3 Code](https://t3.codes).
+Eine ruhige, selbst gehostete Mindmap-Anwendung für Web (iPhone-PWA & Desktop) und macOS 10.15 Catalina. Alle Mindmaps liegen ohne Datenbank direkt als menschenlesbare Dateien (`map.json` + automatisch erzeugte `map.md`) auf der Platte — ohne Login, ohne CDN und ohne Telemetrie.
+
+## Architektur
+
+```text
+mindmap/
+├── packages/core/   # Browser- und Node-freies Kernpaket (@mindmap/core): Datenmodell, Baum-Operationen, Layout, Undo/Redo, Markdown
+├── apps/server/     # Fastify-REST-API (@mindmap/server), atomare Dateispeicherung, Versionsverlauf (.history/), Papierkorb (.trash/)
+├── apps/web/        # React/Vite-Web-PWA (iPhone & Desktop, lokal gebündelte Schrift & Icons, Safari-15-kompatibel)
+└── macos/           # Native macOS-App für 10.15 Catalina (AppKit + CoreGraphics, x86_64, ohne SwiftUI/Concurrency)
+```
+
+**Warum Node.js + TypeScript/Fastify als Backend?** Node.js mit TypeScript und Fastify teilt das browserfreie Kernpaket `@mindmap/core` direkt zwischen Server, Web-App und einer späteren Expo-App bei etwa 35–50 MB RAM-Bedarf und minimalem Wartungsaufwand.
+
+## Installation & Betrieb (Docker Compose)
+
+Voraussetzung sind Docker und Docker Compose v2 auf dem Host (z. B. dem Lifebook).
+
+1. Umgebungsvariablen anlegen:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+   Prüfe bei Bedarf `.env`:
+   - `PORT` (Standard `8109`) und `DATA_DIR_HOST` (Standard `./daten`)
+   - `CADDY_ROOT_CA_HOST`: zeigt standardmäßig auf `/usr/local/share/ca-certificates/caddy-pi-root.crt` und wird schreibgeschützt nach `/certs/caddy-pi-root.crt` gemountet (`NODE_EXTRA_CA_CERTS`), damit der Server internen `*.pi`-Zertifikaten vertraut (z. B. für die vorbereitete Paperless-Anbindung).
+   - `PAPERLESS_URL` / `PAPERLESS_TOKEN`: optional, für spätere Paperless-Verknüpfungen vorbereitet.
+
+2. Datenordner anlegen (optional, sonst legt Docker ihn an) und Container starten:
+
+   ```bash
+   mkdir -p daten
+   docker compose up -d --build
+   ```
+
+3. Erreichbarkeit und Healthcheck prüfen:
+
+   ```bash
+   curl -s http://127.0.0.1:8109/api/health
+   # Erwartete Antwort: {"status":"ok","formatVersion":1}
+   ```
+
+Der Container läuft als Non-Root-Benutzer (`node`, UID `1000`), hat ein Speicherlimit von `256m` und liefert das gebaute Frontend direkt mit aus.
+
+## Caddy- & Pi-hole-Einrichtung (zum Einfügen)
+
+### 1. Port dokumentieren
+
+Trage Port `8109` in `~/services/dockerCompose/ports.txt` für Mindmap (Lifebook) ein.
+
+### 2. Caddy-Eintrag (`Caddyfile` auf dem Raspberry Pi)
+
+Hole im Caddy-Projekt wie gewohnt zuerst den aktuellen Stand (`./caddy-pi pull`) und füge folgenden Block in die `Caddyfile` ein:
+
+```caddyfile
+# -- Mindmap: läuft auf dem Lifebook, Port 8109 --
+# Ohne Anmeldung, deshalb nur über Tailscale und nicht aus dem Heimnetz.
+mindmap.pi {
+    tls internal
+    @nicht_tailscale not remote_ip 100.64.0.0/10 fd7a:115c:a1e0::/48
+    respond @nicht_tailscale "Nur über Tailscale erreichbar" 403
+    reverse_proxy <SERVER-TAILSCALE-IP>:8109
+}
+```
+
+Danach prüfen und ausrollen:
+
+```bash
+./caddy-pi diff
+./caddy-pi check
+./caddy-pi deploy
+```
+
+### 3. Pi-hole-DNS-Eintrag
+
+Aktualisiere die lokalen DNS-Einträge im Pi-hole über das Caddy-Skript:
+
+```bash
+./caddy-pi hosts --dry-run
+./caddy-pi hosts
+```
+
+Falls du den Eintrag manuell in Pi-hole pflegst: unter **Local DNS → DNS Records** die Domain `mindmap.pi` auf `<CADDY-HOST-IP>` (Caddy auf dem Pi) zeigen lassen.
+
+Anschließend kurz über HTTPS prüfen:
+
+```bash
+curl -sk -o /dev/null -w '%{http_code}\n' https://mindmap.pi/api/health
+# Erwartet: 200
+```
+
+## Update
+
+```bash
+git pull && docker compose up -d --build
+```
+
+Deine Mindmaps liegen im Host-Volume (`./daten`) und bleiben bei Updates unangetastet.
+
+## Sicherung und Wiederherstellung
+
+Da keine Datenbank verwendet wird, reicht eine einfache Dateisicherung des Datenordners (`./daten`, im Container `/data`). Jeder Schreibvorgang erfolgt atomar (`fsync` + `rename`), sodass Backups auch im laufenden Betrieb konsistent bleiben.
+
+### Backup erstellen
+
+- **Per `tar`:**
+  ```bash
+  tar -czf mindmap-backup-$(date +%F).tar.gz daten/
+  ```
+- **Per `rsync`:**
+  ```bash
+  rsync -a --delete daten/ /ziel/pfad/mindmap-backup/
+  ```
+- **Über Backrest:** Nimm den Pfad zu `daten/` einfach als Quelle in deinen bestehenden Backrest-Plan auf.
+
+### Wiederherstellung
+
+- **Gesamten Bestand wiederherstellen:** Container stoppen (`docker compose stop`), `daten/` aus dem Backup zurückspielen und Container wieder starten (`docker compose start`).
+- **Einzelne Mindmap wiederherstellen:** Kopiere einfach den gewünschten Map-Ordner `daten/<id>/` aus dem Backup zurück in deinen `daten/`-Ordner. Da der Server direkt aus dem Dateisystem liest, erscheint die Map sofort wieder in der Übersicht.
+- **Eingebauter Schutz im Alltag:**
+  - **Versionsverlauf (`.history/`):** Vor jedem Speichern sichert der Server die vorherige `map.json` in `daten/<id>/.history/` (maximal die letzten 20 Stände). Ältere Stände lassen sich direkt über die API (`POST /api/maps/<id>/history/<versionId>/restore`) oder manuell durch Kopieren einer Datei aus `.history/` nach `map.json` wiederherstellen.
+  - **Papierkorb (`.trash/`):** Gelöschte Maps landen zuerst in `daten/.trash/` und können in der App wiederhergestellt werden. Erst beim endgültigen Löschen im Papierkorb werden die Dateien entfernt.
+  - **Lesbarkeit ohne App:** In jedem Map-Ordner liegt eine automatisch aktualisierte `map.md`, die sich mit jedem Texteditor oder Markdown-Viewer öffnen lässt.
+
+## macOS-Catalina-App (`macos/`)
+
+Für ältere Intel-Macs (macOS 10.15 Catalina, `x86_64`) liegt unter `macos/` eine native AppKit-App ohne SwiftUI und ohne Swift Concurrency.
+
+### Build & Download über GitHub Actions
+
+Um private GitHub-Actions-Minuten zu sparen, läuft der macOS-Build (`.github/workflows/macos-build.yml`) **nicht** bei normalen Pushes, sondern ausschließlich:
+
+- manuell in GitHub unter **Actions → macOS Build → Run workflow**, oder
+- automatisch beim Pushen eines Release-Tags (`v*`).
+
+Lade nach dem Lauf das ZIP-Artifact (`MindmapMac-macos10.15-x86_64.zip`) herunter, entpacke es und schiebe `MindmapMac.app` in `/Applications`.
+
+### Gatekeeper-Freigabe beim ersten Start
+
+Da die App ad-hoc signiert ist (ohne kostenpflichtigen Apple-Notarisierungs-Account), blockiert macOS beim ersten normalen Doppelklick. Du hast zwei Möglichkeiten:
+
+- **Im Finder:** Rechtsklick auf `MindmapMac.app` → **Öffnen** → im Dialog erneut **Öffnen** bestätigen.
+- **Im Terminal:**
+  ```bash
+  xattr -dr com.apple.quarantine /Applications/MindmapMac.app
+  ```
+
+### Lokale Catalina-Kompatibilitätsprüfung
+
+Vor einem CI-Lauf kannst du auf Linux oder macOS lokal prüfen, dass keine inkompatiblen APIs (macOS 11+, SwiftUI, Swift Concurrency, `NSBezierPath.cgPath`) eingeschleppt wurden:
+
+```bash
+python3 macos/scripts/check_catalina.py
+```
+
+## Lokale Entwicklung & Tests
+
+Voraussetzung: Node.js `>= 20` und npm.
+
+```bash
+# Abhängigkeiten installieren
+npm install
+
+# Alle Tests ausführen (@mindmap/core & @mindmap/server)
+npm test
+
+# Pakete bauen
+npm run build
+npm run build --workspace=apps/web
+
+# Entwicklungsserver starten (API auf Port 8109)
+npm run dev:server
+
+# Web-Frontend im Dev-Modus starten (mit Proxy auf /api -> 127.0.0.1:8109)
+npm run dev --workspace=apps/web
+```
+
+## Weiterführende Dokumentation
+
+- [FORMAT.md](FORMAT.md) — Vollständige Spezifikation des Dateiformats (`map.json` v1, `map.md`, atomares Schreiben, `.history/`, `.trash/`)
+- [DESIGN.md](DESIGN.md) — Designsprache, Farb-Tokens (Hell & Dunkel), Layout- und Bedienkonventionen für Web und macOS

@@ -1,0 +1,22 @@
+services:
+  mindmap:
+    build: .
+    image: mindmap:local
+    container_name: mindmap
+    restart: unless-stopped
+    init: true
+    mem_limit: 256m
+    ports:
+      - "${MINDMAP_BIND_IP:-0.0.0.0}:${PORT:-8109}:8109"
+    volumes:
+      - "${DATA_DIR_HOST:-./daten}:/data"
+      - "${CADDY_ROOT_CA_HOST:-/usr/local/share/ca-certificates/caddy-pi-root.crt}:/certs/caddy-pi-root.crt:ro"
+    environment:
+      NODE_ENV: production
+      PORT: "8109"
+      HOST: "0.0.0.0"
+      DATA_DIR: /data
+      STATIC_DIR: /app/apps/web/dist
+      NODE_EXTRA_CA_CERTS: /certs/caddy-pi-root.crt
+      PAPERLESS_URL: "${PAPERLESS_URL:-https://paperless.pi}"
+      PAPERLESS_TOKEN: "${PAPERLESS_TOKEN:-}"

@@ -1,0 +1,374 @@
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { addChild, renameNode, type MindmapDocument } from '@mindmap/core';
+import { buildApp } from '../app.js';
+import { InvalidIdError } from '../errors.js';
+import { FileSystemStorage, HISTORY_LIMIT, writeFileAtomic } from '../storage.js';
+
+describe('@mindmap/server API & FileSystemStorage', () => {
+  let tmpDir: string;
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mindmap-server-test-'));
+  });
+
+  afterEach(async () => {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  it('writes files atomically without leaving .tmp remnants', async () => {
+    const filePath = path.join(tmpDir, 'atomic-check.txt');
+    await writeFileAtomic(filePath, 'hello atomic');
+    expect(await fs.readFile(filePath, 'utf8')).toBe('hello atomic');
+
+    await writeFileAtomic(filePath, 'updated atomic');
+    expect(await fs.readFile(filePath, 'utf8')).toBe('updated atomic');
+
+    const entries = await fs.readdir(tmpDir);
+    expect(entries).toEqual(['atomic-check.txt']);
+  });
+
+  it('rejects path traversal and invalid IDs at both HTTP and storage layers', async () => {
+    const storage = new FileSystemStorage(tmpDir);
+    await storage.init();
+
+    const traversalIds = ['..', '../secret', '.trash', '.hidden', 'a/b', 'a\\b', 'bad id', ''];
+    for (const bad of traversalIds) {
+      await expect(storage.getMap(bad)).rejects.toBeInstanceOf(InvalidIdError);
+      await expect(storage.deleteFromTrash(bad)).rejects.toBeInstanceOf(InvalidIdError);
+    }
+
+    const app = await buildApp({ dataDir: tmpDir });
+    try {
+      for (const bad of ['.trash', '.hidden', 'bad id', '-leading-dash']) {
+        const res = await app.inject({
+          method: 'GET',
+          url: `/api/maps/${encodeURIComponent(bad)}`,
+        });
+        expect(res.statusCode).toBe(400);
+      }
+
+      // Path-dot / encoded-slash URLs are rejected by URL normalization/router (404) or handler (400)
+      for (const traversal of ['..', '../secret']) {
+        const res = await app.inject({
+          method: 'GET',
+          url: `/api/maps/${encodeURIComponent(traversal)}`,
+        });
+        expect([400, 404]).toContain(res.statusCode);
+      }
+
+      for (const badBodyId of ['..', '../escape', '.trash']) {
+        const postBad = await app.inject({
+          method: 'POST',
+          url: '/api/maps',
+          payload: { id: badBodyId, title: 'Bad' },
+        });
+        expect(postBad.statusCode).toBe(400);
+      }
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('creates, reads, lists, and updates maps while maintaining map.json, map.md, and assets/', async () => {
+    const app = await buildApp({ dataDir: tmpDir });
+    try {
+      const health = await app.inject({ method: 'GET', url: '/api/health' });
+      expect(health.statusCode).toBe(200);
+      expect(health.json()).toEqual({ status: 'ok', formatVersion: 1 });
+
+      const created = await app.inject({
+        method: 'POST',
+        url: '/api/maps',
+        payload: { id: 'lernplan', title: 'Lernplan' },
+      });
+      expect(created.statusCode).toBe(201);
+      const createdMap = created.json().map as MindmapDocument;
+      expect(createdMap.id).toBe('lernplan');
+      expect(createdMap.revision).toBe(1);
+
+      // Verify exact filesystem layout
+      const mapDir = path.join(tmpDir, 'lernplan');
+      const mapDirEntries = await fs.readdir(mapDir);
+      expect(mapDirEntries).toContain('map.json');
+      expect(mapDirEntries).toContain('map.md');
+      expect(mapDirEntries).toContain('assets');
+      expect(mapDirEntries).toContain('.history');
+      expect(mapDirEntries.some((f) => f.includes('.tmp.'))).toBe(false);
+
+      const initialMd = await fs.readFile(path.join(mapDir, 'map.md'), 'utf8');
+      expect(initialMd).toContain('# Lernplan');
+
+      // Update map with a new child task
+      let modified = addChild(createdMap, createdMap.rootId, 'Kapitel 1', {
+        id: 'kap1',
+        task: { checked: false },
+      }).doc;
+      modified = addChild(modified, 'kap1', 'Übung A', {
+        id: 'u1',
+        task: { checked: true },
+      }).doc;
+
+      const updated = await app.inject({
+        method: 'PUT',
+        url: '/api/maps/lernplan',
+        payload: { map: modified, expectedRevision: 1 },
+      });
+      expect(updated.statusCode).toBe(200);
+      const savedMap = updated.json().map as MindmapDocument;
+      expect(savedMap.revision).toBe(2);
+
+      // map.md must be updated automatically
+      const updatedMd = await fs.readFile(path.join(mapDir, 'map.md'), 'utf8');
+      expect(updatedMd).toContain('- [ ] Kapitel 1');
+      expect(updatedMd).toContain('  - [x] Übung A');
+
+      // List maps
+      const list = await app.inject({ method: 'GET', url: '/api/maps' });
+      expect(list.statusCode).toBe(200);
+      expect(list.json().maps).toHaveLength(1);
+      expect(list.json().maps[0]).toMatchObject({
+        id: 'lernplan',
+        title: 'Lernplan',
+        revision: 2,
+        nodeCount: 3,
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('returns HTTP 409 on revision conflict without overwriting server state', async () => {
+    const app = await buildApp({ dataDir: tmpDir });
+    try {
+      const created = await app.inject({
+        method: 'POST',
+        url: '/api/maps',
+        payload: { id: 'konflikt', title: 'Original' },
+      });
+      const v1 = created.json().map as MindmapDocument;
+
+      // Client A saves revision 1 -> becomes revision 2
+      const clientA = renameNode(v1, v1.rootId, 'Client A gewinnt');
+      const saveA = await app.inject({
+        method: 'PUT',
+        url: '/api/maps/konflikt',
+        payload: { map: clientA, expectedRevision: 1 },
+      });
+      expect(saveA.statusCode).toBe(200);
+      expect(saveA.json().map.revision).toBe(2);
+
+      // Client B tries to save stale revision 1 -> must get 409
+      const clientB = renameNode(v1, v1.rootId, 'Client B veraltet');
+      const saveB = await app.inject({
+        method: 'PUT',
+        url: '/api/maps/konflikt',
+        payload: { map: clientB, expectedRevision: 1 },
+      });
+      expect(saveB.statusCode).toBe(409);
+      const conflictBody = saveB.json();
+      expect(conflictBody.error).toBe('conflict');
+      expect(conflictBody.serverRevision).toBe(2);
+      expect(conflictBody.expectedRevision).toBe(1);
+      expect(conflictBody.serverMap.title).toBe('Client A gewinnt');
+
+      // Server file must remain completely untouched
+      const fetched = await app.inject({ method: 'GET', url: '/api/maps/konflikt' });
+      expect(fetched.json().map.title).toBe('Client A gewinnt');
+      expect(fetched.json().map.revision).toBe(2);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('handles trash lifecycle: soft delete, list, restore (incl. slug collision), and permanent delete', async () => {
+    const app = await buildApp({ dataDir: tmpDir });
+    try {
+      await app.inject({
+        method: 'POST',
+        url: '/api/maps',
+        payload: { id: 'ideen', title: 'Alte Ideen' },
+      });
+
+      // Soft delete -> moves to .trash/ideen
+      const delRes = await app.inject({ method: 'DELETE', url: '/api/maps/ideen' });
+      expect(delRes.statusCode).toBe(200);
+      expect(delRes.json().trashed.originalId).toBe('ideen');
+
+      // Not in /api/maps anymore
+      const mapsAfterDel = await app.inject({ method: 'GET', url: '/api/maps' });
+      expect(mapsAfterDel.json().maps).toHaveLength(0);
+
+      // Present in /api/trash
+      const trashList = await app.inject({ method: 'GET', url: '/api/trash' });
+      expect(trashList.statusCode).toBe(200);
+      expect(trashList.json().items).toHaveLength(1);
+      expect(trashList.json().items[0].id).toBe('ideen');
+
+      // Create a new map with the same ID 'ideen' to test collision-safe restore
+      await app.inject({
+        method: 'POST',
+        url: '/api/maps',
+        payload: { id: 'ideen', title: 'Neue Ideen' },
+      });
+
+      const restoreRes = await app.inject({
+        method: 'POST',
+        url: '/api/trash/ideen/restore',
+      });
+      expect(restoreRes.statusCode).toBe(200);
+      const restoredBody = restoreRes.json();
+      expect(restoredBody.renamed).toBe(true);
+      expect(restoredBody.map.id).toBe('ideen-2');
+      expect(restoredBody.map.title).toBe('Alte Ideen');
+
+      // Restored map has regenerated map.md and no .trash-meta.json
+      const restoredEntries = await fs.readdir(path.join(tmpDir, 'ideen-2'));
+      expect(restoredEntries).toContain('map.md');
+      expect(restoredEntries).not.toContain('.trash-meta.json');
+
+      // Move 'ideen-2' to trash and permanently delete it
+      await app.inject({ method: 'DELETE', url: '/api/maps/ideen-2' });
+      const permDel = await app.inject({ method: 'DELETE', url: '/api/trash/ideen-2' });
+      expect(permDel.statusCode).toBe(200);
+
+      const trashAfterPerm = await app.inject({ method: 'GET', url: '/api/trash' });
+      expect(trashAfterPerm.json().items).toHaveLength(0);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('keeps at most 20 history versions across 25 saves and restores older versions cleanly', async () => {
+    const app = await buildApp({ dataDir: tmpDir });
+    try {
+      const created = await app.inject({
+        method: 'POST',
+        url: '/api/maps',
+        payload: { id: 'versionen', title: 'Stand 1' },
+      });
+      let current = created.json().map as MindmapDocument;
+
+      // Perform 25 saves -> revisions 2..26, previous revisions 1..25 snapshotted -> pruned to 6..25 (20 files)
+      for (let i = 2; i <= 26; i++) {
+        const next = renameNode(current, current.rootId, `Stand ${i}`);
+        const res = await app.inject({
+          method: 'PUT',
+          url: '/api/maps/versionen',
+          payload: { map: next, expectedRevision: current.revision },
+        });
+        expect(res.statusCode).toBe(200);
+        current = res.json().map as MindmapDocument;
+      }
+
+      expect(current.revision).toBe(26);
+
+      const historyDir = path.join(tmpDir, 'versionen', '.history');
+      const filesOnDisk = (await fs.readdir(historyDir)).filter((f) => f.endsWith('.json'));
+      expect(filesOnDisk).toHaveLength(HISTORY_LIMIT);
+
+      const histRes = await app.inject({
+        method: 'GET',
+        url: '/api/maps/versionen/history',
+      });
+      expect(histRes.statusCode).toBe(200);
+      const versions = histRes.json().versions as Array<{
+        versionId: string;
+        revision: number;
+        title: string;
+      }>;
+      expect(versions).toHaveLength(20);
+      // Sorted newest-first: rev 25 down to rev 6
+      expect(versions[0]!.revision).toBe(25);
+      expect(versions[versions.length - 1]!.revision).toBe(6);
+
+      // Restore revision 10
+      const rev10 = versions.find((v) => v.revision === 10)!;
+      expect(rev10).toBeDefined();
+
+      const restoreHist = await app.inject({
+        method: 'POST',
+        url: `/api/maps/versionen/history/${rev10.versionId}/restore`,
+      });
+      expect(restoreHist.statusCode).toBe(200);
+      const restored = restoreHist.json().map as MindmapDocument;
+      expect(restored.title).toBe('Stand 10');
+      expect(restored.revision).toBe(27);
+
+      // map.md reflects restored title
+      const md = await fs.readFile(path.join(tmpDir, 'versionen', 'map.md'), 'utf8');
+      expect(md).toContain('# Stand 10');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('persists maps, history, and trash across full server restarts', async () => {
+    const app1 = await buildApp({ dataDir: tmpDir });
+    try {
+      const c1 = await app1.inject({
+        method: 'POST',
+        url: '/api/maps',
+        payload: { id: 'persist-a', title: 'Bleibt bestehen' },
+      });
+      const mapA = renameNode(c1.json().map as MindmapDocument, 'root', 'Geändert vor Neustart');
+      await app1.inject({
+        method: 'PUT',
+        url: '/api/maps/persist-a',
+        payload: { map: mapA, expectedRevision: 1 },
+      });
+
+      await app1.inject({
+        method: 'POST',
+        url: '/api/maps',
+        payload: { id: 'persist-trash', title: 'Im Papierkorb' },
+      });
+      await app1.inject({ method: 'DELETE', url: '/api/maps/persist-trash' });
+    } finally {
+      await app1.close();
+    }
+
+    // Fresh server instance on same DATA_DIR
+    const app2 = await buildApp({ dataDir: tmpDir });
+    try {
+      const maps = await app2.inject({ method: 'GET', url: '/api/maps' });
+      expect(maps.json().maps).toHaveLength(1);
+      expect(maps.json().maps[0]).toMatchObject({
+        id: 'persist-a',
+        title: 'Geändert vor Neustart',
+        revision: 2,
+      });
+
+      const hist = await app2.inject({ method: 'GET', url: '/api/maps/persist-a/history' });
+      expect(hist.json().versions).toHaveLength(1);
+      expect(hist.json().versions[0].title).toBe('Bleibt bestehen');
+
+      const trash = await app2.inject({ method: 'GET', url: '/api/trash' });
+      expect(trash.json().items).toHaveLength(1);
+      expect(trash.json().items[0].title).toBe('Im Papierkorb');
+    } finally {
+      await app2.close();
+    }
+  });
+
+  it('serves SPA fallback when STATIC_DIR is configured while keeping /api 404s JSON', async () => {
+    const staticDir = path.join(tmpDir, '_static');
+    await fs.mkdir(staticDir, { recursive: true });
+    await fs.writeFile(path.join(staticDir, 'index.html'), '<!doctype html><html><body>Mindmap SPA</body></html>');
+
+    const app = await buildApp({ dataDir: path.join(tmpDir, 'data'), staticDir });
+    try {
+      const spaRes = await app.inject({ method: 'GET', url: '/maps/projekt-1' });
+      expect(spaRes.statusCode).toBe(200);
+      expect(spaRes.body).toContain('Mindmap SPA');
+
+      const api404 = await app.inject({ method: 'GET', url: '/api/does-not-exist' });
+      expect(api404.statusCode).toBe(404);
+      expect(api404.json()).toMatchObject({ error: 'not_found' });
+    } finally {
+      await app.close();
+    }
+  });
+});

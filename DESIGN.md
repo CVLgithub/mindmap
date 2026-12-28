@@ -1,0 +1,791 @@
+# Mindmap – Design-Spezifikation
+
+Stand: 29.12.2026 · Gilt für Web (iPhone ab 375 px, Laptop ab 1280 px) und die native macOS-App (ab 10.15 Catalina, AppKit).
+
+Referenzen, aus denen diese Datei abgeleitet ist:
+
+- `paperless-redesign/paperless-ngx/src-ui/src/redesign-theme.scss` (`--rd-*`-Tokens, Hell und Dunkel)
+- `paperless-redesign/mobile/src/theme/tokens.ts` (Typografie, Abstände, Bewegung für Touch)
+- `paperless-mac/docs/GLASS-DESIGN.md` (Glas unter AppKit, Tönungen, Schatten, `letOverflow()`)
+
+Alle Kontrastwerte in dieser Datei sind nach WCAG 2.x (relative Luminanz) berechnet. „px“ im Web entspricht 1:1 „pt“ in AppKit.
+
+---
+
+## 1. Designsprache und Prinzipien
+
+**Ziel:** Ein ruhiger Lernplatz. Der Inhalt (Knoten, Formeln, Äste) ist das Einzige, was Farbe tragen darf. Alles andere tritt zurück.
+
+1. **Glas nur für Schwebendes, das man bedient.** Topbar, Aktionsleiste, Editor-Leiste, Seitenleiste (Desktop), Kontextleiste, Menüs, Sheets. Knoten, Listen, Karten, Papierkorb-Zeilen und Dialoginhalte sind deckend.
+2. **Kein Glas auf Glas.** Knöpfe auf einer Glasfläche bekommen eine Tönung (`--mm-glass-btn-*`), nie ein eigenes Material. Ein Menü, das aus einer Glasleiste aufgeht, ist eine eigene Fläche *neben* der Leiste, nicht in ihr.
+3. **Keine Verläufe, kein Schmuck.** Keine bunten Verläufe, keine Glanz-Texturen, keine Illustrationen, keine Emojis in der Oberfläche. Einzige erlaubte Verläufe: der Auslauf des Inhalts unter der Topbar (Abschnitt 4.7) und Schatten.
+4. **Keine Apple-Marken-Assets.** Keine SF Symbols, keine Apple-Icons, kein SF-Pro-Webfont. Icons: eigene Strich-Icons (24er-Raster, 1,5 px Strich, runde Enden). Im Web dürfen lokal mitgelieferte Lucide-SVGs (ISC-Lizenz) als Vorlage dienen. Schrift: `system-ui` und lokal mitgeliefertes Inter Variable.
+5. **Innere Radien teilen den Mittelpunkt mit den äußeren:** innen = außen − Abstand.
+6. **Der neue Zustand gilt sofort.** Animationen zeigen nur den Weg. Jede Animation ist unterbrechbar; „Bewegung reduzieren“ schaltet Wege und Blenden ab.
+7. **Sprache:** Deutsch, Du-Form, kurze Beschriftungen (ein bis zwei Wörter), Verben im Infinitiv für Aktionen („Löschen“, „Wiederherstellen“), keine Ausrufezeichen. Zahlen deutsch formatiert („100 %“, „29.12.2026“).
+8. **Kontrast:** Jeder Text ≥ 4,5:1 auf seinem tatsächlichen Grund, in Hell und Dunkel. Äste, Rahmen von Bedienelementen und Fokusringe ≥ 3:1 gegen den Canvas. Dekorative Haarlinien sind ausgenommen.
+9. **Daumen zuerst:** Auf dem iPhone liegt alles Häufige im unteren Drittel. Jede Trefferfläche ist mindestens 44 × 44 px, auch wenn das sichtbare Element kleiner ist.
+
+---
+
+## 2. Zentrale CSS-Tokens
+
+Die `--rd-*`-Palette wird als `--mm-*` übernommen und für eine Zeichenfläche verfeinert: Der Canvas ist etwas dunkler als die Knoten, damit deckende weiße Knoten ohne harte Rahmen hervortreten. Akzent- und Statusfarben sind so nachgeschärft, dass sie auch als Text auf dem Canvas ≥ 4,5:1 halten (das Original `#0671e3` erreicht auf `#f3f3f6` nur 4,3:1).
+
+### 2.1 Variablen-Block (verbindlich, als `src/styles/tokens.css`)
+
+```css
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/fonts/InterVariable.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Inter';
+  font-style: italic;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/fonts/InterVariable-Italic.woff2') format('woff2');
+}
+
+:root {
+  color-scheme: light dark;
+
+  /* ---------- Typografie ---------- */
+  --mm-font-sans: system-ui, 'Inter', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --mm-font-node: 'Inter', system-ui, sans-serif; /* Knoten: überall gleiche Metrik → gleiches Layout */
+  --mm-font-mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+  --mm-font-features: 'cv11' 1, 'ss03' 1;          /* Inter: einstöckiges a aus, runde Zahlen */
+  --mm-num: tabular-nums;
+
+  --mm-text-large-title: 28px; /* 34 px Zeilenhöhe, 700 */
+  --mm-text-title: 22px;       /* 28, 700 */
+  --mm-text-headline: 17px;    /* 22, 600 */
+  --mm-text-body: 15px;        /* 20, 400 */
+  --mm-text-callout: 13px;     /* 18, 400 – Desktop-UI-Standard */
+  --mm-text-meta: 12px;        /* 16, 500 */
+  --mm-text-micro: 11px;       /* 13, 600 – Pills, Badges */
+
+  /* ---------- Abstände ---------- */
+  --mm-space-1: 4px;
+  --mm-space-2: 8px;
+  --mm-space-3: 12px;
+  --mm-space-4: 16px;
+  --mm-space-5: 20px;
+  --mm-space-6: 24px;
+  --mm-space-8: 32px;
+  --mm-hit: 44px;
+
+  /* ---------- Radien ---------- */
+  --mm-radius-xs: 6px;
+  --mm-radius-sm: 10px;
+  --mm-radius-md: 14px;
+  --mm-radius-lg: 18px;
+  --mm-radius-xl: 22px;
+  --mm-radius-sheet: 28px;
+  --mm-radius-pill: 9999px;
+
+  /* ---------- Layout ---------- */
+  --mm-sidebar-width: 240px;
+  --mm-inspector-width: 320px;
+  --mm-shell-gap: 12px;          /* Abstand schwebender Flächen zum Fensterrand */
+  --mm-topbar-height: 40px;      /* Desktop-Kapseln */
+  --mm-topbar-height-touch: 44px;
+  --mm-actionbar-height: 60px;   /* iPhone, Icon + Beschriftung */
+  --mm-editorbar-height: 48px;
+  --mm-ctxbar-height: 36px;      /* Desktop-Kontextleiste am Knoten */
+
+  /* ---------- Glas-Material (Web) ---------- */
+  --mm-blur-bar: blur(20px) saturate(170%);
+  --mm-blur-panel: blur(28px) saturate(180%);
+  --mm-blur-sheet: blur(32px) saturate(180%);
+
+  /* ---------- Bewegung ---------- */
+  --mm-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --mm-ease-spring: cubic-bezier(0.34, 1.36, 0.64, 1); /* leichtes Nachfedern, nur für Erscheinen */
+  --mm-dur-fast: 180ms;
+  --mm-dur-normal: 260ms;
+  --mm-dur-slow: 360ms;
+  --mm-press-scale: 0.96;
+
+  /* ================= HELL ================= */
+  /* Canvas */
+  --mm-canvas: #f3f3f6;
+  --mm-canvas-dot: rgba(17, 17, 20, 0.10);       /* ≈ #dcdcdf, 1,2 px Punkt, 24 px Raster */
+  --mm-canvas-dot-major: rgba(17, 17, 20, 0.16); /* jeder 5. Punkt (120 px) – nur ab Zoom ≥ 0,75 */
+  --mm-chrome-bg: #f2f2f5;                        /* Startbildschirm, Listen, Papierkorb */
+
+  /* Deckende Flächen */
+  --mm-surface: #ffffff;
+  --mm-surface-hover: #f6f6f9;
+  --mm-surface-subtle: #ebebf0;
+  --mm-pill: #ececf0;
+  --mm-pill-hover: #e2e2e8;
+  --mm-segmented: #e9e9ee;
+  --mm-segmented-active: #ffffff;
+
+  /* Knotenflächen */
+  --mm-node-root-bg: #1c1c1e;           /* Zentralknoten: dunkle Insel, Text 17:1 */
+  --mm-node-root-text: #ffffff;
+  --mm-node-branch-bg: var(--mm-branch-fill);    /* Hauptast: Tint der Astfarbe, s. Abschnitt 3 */
+  --mm-node-branch-border: var(--mm-branch-border);
+  --mm-node-branch-text: var(--mm-branch-text);
+  --mm-node-bg: #ffffff;                 /* Unterknoten */
+  --mm-node-border: rgba(17, 17, 20, 0.10);
+  --mm-node-text: #1c1c1e;               /* 17,0:1 auf Weiß */
+  --mm-node-text-done: #6e6e76;          /* erledigt, 5,1:1 auf Weiß */
+  --mm-node-selected-ring: #0a6ad6;      /* 2 px Ring mit 2 px Abstand */
+  --mm-node-selected-bg: #f1f6fd;        /* nur Unterknoten; Hauptäste behalten ihren Tint */
+  --mm-node-drop-bg: rgba(10, 106, 214, 0.10);
+  --mm-node-drop-border: #0a6ad6;        /* 2 px gestrichelt 5/4 */
+  --mm-node-drop-insert: #0a6ad6;        /* 3 px Einfügelinie beim Umsortieren */
+  --mm-node-ghost-opacity: 0.55;         /* gezogener Knoten */
+
+  /* Linien */
+  --mm-link: #6e6e76;                    /* Querverbindung, 4,6:1 auf Canvas */
+  --mm-link-label-bg: #ffffff;
+  --mm-link-label-text: #4f4f56;
+
+  /* Rahmen */
+  --mm-border-subtle: rgba(17, 17, 20, 0.08);
+  --mm-border-medium: rgba(17, 17, 20, 0.14);
+  --mm-border-strong: rgba(17, 17, 20, 0.22);
+  --mm-border-control: #8a8a92;           /* Checkbox, Eingabefelder: 3,2:1 */
+
+  /* Text */
+  --mm-text: #1c1c1e;                    /* 15,6:1 auf Canvas */
+  --mm-text-secondary: #62626a;          /* 5,6:1 auf Canvas */
+  --mm-text-tertiary: #6e6e76;           /* 4,6:1 – nur Meta, nie unter 12 px */
+  --mm-text-on-accent: #ffffff;
+  --mm-text-on-glass: #1c1c1e;           /* 11,3:1 auch über dunklem Inhalt */
+  --mm-text-on-glass-secondary: #4f4f56; /* 5,4:1 auch über dunklem Inhalt */
+
+  /* Akzent & Status */
+  --mm-accent: #0a6ad6;                  /* Füllung: Weiß darauf 5,2:1 */
+  --mm-accent-hover: #0a5fc0;
+  --mm-accent-text: #0a63c9;             /* Links/Text auf Canvas 5,3:1 */
+  --mm-accent-soft: rgba(10, 106, 214, 0.12);
+  --mm-accent-ring: rgba(10, 106, 214, 0.32);
+  --mm-success: #16803f;                 /* Weiß darauf 5,0:1 */
+  --mm-success-soft: rgba(22, 128, 63, 0.12);
+  --mm-success-text: #15703a;
+  --mm-warn: #b45309;                    /* 5,0:1 auf Weiß */
+  --mm-warn-soft: rgba(245, 158, 11, 0.16);
+  --mm-danger: #c4302b;                  /* 5,5:1 auf Weiß, Weiß darauf 5,5:1 */
+  --mm-danger-soft: rgba(196, 48, 43, 0.10);
+  --mm-danger-border: rgba(196, 48, 43, 0.24);
+
+  /* Glas (Tönung über Weichzeichner) */
+  --mm-glass-bar: rgba(250, 250, 253, 0.84);
+  --mm-glass-panel: rgba(244, 244, 248, 0.86);
+  --mm-glass-sheet: rgba(250, 250, 252, 0.90);
+  --mm-glass-solid: #f4f4f7;             /* Fallback ohne backdrop-filter / reduzierte Transparenz */
+  --mm-glass-solid-border: rgba(17, 17, 20, 0.14);
+  --mm-glass-edge: rgba(255, 255, 255, 0.85);   /* Lichtkante oben, 1 px innen */
+  --mm-glass-hairline: rgba(0, 0, 0, 0.12);     /* 0,5 px außen */
+  --mm-glass-btn: rgba(17, 17, 20, 0.05);       /* Knopf-Tönung auf Glas */
+  --mm-glass-btn-hover: rgba(17, 17, 20, 0.09);
+  --mm-glass-btn-active: rgba(17, 17, 20, 0.14);
+  --mm-glass-divider: rgba(17, 17, 20, 0.12);
+  --mm-scrim: rgba(20, 22, 28, 0.24);
+
+  /* Schatten */
+  --mm-shadow-node: 0 1px 2px rgba(0, 0, 0, 0.05), 0 2px 8px rgba(0, 0, 0, 0.04);
+  --mm-shadow-node-hover: 0 2px 6px rgba(0, 0, 0, 0.07), 0 8px 20px rgba(0, 0, 0, 0.06);
+  --mm-shadow-node-drag: 0 10px 28px rgba(0, 0, 0, 0.16), 0 2px 8px rgba(0, 0, 0, 0.08);
+  --mm-shadow-bar: 0 0.5px 1.5px rgba(0, 0, 0, 0.10), 0 8px 18px rgba(0, 0, 0, 0.10);
+  --mm-shadow-panel: 0 0.5px 1.5px rgba(0, 0, 0, 0.08), 0 7px 18px rgba(0, 0, 0, 0.08);
+  --mm-shadow-sheet: 0 24px 64px rgba(0, 0, 0, 0.18), 0 4px 16px rgba(0, 0, 0, 0.08);
+
+  /* Tooltip */
+  --mm-tooltip-bg: #1c1c1e;
+  --mm-tooltip-text: #ffffff;
+}
+
+/* ================= DUNKEL =================
+   Den folgenden Block zweimal einsetzen (Build-Schritt oder Sass-Mixin):
+   1) :root[data-theme='dark'] { … }
+   2) @media (prefers-color-scheme: dark) { :root:not([data-theme='light']) { … } }
+*/
+```
+
+Der Dunkel-Block:
+
+```css
+  --mm-canvas: #131315;
+  --mm-canvas-dot: rgba(255, 255, 255, 0.08);      /* ≈ #262628 */
+  --mm-canvas-dot-major: rgba(255, 255, 255, 0.13);
+  --mm-chrome-bg: #151517;
+
+  --mm-surface: #242429;
+  --mm-surface-hover: #2d2d33;
+  --mm-surface-subtle: #313137;
+  --mm-pill: #2a2a2f;
+  --mm-pill-hover: #35353c;
+  --mm-segmented: #28282d;
+  --mm-segmented-active: #3a3a41;
+
+  --mm-node-root-bg: #ececf0;           /* Zentralknoten hell auf dunkel, Text 15,5:1 */
+  --mm-node-root-text: #151517;
+  --mm-node-bg: #242429;
+  --mm-node-border: rgba(255, 255, 255, 0.10);
+  --mm-node-text: #f5f5f7;               /* 14,3:1 auf #242429 */
+  --mm-node-text-done: #9a9aa2;          /* 5,5:1 */
+  --mm-node-selected-ring: #4c9bff;      /* 6,5:1 auf Canvas */
+  --mm-node-selected-bg: #262f3d;
+  --mm-node-drop-bg: rgba(76, 155, 255, 0.16);
+  --mm-node-drop-border: #4c9bff;
+  --mm-node-drop-insert: #4c9bff;
+
+  --mm-link: #8e8e96;                    /* 5,6:1 auf Canvas */
+  --mm-link-label-bg: #242429;
+  --mm-link-label-text: #b4b4bb;
+
+  --mm-border-subtle: rgba(255, 255, 255, 0.08);
+  --mm-border-medium: rgba(255, 255, 255, 0.14);
+  --mm-border-strong: rgba(255, 255, 255, 0.22);
+  --mm-border-control: #75757d;
+
+  --mm-text: #f5f5f7;                    /* 16,9:1 auf Canvas */
+  --mm-text-secondary: #a8a8b0;          /* 7,7:1 auf Canvas, 6,4:1 auf Fläche */
+  --mm-text-tertiary: #8e8e96;           /* 5,6:1 / 4,6:1 */
+  --mm-text-on-accent: #ffffff;
+  --mm-text-on-glass: #f5f5f7;           /* 9,2:1 auch über hellem Inhalt */
+  --mm-text-on-glass-secondary: #bdbdc4; /* 5,4:1 auch über hellem Inhalt */
+
+  --mm-accent: #0a6ad6;                  /* Füllung bleibt, Weiß darauf 5,2:1 */
+  --mm-accent-hover: #1a78e6;
+  --mm-accent-text: #4c9bff;             /* 6,5:1 auf Canvas */
+  --mm-accent-soft: rgba(76, 155, 255, 0.20);
+  --mm-accent-ring: rgba(76, 155, 255, 0.45);
+  --mm-success: #4cc27a;                 /* Haken darauf #151517: 8,1:1 */
+  --mm-success-soft: rgba(76, 194, 122, 0.16);
+  --mm-success-text: #4ade80;
+  --mm-warn: #fbbf24;
+  --mm-warn-soft: rgba(251, 191, 36, 0.16);
+  --mm-danger: #ff6b70;                  /* 6,6:1 auf Canvas */
+  --mm-danger-soft: rgba(255, 107, 112, 0.14);
+  --mm-danger-border: rgba(255, 107, 112, 0.30);
+
+  --mm-glass-bar: rgba(30, 30, 34, 0.84);
+  --mm-glass-panel: rgba(27, 27, 31, 0.86);
+  --mm-glass-sheet: rgba(32, 32, 36, 0.90);
+  --mm-glass-solid: #222226;
+  --mm-glass-solid-border: rgba(255, 255, 255, 0.14);
+  --mm-glass-edge: rgba(255, 255, 255, 0.14);
+  --mm-glass-hairline: rgba(0, 0, 0, 0.55);
+  --mm-glass-btn: rgba(255, 255, 255, 0.06);
+  --mm-glass-btn-hover: rgba(255, 255, 255, 0.10);
+  --mm-glass-btn-active: rgba(255, 255, 255, 0.16);
+  --mm-glass-divider: rgba(255, 255, 255, 0.12);
+  --mm-scrim: rgba(0, 0, 0, 0.56);
+
+  --mm-shadow-node: 0 1px 3px rgba(0, 0, 0, 0.35), 0 2px 10px rgba(0, 0, 0, 0.25);
+  --mm-shadow-node-hover: 0 3px 10px rgba(0, 0, 0, 0.45), 0 10px 24px rgba(0, 0, 0, 0.35);
+  --mm-shadow-node-drag: 0 12px 34px rgba(0, 0, 0, 0.6), 0 2px 10px rgba(0, 0, 0, 0.4);
+  --mm-shadow-bar: 0 0.5px 1.5px rgba(0, 0, 0, 0.36), 0 8px 18px rgba(0, 0, 0, 0.52);
+  --mm-shadow-panel: 0 0.5px 1.5px rgba(0, 0, 0, 0.30), 0 7px 18px rgba(0, 0, 0, 0.38);
+  --mm-shadow-sheet: 0 24px 72px rgba(0, 0, 0, 0.65), 0 6px 20px rgba(0, 0, 0, 0.45);
+
+  --mm-tooltip-bg: #2c2c32;
+  --mm-tooltip-text: #f5f5f7;
+```
+
+Theme-Schalter: `data-theme` auf `<html>` mit `system | light | dark` (Wert `system` = Attribut entfernen). Wahl in `localStorage` (`mm.theme`), in `try/catch`. Vor dem ersten Paint per Inline-Script setzen, damit nichts aufblitzt. `<meta name="theme-color">` je Modus: `#f3f3f6` / `#131315`.
+
+### 2.2 Glasklasse mit Safari-15-Fallback
+
+```css
+.mm-glass {
+  /* Reihenfolge wichtig: -webkit- zuerst (Safari 15/16), dann Standard */
+  -webkit-backdrop-filter: var(--mm-blur-bar);
+  backdrop-filter: var(--mm-blur-bar);
+  background: var(--mm-glass-bar);
+  border: 0.5px solid var(--mm-glass-hairline);
+  box-shadow:
+    inset 0 1px 0 var(--mm-glass-edge),   /* Lichtkante */
+    var(--mm-shadow-bar);
+  color: var(--mm-text-on-glass);
+  isolation: isolate;                      /* Safari: verhindert Blur-Artefakte an runden Ecken */
+}
+.mm-glass--panel { -webkit-backdrop-filter: var(--mm-blur-panel); backdrop-filter: var(--mm-blur-panel);
+                   background: var(--mm-glass-panel); box-shadow: inset 0 1px 0 var(--mm-glass-edge), var(--mm-shadow-panel); }
+.mm-glass--sheet { -webkit-backdrop-filter: var(--mm-blur-sheet); backdrop-filter: var(--mm-blur-sheet);
+                   background: var(--mm-glass-sheet); box-shadow: inset 0 1px 0 var(--mm-glass-edge), var(--mm-shadow-sheet); }
+
+@supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  .mm-glass, .mm-glass--panel, .mm-glass--sheet { background: var(--mm-glass-solid); border-color: var(--mm-glass-solid-border); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .mm-glass, .mm-glass--panel, .mm-glass--sheet {
+    -webkit-backdrop-filter: none; backdrop-filter: none;
+    background: var(--mm-glass-solid); border-color: var(--mm-glass-solid-border);
+  }
+}
+@media (prefers-contrast: more) {
+  .mm-glass, .mm-glass--panel, .mm-glass--sheet {
+    -webkit-backdrop-filter: none; backdrop-filter: none;
+    background: var(--mm-glass-solid); border: 1px solid var(--mm-border-strong);
+  }
+}
+```
+
+Regeln für Glas im Web:
+
+- **Höchstens 5 Glasflächen gleichzeitig** im DOM sichtbar (Leistung auf dem iPhone, gleiche Grenze wie macOS).
+- Auf Glas nur `--mm-text-on-glass` und `--mm-text-on-glass-secondary`. Farbiger Text auf Glas ist verboten (Akzent/Rot/Grün fallen über dunklem Inhalt unter 4,5:1). Status erscheint als Punkt + neutraler Text. Akzent auf Glas nur als gefüllter Knopf (Weiß auf `--mm-accent`).
+- Kontrastannahme: Tönung 84 % über beliebigem Inhalt bis Schwarz (Hell) bzw. Weiß (Dunkel). Die Werte oben halten das ein.
+
+---
+
+## 3. Knoten-Farbpalette (8 Astfarben)
+
+Gedämpft, unterscheidbar, keine Signalfarben. Namen sind die UI-Beschriftung im Farbwähler. Vorschlag für Fächer (nur als Platzhalter-Hinweis, nicht in der UI erzwungen): Blau = Mechanik, Petrol = Elektrodynamik, Grün = Mathe, Ocker = Thermodynamik, Kupfer = Experimentalphysik, Ziegel = Prüfungen, Violett = Quanten/Theorie, Schiefer = Organisatorisches.
+
+Jede Farbe hat vier Rollen:
+
+- **Text/Dot** – Beschriftung des Hauptasts und Farbpunkt (≥ 4,5:1 auf dem Tint und auf Weiß bzw. Fläche).
+- **Fill** – deckender Tint des Hauptast-Knotens.
+- **Border** – 1,5 px Rahmen des Hauptasts.
+- **Line** – Farbe der Äste dieses Teilbaums (≥ 3:1 auf dem Canvas).
+
+### 3.1 Hell
+
+| # | Name | Text/Dot | Fill | Border | Line | Text/Fill | Line/Canvas |
+|---|---|---|---|---|---|---|---|
+| 1 | Blau | `#2c5fb3` | `#ecf1f8` | `#afc2e2` | `#5a82c4` | 5,5:1 | 3,6:1 |
+| 2 | Petrol | `#1a6a74` | `#eaf2f2` | `#a8c6ca` | `#4c8b93` | 5,5:1 | 3,6:1 |
+| 3 | Grün | `#276b43` | `#ecf2ee` | `#adc7b8` | `#578c6c` | 5,7:1 | 3,6:1 |
+| 4 | Ocker | `#6b5d17` | `#f2f0ea` | `#c7c1a7` | `#8c814a` | 5,8:1 | 3,6:1 |
+| 5 | Kupfer | `#9a4a19` | `#f6efea` | `#d9baa8` | `#b0724c` | 5,5:1 | 3,6:1 |
+| 6 | Ziegel | `#ad3338` | `#f8eded` | `#e0b1b3` | `#bf6064` | 5,5:1 | 3,8:1 |
+| 7 | Violett | `#6547b0` | `#f1eef8` | `#c4b9e1` | `#876fc1` | 6,0:1 | 3,8:1 |
+| 8 | Schiefer | `#525d6b` | `#eff0f2` | `#bdc1c7` | `#78818c` | 5,9:1 | 3,6:1 |
+
+### 3.2 Dunkel
+
+| # | Name | Text/Dot | Fill | Border | Line | Text/Fill | Line/Canvas |
+|---|---|---|---|---|---|---|---|
+| 1 | Blau | `#86adf0` | `#333947` | `#4e5f7e` | `#6f8fc5` | 5,1:1 | 5,6:1 |
+| 2 | Petrol | `#6cc0c9` | `#303c41` | `#43676d` | `#5b9ea5` | 5,4:1 | 6,0:1 |
+| 3 | Grün | `#7cc79a` | `#323d3b` | `#4a6a5a` | `#67a380` | 5,6:1 | 6,2:1 |
+| 4 | Ocker | `#cdb862` | `#3d3a33` | `#6c6342` | `#a89753` | 5,7:1 | 6,3:1 |
+| 5 | Kupfer | `#eb9a64` | `#423633` | `#795743` | `#c07f55` | 5,2:1 | 5,6:1 |
+| 6 | Ziegel | `#f08f91` | `#423539` | `#7b5256` | `#c47779` | 5,0:1 | 5,4:1 |
+| 7 | Violett | `#b39ef0` | `#3a3747` | `#61587e` | `#9383c5` | 5,0:1 | 5,5:1 |
+| 8 | Schiefer | `#a3adba` | `#38393f` | `#5a5f67` | `#878f99` | 5,1:1 | 5,6:1 |
+
+Herleitung (für spätere Farben gleich anwenden): Hell Fill = 9 % Farbe über Weiß, Border = 38 %, Line = 78 %. Dunkel Fill = 14 % über `#26262b`, Border = 42 %, Line = 80 % über `#131315`. Unterknoten-Text (`--mm-node-text`) auf jedem Fill: ≥ 14,8:1 hell, ≥ 10,3:1 dunkel.
+
+### 3.3 Verwendung
+
+```css
+/* Eine Klasse je Farbe setzt vier lokale Variablen; Hell gezeigt, Dunkel analog im Dunkel-Block */
+.mm-c1 { --mm-branch-text:#2c5fb3; --mm-branch-fill:#ecf1f8; --mm-branch-border:#afc2e2; --mm-branch-line:#5a82c4; }
+.mm-c2 { --mm-branch-text:#1a6a74; --mm-branch-fill:#eaf2f2; --mm-branch-border:#a8c6ca; --mm-branch-line:#4c8b93; }
+.mm-c3 { --mm-branch-text:#276b43; --mm-branch-fill:#ecf2ee; --mm-branch-border:#adc7b8; --mm-branch-line:#578c6c; }
+.mm-c4 { --mm-branch-text:#6b5d17; --mm-branch-fill:#f2f0ea; --mm-branch-border:#c7c1a7; --mm-branch-line:#8c814a; }
+.mm-c5 { --mm-branch-text:#9a4a19; --mm-branch-fill:#f6efea; --mm-branch-border:#d9baa8; --mm-branch-line:#b0724c; }
+.mm-c6 { --mm-branch-text:#ad3338; --mm-branch-fill:#f8eded; --mm-branch-border:#e0b1b3; --mm-branch-line:#bf6064; }
+.mm-c7 { --mm-branch-text:#6547b0; --mm-branch-fill:#f1eef8; --mm-branch-border:#c4b9e1; --mm-branch-line:#876fc1; }
+.mm-c8 { --mm-branch-text:#525d6b; --mm-branch-fill:#eff0f2; --mm-branch-border:#bdc1c7; --mm-branch-line:#78818c; }
+```
+
+- Neue Hauptäste bekommen reihum die nächste noch nicht benutzte Farbe (1 → 8, dann von vorn).
+- Unterknoten erben die Farbe ihres Hauptasts für Äste, Badge und Fortschritts-Pill. Ihre Fläche bleibt neutral (`--mm-node-bg`). Ein Unterknoten kann eine eigene Farbe bekommen; dann färbt sich sein Teilbaum (Äste), seine Fläche bekommt einen 3 px Farbbalken links (`--mm-branch-line`, Radius innen = Knotenradius − 0).
+- „Keine Farbe“ = Schiefer-Linie, neutrale Fläche.
+- Farbe nie als einzige Information: Der Farbwähler zeigt Namen (Tooltip / VoiceOver).
+
+---
+
+## 4. Canvas, Knoten, Äste, Typografie
+
+### 4.1 Canvas
+
+- Grund `--mm-canvas`, darauf ein Punktraster: Punkt Ø 1,2 px, Abstand 24 Canvas-px, als `radial-gradient` auf einem Hintergrund-Layer, der mit dem Zoom mitskaliert. Unter Zoom 0,5 Raster ausblenden (Deckkraft linear 0,5 → 0,35 auf 0). Jeder 5. Punkt (`--mm-canvas-dot-major`) erst ab Zoom ≥ 0,75.
+- Zoom 0,25 – 3,0. Stufen für Knöpfe: 25, 50, 75, 100, 125, 150, 200, 300 %. „Einpassen“ lässt 48 px Rand zu allen schwebenden Leisten.
+- Pan: ein Finger auf leerer Fläche / Leertaste + Ziehen / Trackpad-Scroll. Zoom: zwei Finger / ⌘ + Scroll / Pinch auf dem Trackpad. `touch-action: none` auf dem Canvas, der Rest der Seite scrollt nicht.
+- Startlayout: Zentralknoten in der Mitte, Hauptäste abwechselnd rechts und links (rechts zuerst), Kinder rechts bzw. links des Elternknotens; vertikaler Abstand zwischen Geschwistern 12 px, horizontaler Abstand Eltern-Rand → Kind-Rand 56 px (Hauptäste 72 px).
+
+### 4.2 Knoten-Geometrie
+
+| | Zentralknoten | Hauptast (Ebene 1) | Unterknoten (≥ 2) |
+|---|---|---|---|
+| Radius | 18 px | 14 px | 10 px |
+| Padding (v / h) | 14 / 20 px | 10 / 16 px | 8 / 12 px |
+| Mindestgröße | 160 × 56 px | 112 × 44 px | 56 × 36 px (Trefferfläche ≥ 44 px hoch) |
+| Max. Breite Text | 360 px | 320 px | 280 px |
+| Max. Breite mit Display-Formel | 560 px | 520 px | 480 px |
+| Schrift | 21/28 px, 650 | 17/22 px, 600 | 16/22 px, 400 |
+| Fläche | `--mm-node-root-bg` | `--mm-branch-fill` | `--mm-node-bg` |
+| Rahmen | keiner | 1,5 px `--mm-branch-border` | 1 px `--mm-node-border` |
+| Text | `--mm-node-root-text` | `--mm-branch-text` | `--mm-node-text` |
+| Schatten | `--mm-shadow-node` | `--mm-shadow-node` | `--mm-shadow-node` (Hover: `-hover`) |
+
+- **16 px ist die kleinste Knoten-Schrift.** Darunter zoomt iOS beim Fokus ins Feld. Der Editor hat exakt dieselbe Schriftgröße und Zeilenhöhe wie der Knoten, damit beim Wechsel nichts springt.
+- **Dynamisches Wachstum:** Breite = Inhalt + Padding, gedeckelt auf „Max. Breite Text“; darüber bricht Text um, die Höhe wächst. Enthält der Knoten eine Display-Formel (Etappe 2, KaTeX), gilt die größere Max-Breite; noch breitere Formeln scrollen im Knoten horizontal (`overflow-x: auto`, 4 px Scrollbar, kein Umbruch). Inline-Formeln verhalten sich wie Text. Größe per `ResizeObserver` messen; das Layout verschiebt die Geschwister mit `--mm-dur-normal` (`transform`, nicht `top/left`).
+- KaTeX-Vorbereitung: Formeln erben `color: currentColor`, Schriftgröße 1,05 em des Knotentexts, `line-height` für Display-Formeln 1,3, vertikales Padding im Knoten dann 10 px.
+- **Selektiert:** `box-shadow: 0 0 0 2px var(--mm-canvas), 0 0 0 4px var(--mm-node-selected-ring), <Knotenschatten>`. Unterknoten zusätzlich `--mm-node-selected-bg`. Mehrfachauswahl: gleicher Ring, ohne Fläche.
+- **Fokus per Tastatur:** wie Selektiert (ein Ring, keine zweite Markierung).
+- **Drop-Target (Umhängen):** Fläche `--mm-node-drop-bg`, Rahmen 2 px gestrichelt `--mm-node-drop-border` (Strichmuster 5/4), Knoten skaliert auf 1,03. Beim Umsortieren zwischen Geschwistern statt dessen eine 3 px Einfügelinie (`--mm-node-drop-insert`, Radius Pill, 8 px länger als der breiteste Nachbar). Der gezogene Knoten folgt dem Finger mit `--mm-node-ghost-opacity` und `--mm-shadow-node-drag`.
+- **Erledigt:** Text `--mm-node-text-done`, keine Durchstreichung (Formeln bleiben lesbar), Checkbox gefüllt.
+
+### 4.3 Äste (Kanten Eltern → Kind)
+
+Kubische Bézier-Kurve in SVG, ein `<path>` je Kante, in einem SVG unter den Knoten:
+
+```
+P0 = Ausgangspunkt: Mitte der zugewandten Seite des Elternknotens
+     (Zentralknoten: Mitte links/rechts; sonst rechter/linker Rand, vertikal mittig)
+P3 = Endpunkt: Mitte der zugewandten Seite des Kindknotens
+dx = P3.x − P0.x
+P1 = (P0.x + 0,5·dx, P0.y)
+P2 = (P3.x − 0,5·dx, P3.y)
+d  = "M P0 C P1 P2 P3"
+```
+
+| Kante | Strichstärke | Farbe |
+|---|---|---|
+| Zentral → Hauptast | 3 px | `--mm-branch-line` des Hauptasts |
+| Hauptast → Ebene 2 | 2 px | `--mm-branch-line` |
+| ab Ebene 3 | 1,5 px | `--mm-branch-line` |
+
+`stroke-linecap: round; fill: none; vector-effect: non-scaling-stroke` erst ab Zoom < 0,5 (sonst skaliert die Stärke mit). Erledigte Teilbäume: Linie Deckkraft 0,55. Der Ast endet sichtbar am Knotenrand (Knoten liegen darüber, deckend).
+
+### 4.4 Querverbindungen
+
+- Kurve: kubische Bézier zwischen den nächstgelegenen Seitenmitten beider Knoten; Kontrollpunkte 40 % der Distanz senkrecht aus der jeweiligen Seite heraus, damit die Linie nicht durch Knoten schneidet.
+- Strich 1,5 px, `--mm-link`, `stroke-dasharray: 6 4`, runde Enden. Optional Pfeilspitze am Ziel: offenes Dreieck, 8 × 8 px, 1,5 px, gleiche Farbe.
+- Beschriftung (optional, max. 40 Zeichen): Pill bei t = 0,5 der Kurve, `--mm-text-meta` 12/16 px, 500, Padding 2 / 8 px, Radius Pill, Grund `--mm-link-label-bg`, 1 px `--mm-border-subtle`, Text `--mm-link-label-text` (7,0:1 hell / 6,4:1 dunkel). Die Linie wird unter der Pill unterbrochen (Pill ist deckend).
+- Selektierte Verbindung: Strich 2,5 px, `--mm-node-selected-ring`, Griffe (Ø 12 px, Fläche `--mm-surface`, 2 px Ring) an beiden Enden.
+- Neue Verbindung anlegen: „Verbindung“ wählen → Hinweis-Toast „Tippe auf das Ziel“ → gestrichelte Vorschaulinie folgt dem Finger/Zeiger → Tippen auf Zielknoten. Esc / „Abbrechen“ im Toast beendet.
+
+### 4.5 Checkbox und Fortschritts-Pill
+
+- **Checkbox** (pro Knoten optional, links vom Text, 8 px Abstand): 18 × 18 px, Radius 5 px, Rahmen 1,5 px `--mm-border-control`, Fläche transparent. Erledigt: Fläche `--mm-success`, Haken 2 px, Farbe `#ffffff` (Hell) bzw. `#151517` (Dunkel). Trefferfläche 44 × 44 px (Pseudo-Element, ragt über den Knoten hinaus). Animation: Haken zeichnet sich in 180 ms (`stroke-dashoffset`).
+- **Fortschritts-Pill** an jedem Knoten mit abhakbaren Nachfahren, rechts im Knoten nach dem Text (8 px Abstand), vertikal mittig: Text „3/5“, `--mm-text-micro` 11 px / 600, `font-variant-numeric: tabular-nums`, Höhe 20 px, Padding 0 / 7 px, Radius Pill, Grund `--mm-pill`, Text `--mm-text-secondary`. Alle erledigt: Grund `--mm-success-soft`, Text `--mm-success-text`, davor Haken 10 px. Gezählt werden alle abhakbaren Nachfahren, nicht nur direkte Kinder. VoiceOver: „3 von 5 erledigt“.
+
+### 4.6 Einklapp-Badge
+
+- Sitzt an der Ausgangsseite des eingeklappten Knotens, 6 px Abstand, vertikal mittig, genau dort, wo die Äste beginnen würden.
+- Text „+4“ (Anzahl aller verborgenen Nachfahren), 12 px / 600, tabular-nums. Höhe 22 px, Mindestbreite 22 px, Padding 0 / 7 px, Radius Pill. Fläche `--mm-surface`, Rahmen 1,5 px `--mm-branch-line`, Text `--mm-branch-text` (bzw. `--mm-text-secondary` ohne Farbe).
+- Ein kurzer Aststummel (12 px, Stärke wie die Kante) verbindet Knoten und Badge.
+- Tippen auf das Badge klappt aus. Trefferfläche 44 × 44 px. Ausgeklappte Knoten zeigen kein Badge; Einklappen geht über Aktionsleiste / Kontextleiste / Tastatur.
+
+### 4.7 Typografie der Oberfläche
+
+| Rolle | Größe / Zeile | Gewicht | Einsatz |
+|---|---|---|---|
+| Large Title | 28 / 34 | 700 | Startbildschirm iPhone „Mindmaps“ |
+| Title | 22 / 28 | 700 | Dialogtitel iPhone, Papierkorb-Kopf |
+| Headline | 17 / 22 | 600 | Listentitel iPhone, Dialogtitel Desktop |
+| Body | 15 / 20 | 400 | iPhone-Listen, Dialogtext |
+| Callout | 13 / 18 | 400 | Desktop-UI, Seitenleiste, Menüs |
+| Meta | 12 / 16 | 500 | Zeitstempel, Knotenzahl, Verbindungslabel |
+| Micro | 11 / 13 | 600 | Pills, Badges, Beschriftung der Aktionsleiste (10/12 px, 500 erlaubt nur dort) |
+
+- Inter mit `font-feature-settings: var(--mm-font-features)`; Ziffern in Zählern immer `tabular-nums`.
+- Letter-Spacing: ab 20 px −0,01 em, sonst 0.
+- Inhalt läuft am oberen Fensterrand unter der Topbar in 72 px weich aus: Pseudo-Element mit `linear-gradient(var(--mm-canvas) 0 / 94 %, 66 %, 28 %, 0 %)` – einziger erlaubter Verlauf neben Schatten. Nur auf Listen-Ansichten, nicht über dem Canvas.
+
+---
+
+## 5. iPhone-Layout (Basis 375 × 812 px)
+
+Viewport: `<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-visual">`. Alle Ränder rechnen `env(safe-area-inset-*)` ein. Rand zu schwebenden Flächen: 8 px seitlich, 8 px oben/unten über der Safe Area.
+
+### 5.1 Startbildschirm (Map-Übersicht)
+
+```
+┌───────────────────────────────┐ safe-top
+│ Mindmaps                 [⋯] │  Large Title 28/34, linker Rand 16 px; ⋯ = Glas-Kreis 44 (Theme, Papierkorb, Hilfe)
+│ [ Suchen                    ] │  Suchfeld 36 hoch, Radius 10, Grund --mm-pill
+│                               │
+│  ZULETZT                      │  Meta 12, 600, --mm-text-secondary, Versalien +0,04 em
+│ ┌───────────────────────────┐ │
+│ │● Mechanik I         3/12 │ │  Zeile 64 hoch, Grund --mm-surface, Gruppe Radius 14
+│ │  vor 2 Std. · 24 Knoten   │ │  Titel 17/600, Meta 12 --mm-text-secondary
+│ ├───────────────────────────┤ │  Trennlinie 0,5 px --mm-border-subtle, ab 44 px Einzug
+│ │● Analysis – Folgen        │ │  ● = Farbpunkte der ersten 3 Hauptäste (8 px, 3 px Abstand)
+│ └───────────────────────────┘ │
+│  SCHNELLNOTIZEN               │  eigene Map „Schnellnotizen“, immer oben angepinnt
+│  …                            │
+│  [🗑 Papierkorb · 3        ›] │  letzte Zeile der Liste, 48 hoch, Text --mm-text-secondary
+│                               │
+│ ┌──────────────┬────────────┐ │  Glas-Leiste unten, 64 hoch, Radius 22, Rand 8 px
+│ │ + Neue Mindmap│ Schnellnotiz│ │  zwei Knöpfe je 48 hoch, Radius 14 (= 22 − 8)
+│ └──────────────┴────────────┘ │
+└───────────────────────────────┘ safe-bottom + 8
+```
+
+- **„Neue Mindmap“** (gefüllt, `--mm-accent`, Text Weiß 17/600): legt eine Map an, öffnet den Canvas, Zentralknoten steht im Bearbeiten-Modus mit Tastatur. **1 Tap bis zum Tippen.**
+- **„Schnellnotiz“** (Tönung `--mm-glass-btn`, Text `--mm-text-on-glass`): hängt einen neuen Hauptast an die Map „Schnellnotizen“ und öffnet direkt den Editor. **1 Tap bis zum Tippen.**
+- Zeile antippen öffnet die Map. Wischen nach links: „Papierkorb“ (rot, 88 px breit). Langes Drücken: Kontextmenü (Umbenennen, Duplizieren, In den Papierkorb).
+- Leerer Zustand: zentriert „Noch keine Mindmap“ (Headline) + „Tippe unten auf Neue Mindmap.“ (Body, secondary). Keine Illustration.
+- Papierkorb-Ansicht: Kopf „Papierkorb“ (Title 22) mit Zurück; Zeilen wie oben, Meta „Gelöscht am 27.12. · endgültig am 26.01.“; Wischen nach rechts = „Wiederherstellen“ (Akzent), nach links = „Löschen“ (rot, mit Abfrage, Abschnitt 8.3). Unten Glas-Leiste mit einem Knopf „Papierkorb leeren“ (Text `--mm-text-on-glass`, Symbol rot) – nur sichtbar, wenn nicht leer.
+
+### 5.2 Canvas-Ansicht
+
+**Topbar** (schwebend, oben, `top: calc(env(safe-area-inset-top) + 8px)`, 8 px seitlich): drei Glasflächen, *eine* gemeinsame Höhe 44 px.
+
+| Element | Maß | Inhalt |
+|---|---|---|
+| Zurück | Kreis 44 × 44 | Chevron links 20 px, `aria-label="Zurück zur Übersicht"` |
+| Titel-Kapsel | 44 hoch, max. 375 − 2·8 − 2·44 − 2·8 = 223 px, Padding 0 / 14 px | Titel 15/600, einzeilig, Ellipse; rechts 8 px Speicherstatus-Punkt (Abschnitt 8.1). Tippen = Titel umbenennen |
+| Menü | Kreis 44 × 44 | „⋯“: Sheet mit Einpassen, Theme (System/Hell/Dunkel), Suchen, Papierkorb, Hilfe |
+
+**Aktionsleiste** (schwebend unten, `bottom: calc(env(safe-area-inset-bottom) + 8px)`, Breite 375 − 16 = 359 px, Höhe 60 px, Radius 22, Glas `bar`). Innenabstand 6 px; Knöpfe 44 × 48 px, Radius 16 (= 22 − 6), Abstand 2 px; Icon 22 px über Beschriftung 10/12 px, 500.
+
+Mit gewähltem Knoten:
+
+```
+[↶][↷] │ [Kind] [Daneben] [Text] [Erledigt] [Mehr]
+```
+
+| Knopf | Icon | Beschriftung | Aktion |
+|---|---|---|---|
+| Rückgängig | Pfeil gegen Uhr | – (nur Icon, 40 breit) | Undo |
+| Wiederholen | Pfeil mit Uhr | – | Redo |
+| Kind | Knoten + Ast nach rechts | „Kind“ | neues Kind, sofort im Editor |
+| Daneben | zwei Knoten übereinander | „Daneben“ | neues Geschwister darunter, sofort im Editor |
+| Text | Stift | „Text“ | Knoten bearbeiten |
+| Erledigt | Kreis mit Haken | „Erledigt“ | Checkbox umschalten (zeigt Haken, wenn erledigt) |
+| Mehr | „⋯“ | „Mehr“ | Sheet „Knoten“ |
+
+Trennlinie zwischen Undo/Redo und Knotenaktionen: 1 px × 28 px, `--mm-glass-divider`, 4 px Rand. Breite gesamt: 6 + 40 + 2 + 40 + 9 + 5 × 44 + 4 × 2 + 6 = 331 px → mittig in 359 px.
+
+Sheet „Knoten“ (aus „Mehr“, Glas `sheet`, Radius 28 oben, Griff 36 × 5 px): oben die 8 Farbtupfer in einer Reihe (je 32 px, Trefferfläche 44, Auswahl = 2 px Ring mit 2 px Abstand) plus „Keine“; darunter Zeilen 52 px: **Einklappen / Ausklappen**, **Verbindung**, **Checkbox entfernen**, **Ausschneiden**, **Duplizieren**, **Löschen** (rot, unten, abgesetzt). Farbe ist damit 2 Taps entfernt; die zuletzt benutzte Farbe sitzt zusätzlich als Long-Press auf „Mehr“.
+
+Ohne Auswahl: `[↶][↷] │ [+ Ast] [Einpassen] [Suchen]` – „+ Ast“ hängt einen Hauptast an den Zentralknoten und öffnet den Editor.
+
+Gesten auf dem Canvas: Tippen = wählen, Doppeltippen auf Knoten = bearbeiten, Doppeltippen auf leere Fläche = an dieser Stelle auf 100 % zoomen (keine freien Knoten). Langes Drücken auf Knoten (350 ms) = Ziehen beginnt (haptisch über `navigator.vibrate(8)` wo verfügbar).
+
+### 5.3 Bildschirmtastatur (`visualViewport`)
+
+```js
+const vv = window.visualViewport;
+function keyboardInset() {
+  return Math.max(0, window.innerHeight - (vv.height + vv.offsetTop));
+}
+vv.addEventListener('resize', onViewportChange);
+vv.addEventListener('scroll', onViewportChange);
+```
+
+Beim Bearbeiten (Tastatur offen, `keyboardInset() > 80`):
+
+1. **Aktionsleiste verschwindet** (Deckkraft + 12 px nach unten, 180 ms).
+2. **Editor-Leiste erscheint** direkt über der Tastatur: Glas `bar`, Höhe 48 px, Radius Pill, 8 px seitlich, Unterkante 8 px über der Tastatur:
+   `transform: translateY(calc(var(--vv-bottom) - 48px - 8px))` mit `--vv-bottom = vv.offsetTop + vv.height` (per JS gesetzt, `position: fixed; top: 0`).
+   Inhalt (Knöpfe 40 hoch, Radius Pill): links `[Kind] [Daneben] [☐]`, rechts `[Fertig]` (gefüllt, `--mm-accent`, Weiß 15/600, 72 px breit). Mitte reserviert: Slot `data-slot="formula"` (in Etappe 1 leer, `display: none`).
+3. **Knoten wird oberhalb positioniert:** Der Canvas pannt (260 ms, `--mm-ease-out`), sodass die Unterkante des Knotens 16 px über der Oberkante der Editor-Leiste liegt. Ist der Knoten höher als der freie Raum zwischen Topbar-Unterkante + 12 px und Editor-Leiste − 16 px, wird seine Oberkante an die Topbar gelegt und er scrollt intern. Zoom < 1,0 wird für die Dauer des Bearbeitens auf 1,0 angehoben (Text ≥ 16 px), danach zurück.
+4. **Etappe 2 – Formel-Leiste:** eine zweite Kapsel (Glas `bar`, 44 hoch) stapelt sich 8 px über der Editor-Leiste und enthält eine waagrecht scrollende Symbolreihe (∫ ∂ ∇ √ ^ _ α β … ) sowie „Formel“-Umschalter. Der Knoten rückt um 44 + 8 px weiter nach oben. Glaszahl im Editiermodus damit: Topbar (3 Formen, zählen als 1 gemeinsame Gruppe) + Editor + Formel = 3.
+5. Return-Taste: `enterkeyhint="done"` → Fertig. Zeilenumbruch im Knoten nur über die Editor-Leiste (Etappe 2: „↵“-Knopf) – auf dem iPhone selten nötig.
+6. Wird die Tastatur geschlossen (Wischen), gilt der Text als übernommen; die Aktionsleiste kehrt zurück.
+
+---
+
+## 6. Desktop-Layout (ab 1280 × 800 px)
+
+```
+┌────────────────────────────────────────────────────────────────────────────┐
+│┌──────────┐ ┌──────────────────────────────┐        ┌─────────────────────┐│ 12 px
+││ Mindmaps+│ │[▤] Mechanik I    ● Gespeichert│        │↶ ↷ │ − 100 % + ⤢ │ ◐ ?││ Topbar 40 hoch
+││ [Suchen] │ └──────────────────────────────┘        └─────────────────────┘│
+││          │                                                                 │
+││ ● Mech…  │                ( Canvas, volle Fensterfläche )                  │
+││ ● Analy… │                      ┌──────────┐                                │
+││          │       [+ ⊕ ☐ ● ⌄ ⤳ ⋯]│  Knoten  │   ← Kontextleiste 36 hoch     │
+││          │                      └──────────┘                                │
+││ 🗑 Papierkorb 3                                                            │
+│└──────────┘                                                                 │
+└────────────────────────────────────────────────────────────────────────────┘
+```
+
+### 6.1 Seitenleiste
+
+- Glas `panel`, schwebend: links/oben/unten 12 px Abstand, Breite 240 px, Radius 22. Der Canvas liegt **unter** ihr (deshalb Glas).
+- Kopf 44 px: „Mindmaps“ 13/600 + Knopf „Neu“ (28 × 28, Radius 8, `--mm-glass-btn`, ⌘⌥N). Suchfeld 32 hoch, Radius 10 (= 22 − 12), `--mm-glass-btn`.
+- Zeilen 32 px, Radius 11, Padding 0 / 10 px: Farbpunkt 8 px (erste Hauptast-Farbe), Titel 13/400 einzeilig, rechts Meta „3/12“ in `--mm-text-on-glass-secondary`. Aktive Zeile: `--mm-glass-btn-active`, Titel 600. Abschnitte: „Angepinnt“, „Zuletzt“, „Alle“ (Meta 11/600, Versalien).
+- Fußzeile: „Papierkorb“ mit Anzahl, „Einstellungen“.
+- Einklappen (⌥⌘S oder Knopf ▤ ganz links in der Topbar): Leiste gleitet nach links aus dem Bild (360 ms `--mm-ease-out`, nur `transform`), Topbar-Gruppe links rückt nach. Zustand in `localStorage` (`mm.sidebar`). Unter 1100 px Fensterbreite startet sie eingeklappt.
+- „Einpassen“ und das Zentrieren rechnen die Seitenleiste als belegte Fläche ein.
+
+### 6.2 Topbar
+
+Zwei Glas-Kapseln `bar`, Höhe 40, Radius Pill, oben 12 px, Knöpfe 32 × 32, Radius Pill, Abstand 2 px, Innenabstand 4 px.
+
+- **Links** (beginnt 12 px rechts der Seitenleiste bzw. 12 px vom Rand): Seitenleisten-Knopf ▤ · Titel 15/600 (Klick = umbenennen, max. 360 px) · Speicherstatus (Punkt 8 px + Text 12/500 `--mm-text-on-glass-secondary`).
+- **Rechts** (12 px vom Rand): Rückgängig, Wiederholen │ Verkleinern, Zoom-Wert („100 %“, 52 px breit, tabular-nums, Klick = Menü mit Stufen), Vergrößern, Einpassen │ Theme (Menü System/Hell/Dunkel) · Tastenkürzel „?“ · Details (⌥⌘I, blendet den Inspektor ein).
+
+### 6.3 Kontextaktionen
+
+- **Kontextleiste** am gewählten Knoten: Glas `bar`, Höhe 36, Radius Pill, 10 px über dem Knoten (bei Platzmangel darunter), horizontal zentriert, Knöpfe 28 × 28 mit Tooltip (Name + Kürzel): Kind, Daneben, Erledigt, Farbe (öffnet Farbpopover mit 8 Tupfern 24 px + „Keine“), Einklappen, Verbindung, Mehr. Erscheint 120 ms nach der Auswahl, verschwindet beim Pan/Zoom und kommt 200 ms nach Ende wieder.
+- **Rechtsklick** auf Knoten: Kontextmenü (Glas `sheet`, Radius 12, Zeilen 28 px, 13 px, Kürzel rechts in `--mm-text-on-glass-secondary`) mit allen Aktionen, gruppiert: Bearbeiten / Struktur / Darstellung / Löschen.
+- **Inspektor** (optional, ⌥⌘I): Glas `panel`, rechts schwebend, 320 px, Radius 22, 12 px Rand. Inhalt: Notiz zum Knoten (deckendes Textfeld), Farbe, Checkbox, Erstellt/Geändert. Bei offenem Inspektor ist die Kontextleiste aus (Glaszahl).
+
+Glaszahl Desktop: Seitenleiste + Topbar (beide Kapseln = 1 Gruppe) + Kontextleiste = 3; mit Toast 4; mit Menü/Popover 5. Inspektor ersetzt die Kontextleiste.
+
+### 6.4 Tastenkürzel
+
+| Aktion | Kürzel |
+|---|---|
+| Kind anlegen | Tab |
+| Geschwister danach / davor | ↵ / ⇧↵ |
+| Bearbeiten | Leertaste oder F2 (Tippen eines Zeichens beginnt Bearbeiten und ersetzt den Text) |
+| Bearbeiten beenden / Auswahl aufheben | Esc |
+| Zeilenumbruch im Knoten | ⇧↵ (im Editor) |
+| Navigieren | ← → ↑ ↓ |
+| Erledigt umschalten | ⌘↵ |
+| Einklappen / Ausklappen | ⌘← / ⌘→ |
+| Farbe setzen | 1 – 8, 0 = keine |
+| Verbindung | ⌘L |
+| In den Papierkorb / löschen | ⌫ oder Entf |
+| Rückgängig / Wiederholen | ⌘Z / ⇧⌘Z |
+| Vergrößern / Verkleinern / 100 % | ⌘+ / ⌘− / ⌘0 |
+| Einpassen | ⇧1 |
+| Suchen | ⌘F |
+| Neue Mindmap / Schnellnotiz | ⌥⌘N / ⇧⌥⌘N (⌘N gehört im Browser dem Browser) |
+| Seitenleiste / Inspektor | ⌥⌘S / ⌥⌘I |
+| Tastenkürzel zeigen | ? |
+
+Unter Windows/Linux: ⌘ → Strg, ⌥ → Alt. **Tastenkürzel-Hilfe:** Glas-`sheet`-Dialog 600 px breit, Radius 24, Titel „Tastenkürzel“ (17/600), zwei Spalten, Tasten als `<kbd>`: Höhe 22, Padding 0 / 6 px, Radius 6, Grund `--mm-surface`, 1 px `--mm-border-medium`, Unterkante 2 px `--mm-border-medium`, 12/600.
+
+---
+
+## 7. macOS 10.15 (AppKit)
+
+Grundlage ist `paperless-mac/docs/GLASS-DESIGN.md`. Wo diese Datei nichts sagt, gilt jene. Keine SwiftUI, keine APIs ab macOS 11 (kein `NSImage(systemSymbolName:)`, kein `NSGlassEffectView`, kein `NSBezierPath.cgPath` – das ist macOS 14; eigene Umwandlung schreiben).
+
+### 7.1 Fenster und Aufbau
+
+- `NSWindow` mit `.fullSizeContentView`, `titlebarAppearsTransparent = true`, `titleVisibility = .hidden`. Mindestgröße 900 × 600 pt.
+- Hierarchie (unten → oben): `CanvasScrollView` (ganzes Fenster) → Seitenleiste → Topbar-Gruppen → schwebende Werkzeugleiste → Inspektor → Toast.
+- **Canvas:** `NSScrollView` mit `allowsMagnification = true`, `minMagnification = 0.25`, `maxMagnification = 3.0`, Dokumentansicht `MapCanvasView` (layer-backed, `wantsLayer = true`, `layerContentsRedrawPolicy = .onSetNeedsDisplay`). Punktraster als gekachelter `CALayer` (`contents` = 24 × 24-pt-Kachel je Erscheinungsbild und Pixeldichte, einmal gezeichnet). Äste: je Kante ein `CAShapeLayer` (`lineWidth` 3/2/1,5, `lineCap = .round`), Querverbindungen mit `lineDashPattern = [6, 4]`. Knoten: `NodeView` (NSView, Ebene mit `cornerRadius` 18/14/10 und `cornerCurve = .continuous`, ab 10.15 verfügbar).
+- **Knotentext:** Anzeige über `NSTextField` (nicht editierbar, `lineBreakMode = .byWordWrapping`), Bearbeitung über ein einziges wiederverwendetes `NSTextView`-Feldeditor-Overlay in gleicher Schrift. Schrift: `NSFont.systemFont(ofSize:weight:)` 21/17/16 pt (Systemschrift ist kein Marken-Asset; Inter wird auf dem Mac nicht mitgeliefert, damit Ziffern/Breiten nativ wirken). Layout misst mit `NSString.boundingRect`.
+- **Farben:** jedes `--mm-*`-Token als `NSColor(name:dynamicProvider:)` (ab 10.15) in `MindmapColors.swift`; Auflösung über `appearance.bestMatch(from: [.aqua, .darkAqua])`. Die Astpalette als Array `[BranchColor]` mit `text/fill/border/line` je Erscheinungsbild – exakt die Hexwerte aus Abschnitt 3.
+- **Icons:** eigene Vektor-Icons wie `VectorIcons.swift` in paperless-mac (16er-Raster auf 18 pt, Strich 1,35 pt, runde Enden, gefüllte Form für „aktiv“).
+
+### 7.2 Glas-Zuordnung (höchstens 5 `NSVisualEffectView`)
+
+| Fläche | Glasart | `material` | Form / Radius | Dahinter |
+|---|---|---|---|---|
+| Seitenleiste | `panel` | `.sidebar` | 240 pt breit, Rand 10 pt, Radius 22, Zeilen Radius 11 | Canvas |
+| Topbar-Gruppen (links Titel/Status, rechts Undo/Redo/Theme) | `bar` | `.hudWindow` | Kapseln 34 hoch, **eine** gemeinsame Materialansicht, auf die Umrisse maskiert (`GlassBackdropView`) | Canvas |
+| Zoom-/Werkzeugleiste | `bar` | `.hudWindow` | Kapsel 38 hoch, unten mittig, 16 pt über dem Fensterrand | Canvas |
+| Inspektor | `panel` | `.sidebar` | 300 pt, schwebend Radius 12 (= 22 − 10), als Spalte 22 | Canvas |
+| Toast / Konflikt-Hinweis | `bar` | `.hudWindow` | Kapsel 36 hoch | Canvas |
+| Dialoge (Konflikt, Löschen, Tastenkürzel) | `sheet` | `.popover` | Radius 24, eigenes Fenster | Fenster darunter |
+
+Alle Ansichten: `blendingMode = .withinWindow`, `state = .active`, Tönung als Unteransicht darüber:
+
+| Tönung | Hell | Dunkel |
+|---|---|---|
+| `bar` | `#FFFFFF` 56 % | `#1C1C20` 66 % |
+| `panel` | `#F4F4F8` 62 % | `#1B1B1F` 68 % |
+| `sheet` | `#FAFAFC` 74 % | `#202024` 76 % |
+
+Lichtkante, Lichtsaum, Haarlinie und zweiteilige Schatten exakt nach GLASS-DESIGN.md („Aufbau einer Glasfläche“), als geteiltes, 9-teilig gedehntes Bild je Radius/Erscheinungsbild/Pixeldichte.
+
+| Ansicht | Dauerhaft | Höchstens |
+|---|---|---|
+| Canvas | 3 (Seitenleiste, Topbar, Werkzeugleiste) | 5 mit Inspektor und Toast |
+| Canvas, Seitenleiste zu | 2 | 4 |
+| Papierkorb / Übersicht (ohne Canvas) | 1 (Seitenleiste); Topbar dort **deckend** (`bgSidebarSolid` = `#f2f2f5` / `#222226`), da nichts dahinter liegt | 3 |
+
+Die Demo-Prüfung `checkGlass` (übernehmen) zählt mit. **Keine Kontextleiste am Knoten** auf dem Mac – sie wäre die sechste Fläche. Statt dessen:
+
+- Die **Werkzeugleiste** unten wechselt mit der Auswahl: ohne Auswahl `[−] [100 %] [+] [Einpassen] │ [+ Ast]`, mit Auswahl `[−] [100 %] [+] [Einpassen] │ [Kind] [Daneben] [Erledigt] [Farbe ▾] [Einklappen] [Verbindung]`. Knöpfe 30 × 30 pt, Radius Kapsel, Tooltip mit Kürzel. Der Wechsel: Inhalt blendet in 140 ms, Breite folgt mit Feder `appear`.
+- **Rechtsklick** → `NSMenu` (Systemmaterial, eigenes Fenster, zählt nicht).
+- **Hauptmenü** mit allen Kürzeln aus 6.4 (`keyEquivalent`), dort gilt ⌘N = Neue Mindmap, ⇧⌘N = Schnellnotiz.
+
+### 7.3 Pflichten aus paperless-mac
+
+- Jede Ansicht mit Schatten, Lichtkante oder Fokusring (Knoten-Auswahlring, Glasflächen, Kontrollen) ruft in `layout()` **`letOverflow()`** auf; Mausflächen über `followMouse()` / `visibleBounds`, nie `.inVisibleRect`.
+- Text auf Glas nur `textOnGlass` (`#1c1c1e` / `#f5f5f7`) und `textOnGlassSecondary` (`#4f4f56` / `#bdbdc4`).
+- Bewegung: Federn `marker` (Auswahl-Ring), `appear` (Kontext-/Werkzeugleiste, Toast, neue Knoten wachsen aus dem Elternknoten), `shell` (Seitenleiste, Inspektor). Nur `transform`, `opacity`, `bounds`, `position`; umkehrbar ab `presentation()`.
+- `NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency` → deckende Flächen; `…ShouldIncreaseContrast` → deckend + kräftige Linie; `…ShouldReduceMotion` → keine Wege. Wechsel ohne Neustart (`GlassEnvironment` übernehmen).
+- Schalter ⌥⌘G (Glas aus) wie in paperless-mac.
+
+---
+
+## 8. Zustände und Dialoge
+
+### 8.1 Speicherstatus
+
+Punkt 8 px in der Titel-Kapsel (iPhone: nur Punkt, Tippen zeigt einen Toast mit dem Text; Desktop/Mac: Punkt + Text 12/500 in `…on-glass-secondary`). Farbe nie allein: Punktform wechselt mit.
+
+| Zustand | Punkt | Text | Verhalten |
+|---|---|---|---|
+| Gespeichert | gefüllt `--mm-success` | „Gespeichert“ | Tooltip „Zuletzt gespeichert um 14:32“ |
+| Speichert… | Ring 1,5 px `--mm-accent`, pulsiert Deckkraft 1 → 0,35 (1,2 s, ohne bei „Bewegung reduzieren“) | „Speichert…“ | erscheint erst nach 400 ms, damit es bei schnellem Speichern nicht flackert |
+| Offline zwischengespeichert | Halbkreis gefüllt `--mm-warn` | „Offline gespeichert“ | Tooltip/Toast: „Auf diesem Gerät gesichert. Wird übertragen, sobald du online bist.“ |
+| Konflikt | Dreieck `--mm-danger` | „Konflikt“ (als Knopf) | Klick öffnet den Konflikt-Dialog; zusätzlich einmalig Toast „Diese Mindmap wurde woanders geändert. · Ansehen“ |
+
+### 8.2 Konflikt-Dialog
+
+Glas `sheet`, Scrim `--mm-scrim`. Desktop: 760 × max. 640 px, Radius 24, Padding 24. iPhone: Sheet über volle Höhe minus 12 px oben, Radius 28 oben.
+
+- Titel: „Zwei Fassungen“ (Headline 17/600 bzw. Title 22 iPhone).
+- Text: „Diese Mindmap wurde auf einem anderen Gerät geändert, während du hier gearbeitet hast. Wähle, was gelten soll.“
+- **Zwei Spalten** (Desktop) nebeneinander, je deckende Karte `--mm-surface`, Radius 14 (= 24 − 10), 1 px `--mm-border-subtle`:
+  - Kopf: „Dieses Gerät“ / „Andere Fassung“ (13/600) + Meta „Geändert heute, 14:32 · 26 Knoten“.
+  - Vorschau: nicht bedienbare Miniatur der Map (Höhe 220 px, Grund `--mm-canvas`, Einpassen), geänderte Knoten mit Akzent-Ring, neue mit `--mm-success`-Ring, in der anderen Fassung entfernte gestrichelt.
+  - Zusammenfassung: „+3 neu · 2 geändert · 1 entfernt“ (12/500, secondary), darunter bis zu 5 Zeilen mit Knotentiteln.
+- iPhone: statt Spalten ein Segmentschalter „Dieses Gerät | Andere Fassung“ (32 hoch) über einer Vorschau.
+- **Aktionen** (Desktop rechts unten nebeneinander, iPhone gestapelt, je 50 hoch, volle Breite):
+  1. **„Beide behalten“** – gefüllt `--mm-accent`, Standard (↵). Die andere Fassung wird als „Titel (andere Fassung, 29.12.)“ gespeichert, diese bleibt.
+  2. „Diese behalten“ – Tönung, überschreibt die andere.
+  3. „Andere übernehmen“ – Tönung, verwirft lokale Änderungen (die lokale Fassung landet im Papierkorb, also umkehrbar).
+- „Später“ (Text-Knopf links bzw. Esc) schließt; der Status bleibt „Konflikt“, Bearbeiten bleibt möglich.
+
+### 8.3 Papierkorb und Löschabfragen
+
+- **Map in den Papierkorb:** ohne Abfrage; Toast „In den Papierkorb gelegt · Rückgängig“ (5 s).
+- **Knoten löschen:** ohne Abfrage, Undo; Toast „Knoten gelöscht · Rückgängig“ nur, wenn er Kinder hatte („Knoten und 4 Unterknoten gelöscht“).
+- Einträge bleiben 30 Tage im Papierkorb.
+- **Endgültig löschen** (einzeln):
+  - Titel: „Endgültig löschen?“
+  - Text: „„Mechanik I“ und alle 42 Knoten werden entfernt. Das lässt sich nicht rückgängig machen.“
+  - Knöpfe: „Abbrechen“ (Tönung, hat den Fokus, Esc) und „Löschen“ (gefüllt `--mm-danger`, Weiß). Kein Standard auf ↵ für „Löschen“.
+- **Papierkorb leeren:** Titel „Papierkorb leeren?“, Text „3 Mindmaps werden endgültig entfernt. Das lässt sich nicht rückgängig machen.“, Knöpfe „Abbrechen“ / „Leeren“ (rot).
+- Abfrage-Dialog: Glas `sheet`, 400 px breit (iPhone: 343 px, zentriert), Radius 24, Padding 24, Titel 17/600, Text 15/20 secondary, Knöpfe 44 hoch, Radius 14 (= 24 − 10), Abstand 8. Auf dem Mac `NSAlert`-artig im eigenen `DialogPanel` (siehe paperless-mac).
+
+### 8.4 Toasts
+
+Glas `bar`, Kapsel 36 hoch (iPhone 44), Padding 0 / 16 px, Text 13/500 `--mm-text-on-glass`, Aktion als Textknopf 13/600 in `--mm-text-on-glass` mit Unterstreichung 1 px. iPhone: 8 px über der Aktionsleiste. Desktop: unten mittig, 16 px über dem Rand (Mac: über der Werkzeugleiste). Erscheinen: 94 → 100 %, 14 px Weg, 140 ms Blende. Dauer 4 s, mit Aktion 5 s, bei Hover/Fokus angehalten.
+
+---
+
+## 9. Bewegung und Barrierefreiheit (Web)
+
+| Was | Dauer / Kurve |
+|---|---|
+| Auswahlring | 180 ms `--mm-ease-out` (Ring wächst von 0 auf 2 px) |
+| Neuer Knoten | wächst aus dem Elternanschluss: Skalierung 0,85 → 1, Deckkraft 0 → 1, 260 ms `--mm-ease-spring` |
+| Umlayout der Geschwister | 260 ms `--mm-ease-out`, nur `transform` |
+| Einklappen | Kinder gleiten in den Elternknoten (Skalierung 0,6, Deckkraft 0), 260 ms; Badge blendet ein |
+| Leisten erscheinen / gehen | 180 ms, 12 px Weg |
+| Seitenleiste, Inspektor | 360 ms `--mm-ease-out` |
+| Knöpfe | Druck: Skalierung 0,96, 100 ms |
+
+- `prefers-reduced-motion: reduce` → alle Wege 0, nur Blenden ≤ 120 ms; Speichert-Puls aus.
+- Jeder Knoten ist ein `role="treeitem"` mit `aria-level`, `aria-expanded`, `aria-checked` (bei Checkbox); der Canvas `role="tree"`, `aria-label` = Map-Titel. Navigation per Pfeiltasten folgt der Baumstruktur, nicht der Bildschirmlage.
+- Fokusring für Bedienelemente: `outline: 2px solid var(--mm-accent-text); outline-offset: 2px` (≥ 3:1 in beiden Modi).
+- Alle Icon-Knöpfe haben `aria-label` (Deutsch) und Tooltip (Desktop, 500 ms Verzögerung, `--mm-tooltip-*`, 12/500, Radius 6, Padding 4 / 8).
+
+---
+
+## 10. Checkliste vor „fertig“
+
+- [ ] Alle Farben kommen aus `--mm-*` bzw. `MindmapColors.swift`; kein Hexwert außerhalb der Token-Dateien.
+- [ ] Hell und Dunkel einzeln geprüft: Startbildschirm, Canvas mit allen 8 Astfarben, Editor mit Tastatur, Konflikt-Dialog, Papierkorb.
+- [ ] Text ≥ 4,5:1, Äste/Kontrollen ≥ 3:1 (Werte aus Abschnitt 2/3 nicht verändert oder neu gerechnet).
+- [ ] Nie mehr als 5 Glasflächen gleichzeitig; kein Glas auf Glas; kein farbiger Text auf Glas.
+- [ ] Safari 15 (iOS 15) zeigt Glas über `-webkit-backdrop-filter`; ohne Unterstützung und bei reduzierter Transparenz deckende Fallbacks.
+- [ ] iPhone 375 px: kein waagrechtes Scrollen, alle Treffer ≥ 44 px, „Neue Mindmap“ und „Schnellnotiz“ in 1 Tap bis zum Tippen, Knoten bleibt beim Bearbeiten über Tastatur und Editor-Leiste.
+- [ ] Knoten-Schrift ≥ 16 px; kein Zoom-Sprung beim Fokus auf iOS.
+- [ ] Desktop 1280 px: Seitenleiste ein-/ausklappbar, alle Kürzel aus 6.4 funktionieren, Hilfe mit „?“.
+- [ ] macOS 10.15: keine API ab macOS 11, `letOverflow()` überall mit Schatten/Ring, `checkGlass` grün, Reduce Transparency / Increase Contrast / Reduce Motion umgesetzt.
+- [ ] Keine Apple-Marken-Assets, keine Verläufe außer Schatten und Inhalts-Auslauf, keine Emojis in der UI.

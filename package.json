@@ -1,0 +1,27 @@
+{
+  "name": "mindmap-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build -w @mindmap/core && npm run build -w @mindmap/server && npm run build -w @mindmap/web",
+    "typecheck": "npm run typecheck -w @mindmap/core && npm run typecheck -w @mindmap/server && npm run typecheck -w @mindmap/web",
+    "test": "npm run test:core && npm run test:server",
+    "test:core": "npm run test -w @mindmap/core",
+    "test:server": "npm run test -w @mindmap/server",
+    "dev:server": "npm run dev -w @mindmap/server",
+    "dev:web": "npm run dev -w @mindmap/web"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.5"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

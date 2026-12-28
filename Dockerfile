@@ -1,0 +1,69 @@
+# syntax=docker/dockerfile:1
+
+# ==============================================================================
+# Stage 1: Builder – installiert alle Abhängigkeiten und baut Core, Server & Web
+# ==============================================================================
+FROM node:22-alpine AS builder
+
+WORKDIR /app
+
+# Monorepo-Konfiguration und Pakete kopieren
+COPY package*.json tsconfig.base.json ./
+COPY packages ./packages
+COPY apps ./apps
+
+# Abhängigkeiten installieren (bevorzugt reproduzierbar via package-lock.json)
+RUN npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+
+# Alle Workspaces in der richtigen Reihenfolge bauen
+RUN npm run build --workspace=packages/core \
+    && npm run build --workspace=apps/server \
+    && npm run build --workspace=apps/web
+
+# ==============================================================================
+# Stage 2: Runner – minimales Produktions-Image ohne Root-Rechte
+# ==============================================================================
+FROM node:22-alpine AS runner
+
+WORKDIR /app
+
+ENV NODE_ENV=production \
+    PORT=8109 \
+    HOST=0.0.0.0 \
+    DATA_DIR=/data \
+    STATIC_DIR=/app/apps/web/dist
+
+# Hinweis zu eigenen CA-Zertifikaten (z. B. Caddy-Stammzertifikat für Paperless):
+# NODE_EXTRA_CA_CERTS wird über docker-compose.yml gesetzt, sobald das Zertifikat
+# unter /certs/caddy-pi-root.crt eingebunden ist. Ohne Mount startet Node sauber
+# ohne Warnung oder Fehler.
+
+# Nur Produktions-Abhängigkeiten für @mindmap/core und @mindmap/server installieren
+COPY package.json package-lock.json* ./
+COPY packages/core/package.json ./packages/core/package.json
+COPY apps/server/package.json ./apps/server/package.json
+COPY apps/web/package.json ./apps/web/package.json
+
+RUN (npm ci --omit=dev --workspace=packages/core --workspace=apps/server --no-audit --no-fund \
+     || npm install --omit=dev --workspace=packages/core --workspace=apps/server --no-audit --no-fund) \
+    && npm cache clean --force \
+    && rm -f /app/apps/web/package.json
+
+# Gebaute Artefakte aus dem Builder übernehmen
+COPY --from=builder /app/packages/core/dist ./packages/core/dist
+COPY --from=builder /app/apps/server/dist ./apps/server/dist
+COPY --from=builder /app/apps/web/dist ./apps/web/dist
+
+# Daten- und Zertifikatsverzeichnisse anlegen und Rechte für Non-Root-User setzen
+RUN mkdir -p /data /certs \
+    && chown -R node:node /data /certs /app
+
+USER node
+
+EXPOSE 8109
+VOLUME ["/data"]
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD wget -qO- http://127.0.0.1:8109/api/health || exit 1
+
+CMD ["node", "apps/server/dist/index.js"]

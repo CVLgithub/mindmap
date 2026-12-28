@@ -1,0 +1,1367 @@
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import {
+  NODE_COLOR_IDS,
+  findNextNodeByDirection,
+  getVisibleNodeIds,
+  type CrossLink,
+  type MindmapDocument,
+  type NodeColorId,
+} from '@mindmap/core';
+import {
+  ApiNetworkError,
+  createMap,
+  deleteMap,
+  deleteTrashPermanently,
+  getMap,
+  listMaps,
+  listTrash,
+  restoreTrash,
+  type MapSummary,
+  type TrashItem,
+} from './api/client';
+import {
+  getLastOpenedMapId,
+  getLastUsedColor,
+  getSidebarPreference,
+  loadMapMeta,
+  saveMapMetaFromDoc,
+  setLastOpenedMapId,
+  setLastUsedColor,
+  setSidebarPreference,
+  type MapMetaCache,
+} from './state/storage';
+import { computeEffectiveColors } from './utils/format';
+import { useTheme } from './state/useTheme';
+import { useMindmapSession } from './state/useMindmapSession';
+import { StartScreen } from './components/StartScreen';
+import { TrashView } from './components/TrashView';
+import { Sidebar } from './components/Sidebar';
+import { Topbar } from './components/Topbar';
+import {
+  MindmapCanvas,
+  type MindmapCanvasHandle,
+} from './components/MindmapCanvas';
+import { MobileActionBar } from './components/MobileActionBar';
+import { MobileEditorBar } from './components/MobileEditorBar';
+import {
+  DesktopContextBar,
+  NodeContextMenu,
+} from './components/DesktopContextBar';
+import { InspectorPanel } from './components/InspectorPanel';
+import { ConflictDialog } from './components/ConflictDialog';
+import {
+  CanvasSearchBar,
+  CrossLinkDialog,
+  ShortcutsDialog,
+} from './components/Dialogs';
+import { Toast, type ToastItem } from './components/Toast';
+
+type AppView = 'home' | 'map' | 'trash';
+
+const QUICK_NOTES_ID = 'schnellnotizen';
+const QUICK_NOTES_TITLE = 'Schnellnotizen';
+
+function parseHashRoute(): { view: AppView; mapId: string | null } {
+  const hash = window.location.hash || '';
+  if (hash === '#/trash') {
+    return { view: 'trash', mapId: null };
+  }
+  const mapMatch = /^#\/map\/([^/?#]+)/.exec(hash);
+  if (mapMatch && mapMatch[1]) {
+    return { view: 'map', mapId: decodeURIComponent(mapMatch[1]) };
+  }
+  return { view: 'home', mapId: null };
+}
+
+function setHashRoute(view: AppView, mapId?: string | null): void {
+  const target =
+    view === 'trash'
+      ? '#/trash'
+      : view === 'map' && mapId
+        ? `#/map/${encodeURIComponent(mapId)}`
+        : '#/';
+  if (window.location.hash !== target) {
+    window.history.pushState(null, '', target);
+  }
+}
+
+export function App(): React.ReactElement {
+  const { theme, setTheme } = useTheme();
+
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1280,
+  );
+  const isMobile = viewportWidth < 768;
+
+  const [view, setView] = useState<AppView>(() => parseHashRoute().view);
+  const [maps, setMaps] = useState<MapSummary[]>([]);
+  const [mapsLoading, setMapsLoading] = useState<boolean>(true);
+  const [mapsOffline, setMapsOffline] = useState<boolean>(false);
+  const [trashItems, setTrashItems] = useState<TrashItem[]>([]);
+  const [trashLoading, setTrashLoading] = useState<boolean>(false);
+  const [metaById, setMetaById] = useState<Record<string, MapMetaCache>>({});
+  const [lastOpenedMapId, setLastOpenedMapIdState] = useState<string | null>(() =>
+    getLastOpenedMapId(),
+  );
+  const [lastUsedColor, setLastUsedColorState] = useState<NodeColorId | null>(() =>
+    getLastUsedColor(),
+  );
+
+  // Desktop UI state
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() =>
+    getSidebarPreference(
+      typeof window !== 'undefined' ? window.innerWidth >= 1100 : true,
+    ),
+  );
+  const [inspectorOpen, setInspectorOpen] = useState<boolean>(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState<boolean>(false);
+
+  // Canvas interaction state
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
+  const [editingInitialText, setEditingInitialText] = useState<string | null>(null);
+  const [connectFromId, setConnectFromId] = useState<string | null>(null);
+  const [editingCrossLink, setEditingCrossLink] = useState<CrossLink | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    nodeId: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [zoom, setZoom] = useState<number>(1);
+  const [canvasInteracting, setCanvasInteracting] = useState<boolean>(false);
+  const [ctxBarDelayedVisible, setCtxBarDelayedVisible] = useState<boolean>(false);
+  const [cameraTick, setCameraTick] = useState<number>(0);
+
+  // In-map Search state (⌘F)
+  const [searchOpen, setSearchOpen] = useState<boolean>(false);
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [searchMatchIndex, setSearchMatchIndex] = useState<number>(0);
+
+  // Toast state
+  const [toast, setToast] = useState<ToastItem | null>(null);
+  const toastIdRef = useRef<number>(1);
+  const editDraftRef = useRef<string>('');
+  const canvasRef = useRef<MindmapCanvasHandle | null>(null);
+
+  const showToast = useCallback(
+    (
+      message: string,
+      options?: { actionLabel?: string; onAction?: () => void; persistent?: boolean },
+    ) => {
+      toastIdRef.current += 1;
+      setToast({
+        id: toastIdRef.current,
+        message,
+        actionLabel: options?.actionLabel,
+        onAction: options?.onAction,
+        persistent: options?.persistent,
+      });
+    },
+    [],
+  );
+
+  const dismissToast = useCallback(() => setToast(null), []);
+
+  const updateMapSummaryFromDoc = useCallback((saved: MindmapDocument) => {
+    const meta = saveMapMetaFromDoc(saved);
+    setMetaById((prev) => ({ ...prev, [saved.id]: meta }));
+    setMaps((prev) => {
+      const summary: MapSummary = {
+        id: saved.id,
+        title: saved.title,
+        createdAt: saved.createdAt,
+        updatedAt: saved.updatedAt,
+        revision: saved.revision,
+        nodeCount: Object.keys(saved.nodes).length,
+      };
+      const idx = prev.findIndex((m) => m.id === saved.id);
+      if (idx === -1) {
+        return [summary, ...prev];
+      }
+      const next = [...prev];
+      next[idx] = summary;
+      next.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      return next;
+    });
+  }, []);
+
+  const session = useMindmapSession({
+    onMapSaved: updateMapSummaryFromDoc,
+    onMapCreated: updateMapSummaryFromDoc,
+    onConflictDetected: () => {
+      showToast('Diese Mindmap wurde woanders geändert.', {
+        actionLabel: 'Ansehen',
+        onAction: () => session.setConflictDialogOpen(true),
+      });
+    },
+    onOnlineRecovered: () => {
+      showToast('Verbindung wiederhergestellt · Gespeichert');
+    },
+  });
+
+  // Track viewport resize
+  useEffect(() => {
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  // Load maps & trash lists
+  const refreshLists = useCallback(async () => {
+    setMapsLoading(true);
+    try {
+      const [fetchedMaps, fetchedTrash] = await Promise.all([
+        listMaps(),
+        listTrash(),
+      ]);
+      setMaps(fetchedMaps);
+      setTrashItems(fetchedTrash);
+      setMapsOffline(false);
+
+      // Load cached metadata and refresh stale entries in background
+      const cachedMeta: Record<string, MapMetaCache> = {};
+      const staleIds: string[] = [];
+      for (const m of fetchedMaps) {
+        const cached = loadMapMeta(m.id);
+        if (cached) {
+          cachedMeta[m.id] = cached;
+        }
+        if (!cached || cached.revision !== m.revision) {
+          staleIds.push(m.id);
+        }
+      }
+      setMetaById((prev) => ({ ...prev, ...cachedMeta }));
+
+      // Refresh up to 12 stale maps lazily in background for task progress & branch color dots
+      if (staleIds.length > 0) {
+        const batch = staleIds.slice(0, 12);
+        void Promise.all(
+          batch.map(async (id) => {
+            try {
+              const full = await getMap(id);
+              const meta = saveMapMetaFromDoc(full);
+              setMetaById((prev) => ({ ...prev, [id]: meta }));
+            } catch {
+              /* ignore individual background fetch failure */
+            }
+          }),
+        );
+      }
+    } catch (err) {
+      if (err instanceof ApiNetworkError) {
+        setMapsOffline(true);
+      }
+    } finally {
+      setMapsLoading(false);
+    }
+  }, []);
+
+  const refreshTrash = useCallback(async () => {
+    setTrashLoading(true);
+    try {
+      const items = await listTrash();
+      setTrashItems(items);
+    } catch {
+      /* ignore */
+    } finally {
+      setTrashLoading(false);
+    }
+  }, []);
+
+  // Open a map by id
+  const handleOpenMap = useCallback(
+    async (
+      mapId: string,
+      options?: {
+        preloaded?: MindmapDocument;
+        selectNodeId?: string;
+        startEditing?: boolean;
+      },
+    ) => {
+      setView('map');
+      setHashRoute('map', mapId);
+      setLastOpenedMapId(mapId);
+      setLastOpenedMapIdState(mapId);
+      setConnectFromId(null);
+      setSearchOpen(false);
+      setSearchQuery('');
+      setContextMenu(null);
+      setEditingCrossLink(null);
+
+      const loaded = await session.openMap(mapId, options?.preloaded);
+      if (loaded) {
+        if (options?.startEditing) {
+          const targetNode = options.selectNodeId ?? loaded.rootId;
+          setSelectedNodeId(targetNode);
+          setEditingInitialText(null);
+          setEditingNodeId(targetNode);
+        } else if (options?.selectNodeId !== undefined) {
+          setSelectedNodeId(options.selectNodeId);
+          setEditingNodeId(null);
+          setEditingInitialText(null);
+        } else {
+          // On mobile, leave unselected on initial open so bottom bar shows "+ Ast / Einpassen / Suchen"
+          const isNarrow = window.innerWidth < 768;
+          setSelectedNodeId(isNarrow ? null : loaded.rootId);
+          setEditingNodeId(null);
+          setEditingInitialText(null);
+        }
+      }
+    },
+    [session],
+  );
+
+  // Initial load + URL hash restore
+  useEffect(() => {
+    void refreshLists();
+    const initial = parseHashRoute();
+    if (initial.view === 'map' && initial.mapId) {
+      void handleOpenMap(initial.mapId);
+    } else if (initial.view === 'trash') {
+      setView('trash');
+      void refreshTrash();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Browser back/forward hash navigation
+  useEffect(() => {
+    const onPopState = () => {
+      const route = parseHashRoute();
+      if (route.view === 'map' && route.mapId) {
+        if (session.doc?.id !== route.mapId || view !== 'map') {
+          void handleOpenMap(route.mapId);
+        }
+      } else if (route.view === 'trash') {
+        session.closeMap();
+        setView('trash');
+        void refreshTrash();
+      } else {
+        session.closeMap();
+        setView('home');
+        void refreshLists();
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [handleOpenMap, refreshLists, refreshTrash, session, view]);
+
+  const handleGoHome = useCallback(() => {
+    setEditingNodeId(null);
+    setConnectFromId(null);
+    setSearchOpen(false);
+    setContextMenu(null);
+    session.closeMap();
+    setView('home');
+    setHashRoute('home');
+    void refreshLists();
+  }, [refreshLists, session]);
+
+  const handleOpenTrash = useCallback(() => {
+    setEditingNodeId(null);
+    setConnectFromId(null);
+    setSearchOpen(false);
+    setContextMenu(null);
+    session.closeMap();
+    setView('trash');
+    setHashRoute('trash');
+    void refreshTrash();
+  }, [refreshTrash, session]);
+
+  // 1-Tap: Neue Mindmap -> opens canvas with root node immediately in edit mode!
+  const handleCreateMap = useCallback(async () => {
+    try {
+      const created = await createMap({ title: 'Neue Mindmap' });
+      updateMapSummaryFromDoc(created);
+      await handleOpenMap(created.id, {
+        preloaded: created,
+        selectNodeId: created.rootId,
+        startEditing: true,
+      });
+    } catch {
+      showToast('Neue Mindmap konnte nicht erstellt werden.');
+    }
+  }, [handleOpenMap, showToast, updateMapSummaryFromDoc]);
+
+  // 1-Tap: Schnellnotiz -> opens/creates "Schnellnotizen", adds a main branch & starts editing!
+  const handleQuickNote = useCallback(async () => {
+    try {
+      const existing = maps.find(
+        (m) =>
+          m.id === QUICK_NOTES_ID ||
+          m.title.toLowerCase() === QUICK_NOTES_TITLE.toLowerCase(),
+      );
+
+      let targetDoc: MindmapDocument;
+      if (existing) {
+        const opened = await session.openMap(existing.id);
+        if (!opened) return;
+        targetDoc = opened;
+      } else {
+        try {
+          targetDoc = await createMap({
+            id: QUICK_NOTES_ID,
+            title: QUICK_NOTES_TITLE,
+          });
+        } catch {
+          // Might already exist on server even if list wasn't refreshed
+          targetDoc = await getMap(QUICK_NOTES_ID);
+        }
+        updateMapSummaryFromDoc(targetDoc);
+        await session.openMap(targetDoc.id, targetDoc);
+      }
+
+      setView('map');
+      setHashRoute('map', targetDoc.id);
+      setLastOpenedMapId(targetDoc.id);
+      setLastOpenedMapIdState(targetDoc.id);
+      setConnectFromId(null);
+      setSearchOpen(false);
+      setContextMenu(null);
+
+      const newNodeId = session.addChildNode(targetDoc.rootId, '');
+      if (newNodeId) {
+        setSelectedNodeId(newNodeId);
+        setEditingInitialText('');
+        setEditingNodeId(newNodeId);
+        window.setTimeout(() => {
+          canvasRef.current?.panToNode(newNodeId);
+        }, 60);
+      }
+    } catch {
+      showToast('Schnellnotiz konnte nicht geöffnet werden.');
+    }
+  }, [maps, session, showToast, updateMapSummaryFromDoc]);
+
+  const handleDeleteMapFromList = useCallback(
+    async (map: MapSummary) => {
+      try {
+        const trashed = await deleteMap(map.id);
+        setMaps((prev) => prev.filter((m) => m.id !== map.id));
+        setTrashItems((prev) => [trashed, ...prev]);
+
+        if (lastOpenedMapId === map.id) {
+          setLastOpenedMapId(null);
+          setLastOpenedMapIdState(null);
+        }
+
+        if (session.doc?.id === map.id) {
+          handleGoHome();
+        }
+
+        showToast('In den Papierkorb gelegt', {
+          actionLabel: 'Rückgängig',
+          onAction: async () => {
+            try {
+              const restored = await restoreTrash(trashed.id);
+              updateMapSummaryFromDoc(restored.map);
+              setTrashItems((prev) => prev.filter((t) => t.id !== trashed.id));
+              showToast('Mindmap wiederhergestellt');
+            } catch {
+              showToast('Wiederherstellen fehlgeschlagen.');
+            }
+          },
+        });
+      } catch {
+        showToast('Mindmap konnte nicht gelöscht werden.');
+      }
+    },
+    [handleGoHome, lastOpenedMapId, session.doc?.id, showToast, updateMapSummaryFromDoc],
+  );
+
+  const handleDuplicateMap = useCallback(
+    async (map: MapSummary) => {
+      try {
+        const source = await getMap(map.id);
+        const copy = await createMap({
+          title: `${source.title} (Kopie)`,
+          map: source,
+        });
+        updateMapSummaryFromDoc(copy);
+        showToast('Mindmap dupliziert');
+      } catch {
+        showToast('Duplizieren fehlgeschlagen.');
+      }
+    },
+    [showToast, updateMapSummaryFromDoc],
+  );
+
+  const handleRestoreTrashItem = useCallback(
+    async (item: TrashItem) => {
+      try {
+        const res = await restoreTrash(item.id);
+        setTrashItems((prev) => prev.filter((t) => t.id !== item.id));
+        updateMapSummaryFromDoc(res.map);
+        showToast('Mindmap wiederhergestellt', {
+          actionLabel: 'Öffnen',
+          onAction: () => {
+            void handleOpenMap(res.map.id, { preloaded: res.map });
+          },
+        });
+      } catch {
+        showToast('Wiederherstellen fehlgeschlagen.');
+      }
+    },
+    [handleOpenMap, showToast, updateMapSummaryFromDoc],
+  );
+
+  const handleDeleteTrashItemPermanent = useCallback(
+    async (item: TrashItem) => {
+      try {
+        await deleteTrashPermanently(item.id);
+        setTrashItems((prev) => prev.filter((t) => t.id !== item.id));
+        showToast('Endgültig gelöscht');
+      } catch {
+        showToast('Endgültiges Löschen fehlgeschlagen.');
+      }
+    },
+    [showToast],
+  );
+
+  const handleEmptyTrash = useCallback(async () => {
+    const current = [...trashItems];
+    try {
+      for (const item of current) {
+        await deleteTrashPermanently(item.id);
+      }
+      setTrashItems([]);
+      showToast('Papierkorb geleert');
+    } catch {
+      await refreshTrash();
+      showToast('Papierkorb konnte nicht vollständig geleert werden.');
+    }
+  }, [refreshTrash, showToast, trashItems]);
+
+  // ---------- Node Actions ----------
+  const activeDoc = session.doc;
+  const selectedNode =
+    activeDoc && selectedNodeId ? activeDoc.nodes[selectedNodeId] ?? null : null;
+  const selectedEffectiveColor = useMemo(() => {
+    if (!activeDoc || !selectedNodeId) return null;
+    return computeEffectiveColors(activeDoc).get(selectedNodeId) ?? null;
+  }, [activeDoc, selectedNodeId]);
+  const isRootSelected = Boolean(
+    activeDoc && selectedNode && selectedNode.id === activeDoc.rootId,
+  );
+
+  const commitActiveEditIfAny = useCallback(() => {
+    if (editingNodeId) {
+      session.renameNodeText(editingNodeId, editDraftRef.current);
+      setEditingNodeId(null);
+      setEditingInitialText(null);
+    }
+  }, [editingNodeId, session]);
+
+  const handleStartEditing = useCallback((nodeId: string, replaceWithChar?: string) => {
+    setSelectedNodeId(nodeId);
+    setEditingInitialText(replaceWithChar !== undefined ? replaceWithChar : null);
+    setEditingNodeId(nodeId);
+  }, []);
+
+  const handleCommitEdit = useCallback(
+    (nodeId: string, text: string) => {
+      session.renameNodeText(nodeId, text);
+      setEditingNodeId(null);
+      setEditingInitialText(null);
+    },
+    [session],
+  );
+
+  const handleCancelEdit = useCallback(() => {
+    setEditingNodeId(null);
+    setEditingInitialText(null);
+  }, []);
+
+  const handleAddChild = useCallback(
+    (parentId?: string) => {
+      if (!activeDoc) return;
+      commitActiveEditIfAny();
+      const targetParent = parentId ?? selectedNodeId ?? activeDoc.rootId;
+      const newId = session.addChildNode(targetParent, '');
+      if (newId) {
+        setSelectedNodeId(newId);
+        setEditingInitialText('');
+        setEditingNodeId(newId);
+        window.setTimeout(() => canvasRef.current?.panToNode(newId), 40);
+      }
+    },
+    [activeDoc, commitActiveEditIfAny, selectedNodeId, session],
+  );
+
+  const handleAddSibling = useCallback(
+    (position: 'after' | 'before' = 'after') => {
+      if (!activeDoc) return;
+      commitActiveEditIfAny();
+      const baseId = selectedNodeId ?? activeDoc.rootId;
+      const newId = session.addSiblingNode(baseId, position, '');
+      if (newId) {
+        setSelectedNodeId(newId);
+        setEditingInitialText('');
+        setEditingNodeId(newId);
+        window.setTimeout(() => canvasRef.current?.panToNode(newId), 40);
+      }
+    },
+    [activeDoc, commitActiveEditIfAny, selectedNodeId, session],
+  );
+
+  const handleDeleteNode = useCallback(
+    (nodeId?: string) => {
+      if (!activeDoc) return;
+      const targetId = nodeId ?? selectedNodeId;
+      if (!targetId || targetId === activeDoc.rootId) return;
+      setEditingNodeId(null);
+      const { nextSelectId, removedChildrenCount } = session.deleteNodeById(targetId);
+      setSelectedNodeId(nextSelectId);
+      if (removedChildrenCount > 0) {
+        showToast(
+          `Knoten und ${removedChildrenCount} Unterknoten gelöscht`,
+          {
+            actionLabel: 'Rückgängig',
+            onAction: () => {
+              session.undo();
+            },
+          },
+        );
+      }
+    },
+    [activeDoc, selectedNodeId, session, showToast],
+  );
+
+  const handleDuplicateNode = useCallback(
+    (nodeId?: string) => {
+      if (!activeDoc) return;
+      const targetId = nodeId ?? selectedNodeId;
+      if (!targetId || targetId === activeDoc.rootId) return;
+      const newId = session.duplicateNodeById(targetId);
+      if (newId) {
+        setSelectedNodeId(newId);
+        window.setTimeout(() => canvasRef.current?.panToNode(newId), 40);
+      }
+    },
+    [activeDoc, selectedNodeId, session],
+  );
+
+  const handleSetColor = useCallback(
+    (nodeId: string, color: NodeColorId | null) => {
+      session.setNodeColorValue(nodeId, color);
+      if (color) {
+        setLastUsedColor(color);
+        setLastUsedColorState(color);
+      }
+    },
+    [session],
+  );
+
+  const handleStartConnect = useCallback(
+    (fromId: string) => {
+      setConnectFromId(fromId);
+      showToast('Tippe auf das Ziel', {
+        actionLabel: 'Abbrechen',
+        onAction: () => setConnectFromId(null),
+        persistent: true,
+      });
+    },
+    [showToast],
+  );
+
+  const handleCompleteConnect = useCallback(
+    (targetNodeId: string) => {
+      if (!connectFromId) return;
+      const linkId = session.addCrossLinkEdge(connectFromId, targetNodeId, '');
+      setConnectFromId(null);
+      dismissToast();
+      if (linkId) {
+        showToast('Querverbindung erstellt');
+      } else {
+        showToast('Verbindung existiert bereits');
+      }
+    },
+    [connectFromId, dismissToast, session, showToast],
+  );
+
+  // Delayed appearance (120ms) for Desktop Context Bar (DESIGN.md §6.3)
+  useEffect(() => {
+    if (
+      isMobile ||
+      !selectedNode ||
+      editingNodeId !== null ||
+      canvasInteracting ||
+      inspectorOpen ||
+      connectFromId !== null
+    ) {
+      setCtxBarDelayedVisible(false);
+      return;
+    }
+    const t = window.setTimeout(() => {
+      setCtxBarDelayedVisible(true);
+    }, 120);
+    return () => window.clearTimeout(t);
+  }, [
+    canvasInteracting,
+    connectFromId,
+    editingNodeId,
+    inspectorOpen,
+    isMobile,
+    selectedNode,
+  ]);
+
+  // Search matches inside active map
+  const searchMatches = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!activeDoc || !q) return [];
+    const vis = getVisibleNodeIds(activeDoc);
+    return vis.filter((id) => {
+      const n = activeDoc.nodes[id];
+      if (!n) return false;
+      return (
+        n.text.toLowerCase().includes(q) ||
+        (n.note ? n.note.toLowerCase().includes(q) : false)
+      );
+    });
+  }, [activeDoc, searchQuery]);
+
+  const searchMatchSet = useMemo(() => new Set(searchMatches), [searchMatches]);
+  const activeSearchMatchId =
+    searchMatches.length > 0
+      ? searchMatches[searchMatchIndex % searchMatches.length] ?? null
+      : null;
+
+  useEffect(() => {
+    setSearchMatchIndex(0);
+  }, [searchQuery]);
+
+  useEffect(() => {
+    if (activeSearchMatchId && searchOpen) {
+      setSelectedNodeId(activeSearchMatchId);
+      canvasRef.current?.panToNode(activeSearchMatchId);
+    }
+  }, [activeSearchMatchId, searchOpen]);
+
+  // ---------- Global Keyboard Shortcuts (DESIGN.md §6.4) ----------
+  useEffect(() => {
+    if (view !== 'map' || !activeDoc) return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable);
+
+      // Shortcuts that work even from search/inputs
+      if (mod && e.altKey && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        setSidebarOpen((v) => {
+          const next = !v;
+          setSidebarPreference(next);
+          return next;
+        });
+        return;
+      }
+
+      if (mod && e.altKey && e.key.toLowerCase() === 'i') {
+        e.preventDefault();
+        setInspectorOpen((v) => !v);
+        return;
+      }
+
+      if (mod && e.altKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        if (e.shiftKey) {
+          void handleQuickNote();
+        } else {
+          void handleCreateMap();
+        }
+        return;
+      }
+
+      if (mod && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setSearchOpen(true);
+        return;
+      }
+
+      if (inInput || editingNodeId !== null || session.conflictDialogOpen || editingCrossLink) {
+        return;
+      }
+
+      if (e.key === '?' || (e.shiftKey && e.key === '/')) {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        if (connectFromId) {
+          e.preventDefault();
+          setConnectFromId(null);
+          dismissToast();
+        } else if (searchOpen) {
+          e.preventDefault();
+          setSearchOpen(false);
+        } else if (shortcutsOpen) {
+          e.preventDefault();
+          setShortcutsOpen(false);
+        } else if (contextMenu) {
+          e.preventDefault();
+          setContextMenu(null);
+        } else {
+          setSelectedNodeId(null);
+        }
+        return;
+      }
+
+      // Undo / Redo
+      if (mod && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) session.redo();
+        else session.undo();
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        session.redo();
+        return;
+      }
+
+      // Zoom / Fit
+      if (mod && (e.key === '+' || e.key === '=')) {
+        e.preventDefault();
+        canvasRef.current?.zoomIn();
+        return;
+      }
+      if (mod && e.key === '-') {
+        e.preventDefault();
+        canvasRef.current?.zoomOut();
+        return;
+      }
+      if (mod && e.key === '0') {
+        e.preventDefault();
+        canvasRef.current?.setZoom(1);
+        return;
+      }
+      if (e.shiftKey && (e.key === '!' || e.code === 'Digit1')) {
+        e.preventDefault();
+        canvasRef.current?.fitView(true);
+        return;
+      }
+
+      // Node-dependent shortcuts
+      if (!selectedNodeId) {
+        if (e.key === 'Tab' || e.key === 'Enter') {
+          e.preventDefault();
+          setSelectedNodeId(activeDoc.rootId);
+        }
+        return;
+      }
+
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        handleAddChild(selectedNodeId);
+        return;
+      }
+
+      if (mod && e.key === 'Enter') {
+        e.preventDefault();
+        session.toggleTaskCheckedFlag(selectedNodeId);
+        return;
+      }
+
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        handleAddSibling(e.shiftKey ? 'before' : 'after');
+        return;
+      }
+
+      if (e.key === 'F2' || e.key === ' ') {
+        e.preventDefault();
+        handleStartEditing(selectedNodeId);
+        return;
+      }
+
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        handleDeleteNode(selectedNodeId);
+        return;
+      }
+
+      if (mod && e.key === 'ArrowLeft') {
+        e.preventDefault();
+        session.toggleCollapseNode(selectedNodeId, true);
+        return;
+      }
+      if (mod && e.key === 'ArrowRight') {
+        e.preventDefault();
+        session.toggleCollapseNode(selectedNodeId, false);
+        return;
+      }
+
+      if (mod && e.key.toLowerCase() === 'l') {
+        e.preventDefault();
+        handleStartConnect(selectedNodeId);
+        return;
+      }
+
+      // Arrow navigation via @mindmap/core findNextNodeByDirection
+      if (
+        e.key === 'ArrowUp' ||
+        e.key === 'ArrowDown' ||
+        e.key === 'ArrowLeft' ||
+        e.key === 'ArrowRight'
+      ) {
+        e.preventDefault();
+        const dir =
+          e.key === 'ArrowUp'
+            ? 'up'
+            : e.key === 'ArrowDown'
+              ? 'down'
+              : e.key === 'ArrowLeft'
+                ? 'left'
+                : 'right';
+        const nextId = findNextNodeByDirection(activeDoc, selectedNodeId, dir);
+        if (nextId) {
+          setSelectedNodeId(nextId);
+          canvasRef.current?.panToNode(nextId);
+        }
+        return;
+      }
+
+      // Color shortcuts 1-8, 0 = none
+      if (!mod && !e.altKey && /^[0-8]$/.test(e.key)) {
+        if (selectedNodeId !== activeDoc.rootId) {
+          e.preventDefault();
+          const num = Number(e.key);
+          if (num === 0) {
+            handleSetColor(selectedNodeId, null);
+          } else {
+            const color = NODE_COLOR_IDS[num - 1] ?? null;
+            handleSetColor(selectedNodeId, color);
+          }
+        }
+        return;
+      }
+
+      // Printable character starts editing and replaces text (DESIGN.md §6.4)
+      if (!mod && !e.altKey && e.key.length === 1 && !e.ctrlKey) {
+        e.preventDefault();
+        handleStartEditing(selectedNodeId, e.key);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    activeDoc,
+    connectFromId,
+    contextMenu,
+    dismissToast,
+    editingCrossLink,
+    editingNodeId,
+    handleAddChild,
+    handleAddSibling,
+    handleCreateMap,
+    handleDeleteNode,
+    handleQuickNote,
+    handleSetColor,
+    handleStartConnect,
+    handleStartEditing,
+    searchOpen,
+    selectedNodeId,
+    session,
+    shortcutsOpen,
+    view,
+  ]);
+
+  // Compute screen coordinates for Desktop Context Bar
+  const contextBarPos = useMemo(() => {
+    void cameraTick;
+    if (!ctxBarDelayedVisible || !selectedNode || !canvasRef.current) return null;
+    const rect = canvasRef.current.getNodeScreenRect(selectedNode.id);
+    if (!rect) return null;
+    const placeBelow = rect.top < 112;
+    return {
+      x: Math.max(140, Math.min(window.innerWidth - 140, rect.centerX)),
+      y: placeBelow ? rect.bottom + 10 : rect.top - 10,
+      placeBelow,
+    };
+  }, [cameraTick, ctxBarDelayedVisible, selectedNode]);
+
+  const contextMenuNode =
+    contextMenu && activeDoc ? activeDoc.nodes[contextMenu.nodeId] ?? null : null;
+
+  return (
+    <div className="mm-app">
+      {view === 'home' && (
+        <StartScreen
+          maps={maps}
+          metaById={metaById}
+          trashCount={trashItems.length}
+          lastOpenedMapId={lastOpenedMapId}
+          loading={mapsLoading}
+          offline={mapsOffline}
+          theme={theme}
+          onSetTheme={setTheme}
+          onOpenMap={(id) => void handleOpenMap(id)}
+          onCreateMap={() => void handleCreateMap()}
+          onQuickNote={() => void handleQuickNote()}
+          onDeleteMap={(m) => void handleDeleteMapFromList(m)}
+          onDuplicateMap={(m) => void handleDuplicateMap(m)}
+          onOpenTrash={handleOpenTrash}
+          onOpenShortcuts={() => setShortcutsOpen(true)}
+        />
+      )}
+
+      {view === 'trash' && (
+        <TrashView
+          items={trashItems}
+          loading={trashLoading}
+          onBack={handleGoHome}
+          onRestore={handleRestoreTrashItem}
+          onDeletePermanent={handleDeleteTrashItemPermanent}
+          onEmptyTrash={handleEmptyTrash}
+        />
+      )}
+
+      {view === 'map' && (
+        <main className="mm-workspace">
+          {session.loading && !activeDoc && (
+            <div className="mm-canvas-placeholder">
+              <span>Lade Mindmap…</span>
+            </div>
+          )}
+
+          {session.loadError && !activeDoc && (
+            <div className="mm-canvas-placeholder">
+              <p className="mm-empty-title">Mindmap nicht verfügbar</p>
+              <p className="mm-empty-desc">{session.loadError}</p>
+              <button
+                type="button"
+                className="mm-btn mm-btn--primary"
+                onClick={handleGoHome}
+              >
+                Zur Übersicht
+              </button>
+            </div>
+          )}
+
+          {activeDoc && (
+            <>
+              <MindmapCanvas
+                ref={canvasRef}
+                doc={activeDoc}
+                selectedNodeId={selectedNodeId}
+                editingNodeId={editingNodeId}
+                editingInitialText={editingInitialText}
+                selectedLinkId={editingCrossLink?.id ?? null}
+                connectFromId={connectFromId}
+                searchMatchIds={searchMatchSet}
+                activeSearchMatchId={activeSearchMatchId}
+                isMobile={isMobile}
+                sidebarOpen={!isMobile && sidebarOpen}
+                inspectorOpen={!isMobile && inspectorOpen}
+                onSelectNode={(id) => {
+                  setContextMenu(null);
+                  setSelectedNodeId(id);
+                }}
+                onStartEditing={handleStartEditing}
+                onCommitEdit={handleCommitEdit}
+                onCancelEdit={handleCancelEdit}
+                onEditDraftChange={(txt) => {
+                  editDraftRef.current = txt;
+                }}
+                onToggleChecked={(id) => session.toggleTaskCheckedFlag(id)}
+                onToggleCollapse={(id) => session.toggleCollapseNode(id)}
+                onMoveNode={(nodeId, newParentId, idx, side) =>
+                  session.moveNodeTo(nodeId, newParentId, idx, side)
+                }
+                onCompleteConnect={handleCompleteConnect}
+                onSelectLink={(link) => setEditingCrossLink(link)}
+                onNodeContextMenu={(nodeId, x, y) => {
+                  setSelectedNodeId(nodeId);
+                  setContextMenu({ nodeId, x, y });
+                }}
+                onMeasuredSizes={session.applyMeasuredSizes}
+                onZoomChange={setZoom}
+                onInteractingChange={setCanvasInteracting}
+                onCameraChange={() => setCameraTick((t) => t + 1)}
+              />
+
+              {/* Desktop Collapsible Glass Sidebar */}
+              {!isMobile && (
+                <Sidebar
+                  open={sidebarOpen}
+                  maps={maps}
+                  metaById={metaById}
+                  activeMapId={activeDoc.id}
+                  trashCount={trashItems.length}
+                  onSelectMap={(id) => void handleOpenMap(id)}
+                  onCreateMap={() => void handleCreateMap()}
+                  onQuickNote={() => void handleQuickNote()}
+                  onDeleteMap={(m) => void handleDeleteMapFromList(m)}
+                  onOpenTrash={handleOpenTrash}
+                  onOpenHome={handleGoHome}
+                />
+              )}
+
+              {/* Floating Glass Topbar (Mobile & Desktop) */}
+              <Topbar
+                title={activeDoc.title}
+                saveStatus={session.saveStatus}
+                lastSavedAt={session.lastSavedAt}
+                canUndo={session.canUndo}
+                canRedo={session.canRedo}
+                zoom={zoom}
+                sidebarOpen={!isMobile && sidebarOpen}
+                inspectorOpen={!isMobile && inspectorOpen}
+                theme={theme}
+                trashCount={trashItems.length}
+                isMobile={isMobile}
+                onBackHome={handleGoHome}
+                onToggleSidebar={() => {
+                  setSidebarOpen((v) => {
+                    const next = !v;
+                    setSidebarPreference(next);
+                    return next;
+                  });
+                }}
+                onToggleInspector={() => setInspectorOpen((v) => !v)}
+                onRenameTitle={session.renameMapTitle}
+                onUndo={() => session.undo()}
+                onRedo={() => session.redo()}
+                onZoomIn={() => canvasRef.current?.zoomIn()}
+                onZoomOut={() => canvasRef.current?.zoomOut()}
+                onSetZoom={(z) => canvasRef.current?.setZoom(z)}
+                onFitView={() => canvasRef.current?.fitView(true)}
+                onSetTheme={setTheme}
+                onOpenShortcuts={() => setShortcutsOpen(true)}
+                onOpenSearch={() => setSearchOpen(true)}
+                onOpenTrash={handleOpenTrash}
+                onOpenConflict={() => session.setConflictDialogOpen(true)}
+                onStatusTap={(msg) => showToast(msg)}
+              />
+
+              {/* In-Map Search Overlay */}
+              <CanvasSearchBar
+                open={searchOpen}
+                query={searchQuery}
+                matchCount={searchMatches.length}
+                activeIndex={
+                  searchMatches.length > 0
+                    ? searchMatchIndex % searchMatches.length
+                    : 0
+                }
+                onChange={setSearchQuery}
+                onPrev={() =>
+                  setSearchMatchIndex((i) =>
+                    searchMatches.length > 0
+                      ? (i - 1 + searchMatches.length) % searchMatches.length
+                      : 0,
+                  )
+                }
+                onNext={() =>
+                  setSearchMatchIndex((i) =>
+                    searchMatches.length > 0 ? (i + 1) % searchMatches.length : 0,
+                  )
+                }
+                onClose={() => {
+                  setSearchOpen(false);
+                  setSearchQuery('');
+                }}
+              />
+
+              {/* Desktop Context Bar above selected node (hidden when Inspector open -> <= 5 glass) */}
+              {!isMobile && selectedNode && contextBarPos && (
+                <DesktopContextBar
+                  visible={ctxBarDelayedVisible}
+                  node={selectedNode}
+                  effectiveColor={selectedEffectiveColor}
+                  isRoot={isRootSelected}
+                  screenX={contextBarPos.x}
+                  screenY={contextBarPos.y}
+                  placeBelow={contextBarPos.placeBelow}
+                  onAddChild={() => handleAddChild(selectedNode.id)}
+                  onAddSibling={() => handleAddSibling('after')}
+                  onToggleChecked={() => session.toggleTaskCheckedFlag(selectedNode.id)}
+                  onSetColor={(c) => handleSetColor(selectedNode.id, c)}
+                  onToggleCollapse={() => session.toggleCollapseNode(selectedNode.id)}
+                  onStartConnect={() => handleStartConnect(selectedNode.id)}
+                  onOpenContextMenu={(x, y) =>
+                    setContextMenu({ nodeId: selectedNode.id, x, y })
+                  }
+                />
+              )}
+
+              {/* Desktop Right-click Context Menu */}
+              {contextMenu && contextMenuNode && (
+                <NodeContextMenu
+                  x={contextMenu.x}
+                  y={contextMenu.y}
+                  node={contextMenuNode}
+                  isRoot={contextMenuNode.id === activeDoc.rootId}
+                  onClose={() => setContextMenu(null)}
+                  onEdit={() => handleStartEditing(contextMenuNode.id)}
+                  onAddChild={() => handleAddChild(contextMenuNode.id)}
+                  onAddSibling={() => {
+                    setSelectedNodeId(contextMenuNode.id);
+                    handleAddSibling('after');
+                  }}
+                  onToggleTask={() => session.toggleNodeTaskFlag(contextMenuNode.id)}
+                  onToggleChecked={() =>
+                    session.toggleTaskCheckedFlag(contextMenuNode.id)
+                  }
+                  onToggleCollapse={() =>
+                    session.toggleCollapseNode(contextMenuNode.id)
+                  }
+                  onStartConnect={() => handleStartConnect(contextMenuNode.id)}
+                  onOpenInspector={() => setInspectorOpen(true)}
+                  onDuplicate={() => handleDuplicateNode(contextMenuNode.id)}
+                  onDelete={() => handleDeleteNode(contextMenuNode.id)}
+                />
+              )}
+
+              {/* Desktop Optional Inspector Panel */}
+              {!isMobile && (
+                <InspectorPanel
+                  open={inspectorOpen}
+                  doc={activeDoc}
+                  node={selectedNode}
+                  onClose={() => setInspectorOpen(false)}
+                  onSetColor={handleSetColor}
+                  onToggleTask={(id) => session.toggleNodeTaskFlag(id)}
+                  onToggleChecked={(id) => session.toggleTaskCheckedFlag(id)}
+                  onToggleCollapse={(id) => session.toggleCollapseNode(id)}
+                  onSetNote={(id, note) => session.setNodeNoteText(id, note)}
+                  onStartConnect={handleStartConnect}
+                  onEditCrossLink={(link) => setEditingCrossLink(link)}
+                  onDeleteCrossLink={(linkId) => session.removeCrossLinkEdge(linkId)}
+                />
+              )}
+
+              {/* Mobile Floating Bottom Action Bar */}
+              {isMobile && (
+                <MobileActionBar
+                  visible={editingNodeId === null}
+                  selectedNode={selectedNode}
+                  isRootSelected={isRootSelected}
+                  canUndo={session.canUndo}
+                  canRedo={session.canRedo}
+                  lastUsedColor={lastUsedColor}
+                  onUndo={() => session.undo()}
+                  onRedo={() => session.redo()}
+                  onAddMainBranch={() => handleAddChild(activeDoc.rootId)}
+                  onAddChild={() => handleAddChild()}
+                  onAddSibling={() => handleAddSibling('after')}
+                  onEditSelected={() => {
+                    if (selectedNode) handleStartEditing(selectedNode.id);
+                  }}
+                  onToggleChecked={() => {
+                    if (selectedNode) session.toggleTaskCheckedFlag(selectedNode.id);
+                  }}
+                  onToggleTask={() => {
+                    if (selectedNode) session.toggleNodeTaskFlag(selectedNode.id);
+                  }}
+                  onSetColor={(c) => {
+                    if (selectedNode) handleSetColor(selectedNode.id, c);
+                  }}
+                  onToggleCollapse={() => {
+                    if (selectedNode) session.toggleCollapseNode(selectedNode.id);
+                  }}
+                  onStartConnect={() => {
+                    if (selectedNode) handleStartConnect(selectedNode.id);
+                  }}
+                  onDuplicate={() => handleDuplicateNode()}
+                  onDelete={() => handleDeleteNode()}
+                  onFitView={() => canvasRef.current?.fitView(true)}
+                  onOpenSearch={() => setSearchOpen(true)}
+                />
+              )}
+
+              {/* Mobile Floating Editor Bar above Virtual Keyboard */}
+              {isMobile && (
+                <MobileEditorBar
+                  visible={editingNodeId !== null}
+                  hasTask={Boolean(
+                    editingNodeId && activeDoc.nodes[editingNodeId]?.task !== null,
+                  )}
+                  onAddChild={() => handleAddChild(editingNodeId ?? undefined)}
+                  onAddSibling={() => handleAddSibling('after')}
+                  onToggleTask={() => {
+                    if (editingNodeId) session.toggleNodeTaskFlag(editingNodeId);
+                  }}
+                  onDone={() => commitActiveEditIfAny()}
+                />
+              )}
+
+              {/* CrossLink Edit Dialog */}
+              {editingCrossLink && (
+                <CrossLinkDialog
+                  open={true}
+                  fromText={activeDoc.nodes[editingCrossLink.fromId]?.text ?? ''}
+                  toText={activeDoc.nodes[editingCrossLink.toId]?.text ?? ''}
+                  initialLabel={editingCrossLink.label}
+                  onSave={(label) => {
+                    session.updateCrossLinkEdge(editingCrossLink.id, label);
+                    setEditingCrossLink(null);
+                  }}
+                  onDelete={() => {
+                    session.removeCrossLinkEdge(editingCrossLink.id);
+                    setEditingCrossLink(null);
+                    showToast('Querverbindung gelöscht');
+                  }}
+                  onClose={() => setEditingCrossLink(null)}
+                />
+              )}
+
+              {/* HTTP 409 Conflict Resolution Dialog */}
+              <ConflictDialog
+                open={session.conflictDialogOpen}
+                conflict={session.conflict}
+                onKeepBoth={async () => {
+                  const created = await session.resolveConflictKeepBoth();
+                  if (created) {
+                    showToast('Beide Fassungen gespeichert', {
+                      actionLabel: 'Kopie öffnen',
+                      onAction: () => {
+                        void handleOpenMap(created.id, { preloaded: created });
+                      },
+                    });
+                  }
+                }}
+                onKeepLocal={async () => {
+                  await session.resolveConflictKeepLocal();
+                  showToast('Deine Fassung übernommen');
+                }}
+                onKeepServer={async () => {
+                  await session.resolveConflictKeepServer();
+                  showToast('Server-Fassung übernommen');
+                }}
+                onLater={() => session.setConflictDialogOpen(false)}
+              />
+            </>
+          )}
+        </main>
+      )}
+
+      {/* Shortcuts Help Dialog (?) */}
+      <ShortcutsDialog
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
+      />
+
+      {/* Floating Glass Toast */}
+      <Toast
+        toast={toast}
+        onDismiss={dismissToast}
+        aboveActionBar={isMobile && (view === 'map' || view === 'home')}
+      />
+    </div>
+  );
+}

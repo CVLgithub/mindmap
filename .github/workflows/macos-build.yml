@@ -1,0 +1,79 @@
+name: Build & Package macOS 10.15 MindmapMac
+
+# Sparsam mit privaten GitHub-Actions-Minuten:
+# Läuft NUR manuell über workflow_dispatch oder bei Release-Tags (v*).
+on:
+  workflow_dispatch:
+    inputs:
+      render_screenshots:
+        description: 'Demo-Screenshots (Hell & Dunkel) rendern und hochladen'
+        required: false
+        default: false
+        type: boolean
+  push:
+    tags:
+      - 'v*'
+
+concurrency:
+  group: macos-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-macos:
+    name: Build x86_64 (macOS 10.15 Catalina) & Package
+    runs-on: macos-15
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: macos
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check Catalina 10.15 compatibility
+        run: python3 scripts/check_catalina.py
+
+      - name: Select Xcode 16.4 if available & verify toolchain
+        run: |
+          if [[ -d /Applications/Xcode_16.4.app/Contents/Developer ]]; then
+            sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
+          fi
+          xcodebuild -version
+          swift --version
+
+      - name: Run MindmapCore unit tests
+        run: swift test --verbose
+
+      - name: Build x86_64 Release binary targeting macOS 10.15
+        run: swift build -c release --arch x86_64
+
+      - name: Package MindmapMac.app & verify 10.15 / x86_64 binary
+        run: |
+          chmod +x scripts/package_app.sh
+          ./scripts/package_app.sh .build/x86_64-apple-macosx/release/MindmapMac
+
+      - name: Render Demo UI screenshots (optional)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.render_screenshots == true }}
+        run: |
+          mkdir -p demo-screenshots
+          swift build -c debug --product MindmapMac
+          .build/debug/MindmapMac --render-demo-screenshots "$(pwd)/demo-screenshots"
+          ls -la demo-screenshots
+
+      - name: Upload macOS 10.15 App ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MindmapMac-macos10.15-x86_64
+          path: macos/dist/MindmapMac-macos10.15-x86_64.zip
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Upload Demo UI screenshots (optional)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.render_screenshots == true && !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: mindmap-demo-screenshots
+          path: macos/demo-screenshots/*.png
+          retention-days: 14
+          if-no-files-found: ignore

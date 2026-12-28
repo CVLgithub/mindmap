@@ -1,0 +1,313 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { getVisibleNodeIds, type MindmapDocument } from '@mindmap/core';
+import type { ConflictState } from '../state/useMindmapSession';
+import {
+  computeDocumentDiff,
+  formatDateTime,
+  type ConflictDiff,
+} from '../utils/format';
+
+interface ConflictDialogProps {
+  open: boolean;
+  conflict: ConflictState | null;
+  onKeepBoth: () => Promise<void>;
+  onKeepLocal: () => Promise<void>;
+  onKeepServer: () => Promise<void>;
+  onLater: () => void;
+}
+
+function MiniMapPreview({
+  doc,
+  diff,
+}: {
+  doc: MindmapDocument;
+  diff: ConflictDiff;
+}): React.ReactElement {
+  const visibleIds = useMemo(() => getVisibleNodeIds(doc), [doc]);
+
+  const { viewBox, edges } = useMemo(() => {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+
+    for (const id of visibleIds) {
+      const n = doc.nodes[id];
+      if (!n) continue;
+      const hw = n.size.width / 2;
+      const hh = n.size.height / 2;
+      if (n.position.x - hw < minX) minX = n.position.x - hw;
+      if (n.position.y - hh < minY) minY = n.position.y - hh;
+      if (n.position.x + hw > maxX) maxX = n.position.x + hw;
+      if (n.position.y + hh > maxY) maxY = n.position.y + hh;
+    }
+
+    if (!Number.isFinite(minX)) {
+      minX = -120;
+      minY = -60;
+      maxX = 120;
+      maxY = 60;
+    }
+
+    const pad = 40;
+    const vb = `${minX - pad} ${minY - pad} ${Math.max(100, maxX - minX + pad * 2)} ${Math.max(80, maxY - minY + pad * 2)}`;
+
+    const edgeList: Array<{ id: string; d: string }> = [];
+    const visSet = new Set(visibleIds);
+    for (const id of visibleIds) {
+      const node = doc.nodes[id];
+      if (!node || !node.parentId || !visSet.has(node.parentId)) continue;
+      const parent = doc.nodes[node.parentId];
+      if (!parent) continue;
+      const isLeft = node.side === 'left' || node.position.x < parent.position.x;
+      const p0x = parent.position.x + (isLeft ? -parent.size.width / 2 : parent.size.width / 2);
+      const p0y = parent.position.y;
+      const p3x = node.position.x + (isLeft ? node.size.width / 2 : -node.size.width / 2);
+      const p3y = node.position.y;
+      const dx = p3x - p0x;
+      edgeList.push({
+        id: `${parent.id}-${node.id}`,
+        d: `M ${p0x} ${p0y} C ${p0x + 0.5 * dx} ${p0y} ${p3x - 0.5 * dx} ${p3y} ${p3x} ${p3y}`,
+      });
+    }
+
+    return { viewBox: vb, edges: edgeList };
+  }, [doc, visibleIds]);
+
+  return (
+    <div className="mm-conflict-preview" aria-hidden="true">
+      <svg viewBox={viewBox} preserveAspectRatio="xMidYMid meet" className="mm-conflict-svg">
+        {edges.map((e) => (
+          <path key={e.id} d={e.d} className="mm-conflict-edge" />
+        ))}
+        {visibleIds.map((id) => {
+          const n = doc.nodes[id];
+          if (!n) return null;
+          const isRoot = id === doc.rootId;
+          const isAdded = diff.addedIds.has(id);
+          const isChanged = diff.changedIds.has(id);
+          let cls = isRoot ? 'mm-conflict-node--root' : 'mm-conflict-node';
+          if (isAdded) cls += ' mm-conflict-node--added';
+          else if (isChanged) cls += ' mm-conflict-node--changed';
+
+          return (
+            <g key={id}>
+              <rect
+                x={n.position.x - n.size.width / 2}
+                y={n.position.y - n.size.height / 2}
+                width={n.size.width}
+                height={n.size.height}
+                rx={isRoot ? 14 : 8}
+                className={cls}
+              />
+            </g>
+          );
+        })}
+      </svg>
+    </div>
+  );
+}
+
+export function ConflictDialog({
+  open,
+  conflict,
+  onKeepBoth,
+  onKeepLocal,
+  onKeepServer,
+  onLater,
+}: ConflictDialogProps): React.ReactElement | null {
+  const [busy, setBusy] = useState<'both' | 'local' | 'server' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [mobileTab, setMobileTab] = useState<'local' | 'server'>('local');
+  const keepBothRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setError(null);
+    setBusy(null);
+    const t = window.setTimeout(() => {
+      keepBothRef.current?.focus();
+    }, 20);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onLater();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.clearTimeout(t);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open, onLater]);
+
+  const localDiff = useMemo(() => {
+    if (!conflict) return null;
+    return computeDocumentDiff(conflict.localDoc, conflict.serverDoc);
+  }, [conflict]);
+
+  const serverDiff = useMemo(() => {
+    if (!conflict) return null;
+    return computeDocumentDiff(conflict.serverDoc, conflict.localDoc);
+  }, [conflict]);
+
+  if (!open || !conflict || !localDiff || !serverDiff) return null;
+
+  const localNodeCount = Object.keys(conflict.localDoc.nodes).length;
+  const serverNodeCount = Object.keys(conflict.serverDoc.nodes).length;
+
+  const runAction = async (
+    kind: 'both' | 'local' | 'server',
+    fn: () => Promise<void>,
+  ) => {
+    setBusy(kind);
+    setError(null);
+    try {
+      await fn();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Aktion fehlgeschlagen. Bitte Verbindung prüfen.',
+      );
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const renderVersionCard = (
+    title: string,
+    versionDoc: MindmapDocument,
+    nodeCount: number,
+    diff: ConflictDiff,
+    hiddenOnMobile: boolean,
+  ) => (
+    <div className={`mm-conflict-card${hiddenOnMobile ? ' mm-conflict-card--mobile-hidden' : ''}`}>
+      <div className="mm-conflict-card-head">
+        <span className="mm-conflict-card-title">{title}</span>
+        <span className="mm-conflict-card-meta">
+          Geändert {formatDateTime(versionDoc.updatedAt)} · {nodeCount} Knoten
+        </span>
+      </div>
+      <MiniMapPreview doc={versionDoc} diff={diff} />
+      <div className="mm-conflict-summary">
+        +{diff.addedIds.size} neu · {diff.changedIds.size} geändert · {diff.removedIds.size} entfernt
+      </div>
+      {diff.highlights.length > 0 && (
+        <ul className="mm-conflict-highlights">
+          {diff.highlights.map((item, idx) => (
+            <li key={idx} className={`mm-conflict-hl mm-conflict-hl--${item.kind}`}>
+              <span className="mm-conflict-hl-tag">
+                {item.kind === 'added' ? '+' : item.kind === 'changed' ? '~' : '−'}
+              </span>
+              <span className="mm-conflict-hl-text">{item.text}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="mm-scrim" role="presentation">
+      <div
+        className="mm-conflict-dialog mm-glass--sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="mm-conflict-title"
+        aria-describedby="mm-conflict-desc"
+      >
+        <div className="mm-conflict-header">
+          <h2 id="mm-conflict-title" className="mm-conflict-title">
+            Zwei Fassungen
+          </h2>
+          <p id="mm-conflict-desc" className="mm-conflict-desc">
+            Diese Mindmap wurde auf einem anderen Gerät geändert, während du hier gearbeitet hast. Wähle, was gelten soll.
+          </p>
+        </div>
+
+        <div className="mm-segmented mm-conflict-segmented" role="tablist" aria-label="Fassung wählen">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mobileTab === 'local'}
+            className={`mm-segmented-btn${mobileTab === 'local' ? ' is-active' : ''}`}
+            onClick={() => setMobileTab('local')}
+          >
+            Dieses Gerät
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mobileTab === 'server'}
+            className={`mm-segmented-btn${mobileTab === 'server' ? ' is-active' : ''}`}
+            onClick={() => setMobileTab('server')}
+          >
+            Server-Fassung
+          </button>
+        </div>
+
+        <div className="mm-conflict-columns">
+          {renderVersionCard(
+            'Dieses Gerät',
+            conflict.localDoc,
+            localNodeCount,
+            localDiff,
+            mobileTab !== 'local',
+          )}
+          {renderVersionCard(
+            'Server-Fassung',
+            conflict.serverDoc,
+            serverNodeCount,
+            serverDiff,
+            mobileTab !== 'server',
+          )}
+        </div>
+
+        {error && (
+          <div className="mm-conflict-error" role="alert">
+            {error}
+          </div>
+        )}
+
+        <div className="mm-conflict-footer">
+          <button
+            type="button"
+            className="mm-btn mm-btn--ghost"
+            onClick={onLater}
+            disabled={busy !== null}
+          >
+            Später
+          </button>
+          <div className="mm-conflict-actions">
+            <button
+              type="button"
+              className="mm-btn mm-btn--tonal"
+              disabled={busy !== null}
+              onClick={() => void runAction('server', onKeepServer)}
+            >
+              {busy === 'server' ? 'Übernehme…' : 'Server übernehmen'}
+            </button>
+            <button
+              type="button"
+              className="mm-btn mm-btn--tonal"
+              disabled={busy !== null}
+              onClick={() => void runAction('local', onKeepLocal)}
+            >
+              {busy === 'local' ? 'Übernehme…' : 'Meine übernehmen'}
+            </button>
+            <button
+              ref={keepBothRef}
+              type="button"
+              className="mm-btn mm-btn--primary"
+              disabled={busy !== null}
+              onClick={() => void runAction('both', onKeepBoth)}
+            >
+              {busy === 'both' ? 'Speichere…' : 'Beide behalten'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
