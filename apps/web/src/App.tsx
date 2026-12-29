@@ -47,6 +47,7 @@ import {
 } from './state/storage';
 import { UserError } from './utils/errorText';
 import { computeEffectiveColors, formatDateTime } from './utils/format';
+import { cycleLandmark, focusActiveMapView, isMapShortcutTarget } from './utils/landmarks';
 import { useTheme } from './state/useTheme';
 import { useMindmapSession, type HistoryStep, type SaveStatus } from './state/useMindmapSession';
 import {
@@ -270,12 +271,18 @@ export function App(): React.ReactElement {
   );
 
   const endEdit = useCallback(() => {
+    const active = document.activeElement;
+    const wasInMapEditor =
+      active instanceof Element && active.closest('.mm-canvas, .mm-outline-page') !== null;
     editingNodeIdRef.current = null;
     newNodeRef.current = null;
     setEditingNodeId(null);
     setEditingInitialText(null);
     setEditingDraft('');
     setDesktopFormulaBarOpen(false);
+    if (wasInMapEditor || active === document.body) {
+      window.requestAnimationFrame(() => focusActiveMapView());
+    }
   }, []);
 
   const showToast = useCallback(
@@ -1278,6 +1285,23 @@ export function App(): React.ReactElement {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  // Focus the map/outline after loading a map or switching view mode (S7-02)
+  useEffect(() => {
+    if (view !== 'map' || !activeDoc || session.openingMapId || isDialogOpen()) return;
+    if (editingNodeIdRef.current !== null) return;
+    const active = document.activeElement;
+    if (
+      active instanceof Element &&
+      active.closest('input, textarea, select, [role="dialog"], [role="alertdialog"]')
+    ) {
+      return;
+    }
+    const id = window.requestAnimationFrame(() => {
+      if (!isDialogOpen() && editingNodeIdRef.current === null) focusActiveMapView();
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [activeDoc?.id, session.openingMapId, view, viewMode]);
+
   // ---------- Global Keyboard Shortcuts (DESIGN.md §6.4) ----------
   useEffect(() => {
     if (view !== 'map' || !activeDoc) return;
@@ -1330,7 +1354,15 @@ export function App(): React.ReactElement {
         return;
       }
 
+      if (e.key === 'F6') {
+        e.preventDefault();
+        cycleLandmark(e.shiftKey);
+        return;
+      }
+
       if (inInput || editingNodeId !== null) return;
+
+      const onMap = isMapShortcutTarget(e.target);
 
       if (e.key === '?' || (e.shiftKey && e.key === '/')) {
         e.preventDefault();
@@ -1347,7 +1379,7 @@ export function App(): React.ReactElement {
           e.preventDefault();
           setSearchOpen(false);
           setSearchQuery('');
-        } else {
+        } else if (onMap) {
           setSelectedNodeId(null);
         }
         return;
@@ -1355,9 +1387,6 @@ export function App(): React.ReactElement {
 
       // Typing must not change the node behind a menu
       if (contextMenu) return;
-
-      // A button of the outline reached with the keyboard keeps its own keys
-      if (inOutline && target?.closest('button') && (e.key === 'Enter' || e.key === ' ')) return;
 
       // Undo / Redo
       if (mod && e.key.toLowerCase() === 'z') {
@@ -1394,10 +1423,14 @@ export function App(): React.ReactElement {
         return;
       }
 
+      // Node shortcuts apply only when focus is on the map/outline itself (S7-02)
+      if (!onMap) return;
+
       // Node-dependent shortcuts
       if (!selectedNodeId || !activeDoc.nodes[selectedNodeId]) {
-        // The first key only brings the last selection back, it never changes anything
-        const selects = ['Tab', 'Enter', 'F2'].includes(e.key) || /^Arrow|^.$/u.test(e.key);
+        // Without a selection, Tab moves focus normally instead of trapping the keyboard (S7-02).
+        // Other navigation/edit keys restore the last selection without changing anything.
+        const selects = ['Enter', 'F2'].includes(e.key) || /^Arrow|^.$/u.test(e.key);
         if (selects && !mod && !e.altKey) {
           e.preventDefault();
           const last = lastSelectedIdRef.current;

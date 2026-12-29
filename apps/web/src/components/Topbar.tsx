@@ -408,7 +408,13 @@ export function Topbar({
   }
 
   return (
-    <header className={`mm-desktop-topbar${sidebarOpen ? ' has-sidebar' : ''}`}>
+    <header
+      className={`mm-desktop-topbar${sidebarOpen ? ' has-sidebar' : ''}`}
+      onMouseDown={(e) => {
+        // Keep focus in the canvas when clicking toolbar buttons so rapid typing continues (S7-02)
+        if (e.target instanceof Element && e.target.closest('button')) e.preventDefault();
+      }}
+    >
       {/* Left glass capsule */}
       <div className="mm-topbar-capsule mm-topbar-capsule--left mm-glass">
         <button

@@ -65,6 +65,7 @@ import { IconCheck, IconDocument, IconNote } from './Icons';
 
 export interface MindmapCanvasHandle {
   fitView: (animate?: boolean) => void;
+  focus: () => void;
   zoomIn: () => void;
   zoomOut: () => void;
   setZoom: (nextZoom: number) => void;
@@ -902,6 +903,9 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
       ref,
       () => ({
         fitView,
+        focus: () => {
+          containerRef.current?.focus({ preventScroll: true });
+        },
         zoomIn: () => {
           const el = containerRef.current;
           if (!el) return;
@@ -1804,9 +1808,13 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
         ref={containerRef}
         className={`mm-canvas${settledMapId !== doc.id ? ' is-settling' : ''}${spaceHeld ? ' is-pan-cursor' : ''}${connectFromId ? ' is-connect-mode' : ''}`}
         role="tree"
+        tabIndex={0}
         aria-label={doc.title}
-        onPointerDownCapture={() => {
+        onPointerDownCapture={(e) => {
           userInteractedForMapRef.current = true;
+          if (!editingNodeId && !(e.target instanceof Element && e.target.closest('input, textarea'))) {
+            containerRef.current?.focus({ preventScroll: true });
+          }
         }}
         onPointerDown={handlePointerDownCanvas}
         onPointerMove={handlePointerMoveCanvas}

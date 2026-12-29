@@ -298,11 +298,15 @@ export const OutlineView = forwardRef<OutlineViewHandle, OutlineViewProps>(funct
       ref={pageRef}
       className={containerClasses}
       role="tree"
+      tabIndex={0}
       aria-label={`Gliederung: ${doc.title}`}
       onMouseDown={(e) => {
         // Buttons in a row do not take the focus, so the keyboard keeps working on the selected row
         const onButton = e.target instanceof Element && e.target.closest('button');
         if (onButton && !editingNodeId) e.preventDefault();
+        if (!editingNodeId && !(e.target instanceof Element && e.target.closest('input, textarea'))) {
+          pageRef.current?.focus({ preventScroll: true });
+        }
       }}
     >
       <div className="mm-outline-inner">

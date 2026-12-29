@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef } from 'react';
 import { backStack } from '../utils/backStack';
 import { nextTabStop, pushDialog } from '../utils/dialogStack';
+import { focusActiveMapView } from '../utils/landmarks';
 
 const IGNORE_INPUT_MS = 400;
 
@@ -76,6 +77,8 @@ export function DialogShell(props: DialogShellProps): React.ReactElement {
           e.shiftKey,
         );
         (stops[next] ?? dialog).focus();
+      } else if (e.key === 'F6') {
+        /* stay inside the dialog */
       } else if (onEnter && !onButton && (e.key === 'Enter' || e.key === ' ')) {
         if (e.key === 'Enter' && !e.repeat) onEnter();
       } else {
@@ -92,8 +95,12 @@ export function DialogShell(props: DialogShellProps): React.ReactElement {
       removeLayer();
       const active = document.activeElement;
       const focusIsFree = !active || active === document.body || dialog.contains(active);
-      if (focusIsFree && opener instanceof HTMLElement && opener.isConnected) {
-        opener.focus({ preventScroll: true });
+      if (focusIsFree) {
+        if (opener instanceof HTMLElement && opener.isConnected && opener !== document.body) {
+          opener.focus({ preventScroll: true });
+        } else {
+          focusActiveMapView();
+        }
       }
     };
   }, []);
