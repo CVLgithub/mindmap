@@ -1249,20 +1249,34 @@ export function App(): React.ReactElement {
   }, [cameraTick, ctxBarDelayedVisible, selectedNode]);
 
   // Compute screen coordinates for Desktop Formula Dock while editing
+  const editorDockStartRef = useRef<{ nodeId: string; halfWidth: number } | null>(null);
   const desktopEditorDockPos = useMemo(() => {
     void cameraTick;
-    void editingDraft;
-    if (isMobile || !editingNodeId || !canvasRef.current) return null;
-    const rect = canvasRef.current.getNodeScreenRect(editingNodeId);
+    if (isMobile || !editingNodeId || !activeDoc || !canvasRef.current) return null;
+    const rect = canvasRef.current.getNodeScreenRect(editingNodeId, activeDoc);
     if (!rect) return null;
+    // The node grows away from its parent while typing. Keep the dock where it was when editing started.
+    if (editorDockStartRef.current?.nodeId !== editingNodeId) {
+      editorDockStartRef.current = {
+        nodeId: editingNodeId,
+        halfWidth: rect.centerX - rect.left,
+      };
+    }
+    const { halfWidth } = editorDockStartRef.current;
+    const node = activeDoc.nodes[editingNodeId];
+    const x = !node?.parentId
+      ? rect.centerX
+      : node.side === 'left'
+        ? rect.right - halfWidth
+        : rect.left + halfWidth;
     const spaceBelow = window.innerHeight - rect.bottom;
     const placeAbove = spaceBelow < 170 && rect.top > 180;
     return {
-      x: Math.max(220, Math.min(window.innerWidth - 220, rect.centerX)),
+      x: Math.max(220, Math.min(window.innerWidth - 220, x)),
       y: placeAbove ? rect.top - 12 : rect.bottom + 12,
       placeAbove,
     };
-  }, [cameraTick, editingDraft, editingNodeId, isMobile]);
+  }, [activeDoc, cameraTick, editingNodeId, isMobile]);
 
   const contextMenuNode =
     contextMenu && activeDoc ? activeDoc.nodes[contextMenu.nodeId] ?? null : null;

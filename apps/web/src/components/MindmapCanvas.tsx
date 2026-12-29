@@ -53,7 +53,8 @@ export interface MindmapCanvasHandle {
   setZoom: (nextZoom: number) => void;
   panToNode: (nodeId: string, options?: { minZoom?: number; targetBottomY?: number }) => void;
   insertFormulaSnippet: (snippet: FormulaSnippet) => void;
-  getNodeScreenRect: (nodeId: string) => {
+  /** `source`: pass the newest document when calling while rendering, before the canvas has it. */
+  getNodeScreenRect: (nodeId: string, source?: MindmapDocument) => {
     left: number;
     top: number;
     right: number;
@@ -199,6 +200,8 @@ interface DragState {
   targetSide?: 'left' | 'right';
 }
 
+const EMPTY_NODE_LABEL = 'Neuer Knoten';
+
 /* ================= Memoized Node Card ================= */
 interface NodeCardProps {
   mapId: string;
@@ -225,6 +228,7 @@ interface NodeCardProps {
   onAddChild: (parentId: string) => void;
   onEditDraftChange?: (text: string) => void;
   registerNodeElement: (nodeId: string, el: HTMLDivElement | null) => void;
+  onSyncSize: (nodeId: string) => void;
   registerEditorActions: (
     actions: { insertSnippet: (snippet: FormulaSnippet) => void } | null,
   ) => void;
@@ -255,6 +259,7 @@ const NodeCard = React.memo(function NodeCard({
   onAddChild,
   onEditDraftChange,
   registerNodeElement,
+  onSyncSize,
   registerEditorActions,
 }: NodeCardProps): React.ReactElement {
   const [draft, setDraft] = useState(node.text);
@@ -265,13 +270,6 @@ const NodeCard = React.memo(function NodeCard({
 
   draftRef.current = draft;
   onEditDraftChangeRef.current = onEditDraftChange;
-
-  const resizeTextarea = useCallback(() => {
-    const ta = textareaRef.current;
-    if (!ta) return;
-    ta.style.height = 'auto';
-    ta.style.height = `${ta.scrollHeight}px`;
-  }, []);
 
   // Start editing only when isEditing turns true. Re-running on later renders would reset the draft
   // while typing. Runs before paint and without a timer, so the very next key press lands in the field.
@@ -304,8 +302,6 @@ const NodeCard = React.memo(function NodeCard({
             if (!input) return;
             input.focus({ preventScroll: true });
             input.setSelectionRange(nextCursor, nextCursor);
-            input.style.height = 'auto';
-            input.style.height = `${input.scrollHeight}px`;
           });
         },
       });
@@ -320,13 +316,26 @@ const NodeCard = React.memo(function NodeCard({
         } else {
           ta.select();
         }
-        resizeTextarea();
       }
       return () => registerEditorActions(null);
     }
     return undefined;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isEditing]);
+
+  // Bring the node's size in the document in line before painting, so neither the text nor the children
+  // move: while typing, and after a commit, which only leaves an estimated size in the document.
+  const mountedRef = useRef(false);
+  useLayoutEffect(() => {
+    const ta = textareaRef.current;
+    if (ta) {
+      ta.style.height = 'auto';
+      ta.style.height = `${ta.scrollHeight}px`;
+    }
+    // The ResizeObserver measures newly mounted nodes in one batch
+    if (mountedRef.current) onSyncSize(node.id);
+    mountedRef.current = true;
+  }, [draft, isEditing, node.id, node.size, onSyncSize]);
 
   const commit = useCallback(
     (value: string) => {
@@ -426,44 +435,50 @@ const NodeCard = React.memo(function NodeCard({
 
         <div className="mm-node-content">
           {isEditing ? (
-            <textarea
-              ref={textareaRef}
-              className="mm-node-textarea"
-              value={draft}
-              rows={1}
-              enterKeyHint={isMobile ? 'done' : 'enter'}
-              aria-label="Knotentext bearbeiten"
-              onPointerDown={(e) => e.stopPropagation()}
-              onChange={(e) => {
-                setDraft(e.target.value);
-                onEditDraftChange?.(e.target.value);
-                resizeTextarea();
-              }}
-              onBlur={(e) => {
-                if (isWindowBlur(e.currentTarget)) onSaveDraft(node.id, draft);
-                else commit(draft);
-              }}
-              onKeyDown={(e) => {
-                e.stopPropagation();
-                if (e.key === 'Tab' && !e.shiftKey) {
-                  e.preventDefault();
-                  onAddChild(node.id); // commits this text first
-                } else if (
-                  e.key === 'Escape' ||
-                  e.key === 'Tab' ||
-                  (e.key === 'Enter' && !e.shiftKey)
-                ) {
-                  e.preventDefault();
-                  commit(draft);
-                }
-              }}
-            />
+            <div className="mm-node-editor">
+              {/* Same text in the same style: gives the field the size of the displayed text */}
+              <div className="mm-node-text mm-node-editor-mirror" aria-hidden="true">
+                {draft || (editingInitialText === null && !node.text ? EMPTY_NODE_LABEL : '')}
+                {'\u200b'}
+              </div>
+              <textarea
+                ref={textareaRef}
+                className="mm-node-textarea"
+                value={draft}
+                rows={1}
+                enterKeyHint={isMobile ? 'done' : 'enter'}
+                aria-label="Knotentext bearbeiten"
+                onPointerDown={(e) => e.stopPropagation()}
+                onChange={(e) => {
+                  setDraft(e.target.value);
+                  onEditDraftChange?.(e.target.value);
+                }}
+                onBlur={(e) => {
+                  if (isWindowBlur(e.currentTarget)) onSaveDraft(node.id, draft);
+                  else commit(draft);
+                }}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === 'Tab' && !e.shiftKey) {
+                    e.preventDefault();
+                    onAddChild(node.id); // commits this text first
+                  } else if (
+                    e.key === 'Escape' ||
+                    e.key === 'Tab' ||
+                    (e.key === 'Enter' && !e.shiftKey)
+                  ) {
+                    e.preventDefault();
+                    commit(draft);
+                  }
+                }}
+              />
+            </div>
           ) : (
-            <RichNodeText text={node.text} placeholder="Neuer Knoten" />
+            <RichNodeText text={node.text} placeholder={EMPTY_NODE_LABEL} />
           )}
         </div>
 
-        {node.note && node.note.trim().length > 0 && !isEditing && (
+        {node.note && node.note.trim().length > 0 && (
           <span className="mm-node-note-icon" title="Notiz vorhanden" aria-label="Notiz vorhanden">
             <IconNote size={13} />
           </span>
@@ -778,8 +793,8 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
       [commitCamera, getCanvasInsets],
     );
 
-    const getNodeScreenRect = useCallback((nodeId: string) => {
-      const node = docRef.current.nodes[nodeId];
+    const getNodeScreenRect = useCallback((nodeId: string, source = docRef.current) => {
+      const node = source.nodes[nodeId];
       const el = containerRef.current;
       if (!node || !el) return null;
       const rect = el.getBoundingClientRect();
@@ -872,8 +887,16 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
       setSettledMapId(doc.id);
     }, [doc.id, measuredMapId]);
 
-    // Included in the effect below so the node keeps clear of the editor bar while its text grows
-    const editingNodeHeight = editingNodeId ? doc.nodes[editingNodeId]?.size.height : undefined;
+    // Included in the effect below so the node keeps clear of the editor bar and the screen edges while
+    // its text grows
+    const editingNode = editingNodeId ? doc.nodes[editingNodeId] : undefined;
+    const editingNodeHeight = editingNode?.size.height;
+    const editingNodeCutOff =
+      isMobile &&
+      editingNode !== undefined &&
+      Math.abs(editingNode.position.x * camera.zoom + camera.tx - window.innerWidth / 2) +
+        (editingNode.size.width * camera.zoom) / 2 >
+        window.innerWidth / 2 - 12;
 
     // visualViewport keyboard tracking & auto-pan for editing node (DESIGN.md §5.3)
     useEffect(() => {
@@ -946,7 +969,14 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
       }
       void bottomNow;
       return undefined;
-    }, [editingNodeHeight, editingNodeId, isMobile, panToNode, zoomAroundScreenPoint]);
+    }, [
+      editingNodeCutOff,
+      editingNodeHeight,
+      editingNodeId,
+      isMobile,
+      panToNode,
+      zoomAroundScreenPoint,
+    ]);
 
     // Spacebar hold for pan mode on desktop
     useEffect(() => {
@@ -1048,6 +1078,21 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
         }
       },
       [],
+    );
+
+    const syncNodeSize = useCallback(
+      (nodeId: string) => {
+        const el = nodeElementsRef.current.get(nodeId);
+        const size = docRef.current.nodes[nodeId]?.size;
+        if (!el || !size) return;
+        const width = Math.ceil(el.offsetWidth);
+        const height = Math.ceil(el.offsetHeight);
+        if (width === 0 || height === 0) return;
+        if (Math.abs(width - size.width) >= 2 || Math.abs(height - size.height) >= 2) {
+          onMeasuredSizes([{ id: nodeId, size: { width, height } }]);
+        }
+      },
+      [onMeasuredSizes],
     );
 
     // Wheel zoom (Ctrl/Meta + wheel or trackpad pinch) & trackpad pan
@@ -1800,6 +1845,7 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
                 onAddChild={onAddChild}
                 onEditDraftChange={onEditDraftChange}
                 registerNodeElement={registerNodeElement}
+                onSyncSize={syncNodeSize}
                 registerEditorActions={registerEditorActions}
               />
             );

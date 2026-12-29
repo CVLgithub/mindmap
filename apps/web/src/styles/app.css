@@ -1030,6 +1030,8 @@ textarea:focus-visible {
 .mm-node.is-editing {
   z-index: 5;
   cursor: text;
+  /* Follow the growing text at once, otherwise its left edge trembles while typing */
+  transition: none;
 }
 
 .mm-node.is-done .mm-node-text {
@@ -1088,10 +1090,25 @@ textarea:focus-visible {
   opacity: 0.48;
 }
 
+/* The invisible mirror text sets width, line breaks and height, the field lies on top of it. */
+.mm-node-editor {
+  display: grid;
+}
+
+.mm-node-editor > * {
+  grid-area: 1 / 1;
+}
+
+.mm-node-editor-mirror {
+  visibility: hidden;
+}
+
 .mm-node-textarea {
   display: block;
-  width: 100%;
-  min-width: 96px;
+  align-self: start;
+  /* Fills the cell without adding the default width of a textarea to it */
+  width: 0;
+  min-width: 100%;
   margin: 0;
   padding: 0;
   border: none;
@@ -1105,6 +1122,17 @@ textarea:focus-visible {
   line-height: inherit;
   font-weight: inherit;
   letter-spacing: inherit;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+/* iOS insets the text of a textarea by 3 px on both sides, which would break lines earlier */
+@supports (-webkit-touch-callout: none) {
+  .mm-node-textarea {
+    min-width: calc(100% + 6px);
+    margin: 0 -3px;
+  }
 }
 
 .mm-node-textarea:focus-visible {
