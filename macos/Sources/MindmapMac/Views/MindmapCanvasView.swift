@@ -20,12 +20,16 @@ protocol MindmapCanvasDelegate: AnyObject {
     func canvasDidCancelCrossLink()
     func canvasDidRequestFit()
     func canvasDidRequestShortcutsHelp()
+    func canvasDidClickAttachment(nodeId: String, attachment: NodeAttachment)
+    func canvasDidClickPaperlessLink(_ link: PaperlessLink)
+    func canvasDidPasteImage(nodeId: String, data: Data)
 }
 
 /// Interactive CoreGraphics mindmap canvas supporting pan, zoom, dot grid, Bézier branches,
 /// dashed cross-links, checkboxes, progress pills, collapse badges, inline editing and drag-reparenting.
 final class MindmapCanvasView: NSView, NSTextViewDelegate {
     weak var delegate: MindmapCanvasDelegate?
+    var assetImageProvider: ((String, NodeAttachment) -> NSImage?)?
 
     private(set) var document: MindmapDocument = MindmapOperations.createMindmap(title: "Mindmap")
     private(set) var selectedNodeId: String?
@@ -57,6 +61,8 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     private var nodeViewRects: [String: CGRect] = [:]
     private var checkboxViewRects: [String: CGRect] = [:]
     private var collapseBadgeViewRects: [String: CGRect] = [:]
+    private var attachmentViewRects: [(nodeId: String, attachment: NodeAttachment, rect: CGRect)] = []
+    private var paperlessChipRects: [(link: PaperlessLink, rect: CGRect)] = []
 
     private var trackingArea: NSTrackingArea?
 
@@ -232,6 +238,8 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         nodeViewRects.removeAll(keepingCapacity: true)
         checkboxViewRects.removeAll(keepingCapacity: true)
         collapseBadgeViewRects.removeAll(keepingCapacity: true)
+        attachmentViewRects.removeAll(keepingCapacity: true)
+        paperlessChipRects.removeAll(keepingCapacity: true)
 
         for id in visible {
             if let node = document.nodes[id] {
@@ -350,6 +358,8 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     }
 
     private func drawCrossLinks(in ctx: CGContext, visibleIds: Set<String>, palette: MindmapPalette) {
+        let rootRect = nodeViewRects[document.rootId]
+
         for link in document.crossLinks {
             guard visibleIds.contains(link.fromId),
                   visibleIds.contains(link.toId),
@@ -358,11 +368,31 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
                 continue
             }
 
-            let (p0, dir0, p3, dir3) = nearestAnchorPoints(from: fromRect, to: toRect)
+            // Anchor on free top or bottom side midpoints (never left/right sides occupied by tree branches).
+            let rootMidY = rootRect?.midY ?? bounds.midY
+            let bothBelowRoot = (fromRect.midY > rootMidY + 32 * zoomScale) && (toRect.midY > rootMidY + 32 * zoomScale)
+            let archDownward = bothBelowRoot
+
+            let p0 = CGPoint(x: fromRect.midX, y: archDownward ? fromRect.maxY : fromRect.minY)
+            let p3 = CGPoint(x: toRect.midX, y: archDownward ? toRect.maxY : toRect.minY)
             let dist = hypot(p3.x - p0.x, p3.y - p0.y)
-            let ctrlDist = max(36 * zoomScale, dist * 0.38)
-            let p1 = CGPoint(x: p0.x + dir0.x * ctrlDist, y: p0.y + dir0.y * ctrlDist)
-            let p2 = CGPoint(x: p3.x + dir3.x * ctrlDist, y: p3.y + dir3.y * ctrlDist)
+            var lift = max(64 * zoomScale, dist * 0.22)
+
+            // Extra clearance when spanning horizontally across the central root node.
+            if let rr = rootRect {
+                let minX = min(p0.x, p3.x)
+                let maxX = max(p0.x, p3.x)
+                if minX < rr.midX && maxX > rr.midX {
+                    let neededY = archDownward ? (rr.maxY + 42 * zoomScale) : (rr.minY - 42 * zoomScale)
+                    let baseMidY = (p0.y + p3.y) / 2
+                    let clearance = archDownward ? max(0, neededY - baseMidY) : max(0, baseMidY - neededY)
+                    lift = max(lift, clearance + 28 * zoomScale)
+                }
+            }
+
+            let sign: CGFloat = archDownward ? 1.0 : -1.0
+            let p1 = CGPoint(x: p0.x, y: p0.y + sign * lift)
+            let p2 = CGPoint(x: p3.x, y: p3.y + sign * lift)
 
             let strokeColor: RGBAColor
             if let c = link.color {
@@ -398,11 +428,11 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             ctx.strokePath()
             ctx.restoreGState()
 
-            // Optional label pill at t = 0.5
+            // Optional label pill at t = 0.5 (opaque pill cleanly interrupts the dashed stroke)
             let trimmed = link.label.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
                 let mid = cubicBezierPoint(t: 0.5, p0: p0, p1: p1, p2: p2, p3: p3)
-                let font = NSFont.systemFont(ofSize: max(9, 12 * zoomScale), weight: .medium)
+                let font = NSFont.systemFont(ofSize: max(9.5, 12 * zoomScale), weight: .medium)
                 let attrs: [NSAttributedString.Key: Any] = [
                     .font: font,
                     .foregroundColor: palette.linkLabelText.nsColor
@@ -418,7 +448,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
                 ctx.setFillColor(palette.linkLabelBg.cgColor)
                 ctx.fillPath()
                 ctx.addPath(pillPath)
-                ctx.setStrokeColor(palette.borderSubtle.cgColor)
+                ctx.setStrokeColor(palette.borderMedium.cgColor)
                 ctx.setLineWidth(1.0)
                 ctx.strokePath()
                 ctx.restoreGState()
@@ -635,35 +665,180 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             contentMaxX = pillRect.minX - 8 * zoomScale
         }
 
-        // Node text (skip drawing while inline editor is open on this exact node)
+        // Node text (with Etappe 2 typographic math rendering + error badge) + Etappe 3 thumbnails + Etappe 4 Paperless chips
+        let hasAttachments = !node.attachments.isEmpty
+        let hasPaperless = !node.paperlessLinks.isEmpty
+        let reservedBelowH: CGFloat = (hasAttachments ? 82 * zoomScale : 0) + (hasPaperless ? CGFloat(min(node.paperlessLinks.count, 2)) * 22 * zoomScale + 4 * zoomScale : 0)
+        let textAreaHeight = max(14, rect.height - padV * 2 - reservedBelowH)
+        let textAreaTop = rect.minY + padV
+
         if editingNodeId != node.id || isGhost {
             let fontSize: CGFloat = (depth == 0 ? 21 : (depth == 1 ? 17 : 16)) * zoomScale
             let fontWeight: NSFont.Weight = depth == 0 ? .semibold : (depth == 1 ? .semibold : .regular)
-            let font = NSFont.systemFont(ofSize: max(8, fontSize), weight: fontWeight)
+            let baseFont = NSFont.systemFont(ofSize: max(8, fontSize), weight: fontWeight)
             let para = NSMutableParagraphStyle()
             para.lineBreakMode = .byWordWrapping
             para.alignment = depth == 0 && node.task == nil && progress.total == 0 ? .center : .left
 
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: font,
-                .foregroundColor: textColor.nsColor,
-                .paragraphStyle: para
-            ]
+            let segments = MathSupport.parseMathSegments(node.text)
+            let hasMathSegs = segments.contains { $0.isMath }
+            let hasDisplayMath = segments.contains {
+                if case .displayMath = $0 { return true }
+                return false
+            }
+            let mathErrors = segments.compactMap { seg -> String? in
+                guard seg.isMath else { return nil }
+                return MathSupport.validateLatex(seg.content)
+            }
+
+            let attributed: NSAttributedString
+            if hasMathSegs {
+                let built = NSMutableAttributedString()
+                let mathFont = NSFontManager.shared.convert(baseFont, toHaveTrait: .italicFontMask)
+                for seg in segments {
+                    switch seg {
+                    case .text(let t):
+                        built.append(NSAttributedString(string: t, attributes: [
+                            .font: baseFont,
+                            .foregroundColor: textColor.nsColor,
+                            .paragraphStyle: para
+                        ]))
+                    case .inlineMath(let latex):
+                        let isValid = MathSupport.validateLatex(latex) == nil
+                        let rendered = isValid ? MathSupport.renderMathUnicode(latex) : seg.raw
+                        built.append(NSAttributedString(string: rendered, attributes: [
+                            .font: mathFont,
+                            .foregroundColor: (isValid ? textColor : palette.danger).nsColor,
+                            .paragraphStyle: para
+                        ]))
+                    case .displayMath(let latex):
+                        let isValid = MathSupport.validateLatex(latex) == nil
+                        let rendered = isValid ? MathSupport.renderMathUnicode(latex) : seg.raw
+                        built.append(NSAttributedString(string: rendered, attributes: [
+                            .font: mathFont,
+                            .foregroundColor: (isValid ? textColor : palette.danger).nsColor,
+                            .paragraphStyle: para
+                        ]))
+                    }
+                }
+                attributed = built
+            } else {
+                attributed = NSAttributedString(string: node.text, attributes: [
+                    .font: baseFont,
+                    .foregroundColor: textColor.nsColor,
+                    .paragraphStyle: para
+                ])
+            }
+
             let availW = max(12, contentMaxX - contentMinX)
-            let availH = max(12, rect.height - padV * 2)
-            let measured = (node.text as NSString).boundingRect(
-                with: NSSize(width: availW, height: availH + 20),
-                options: [.usesLineFragmentOrigin, .usesFontLeading],
-                attributes: attrs
+            let measured = attributed.boundingRect(
+                with: NSSize(width: availW, height: textAreaHeight + 24),
+                options: [.usesLineFragmentOrigin, .usesFontLeading]
             )
-            let drawH = min(availH, ceil(measured.height))
-            let textRect = CGRect(
-                x: contentMinX,
-                y: rect.midY - drawH / 2,
-                width: availW,
-                height: drawH + 2
-            )
-            (node.text as NSString).draw(with: textRect, options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: attrs)
+            let drawH = min(textAreaHeight, ceil(measured.height))
+            let drawY = (hasAttachments || hasPaperless) ? textAreaTop : (rect.midY - drawH / 2)
+            let textRect = CGRect(x: contentMinX, y: drawY, width: availW, height: drawH + 2)
+
+            if hasDisplayMath && mathErrors.isEmpty {
+                let tintBg = (depth == 0) ? RGBAColor.white(0.10) : palette.surfaceSubtle.withAlpha(0.7)
+                let boxRect = textRect.insetBy(dx: -4 * zoomScale, dy: -2 * zoomScale)
+                let boxPath = CGPath(roundedRect: boxRect, cornerWidth: 6 * zoomScale, cornerHeight: 6 * zoomScale, transform: nil)
+                ctx.saveGState()
+                ctx.addPath(boxPath)
+                ctx.setFillColor(tintBg.cgColor)
+                ctx.fillPath()
+                ctx.restoreGState()
+            }
+
+            attributed.draw(with: textRect, options: [.usesLineFragmentOrigin, .usesFontLeading])
+
+            // Calm math syntax error badge if any formula in this node has invalid LaTeX (never crashes)
+            if !mathErrors.isEmpty && !isGhost {
+                let errText = "Formelfehler" as NSString
+                let errFont = NSFont.systemFont(ofSize: max(7.5, 10 * zoomScale), weight: .semibold)
+                let errAttrs: [NSAttributedString.Key: Any] = [.font: errFont, .foregroundColor: palette.danger.nsColor]
+                let eSize = errText.size(withAttributes: errAttrs)
+                let eRect = CGRect(x: rect.maxX - eSize.width - 14 * zoomScale, y: rect.minY + 3 * zoomScale, width: eSize.width + 10 * zoomScale, height: eSize.height + 3 * zoomScale)
+                let ePath = CGPath(roundedRect: eRect, cornerWidth: eRect.height / 2, cornerHeight: eRect.height / 2, transform: nil)
+                ctx.saveGState()
+                ctx.addPath(ePath)
+                ctx.setFillColor(palette.dangerSoft.cgColor)
+                ctx.fillPath()
+                ctx.restoreGState()
+                errText.draw(in: CGRect(x: eRect.minX + 5 * zoomScale, y: eRect.minY + 1.5 * zoomScale, width: eSize.width, height: eSize.height), withAttributes: errAttrs)
+            }
+        }
+
+        // Etappe 3: Attachment thumbnail preview inside node
+        var extraCursorY = textAreaTop + textAreaHeight + 4 * zoomScale
+        if let firstAttachment = node.attachments.first {
+            let thumbW = min(144 * zoomScale, max(48, rect.width - padH * 2))
+            let thumbH = 74 * zoomScale
+            let thumbRect = CGRect(x: rect.minX + padH, y: extraCursorY, width: thumbW, height: thumbH)
+            if !isGhost {
+                attachmentViewRects.append((nodeId: node.id, attachment: firstAttachment, rect: thumbRect))
+            }
+            let tPath = CGPath(roundedRect: thumbRect, cornerWidth: 7 * zoomScale, cornerHeight: 7 * zoomScale, transform: nil)
+            ctx.saveGState()
+            ctx.addPath(tPath)
+            ctx.setFillColor(palette.surfaceSubtle.cgColor)
+            ctx.fillPath()
+            if let img = assetImageProvider?(document.id, firstAttachment) {
+                ctx.saveGState()
+                ctx.addPath(tPath)
+                ctx.clip()
+                img.draw(in: thumbRect, from: .zero, operation: .sourceOver, fraction: 1.0, respectFlipped: true, hints: nil)
+                ctx.restoreGState()
+            } else {
+                let placeholder = (firstAttachment.type == .sketch ? "Skizze" : "Bild") as NSString
+                let pAttrs: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.systemFont(ofSize: max(8, 11 * zoomScale), weight: .medium),
+                    .foregroundColor: palette.textSecondary.nsColor
+                ]
+                let pSize = placeholder.size(withAttributes: pAttrs)
+                placeholder.draw(in: CGRect(x: thumbRect.midX - pSize.width / 2, y: thumbRect.midY - pSize.height / 2, width: pSize.width, height: pSize.height), withAttributes: pAttrs)
+            }
+            ctx.addPath(tPath)
+            ctx.setStrokeColor(palette.borderSubtle.cgColor)
+            ctx.setLineWidth(1.0)
+            ctx.strokePath()
+            ctx.restoreGState()
+
+            extraCursorY += thumbH + 6 * zoomScale
+        }
+
+        // Etappe 4: Paperless-ngx document chips inside node
+        if hasPaperless {
+            let chipFont = NSFont.systemFont(ofSize: max(7.5, 10.5 * zoomScale), weight: .medium)
+            let chipMaxW = max(54, rect.width - padH * 2)
+            let chipH = max(14, 19 * zoomScale)
+            for link in node.paperlessLinks.prefix(2) {
+                let chipRect = CGRect(x: rect.minX + padH, y: extraCursorY, width: chipMaxW, height: chipH)
+                if !isGhost {
+                    paperlessChipRects.append((link: link, rect: chipRect))
+                }
+                let cPath = CGPath(roundedRect: chipRect, cornerWidth: chipH / 2, cornerHeight: chipH / 2, transform: nil)
+                ctx.saveGState()
+                ctx.addPath(cPath)
+                ctx.setFillColor((depth == 0 ? RGBAColor.white(0.14) : palette.accentSoft).cgColor)
+                ctx.fillPath()
+                ctx.restoreGState()
+
+                let para = NSMutableParagraphStyle()
+                para.lineBreakMode = .byTruncatingTail
+                let labelStr = "Dok: \(link.title)" as NSString
+                let cAttrs: [NSAttributedString.Key: Any] = [
+                    .font: chipFont,
+                    .foregroundColor: (depth == 0 ? palette.nodeRootText : palette.accentText).nsColor,
+                    .paragraphStyle: para
+                ]
+                let textH = max(10, 14 * zoomScale)
+                labelStr.draw(
+                    in: CGRect(x: chipRect.minX + 8 * zoomScale, y: chipRect.midY - textH / 2, width: chipMaxW - 16 * zoomScale, height: textH),
+                    withAttributes: cAttrs
+                )
+                extraCursorY += chipH + 4 * zoomScale
+            }
         }
 
         // Collapse badge ("+N") with 12 pt branch stub (DESIGN.md §4.6)
@@ -721,34 +896,6 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     }
 
     // MARK: - Geometry Math
-
-    private func nearestAnchorPoints(from a: CGRect, to b: CGRect) -> (CGPoint, CGPoint, CGPoint, CGPoint) {
-        let aSides: [(CGPoint, CGPoint)] = [
-            (CGPoint(x: a.maxX, y: a.midY), CGPoint(x: 1, y: 0)),
-            (CGPoint(x: a.minX, y: a.midY), CGPoint(x: -1, y: 0)),
-            (CGPoint(x: a.midX, y: a.minY), CGPoint(x: 0, y: -1)),
-            (CGPoint(x: a.midX, y: a.maxY), CGPoint(x: 0, y: 1))
-        ]
-        let bSides: [(CGPoint, CGPoint)] = [
-            (CGPoint(x: b.maxX, y: b.midY), CGPoint(x: 1, y: 0)),
-            (CGPoint(x: b.minX, y: b.midY), CGPoint(x: -1, y: 0)),
-            (CGPoint(x: b.midX, y: b.minY), CGPoint(x: 0, y: -1)),
-            (CGPoint(x: b.midX, y: b.maxY), CGPoint(x: 0, y: 1))
-        ]
-
-        var bestDist = CGFloat.greatestFiniteMagnitude
-        var best = (aSides[0].0, aSides[0].1, bSides[0].0, bSides[0].1)
-        for sa in aSides {
-            for sb in bSides {
-                let d = hypot(sa.0.x - sb.0.x, sa.0.y - sb.0.y)
-                if d < bestDist {
-                    bestDist = d
-                    best = (sa.0, sa.1, sb.0, sb.1)
-                }
-            }
-        }
-        return best
-    }
 
     private func cubicBezierPoint(t: CGFloat, p0: CGPoint, p1: CGPoint, p2: CGPoint, p3: CGPoint) -> CGPoint {
         let u = 1 - t
@@ -822,6 +969,19 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         // 2. Checkbox click
         if let cbNodeId = hitCheckbox(at: point) {
             delegate?.canvasDidToggleTaskChecked(cbNodeId)
+            return
+        }
+
+        // 2b. Attachment thumbnail click -> Lightbox
+        for entry in attachmentViewRects where entry.rect.contains(point) {
+            delegate?.canvasDidSelectNode(entry.nodeId)
+            delegate?.canvasDidClickAttachment(nodeId: entry.nodeId, attachment: entry.attachment)
+            return
+        }
+
+        // 2c. Paperless document chip click -> Open in browser
+        for entry in paperlessChipRects where entry.rect.contains(point) {
+            delegate?.canvasDidClickPaperlessLink(entry.link)
             return
         }
 
@@ -1110,19 +1270,26 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         let depth = MindmapOperations.nodeDepth(in: document, nodeId: nodeId)
         let palette = MindmapTheme.palette(for: effectiveAppearance)
 
-        let container = NSView(frame: rect.insetBy(dx: -2, dy: -2))
+        // Inline editor sizing: ensure crisp minimum readable frame even when zoomed out
+        let editorWidth = max(rect.width + 8, 160)
+        let editorHeight = max(rect.height + 6, 38)
+        let editorFrame = CGRect(
+            x: rect.midX - editorWidth / 2,
+            y: rect.midY - editorHeight / 2,
+            width: editorWidth,
+            height: editorHeight
+        )
+        let container = NSView(frame: editorFrame)
         container.wantsLayer = true
-        container.layer?.cornerRadius = min((depth == 0 ? 18 : (depth == 1 ? 14 : 10)) * zoomScale, rect.height / 2)
+        container.layer?.cornerRadius = min((depth == 0 ? 18 : (depth == 1 ? 14 : 10)) * max(0.8, zoomScale), editorHeight / 2)
         container.layer?.cornerCurve = .continuous
         container.layer?.backgroundColor = (depth == 0 ? palette.nodeRootBg : palette.surface).cgColor
         container.layer?.borderWidth = 2.0
         container.layer?.borderColor = palette.nodeSelectedRing.cgColor
 
-        let scroll = NSScrollView(frame: container.bounds.insetBy(dx: 6, dy: 4))
-        scroll.drawsBackground = false
+        let scroll = OverlayScrollView(frame: container.bounds.insetBy(dx: 8, dy: 5))
         scroll.hasVerticalScroller = false
         scroll.hasHorizontalScroller = false
-        scroll.borderType = .noBorder
         scroll.autoresizingMask = [.width, .height]
 
         let tv = InlineEditorTextView(frame: scroll.bounds)
@@ -1181,11 +1348,92 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             return
         }
         let rect = viewRect(for: node)
-        container.frame = rect.insetBy(dx: -2, dy: -2)
+        let editorWidth = max(rect.width + 8, 160)
+        let editorHeight = max(rect.height + 6, 38)
+        container.frame = CGRect(
+            x: rect.midX - editorWidth / 2,
+            y: rect.midY - editorHeight / 2,
+            width: editorWidth,
+            height: editorHeight
+        )
     }
 
     func textDidEndEditing(_ notification: Notification) {
         finishInlineEditing(commit: true)
+    }
+
+    // MARK: - Etappe 3: Clipboard Image Paste (⌘V on selected node)
+
+    @objc func paste(_ sender: Any?) {
+        guard editingNodeId == nil, let nodeId = selectedNodeId else { return }
+        let pb = NSPasteboard.general
+        if let png = pb.data(forType: .png), !png.isEmpty {
+            delegate?.canvasDidPasteImage(nodeId: nodeId, data: png)
+            return
+        }
+        if let tiff = pb.data(forType: .tiff),
+           let rep = NSBitmapImageRep(data: tiff),
+           let png = rep.representation(using: .png, properties: [:]) {
+            delegate?.canvasDidPasteImage(nodeId: nodeId, data: png)
+            return
+        }
+    }
+
+    // MARK: - Etappe 5: Full-Canvas PNG (2x) & PDF Export
+
+    func renderExportPNGData(scale: CGFloat = 2.0) -> Data? {
+        let offscreen = makeExportCanvasView()
+        let pixelW = max(1, Int((offscreen.bounds.width * scale).rounded()))
+        let pixelH = max(1, Int((offscreen.bounds.height * scale).rounded()))
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: pixelW,
+            pixelsHigh: pixelH,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else {
+            return nil
+        }
+        rep.size = offscreen.bounds.size
+        NSGraphicsContext.saveGraphicsState()
+        if let ctx = NSGraphicsContext(bitmapImageRep: rep) {
+            // The canvas is flipped, a bitmap context is not: without this the image is upside down.
+            let cg = ctx.cgContext
+            cg.translateBy(x: 0, y: offscreen.bounds.height)
+            cg.scaleBy(x: 1, y: -1)
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: cg, flipped: true)
+            offscreen.draw(offscreen.bounds)
+            ctx.flushGraphics()
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        return rep.representation(using: .png, properties: [:])
+    }
+
+    func renderExportPDFData() -> Data {
+        let offscreen = makeExportCanvasView()
+        return offscreen.dataWithPDF(inside: offscreen.bounds)
+    }
+
+    private func makeExportCanvasView() -> MindmapCanvasView {
+        let box = LayoutEngine.boundingBox(of: document)
+        let pad: CGFloat = 64
+        let width = max(640, ceil(CGFloat(box.width)) + pad * 2)
+        let height = max(420, ceil(CGFloat(box.height)) + pad * 2)
+
+        let exportView = MindmapCanvasView(frame: NSRect(x: 0, y: 0, width: width, height: height))
+        exportView.appearance = effectiveAppearance
+        exportView.assetImageProvider = assetImageProvider
+        exportView.document = document
+        exportView.selectedNodeId = nil
+        exportView.zoomScale = 1.0
+        exportView.canvasOrigin = CGPoint(x: width / 2 - CGFloat(box.midX), y: height / 2 - CGFloat(box.midY))
+        exportView.hasInitializedOrigin = true
+        return exportView
     }
 }
 

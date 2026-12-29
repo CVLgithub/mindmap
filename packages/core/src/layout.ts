@@ -1,3 +1,4 @@
+import { parseMathSegments } from './math.js';
 import type { MindmapDocument, MindmapNode, NodeSide, Rect, Size } from './types.js';
 
 const ROOT_MIN_WIDTH = 148;
@@ -5,6 +6,7 @@ const ROOT_MIN_HEIGHT = 48;
 const NODE_MIN_WIDTH = 96;
 const NODE_MIN_HEIGHT = 36;
 const MAX_LINE_CHARS = 28;
+const TALL_LATEX_PATTERN = /\\(frac|dfrac|tfrac|int|oint|iint|sum|prod|sqrt|begin|lim|binom)\b/;
 
 export interface SizeEstimateOptions {
   hasProgressPill?: boolean;
@@ -39,6 +41,30 @@ export function estimateNodeSize(
     }
   }
 
+  // Reserve extra vertical & horizontal breathing room for LaTeX formulas
+  // so nodes never overlap before DOM/KaTeX ResizeObserver reports exact sizes.
+  let mathHeightExtra = 0;
+  let mathWidthExtra = 0;
+  if (rawText.includes('$')) {
+    const segments = parseMathSegments(rawText);
+    let tallInlineCount = 0;
+    for (const seg of segments) {
+      if (seg.type === 'display-math') {
+        const isTall = TALL_LATEX_PATTERN.test(seg.content);
+        mathHeightExtra += isTall ? 40 : 24;
+        mathWidthExtra = Math.max(mathWidthExtra, 36);
+      } else if (seg.type === 'inline-math') {
+        if (TALL_LATEX_PATTERN.test(seg.content)) {
+          tallInlineCount += 1;
+        }
+        mathWidthExtra = Math.max(mathWidthExtra, 16);
+      }
+    }
+    if (tallInlineCount > 0) {
+      mathHeightExtra += Math.min(tallInlineCount, 3) * 16;
+    }
+  }
+
   const checkboxExtra = node.task !== null ? 24 : 0;
   const progressExtra = options?.hasProgressPill ? 42 : 0;
   const badgeHeightExtra =
@@ -47,14 +73,14 @@ export function estimateNodeSize(
   const width = Math.ceil(
     Math.max(
       isRoot ? ROOT_MIN_WIDTH : NODE_MIN_WIDTH,
-      longestLineChars * charWidth + padX + checkboxExtra + progressExtra,
+      longestLineChars * charWidth + padX + checkboxExtra + progressExtra + mathWidthExtra,
     ),
   );
 
   const height = Math.ceil(
     Math.max(
       isRoot ? ROOT_MIN_HEIGHT : NODE_MIN_HEIGHT,
-      visualLineCount * lineHeight + padY + badgeHeightExtra,
+      visualLineCount * lineHeight + padY + badgeHeightExtra + mathHeightExtra,
     ),
   );
 

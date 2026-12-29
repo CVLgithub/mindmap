@@ -4,11 +4,13 @@ import * as path from 'node:path';
 import {
   computeLayout,
   createMindmap,
+  generateId,
   generateMarkdown,
   isValidId,
   slugifyTitle,
   validateDocument,
   type MindmapDocument,
+  type NodeAttachment,
 } from '@mindmap/core';
 import {
   AlreadyExistsError,
@@ -19,6 +21,7 @@ import {
 } from './errors.js';
 
 export const HISTORY_LIMIT = 20;
+export const MAX_ASSET_BYTES = 15 * 1024 * 1024; // 15 MiB
 
 const TRASH_DIR_NAME = '.trash';
 const TRASH_META_FILE = '.trash-meta.json';
@@ -26,6 +29,25 @@ const HISTORY_DIR_NAME = '.history';
 const ASSETS_DIR_NAME = 'assets';
 const MAP_JSON_FILE = 'map.json';
 const MAP_MD_FILE = 'map.md';
+
+const SAFE_ASSET_FILENAME_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+
+const MIME_TO_EXT: Record<string, string> = {
+  'image/png': '.png',
+  'image/jpeg': '.jpg',
+  'image/webp': '.webp',
+  'image/gif': '.gif',
+  'image/svg+xml': '.svg',
+};
+
+const EXT_TO_MIME: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.svg': 'image/svg+xml',
+};
 
 export interface MapSummary {
   id: string;
@@ -65,11 +87,41 @@ export interface RestoreTrashResult {
   renamed: boolean;
 }
 
+export interface SaveAssetInput {
+  filename?: string;
+  mimeType: string;
+  buffer: Uint8Array;
+  type: 'image' | 'sketch';
+  width?: number;
+  height?: number;
+  alt?: string;
+}
+
+export interface SaveAssetResult {
+  attachment: NodeAttachment;
+  url: string;
+}
+
+export interface ReadAssetResult {
+  buffer: Buffer;
+  mimeType: string;
+}
+
+export interface UpdateAssetResult {
+  filename: string;
+  mimeType: string;
+  size: number;
+  url: string;
+}
+
 /**
  * Writes a file atomically: temp file in same directory -> fsync -> close -> rename.
  * Cleans up the temporary file if any step fails.
  */
-export async function writeFileAtomic(filePath: string, content: string): Promise<void> {
+export async function writeFileAtomic(
+  filePath: string,
+  content: string | Uint8Array,
+): Promise<void> {
   const dir = path.dirname(filePath);
   const base = path.basename(filePath);
   await fs.mkdir(dir, { recursive: true });
@@ -80,7 +132,11 @@ export async function writeFileAtomic(filePath: string, content: string): Promis
 
   try {
     handle = await fs.open(tmpPath, 'wx', 0o644);
-    await handle.writeFile(content, 'utf8');
+    if (typeof content === 'string') {
+      await handle.writeFile(content, 'utf8');
+    } else {
+      await handle.writeFile(content);
+    }
     await handle.sync();
     await handle.close();
     handle = undefined;
@@ -111,6 +167,20 @@ function assertValidEntityId(id: string, label = 'id'): void {
   }
 }
 
+function assertValidAssetFilename(filename: string): void {
+  if (
+    typeof filename !== 'string' ||
+    !SAFE_ASSET_FILENAME_PATTERN.test(filename) ||
+    filename.includes('..') ||
+    filename.includes('/') ||
+    filename.includes('\\')
+  ) {
+    throw new InvalidIdError(
+      `Invalid asset filename "${filename}". Allowed pattern: ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$.`,
+    );
+  }
+}
+
 function assertWithinDir(baseDir: string, resolvedTarget: string): void {
   const normalizedBase = path.resolve(baseDir);
   const normalizedTarget = path.resolve(resolvedTarget);
@@ -124,6 +194,33 @@ function assertWithinDir(baseDir: string, resolvedTarget: string): void {
 
 function formatJson(value: unknown): string {
   return `${JSON.stringify(value, null, 2)}\n`;
+}
+
+function assertValidSvgBuffer(buffer: Uint8Array): void {
+  const text = Buffer.from(buffer).toString('utf8').trim();
+  if (!text.startsWith('<svg') && !text.startsWith('<?xml')) {
+    throw new ValidationError('SVG content must start with <svg or <?xml.');
+  }
+}
+
+function sanitizeRequestedFilename(rawFilename: string, requiredExt: string): string {
+  const base = path.basename(rawFilename).trim();
+  if (
+    !SAFE_ASSET_FILENAME_PATTERN.test(base) ||
+    base.includes('..') ||
+    rawFilename.includes('/') ||
+    rawFilename.includes('\\')
+  ) {
+    throw new InvalidIdError(`Invalid asset filename "${rawFilename}".`);
+  }
+  const currentExt = path.extname(base).toLowerCase();
+  const stem = (currentExt ? base.slice(0, -currentExt.length) : base)
+    .replace(/[^a-zA-Z0-9._-]/g, '-')
+    .slice(0, 96);
+  const safeStem = /^[a-zA-Z0-9]/.test(stem) ? stem : `asset-${stem}`;
+  const combined = `${safeStem}${requiredExt}`;
+  assertValidAssetFilename(combined);
+  return combined;
 }
 
 export class FileSystemStorage {
@@ -180,6 +277,14 @@ export class FileSystemStorage {
     const historyDir = path.join(mapDir, HISTORY_DIR_NAME);
     const target = path.resolve(historyDir, `${versionId}.json`);
     assertWithinDir(historyDir, target);
+    return target;
+  }
+
+  private resolveAssetFile(mapDir: string, filename: string): string {
+    assertValidAssetFilename(filename);
+    const assetsDir = path.join(mapDir, ASSETS_DIR_NAME);
+    const target = path.resolve(assetsDir, filename);
+    assertWithinDir(assetsDir, target);
     return target;
   }
 
@@ -246,6 +351,34 @@ export class FileSystemStorage {
       }
     }
     return `${originalId.slice(0, 100)}-${randomBytes(4).toString('hex')}`;
+  }
+
+  private async pickUniqueAssetFilename(
+    assetsDir: string,
+    preferred: string | undefined,
+    prefix: 'img' | 'sketch',
+    ext: string,
+  ): Promise<string> {
+    if (preferred !== undefined && preferred.trim().length > 0) {
+      const sanitized = sanitizeRequestedFilename(preferred, ext);
+      if (!(await pathExists(path.join(assetsDir, sanitized)))) {
+        return sanitized;
+      }
+      const stem = sanitized.slice(0, -ext.length).slice(0, 88);
+      for (let i = 2; i < 1000; i++) {
+        const candidate = `${stem}-${i}${ext}`;
+        if (
+          SAFE_ASSET_FILENAME_PATTERN.test(candidate) &&
+          !(await pathExists(path.join(assetsDir, candidate)))
+        ) {
+          return candidate;
+        }
+      }
+    }
+
+    const stamp = Date.now().toString(36);
+    const rand = randomBytes(4).toString('hex');
+    return `${prefix}-${stamp}-${rand}${ext}`;
   }
 
   private async saveHistorySnapshot(mapDir: string, doc: MindmapDocument): Promise<string> {
@@ -603,6 +736,13 @@ export class FileSystemStorage {
     return versions;
   }
 
+  async getHistoryVersion(id: string, versionId: string): Promise<MindmapDocument> {
+    const mapDir = this.resolveMapDir(id);
+    await this.readMapJson(path.join(mapDir, MAP_JSON_FILE));
+    const snapshotPath = this.resolveHistoryFile(mapDir, versionId);
+    return this.readMapJson(snapshotPath);
+  }
+
   async restoreHistoryVersion(id: string, versionId: string): Promise<MindmapDocument> {
     assertValidEntityId(id, 'map id');
     assertValidEntityId(versionId, 'version id');
@@ -626,5 +766,203 @@ export class FileSystemStorage {
       await this.writeMapFiles(mapDir, restored);
       return restored;
     });
+  }
+
+  // --- Etappe 3: Assets (Images & SVG Sketches) ---
+
+  async saveAsset(mapId: string, input: SaveAssetInput): Promise<SaveAssetResult> {
+    assertValidEntityId(mapId, 'map id');
+
+    const normalizedMime = input.mimeType.split(';')[0]!.trim().toLowerCase();
+    const ext = MIME_TO_EXT[normalizedMime];
+    if (!ext) {
+      throw new ValidationError(
+        `Unsupported asset MIME type "${input.mimeType}". Allowed: ${Object.keys(MIME_TO_EXT).join(', ')}.`,
+      );
+    }
+
+    if (input.type !== 'image' && input.type !== 'sketch') {
+      throw new ValidationError('Asset type must be "image" or "sketch".');
+    }
+
+    if (input.type === 'sketch' && normalizedMime !== 'image/svg+xml') {
+      throw new ValidationError('Sketches must use MIME type "image/svg+xml".');
+    }
+
+    if (input.buffer.byteLength === 0) {
+      throw new ValidationError('Asset file must not be empty.');
+    }
+
+    if (input.buffer.byteLength > MAX_ASSET_BYTES) {
+      throw new ValidationError(`Asset exceeds maximum size of ${MAX_ASSET_BYTES} bytes.`);
+    }
+
+    if (normalizedMime === 'image/svg+xml') {
+      assertValidSvgBuffer(input.buffer);
+    }
+
+    return this.withLock(`asset:${mapId}`, async () => {
+      const mapDir = this.resolveMapDir(mapId);
+      // Verify map exists
+      await this.readMapJson(path.join(mapDir, MAP_JSON_FILE));
+
+      const assetsDir = path.join(mapDir, ASSETS_DIR_NAME);
+      await fs.mkdir(assetsDir, { recursive: true });
+
+      const safeFilename = await this.pickUniqueAssetFilename(
+        assetsDir,
+        input.filename,
+        input.type === 'sketch' ? 'sketch' : 'img',
+        ext,
+      );
+
+      const targetPath = this.resolveAssetFile(mapDir, safeFilename);
+      await writeFileAtomic(targetPath, input.buffer);
+
+      const attachment: NodeAttachment = {
+        id: generateId('att'),
+        type: input.type,
+        filename: safeFilename,
+        mimeType: normalizedMime,
+        createdAt: new Date().toISOString(),
+      };
+      if (typeof input.width === 'number' && Number.isFinite(input.width) && input.width > 0) {
+        attachment.width = Math.round(input.width);
+      }
+      if (typeof input.height === 'number' && Number.isFinite(input.height) && input.height > 0) {
+        attachment.height = Math.round(input.height);
+      }
+      if (typeof input.alt === 'string' && input.alt.length > 0) {
+        attachment.alt = input.alt;
+      }
+
+      return {
+        attachment,
+        url: `/api/maps/${mapId}/assets/${safeFilename}`,
+      };
+    });
+  }
+
+  async updateAsset(
+    mapId: string,
+    filename: string,
+    buffer: Uint8Array,
+  ): Promise<UpdateAssetResult> {
+    assertValidEntityId(mapId, 'map id');
+    assertValidAssetFilename(filename);
+
+    if (path.extname(filename).toLowerCase() !== '.svg') {
+      throw new ValidationError('Only SVG sketch assets (.svg) can be updated in place.');
+    }
+
+    if (buffer.byteLength === 0) {
+      throw new ValidationError('SVG content must not be empty.');
+    }
+
+    if (buffer.byteLength > MAX_ASSET_BYTES) {
+      throw new ValidationError(`Asset exceeds maximum size of ${MAX_ASSET_BYTES} bytes.`);
+    }
+
+    assertValidSvgBuffer(buffer);
+
+    return this.withLock(`asset:${mapId}`, async () => {
+      const mapDir = this.resolveMapDir(mapId);
+      await this.readMapJson(path.join(mapDir, MAP_JSON_FILE));
+
+      const targetPath = this.resolveAssetFile(mapDir, filename);
+      if (!(await pathExists(targetPath))) {
+        throw new NotFoundError(`Asset "${filename}" not found.`);
+      }
+
+      await writeFileAtomic(targetPath, buffer);
+      return {
+        filename,
+        mimeType: 'image/svg+xml',
+        size: buffer.byteLength,
+        url: `/api/maps/${mapId}/assets/${filename}`,
+      };
+    });
+  }
+
+  async readAsset(mapId: string, filename: string): Promise<ReadAssetResult> {
+    const mapDir = this.resolveMapDir(mapId);
+    await this.readMapJson(path.join(mapDir, MAP_JSON_FILE));
+
+    const targetPath = this.resolveAssetFile(mapDir, filename);
+    let buffer: Buffer;
+    try {
+      buffer = await fs.readFile(targetPath);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        throw new NotFoundError(`Asset "${filename}" not found.`);
+      }
+      throw err;
+    }
+
+    const ext = path.extname(filename).toLowerCase();
+    const mimeType = EXT_TO_MIME[ext] ?? 'application/octet-stream';
+    return { buffer, mimeType };
+  }
+
+  async deleteAsset(mapId: string, filename: string): Promise<void> {
+    assertValidEntityId(mapId, 'map id');
+    assertValidAssetFilename(filename);
+
+    return this.withLock(`asset:${mapId}`, async () => {
+      const mapDir = this.resolveMapDir(mapId);
+      await this.readMapJson(path.join(mapDir, MAP_JSON_FILE));
+
+      const targetPath = this.resolveAssetFile(mapDir, filename);
+      try {
+        await fs.unlink(targetPath);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+          throw new NotFoundError(`Asset "${filename}" not found.`);
+        }
+        throw err;
+      }
+    });
+  }
+
+  /**
+   * Collects all active maps (`<id>/map.json`, `<id>/map.md`, `<id>/assets/*`)
+   * as raw byte entries for ZIP export.
+   */
+  async collectZipEntries(): Promise<Record<string, Uint8Array>> {
+    const summaries = await this.listMaps();
+    const zipEntries: Record<string, Uint8Array> = {};
+
+    for (const summary of summaries) {
+      const mapDir = this.resolveMapDir(summary.id);
+
+      const jsonPath = path.join(mapDir, MAP_JSON_FILE);
+      if (await pathExists(jsonPath)) {
+        zipEntries[`${summary.id}/${MAP_JSON_FILE}`] = new Uint8Array(
+          await fs.readFile(jsonPath),
+        );
+      }
+
+      const mdPath = path.join(mapDir, MAP_MD_FILE);
+      if (await pathExists(mdPath)) {
+        zipEntries[`${summary.id}/${MAP_MD_FILE}`] = new Uint8Array(
+          await fs.readFile(mdPath),
+        );
+      }
+
+      const assetsDir = path.join(mapDir, ASSETS_DIR_NAME);
+      if (await pathExists(assetsDir)) {
+        const assetFiles = await fs.readdir(assetsDir, { withFileTypes: true });
+        for (const entry of assetFiles) {
+          if (!entry.isFile() || entry.name.startsWith('.')) continue;
+          if (!SAFE_ASSET_FILENAME_PATTERN.test(entry.name)) continue;
+          const filePath = path.join(assetsDir, entry.name);
+          zipEntries[`${summary.id}/${ASSETS_DIR_NAME}/${entry.name}`] = new Uint8Array(
+            await fs.readFile(filePath),
+          );
+        }
+      }
+    }
+
+    return zipEntries;
   }
 }

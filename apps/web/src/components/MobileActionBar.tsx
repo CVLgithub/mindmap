@@ -4,13 +4,17 @@ import { BRANCH_COLORS } from '../utils/format';
 import {
   IconAddChild,
   IconAddSibling,
+  IconBrush,
+  IconCamera,
   IconCheckCircle,
   IconCheckSquare,
   IconCollapse,
+  IconDocument,
   IconDuplicate,
   IconEdit,
   IconExpand,
   IconFit,
+  IconImage,
   IconLink,
   IconMore,
   IconPlus,
@@ -38,6 +42,10 @@ interface MobileActionBarProps {
   onSetColor: (color: NodeColorId | null) => void;
   onToggleCollapse: () => void;
   onStartConnect: () => void;
+  onPickImage: () => void;
+  onPickCamera: () => void;
+  onDrawSketch: () => void;
+  onLinkPaperless: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
   onFitView: () => void;
@@ -62,6 +70,10 @@ export function MobileActionBar({
   onSetColor,
   onToggleCollapse,
   onStartConnect,
+  onPickImage,
+  onPickCamera,
+  onDrawSketch,
+  onLinkPaperless,
   onDuplicate,
   onDelete,
   onFitView,
@@ -321,6 +333,56 @@ export function MobileActionBar({
                 <span>
                   {selectedNode.task ? 'Checkbox entfernen' : 'Checkbox hinzufügen'}
                 </span>
+              </button>
+
+              <div className="mm-menu-divider" />
+
+              <button
+                type="button"
+                className="mm-sheet-row"
+                onClick={() => {
+                  setSheetOpen(false);
+                  onPickImage();
+                }}
+              >
+                <IconImage size={20} />
+                <span>Bild aus Mediathek</span>
+              </button>
+
+              <button
+                type="button"
+                className="mm-sheet-row"
+                onClick={() => {
+                  setSheetOpen(false);
+                  onPickCamera();
+                }}
+              >
+                <IconCamera size={20} />
+                <span>Foto aufnehmen</span>
+              </button>
+
+              <button
+                type="button"
+                className="mm-sheet-row"
+                onClick={() => {
+                  setSheetOpen(false);
+                  onDrawSketch();
+                }}
+              >
+                <IconBrush size={20} />
+                <span>Skizze zeichnen</span>
+              </button>
+
+              <button
+                type="button"
+                className="mm-sheet-row"
+                onClick={() => {
+                  setSheetOpen(false);
+                  onLinkPaperless();
+                }}
+              >
+                <IconDocument size={20} />
+                <span>Dokument verknüpfen</span>
               </button>
 
               {!isRootSelected && (

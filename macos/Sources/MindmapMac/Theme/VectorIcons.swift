@@ -29,6 +29,14 @@ enum VectorIcon: String {
     case search
     case help
     case close
+    case image
+    case sketch
+    case document
+    case outline
+    case mindmap
+    case history
+    case eraser
+    case download
 }
 
 enum VectorIcons {
@@ -296,6 +304,88 @@ enum VectorIcons {
             p.line(to: pt(12, 12))
             p.move(to: pt(12, 4))
             p.line(to: pt(4, 12))
+            stroke(p, width: lw)
+
+        case .image:
+            let box = NSBezierPath(roundedRect: NSRect(x: 2.0 * u, y: 2.8 * u, width: 12.0 * u, height: 10.4 * u), xRadius: 2.0 * u, yRadius: 2.0 * u)
+            stroke(box, width: lw)
+            let sun = NSBezierPath(ovalIn: NSRect(x: 4.5 * u, y: 5.0 * u, width: 2.2 * u, height: 2.2 * u))
+            sun.fill()
+            let mtn = NSBezierPath()
+            mtn.move(to: pt(3.2, 11.8))
+            mtn.line(to: pt(6.6, 8.6))
+            mtn.line(to: pt(9.0, 10.6))
+            mtn.line(to: pt(11.2, 7.8))
+            mtn.line(to: pt(13.2, 11.8))
+            stroke(mtn, width: lw)
+
+        case .sketch:
+            let wave = NSBezierPath()
+            wave.move(to: pt(2.4, 11.8))
+            wave.curve(to: pt(8.6, 8.2), controlPoint1: pt(3.8, 7.6), controlPoint2: pt(6.6, 12.4))
+            wave.curve(to: pt(13.4, 4.2), controlPoint1: pt(10.4, 4.6), controlPoint2: pt(12.0, 6.2))
+            stroke(wave, width: lw)
+
+        case .document:
+            let doc = NSBezierPath()
+            doc.move(to: pt(3.6, 2.2))
+            doc.line(to: pt(9.6, 2.2))
+            doc.line(to: pt(12.4, 5.0))
+            doc.line(to: pt(12.4, 13.8))
+            doc.line(to: pt(3.6, 13.8))
+            doc.close()
+            stroke(doc, width: lw)
+            let lines = NSBezierPath()
+            lines.move(to: pt(5.6, 7.6)); lines.line(to: pt(10.4, 7.6))
+            lines.move(to: pt(5.6, 10.4)); lines.line(to: pt(9.4, 10.4))
+            stroke(lines, width: lw)
+
+        case .outline:
+            let p = NSBezierPath()
+            p.move(to: pt(3.0, 4.2)); p.line(to: pt(13.0, 4.2))
+            p.move(to: pt(5.6, 8.0)); p.line(to: pt(13.0, 8.0))
+            p.move(to: pt(5.6, 11.8)); p.line(to: pt(11.8, 11.8))
+            stroke(p, width: lw)
+
+        case .mindmap:
+            let c1 = NSBezierPath(ovalIn: NSRect(x: 2.0 * u, y: 6.0 * u, width: 4.0 * u, height: 4.0 * u))
+            let c2 = NSBezierPath(ovalIn: NSRect(x: 10.4 * u, y: 2.6 * u, width: 3.4 * u, height: 3.4 * u))
+            let c3 = NSBezierPath(ovalIn: NSRect(x: 10.4 * u, y: 10.0 * u, width: 3.4 * u, height: 3.4 * u))
+            stroke(c1, width: lw)
+            stroke(c2, width: lw)
+            stroke(c3, width: lw)
+            let b = NSBezierPath()
+            b.move(to: pt(6.0, 7.4)); b.line(to: pt(10.4, 4.6))
+            b.move(to: pt(6.0, 8.6)); b.line(to: pt(10.4, 11.4))
+            stroke(b, width: lw)
+
+        case .history:
+            let arc = NSBezierPath()
+            arc.move(to: pt(3.0, 5.4))
+            arc.curve(to: pt(13.2, 8.2), controlPoint1: pt(5.2, 1.8), controlPoint2: pt(12.8, 2.6))
+            arc.curve(to: pt(4.4, 12.6), controlPoint1: pt(13.4, 12.6), controlPoint2: pt(7.8, 14.6))
+            stroke(arc, width: lw)
+            let hands = NSBezierPath()
+            hands.move(to: pt(8.0, 5.2)); hands.line(to: pt(8.0, 8.2)); hands.line(to: pt(10.4, 9.6))
+            stroke(hands, width: lw)
+
+        case .eraser:
+            let p = NSBezierPath()
+            p.move(to: pt(6.6, 12.6))
+            p.line(to: pt(2.6, 8.6))
+            p.line(to: pt(8.6, 2.6))
+            p.line(to: pt(13.4, 7.4))
+            p.line(to: pt(8.2, 12.6))
+            p.close()
+            p.move(to: pt(4.4, 12.6))
+            p.line(to: pt(13.2, 12.6))
+            stroke(p, width: lw)
+
+        case .download:
+            let p = NSBezierPath()
+            p.move(to: pt(8.0, 2.6)); p.line(to: pt(8.0, 10.2))
+            p.move(to: pt(4.8, 7.4)); p.line(to: pt(8.0, 10.6)); p.line(to: pt(11.2, 7.4))
+            p.move(to: pt(3.0, 13.0)); p.line(to: pt(13.0, 13.0))
             stroke(p, width: lw)
         }
     }

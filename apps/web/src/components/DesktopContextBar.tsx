@@ -4,12 +4,15 @@ import { BRANCH_COLORS, getBranchDotVar } from '../utils/format';
 import {
   IconAddChild,
   IconAddSibling,
+  IconBrush,
   IconCheckCircle,
   IconCheckSquare,
   IconCollapse,
+  IconDocument,
   IconDuplicate,
   IconEdit,
   IconExpand,
+  IconImage,
   IconInspector,
   IconLink,
   IconMore,
@@ -222,6 +225,9 @@ export interface NodeContextMenuProps {
   onToggleChecked: () => void;
   onToggleCollapse: () => void;
   onStartConnect: () => void;
+  onAttachImage: () => void;
+  onDrawSketch: () => void;
+  onLinkPaperless: () => void;
   onOpenInspector: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
@@ -240,6 +246,9 @@ export function NodeContextMenu({
   onToggleChecked,
   onToggleCollapse,
   onStartConnect,
+  onAttachImage,
+  onDrawSketch,
+  onLinkPaperless,
   onOpenInspector,
   onDuplicate,
   onDelete,
@@ -258,8 +267,8 @@ export function NodeContextMenu({
   }, [onClose]);
 
   // Clamp position inside viewport
-  const clampedX = Math.min(x, Math.max(12, window.innerWidth - 228));
-  const clampedY = Math.min(y, Math.max(12, window.innerHeight - 360));
+  const clampedX = Math.min(x, Math.max(12, window.innerWidth - 236));
+  const clampedY = Math.min(y, Math.max(12, window.innerHeight - 460));
 
   return (
     <div
@@ -384,6 +393,45 @@ export function NodeContextMenu({
         <IconInspector size={15} />
         <span className="mm-menu-item-label">Details & Notiz</span>
         <span className="mm-menu-shortcut">⌥⌘I</span>
+      </button>
+
+      <div className="mm-menu-divider" />
+
+      <button
+        type="button"
+        role="menuitem"
+        className="mm-menu-item"
+        onClick={() => {
+          onAttachImage();
+          onClose();
+        }}
+      >
+        <IconImage size={15} />
+        <span className="mm-menu-item-label">Bild anhängen</span>
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className="mm-menu-item"
+        onClick={() => {
+          onDrawSketch();
+          onClose();
+        }}
+      >
+        <IconBrush size={15} />
+        <span className="mm-menu-item-label">Skizze zeichnen</span>
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className="mm-menu-item"
+        onClick={() => {
+          onLinkPaperless();
+          onClose();
+        }}
+      >
+        <IconDocument size={15} />
+        <span className="mm-menu-item-label">Dokument verknüpfen</span>
       </button>
 
       {!isRoot && (

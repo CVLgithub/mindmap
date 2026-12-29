@@ -321,7 +321,9 @@ public enum MindmapOperations {
             text: text,
             depth: depth,
             hasTask: node.task != nil,
-            hasProgressPill: progress.total > 0
+            hasProgressPill: progress.total > 0,
+            attachmentCount: node.attachments.count,
+            paperlessLinkCount: node.paperlessLinks.count
         )
         updated.nodes[nodeId] = node
         if nodeId == doc.rootId {
@@ -595,6 +597,79 @@ public enum MindmapOperations {
         return updated
     }
 
+    // MARK: - Attachments & Paperless Links (Etappen 3 & 4)
+
+    public static func addAttachment(
+        in doc: MindmapDocument,
+        nodeId: String,
+        attachment: NodeAttachment,
+        now: String = MindmapIdentifiers.isoTimestamp()
+    ) -> MindmapDocument {
+        guard var node = doc.nodes[nodeId] else { return doc }
+        var updated = doc
+        node.attachments.append(attachment)
+        node.updatedAt = now
+        updated.nodes[nodeId] = node
+        updated.updatedAt = now
+        updated = refreshEstimatedSizes(in: updated, affectedIds: [nodeId])
+        return LayoutEngine.computeLayout(updated)
+    }
+
+    public static func removeAttachment(
+        in doc: MindmapDocument,
+        nodeId: String,
+        attachmentId: String,
+        now: String = MindmapIdentifiers.isoTimestamp()
+    ) -> MindmapDocument {
+        guard var node = doc.nodes[nodeId] else { return doc }
+        let before = node.attachments.count
+        node.attachments.removeAll { $0.id == attachmentId }
+        guard node.attachments.count != before else { return doc }
+        var updated = doc
+        node.updatedAt = now
+        updated.nodes[nodeId] = node
+        updated.updatedAt = now
+        updated = refreshEstimatedSizes(in: updated, affectedIds: [nodeId])
+        return LayoutEngine.computeLayout(updated)
+    }
+
+    public static func addPaperlessLink(
+        in doc: MindmapDocument,
+        nodeId: String,
+        link: PaperlessLink,
+        now: String = MindmapIdentifiers.isoTimestamp()
+    ) -> MindmapDocument {
+        guard var node = doc.nodes[nodeId] else { return doc }
+        if node.paperlessLinks.contains(where: { $0.documentId == link.documentId }) {
+            return doc
+        }
+        var updated = doc
+        node.paperlessLinks.append(link)
+        node.updatedAt = now
+        updated.nodes[nodeId] = node
+        updated.updatedAt = now
+        updated = refreshEstimatedSizes(in: updated, affectedIds: [nodeId])
+        return LayoutEngine.computeLayout(updated)
+    }
+
+    public static func removePaperlessLink(
+        in doc: MindmapDocument,
+        nodeId: String,
+        documentId: Int,
+        now: String = MindmapIdentifiers.isoTimestamp()
+    ) -> MindmapDocument {
+        guard var node = doc.nodes[nodeId] else { return doc }
+        let before = node.paperlessLinks.count
+        node.paperlessLinks.removeAll { $0.documentId == documentId }
+        guard node.paperlessLinks.count != before else { return doc }
+        var updated = doc
+        node.updatedAt = now
+        updated.nodes[nodeId] = node
+        updated.updatedAt = now
+        updated = refreshEstimatedSizes(in: updated, affectedIds: [nodeId])
+        return LayoutEngine.computeLayout(updated)
+    }
+
     // MARK: - Keyboard Navigation
 
     public static func findNextNode(
@@ -800,7 +875,9 @@ public enum MindmapOperations {
                 text: node.text,
                 depth: depth,
                 hasTask: node.task != nil,
-                hasProgressPill: progress.total > 0
+                hasProgressPill: progress.total > 0,
+                attachmentCount: node.attachments.count,
+                paperlessLinkCount: node.paperlessLinks.count
             )
             updated.nodes[id] = node
         }

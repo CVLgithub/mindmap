@@ -1,4 +1,6 @@
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 import Foundation
 
 /// A color in plain sRGB numbers so its contrast can be tested without AppKit.

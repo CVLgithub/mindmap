@@ -379,4 +379,146 @@ final class MindmapCoreTests: XCTestCase {
             }
         }
     }
+
+    // MARK: - 9. Etappe 2: Math Parsing, Unicode Rendering & LaTeX Validation
+
+    func testMathSegmentsUnicodeAndValidation() {
+        let text = "Energie $$E_{\\text{kin}} = \\frac{1}{2} m v^2$$ und Impuls $\\vec{p} = m \\cdot \\vec{v}$ für 5\\$."
+        let segs = MathSupport.parseMathSegments(text)
+        XCTAssertEqual(segs.count, 5)
+        XCTAssertEqual(segs[0], .text("Energie "))
+        XCTAssertEqual(segs[1], .displayMath("E_{\\text{kin}} = \\frac{1}{2} m v^2"))
+        XCTAssertEqual(segs[2], .text(" und Impuls "))
+        XCTAssertEqual(segs[3], .inlineMath("\\vec{p} = m \\cdot \\vec{v}"))
+        XCTAssertEqual(segs[4], .text(" für 5$."))
+
+        // Unclosed $ safely stays text
+        let unclosed = MathSupport.parseMathSegments("Offen $F = ma")
+        XCTAssertEqual(unclosed, [.text("Offen $F = ma")])
+
+        // Typographic Unicode rendering
+        let renderedEnergy = MathSupport.renderMathUnicode("E_{\\text{kin}} = \\frac{1}{2} m v^2")
+        XCTAssertTrue(renderedEnergy.contains("1/2"))
+        XCTAssertTrue(renderedEnergy.contains("v²"))
+
+        let renderedGreek = MathSupport.renderMathUnicode("\\alpha + \\Delta \\theta = \\int_0^\\infty \\partial x")
+        XCTAssertTrue(renderedGreek.contains("α"))
+        XCTAssertTrue(renderedGreek.contains("Δ"))
+        XCTAssertTrue(renderedGreek.contains("θ"))
+        XCTAssertTrue(renderedGreek.contains("∫"))
+        XCTAssertTrue(renderedGreek.contains("∞"))
+        XCTAssertTrue(renderedGreek.contains("∂"))
+
+        // Validation catches unbalanced braces & incomplete \frac
+        XCTAssertNil(MathSupport.validateLatex("\\frac{1}{2} m v^2"))
+        XCTAssertNotNil(MathSupport.validateLatex("\\frac{1}{2"))
+        XCTAssertNotNil(MathSupport.validateLatex("\\frac{1}"))
+        XCTAssertNotNil(MathSupport.validateLatex("x}"))
+        XCTAssertFalse(MathSupport.physicsSnippets.isEmpty)
+    }
+
+    // MARK: - 10. Etappe 5: Exact Markdown & Freeplane (.mm) Roundtrip
+
+    func testMarkdownAndFreeplaneExactRoundtrip() throws {
+        var doc = MindmapOperations.createMindmap(id: "rt-test", title: "Übung Mechanik & Optik")
+        let b1 = try XCTUnwrap(MindmapOperations.addChild(in: doc, parentId: doc.rootId, text: "Kräfte & Impuls"))
+        doc = b1.document
+        let c1 = try XCTUnwrap(MindmapOperations.addChild(in: doc, parentId: b1.newNodeId, text: "Formel $\\int_0^\\infty e^{-x^2}\\,dx$"))
+        doc = c1.document
+        doc = MindmapOperations.toggleTaskChecked(in: doc, nodeId: c1.newNodeId)
+        doc = MindmapOperations.setNodeNote(in: doc, nodeId: c1.newNodeId, note: "Wichtig für Klausur <2026> & \"Übung\"")
+
+        let c2 = try XCTUnwrap(MindmapOperations.addChild(in: doc, parentId: b1.newNodeId, text: "Sonderzeichen <a & b>"))
+        doc = c2.document
+        doc = MindmapOperations.toggleNodeTask(in: doc, nodeId: c2.newNodeId)
+
+        let b2 = try XCTUnwrap(MindmapOperations.addChild(in: doc, parentId: doc.rootId, text: "Schwingungen"))
+        doc = b2.document
+        let linkRes = try XCTUnwrap(MindmapOperations.addCrossLink(in: doc, fromId: c1.newNodeId, toId: b2.newNodeId, label: "Energie"))
+        doc = linkRes.document
+
+        // 1) Markdown Roundtrip
+        let md = MindmapOperations.generateMarkdown(doc)
+        let mdImported = ImportExport.parseMarkdownToMindmap(md)
+        XCTAssertEqual(mdImported.nodes[mdImported.rootId]?.text, "Übung Mechanik & Optik")
+        XCTAssertEqual(mdImported.nodes.count, doc.nodes.count)
+        let mdTexts = Set(mdImported.nodes.values.map { $0.text })
+        XCTAssertTrue(mdTexts.contains("Formel $\\int_0^\\infty e^{-x^2}\\,dx$"))
+        XCTAssertTrue(mdTexts.contains("Sonderzeichen <a & b>"))
+        XCTAssertEqual(mdImported.crossLinks.count, 1)
+        XCTAssertEqual(mdImported.crossLinks.first?.label, "Energie")
+
+        // 2) Freeplane (.mm) XML Roundtrip
+        let xml = ImportExport.exportToFreeplaneXml(doc)
+        let fpImported = try ImportExport.importFromFreeplaneXml(xml)
+        XCTAssertEqual(fpImported.nodes[fpImported.rootId]?.text, "Übung Mechanik & Optik")
+        XCTAssertEqual(fpImported.nodes.count, doc.nodes.count)
+        let fpTexts = Set(fpImported.nodes.values.map { $0.text })
+        XCTAssertTrue(fpTexts.contains("Formel $\\int_0^\\infty e^{-x^2}\\,dx$"))
+        XCTAssertTrue(fpTexts.contains("Sonderzeichen <a & b>"))
+        XCTAssertEqual(fpImported.nodes[c1.newNodeId]?.task?.checked, true)
+        XCTAssertEqual(fpImported.nodes[c2.newNodeId]?.task?.checked, false)
+        XCTAssertEqual(fpImported.nodes[c1.newNodeId]?.note, "Wichtig für Klausur <2026> & \"Übung\"")
+        XCTAssertEqual(fpImported.crossLinks.count, 1)
+        XCTAssertEqual(fpImported.crossLinks.first?.label, "Energie")
+    }
+
+    // MARK: - 11. Regressions found in the Etappe 2–5 review
+
+    func testArrowCommandsSurviveLeftRightRemoval() {
+        XCTAssertEqual(MathSupport.renderMathUnicode("a \\rightarrow b \\leftarrow c"), "a → b ← c")
+        XCTAssertEqual(MathSupport.renderMathUnicode("\\left(x\\right)"), "(x)")
+    }
+
+    func testEndsInsideMath() {
+        XCTAssertFalse(MathSupport.endsInsideMath(""))
+        XCTAssertFalse(MathSupport.endsInsideMath("Text 5\\$"))
+        XCTAssertTrue(MathSupport.endsInsideMath("Text $a + "))
+        XCTAssertFalse(MathSupport.endsInsideMath("Text $a$ "))
+        XCTAssertTrue(MathSupport.endsInsideMath("$$a + "))
+        XCTAssertFalse(MathSupport.endsInsideMath("$$a$$"))
+    }
+
+    func testSnippetCaretLandsInFirstPlaceholder() throws {
+        for (id, prefix) in [("frac", "\\frac{"), ("sqrt", "\\sqrt{"), ("int", "\\int_{")] {
+            let snippet = try XCTUnwrap(MathSupport.physicsSnippets.first { $0.id == id })
+            XCTAssertEqual(String(snippet.latex.dropLast(snippet.cursorBackOffset)), prefix)
+        }
+    }
+
+    func testQueryValueEncodingKeepsWholeTerm() {
+        XCTAssertEqual(MindmapAPIClient.encodeQueryValue("A & B+C=ü"), "A%20%26%20B%2BC%3D%C3%BC")
+    }
+
+    func testFreeplaneColorsRichTextAndDuplicateIds() throws {
+        let xml = """
+        <map version="freeplane 1.11.5">
+          <node ID="r" TEXT="Wurzel">
+            <node ID="a" TEXT="A" COLOR="#2563EB"><arrowlink DESTINATION="b" MIDDLE_LABEL="zu" COLOR="#DC2626"/></node>
+            <node ID="a" TEXT="A2"/>
+            <node ID="b"><richcontent TYPE="NODE"><html><body><p>Reicher Text</p></body></html></richcontent></node>
+          </node>
+        </map>
+        """
+        let doc = try ImportExport.importFromFreeplaneXml(xml)
+        XCTAssertEqual(doc.nodes.count, 4)
+        XCTAssertEqual(doc.nodes["a"]?.color, .blue)
+        XCTAssertEqual(doc.nodes["b"]?.text, "Reicher Text")
+        XCTAssertNil(doc.nodes["b"]?.note)
+        XCTAssertEqual(doc.crossLinks.first?.fromId, "a")
+        XCTAssertEqual(doc.crossLinks.first?.color, .red)
+
+        let again = try ImportExport.importFromFreeplaneXml(ImportExport.exportToFreeplaneXml(doc))
+        XCTAssertEqual(again.nodes["a"]?.color, .blue)
+        XCTAssertEqual(again.crossLinks.first?.color, .red)
+        XCTAssertThrowsError(try ImportExport.importFromFreeplaneXml("<map></map>"))
+    }
+
+    func testMarkdownSectionHeadingsBecomeBranches() {
+        let doc = ImportExport.parseMarkdownToMindmap("# Physik\n\n## Mechanik\n- Kraft\n  - Masse\n\n## Optik\n- Licht\n")
+        let texts = doc.nodes[doc.rootId]?.childIds.compactMap { doc.nodes[$0]?.text }
+        XCTAssertEqual(texts, ["Mechanik", "Optik"])
+        XCTAssertEqual(doc.nodes.count, 6)
+        XCTAssertEqual(doc.nodes.values.first { $0.text == "Masse" }?.parentId, doc.nodes.values.first { $0.text == "Kraft" }?.id)
+    }
 }

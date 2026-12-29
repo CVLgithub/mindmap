@@ -53,11 +53,15 @@ jobs:
           chmod +x scripts/package_app.sh
           ./scripts/package_app.sh .build/x86_64-apple-macosx/release/MindmapMac
 
-      - name: Render Demo UI screenshots (optional)
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.render_screenshots == true }}
+      - name: Render Demo UI screenshots (optional or on release tags)
+        if: ${{ github.event_name == 'push' || inputs.render_screenshots == true }}
         run: |
           mkdir -p demo-screenshots
           swift build -c debug --product MindmapMac
+          minimum="$(vtool -show-build .build/debug/MindmapMac | awk '/minos/ { print $2; exit }')"
+          vtool -set-build-version macos "${minimum}" 13.3 -replace -output .build/MindmapMac-old .build/debug/MindmapMac
+          mv .build/MindmapMac-old .build/debug/MindmapMac
+          codesign --force --sign - .build/debug/MindmapMac
           .build/debug/MindmapMac --render-demo-screenshots "$(pwd)/demo-screenshots"
           ls -la demo-screenshots
 
@@ -69,8 +73,8 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-      - name: Upload Demo UI screenshots (optional)
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.render_screenshots == true && !cancelled() }}
+      - name: Upload Demo UI screenshots (optional or on release tags)
+        if: ${{ (github.event_name == 'push' || inputs.render_screenshots == true) && !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: mindmap-demo-screenshots

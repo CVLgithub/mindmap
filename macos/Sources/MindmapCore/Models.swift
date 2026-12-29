@@ -425,6 +425,121 @@ public struct RestoreTrashResult: Codable, Equatable {
     }
 }
 
+public struct HistoryVersionInfo: Codable, Equatable {
+    public let versionId: String
+    public let revision: Int
+    public let savedAt: String
+    public let title: String
+    public let nodeCount: Int
+
+    public init(versionId: String, revision: Int, savedAt: String, title: String, nodeCount: Int) {
+        self.versionId = versionId
+        self.revision = revision
+        self.savedAt = savedAt
+        self.title = title
+        self.nodeCount = nodeCount
+    }
+}
+
+public struct AssetUploadResult: Codable, Equatable {
+    public let attachment: NodeAttachment
+    public let url: String
+
+    public init(attachment: NodeAttachment, url: String) {
+        self.attachment = attachment
+        self.url = url
+    }
+}
+
+public struct PaperlessStatusResponse: Codable, Equatable {
+    public let configured: Bool
+    public let reachable: Bool
+    public let baseUrl: String
+    public let error: String?
+
+    public init(configured: Bool, reachable: Bool, baseUrl: String, error: String? = nil) {
+        self.configured = configured
+        self.reachable = reachable
+        self.baseUrl = baseUrl
+        self.error = error
+    }
+}
+
+public struct PaperlessSearchItem: Codable, Equatable {
+    public let documentId: Int
+    public let title: String
+    public let correspondent: String?
+    public let documentType: String?
+    public let created: String?
+    public let detailsUrl: String
+
+    public init(
+        documentId: Int,
+        title: String,
+        correspondent: String? = nil,
+        documentType: String? = nil,
+        created: String? = nil,
+        detailsUrl: String
+    ) {
+        self.documentId = documentId
+        self.title = title
+        self.correspondent = correspondent
+        self.documentType = documentType
+        self.created = created
+        self.detailsUrl = detailsUrl
+    }
+}
+
+public struct PaperlessSearchResponse: Codable, Equatable {
+    public let configured: Bool
+    public let reachable: Bool
+    public let baseUrl: String
+    public let results: [PaperlessSearchItem]
+    public let error: String?
+
+    public init(
+        configured: Bool,
+        reachable: Bool,
+        baseUrl: String,
+        results: [PaperlessSearchItem],
+        error: String? = nil
+    ) {
+        self.configured = configured
+        self.reachable = reachable
+        self.baseUrl = baseUrl
+        self.results = results
+        self.error = error
+    }
+}
+
+public struct SearchResultItem: Codable, Equatable {
+    public let mapId: String
+    public let mapTitle: String
+    public let nodeId: String
+    public let nodeText: String
+    public let matchType: String
+    public let breadcrumb: [String]
+    public let snippet: String
+
+    public init(
+        mapId: String,
+        mapTitle: String,
+        nodeId: String,
+        nodeText: String,
+        matchType: String,
+        breadcrumb: [String],
+        snippet: String
+    ) {
+        self.mapId = mapId
+        self.mapTitle = mapTitle
+        self.nodeId = nodeId
+        self.nodeText = nodeText
+        self.matchType = matchType
+        self.breadcrumb = breadcrumb
+        self.snippet = snippet
+    }
+}
+
 // MARK: - ID & Timestamp Helpers
 
 public enum MindmapIdentifiers {

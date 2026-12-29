@@ -3,6 +3,7 @@ import type { MapSummary } from '../api/client';
 import type { MapMetaCache } from '../state/storage';
 import { getBranchDotVar } from '../utils/format';
 import {
+  IconDownload,
   IconHome,
   IconPlus,
   IconQuickNote,
@@ -22,6 +23,8 @@ interface SidebarProps {
   onDeleteMap: (map: MapSummary) => void;
   onOpenTrash: () => void;
   onOpenHome: () => void;
+  onOpenGlobalSearch: (initialQuery?: string) => void;
+  onOpenImportExport: () => void;
 }
 
 export function Sidebar({
@@ -36,6 +39,8 @@ export function Sidebar({
   onDeleteMap,
   onOpenTrash,
   onOpenHome,
+  onOpenGlobalSearch,
+  onOpenImportExport,
 }: SidebarProps): React.ReactElement {
   const [query, setQuery] = useState('');
 
@@ -132,14 +137,28 @@ export function Sidebar({
       </div>
 
       <div className="mm-sidebar-search">
-        <IconSearch size={14} className="mm-sidebar-search-icon" />
+        <button
+          type="button"
+          className="mm-sidebar-search-btn"
+          onClick={() => onOpenGlobalSearch(query)}
+          aria-label="Alle Mindmaps durchsuchen"
+          title="Alle Mindmaps durchsuchen (⌘K)"
+        >
+          <IconSearch size={14} />
+        </button>
         <input
           type="search"
           className="mm-sidebar-search-input"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Suchen"
-          aria-label="In Seitenleiste suchen"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && query.trim().length > 0) {
+              e.preventDefault();
+              onOpenGlobalSearch(query);
+            }
+          }}
+          placeholder="Suchen (⌘K)"
+          aria-label="In Seitenleiste suchen oder Enter für globale Suche"
         />
       </div>
 
@@ -173,6 +192,14 @@ export function Sidebar({
       </div>
 
       <div className="mm-sidebar-footer">
+        <button
+          type="button"
+          className="mm-sidebar-footer-btn"
+          onClick={onOpenImportExport}
+        >
+          <IconDownload size={15} />
+          <span>Import & Export</span>
+        </button>
         <button
           type="button"
           className="mm-sidebar-footer-btn"

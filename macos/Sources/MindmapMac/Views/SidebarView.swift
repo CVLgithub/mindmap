@@ -10,19 +10,26 @@ protocol SidebarViewDelegate: AnyObject {
     func sidebarDidRequestSettings()
 }
 
-/// Floating glass sidebar (240 pt wide, 22 pt radius) with map list, search, trash view and server/demo badge.
-final class SidebarView: NSView, NSTextFieldDelegate {
+/// Floating glass sidebar (240 pt wide, 22 pt radius) with custom window buttons,
+/// padded search bar, classic flipped OverlayScrollView list, trash counter and settings footer.
+final class SidebarView: NSView {
     weak var delegate: SidebarViewDelegate?
 
     private let glass = GlassSurfaceView(kind: .panel, shadow: .panel, cornerRadius: DesignMetrics.radiusPanel)
+    let windowButtons = WindowButtonsView()
+    private let dragStrip = WindowDragView()
+
     private let titleLabel = NSTextField(labelWithString: "Mindmaps")
-    private let newButton: GlassActionButton
-    private let searchField = NSTextField()
-    private let listScrollView = NSScrollView()
-    private let listStack = NSStackView()
+    private let newButton: CustomButton
+    private let searchBox = PaddedTextFieldBox(placeholder: "Suchen", showSearchIcon: true, isOnGlass: true)
+
+    private let listScrollView = OverlayScrollView()
+    private let listDocumentView = FlippedDocumentView()
+    private var rowViews: [NSView] = []
+
     private let footerDivider = NSView()
-    private let trashToggleButton: GlassActionButton
-    private let modeButton: GlassActionButton
+    private let trashToggleButton: CustomButton
+    private let modeButton: CustomButton
 
     private var maps: [MapSummary] = []
     private var trashItems: [TrashItem] = []
@@ -32,25 +39,27 @@ final class SidebarView: NSView, NSTextFieldDelegate {
     private var modeLabel = "Demo-Modus"
 
     override init(frame frameRect: NSRect) {
-        newButton = GlassActionButton(icon: .plus, tooltip: "Neue Mindmap (⌘N)", target: nil, action: nil)
-        trashToggleButton = GlassActionButton(icon: .trash, title: "Papierkorb", tooltip: "Papierkorb anzeigen", target: nil, action: nil)
-        modeButton = GlassActionButton(icon: .settings, title: "Demo-Modus", tooltip: "Server-Einstellungen (⌘,)", target: nil, action: nil)
+        newButton = CustomButton(icon: .plus, iconSize: 14, tooltip: "Neue Mindmap (⌘N)", style: .glassSubtle, cornerRadius: 8)
+        trashToggleButton = CustomButton(icon: .trash, iconSize: 14, title: "Papierkorb", tooltip: "Papierkorb anzeigen", style: .rowItem, cornerRadius: 10)
+        modeButton = CustomButton(icon: .settings, iconSize: 14, title: "Demo-Modus", tooltip: "Server-Einstellungen (⌘,)", style: .rowItem, cornerRadius: 10)
         super.init(frame: frameRect)
 
         wantsLayer = true
         layer?.masksToBounds = false
 
-        newButton.target = self
-        newButton.action = #selector(handleNewMap)
-        newButton.cornerRadius = 8
+        newButton.fixedSize = NSSize(width: 28, height: 28)
+        newButton.onClick = { [weak self] in self?.delegate?.sidebarDidRequestNewMap() }
 
-        trashToggleButton.target = self
-        trashToggleButton.action = #selector(handleToggleTrash)
-        trashToggleButton.cornerRadius = 9
+        trashToggleButton.horizontalPadding = 10
+        trashToggleButton.onClick = { [weak self] in self?.handleToggleTrash() }
 
-        modeButton.target = self
-        modeButton.action = #selector(handleOpenSettings)
-        modeButton.cornerRadius = 9
+        modeButton.horizontalPadding = 10
+        modeButton.onClick = { [weak self] in self?.delegate?.sidebarDidRequestSettings() }
+
+        searchBox.onChange = { [weak self] query in
+            self?.searchQuery = query
+            self?.rebuildList()
+        }
 
         glass.translatesAutoresizingMaskIntoConstraints = false
         addSubview(glass)
@@ -66,6 +75,10 @@ final class SidebarView: NSView, NSTextFieldDelegate {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
+
+    func setShowsWindowButtons(_ visible: Bool) {
+        windowButtons.isHidden = !visible
+    }
 
     override func layout() {
         super.layout()
@@ -89,46 +102,31 @@ final class SidebarView: NSView, NSTextFieldDelegate {
         self.selectedMapId = selectedMapId
         self.modeLabel = modeLabel
 
-        let trashTitle = trash.isEmpty ? "Papierkorb" : "Papierkorb (\(trash.count))"
-        trashToggleButton.setButtonTitle(showingTrash ? "Zurück zu Maps" : trashTitle)
-        trashToggleButton.setActive(showingTrash)
-        modeButton.setButtonTitle(modeLabel)
+        let trashTitle = trash.isEmpty ? "Papierkorb" : "Papierkorb · \(trash.count)"
+        trashToggleButton.setTitle(showingTrash ? "Zurück zu Maps" : trashTitle)
+        trashToggleButton.isActive = showingTrash
+        modeButton.setTitle(modeLabel)
         rebuildList()
     }
 
     private func buildContent() {
         let host = glass.contentContainer
 
-        titleLabel.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        dragStrip.translatesAutoresizingMaskIntoConstraints = false
+        windowButtons.translatesAutoresizingMaskIntoConstraints = false
+
+        titleLabel.font = NSFont.systemFont(ofSize: 13.5, weight: .semibold)
+        titleLabel.isSelectable = false
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
+
         newButton.translatesAutoresizingMaskIntoConstraints = false
+        searchBox.translatesAutoresizingMaskIntoConstraints = false
 
-        searchField.placeholderString = "Suchen"
-        searchField.isBordered = false
-        searchField.isBezeled = false
-        searchField.drawsBackground = false
-        searchField.focusRingType = .none
-        searchField.font = NSFont.systemFont(ofSize: 13)
-        searchField.wantsLayer = true
-        searchField.layer?.cornerRadius = 10
-        searchField.layer?.cornerCurve = .continuous
-        searchField.delegate = self
-        searchField.translatesAutoresizingMaskIntoConstraints = false
-
-        listStack.orientation = .vertical
-        listStack.alignment = .leading
-        listStack.spacing = 4
-        listStack.translatesAutoresizingMaskIntoConstraints = false
-
-        let docView = FlippedClipContainer()
-        docView.translatesAutoresizingMaskIntoConstraints = false
-        docView.addSubview(listStack)
-
-        listScrollView.drawsBackground = false
+        listDocumentView.autoresizingMask = [.width]
         listScrollView.hasVerticalScroller = true
-        listScrollView.autohidesScrollers = true
-        listScrollView.borderType = .noBorder
-        listScrollView.documentView = docView
+        listScrollView.hasHorizontalScroller = false
+        listScrollView.documentView = listDocumentView
+        listScrollView.onResize = { [weak self] in self?.layoutListDocument() }
         listScrollView.translatesAutoresizingMaskIntoConstraints = false
 
         footerDivider.wantsLayer = true
@@ -137,41 +135,38 @@ final class SidebarView: NSView, NSTextFieldDelegate {
         trashToggleButton.translatesAutoresizingMaskIntoConstraints = false
         modeButton.translatesAutoresizingMaskIntoConstraints = false
 
-        host.addSubview(titleLabel)
-        host.addSubview(newButton)
-        host.addSubview(searchField)
-        host.addSubview(listScrollView)
-        host.addSubview(footerDivider)
-        host.addSubview(trashToggleButton)
-        host.addSubview(modeButton)
+        for view in [dragStrip, windowButtons, titleLabel, newButton, searchBox, listScrollView, footerDivider, trashToggleButton, modeButton] {
+            host.addSubview(view)
+        }
 
         NSLayoutConstraint.activate([
-            // Leave room for traffic lights on top-left
+            dragStrip.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            dragStrip.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            dragStrip.topAnchor.constraint(equalTo: host.topAnchor),
+            dragStrip.heightAnchor.constraint(equalToConstant: 36),
+
+            windowButtons.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 14),
+            windowButtons.topAnchor.constraint(equalTo: host.topAnchor, constant: 14),
+            windowButtons.widthAnchor.constraint(equalToConstant: WindowButtonsView.size.width),
+            windowButtons.heightAnchor.constraint(equalToConstant: WindowButtonsView.size.height),
+
             titleLabel.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 14),
-            titleLabel.topAnchor.constraint(equalTo: host.topAnchor, constant: 38),
+            titleLabel.topAnchor.constraint(equalTo: windowButtons.bottomAnchor, constant: 14),
 
             newButton.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -10),
             newButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
             newButton.widthAnchor.constraint(equalToConstant: 28),
             newButton.heightAnchor.constraint(equalToConstant: 28),
 
-            searchField.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 12),
-            searchField.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -12),
-            searchField.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 10),
-            searchField.heightAnchor.constraint(equalToConstant: 28),
+            searchBox.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 12),
+            searchBox.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -12),
+            searchBox.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 10),
+            searchBox.heightAnchor.constraint(equalToConstant: 32),
 
             listScrollView.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 8),
             listScrollView.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -8),
-            listScrollView.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 10),
+            listScrollView.topAnchor.constraint(equalTo: searchBox.bottomAnchor, constant: 10),
             listScrollView.bottomAnchor.constraint(equalTo: footerDivider.topAnchor, constant: -8),
-
-            docView.leadingAnchor.constraint(equalTo: listScrollView.contentView.leadingAnchor),
-            docView.topAnchor.constraint(equalTo: listScrollView.contentView.topAnchor),
-            docView.widthAnchor.constraint(equalTo: listScrollView.contentView.widthAnchor),
-            listStack.leadingAnchor.constraint(equalTo: docView.leadingAnchor),
-            listStack.trailingAnchor.constraint(equalTo: docView.trailingAnchor),
-            listStack.topAnchor.constraint(equalTo: docView.topAnchor),
-            listStack.bottomAnchor.constraint(equalTo: docView.bottomAnchor),
 
             footerDivider.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 12),
             footerDivider.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -12),
@@ -193,16 +188,13 @@ final class SidebarView: NSView, NSTextFieldDelegate {
     private func applyColors() {
         let palette = MindmapTheme.palette(for: effectiveAppearance)
         titleLabel.textColor = palette.textOnGlass.nsColor
-        searchField.textColor = palette.textOnGlass.nsColor
-        searchField.layer?.backgroundColor = palette.glassBtn.cgColor
         footerDivider.layer?.backgroundColor = palette.glassDivider.cgColor
+        searchBox.applyColors()
     }
 
     private func rebuildList() {
-        for sub in listStack.arrangedSubviews {
-            listStack.removeArrangedSubview(sub)
-            sub.removeFromSuperview()
-        }
+        for sub in rowViews { sub.removeFromSuperview() }
+        rowViews.removeAll(keepingCapacity: true)
 
         let palette = MindmapTheme.palette(for: effectiveAppearance)
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -210,137 +202,87 @@ final class SidebarView: NSView, NSTextFieldDelegate {
         if showingTrash {
             let filtered = trashItems.filter { q.isEmpty || $0.title.lowercased().contains(q) }
             if filtered.isEmpty {
-                let empty = NSTextField(labelWithString: "Papierkorb ist leer")
-                empty.font = NSFont.systemFont(ofSize: 12)
-                empty.textColor = palette.textOnGlassSecondary.nsColor
-                listStack.addArrangedSubview(empty)
-                return
+                let empty = makeEmptyLabel("Papierkorb ist leer", palette: palette)
+                listDocumentView.addSubview(empty)
+                rowViews.append(empty)
+            } else {
+                for item in filtered {
+                    let row = SidebarTrashRowView(
+                        item: item,
+                        onRestore: { [weak self] in self?.delegate?.sidebarDidRequestRestoreTrash(id: item.id) },
+                        onDelete: { [weak self] in self?.delegate?.sidebarDidRequestPermanentDeleteTrash(item: item) }
+                    )
+                    listDocumentView.addSubview(row)
+                    rowViews.append(row)
+                }
             }
-            for item in filtered {
-                let row = makeTrashRow(item: item, palette: palette)
-                listStack.addArrangedSubview(row)
-                row.widthAnchor.constraint(equalTo: listStack.widthAnchor).isActive = true
-            }
+            layoutListDocument()
             return
         }
 
         let filtered = maps.filter { q.isEmpty || $0.title.lowercased().contains(q) }
         if filtered.isEmpty {
-            let empty = NSTextField(labelWithString: q.isEmpty ? "Noch keine Mindmap" : "Keine Treffer")
-            empty.font = NSFont.systemFont(ofSize: 12)
-            empty.textColor = palette.textOnGlassSecondary.nsColor
-            listStack.addArrangedSubview(empty)
-            return
+            let empty = makeEmptyLabel(q.isEmpty ? "Noch keine Mindmap" : "Keine Treffer", palette: palette)
+            listDocumentView.addSubview(empty)
+            rowViews.append(empty)
+        } else {
+            for (index, map) in filtered.enumerated() {
+                let isSelected = map.id == selectedMapId
+                let dotColorId = NodeColorId.allCases[index % NodeColorId.allCases.count]
+                let row = SidebarMapRowView(
+                    summary: map,
+                    dotColor: MindmapTheme.branchTokens(for: dotColorId, appearance: effectiveAppearance).line,
+                    isSelected: isSelected,
+                    onSelect: { [weak self] in self?.delegate?.sidebarDidSelectMap(id: map.id) },
+                    onDelete: { [weak self] in self?.delegate?.sidebarDidRequestDeleteMap(id: map.id) }
+                )
+                listDocumentView.addSubview(row)
+                rowViews.append(row)
+            }
+        }
+        layoutListDocument()
+    }
+
+    private func makeEmptyLabel(_ text: String, palette: MindmapPalette) -> NSTextField {
+        let label = NSTextField(labelWithString: text)
+        label.font = NSFont.systemFont(ofSize: 12)
+        label.textColor = palette.textOnGlassSecondary.nsColor
+        label.isSelectable = false
+        return label
+    }
+
+    /// Classic frame-based layout inside `FlippedDocumentView` (100% reliable on Catalina).
+    private func layoutListDocument() {
+        let width = max(120, listScrollView.contentView.bounds.width)
+        var y: CGFloat = 2
+        let spacing: CGFloat = 3
+
+        for row in rowViews {
+            let rowH: CGFloat
+            if row is SidebarTrashRowView {
+                rowH = 48
+            } else if row is SidebarMapRowView {
+                rowH = 34
+            } else {
+                rowH = 26
+            }
+            let insetX: CGFloat = (row is NSTextField) ? 10 : 0
+            row.frame = NSRect(x: insetX, y: y, width: width - insetX * 2, height: rowH)
+            y += rowH + spacing
         }
 
-        for (index, map) in filtered.enumerated() {
-            let isSelected = map.id == selectedMapId
-            let dotColorId = NodeColorId.allCases[index % NodeColorId.allCases.count]
-            let row = SidebarMapRowView(
-                summary: map,
-                dotColor: MindmapTheme.branchTokens(for: dotColorId, appearance: effectiveAppearance).line,
-                isSelected: isSelected,
-                onSelect: { [weak self] in self?.delegate?.sidebarDidSelectMap(id: map.id) },
-                onDelete: { [weak self] in self?.delegate?.sidebarDidRequestDeleteMap(id: map.id) }
-            )
-            listStack.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: listStack.widthAnchor).isActive = true
-        }
+        let minHeight = listScrollView.contentView.bounds.height
+        listDocumentView.frame = NSRect(x: 0, y: 0, width: width, height: max(minHeight, y + 4))
     }
 
-    private func makeTrashRow(item: TrashItem, palette: MindmapPalette) -> NSView {
-        let box = NSView()
-        box.wantsLayer = true
-        box.layer?.cornerRadius = DesignMetrics.radiusRow
-        box.layer?.backgroundColor = palette.glassBtn.cgColor
-        box.translatesAutoresizingMaskIntoConstraints = false
-
-        let name = NSTextField(labelWithString: item.title)
-        name.font = NSFont.systemFont(ofSize: 12.5, weight: .medium)
-        name.textColor = palette.textOnGlass.nsColor
-        name.lineBreakMode = .byTruncatingTail
-        name.translatesAutoresizingMaskIntoConstraints = false
-
-        let meta = NSTextField(labelWithString: "\(item.nodeCount) Knoten")
-        meta.font = NSFont.systemFont(ofSize: 11)
-        meta.textColor = palette.textOnGlassSecondary.nsColor
-        meta.translatesAutoresizingMaskIntoConstraints = false
-
-        let restoreBtn = GlassActionButton(icon: .restore, tooltip: "Wiederherstellen", target: self, action: #selector(handleRestore(_:)))
-        restoreBtn.identifier = NSUserInterfaceItemIdentifier(item.id)
-        restoreBtn.cornerRadius = 8
-        restoreBtn.translatesAutoresizingMaskIntoConstraints = false
-
-        let deleteBtn = GlassActionButton(icon: .trash, tooltip: "Endgültig löschen", target: self, action: #selector(handlePermanentDelete(_:)))
-        deleteBtn.identifier = NSUserInterfaceItemIdentifier(item.id)
-        deleteBtn.cornerRadius = 8
-        deleteBtn.translatesAutoresizingMaskIntoConstraints = false
-
-        box.addSubview(name)
-        box.addSubview(meta)
-        box.addSubview(restoreBtn)
-        box.addSubview(deleteBtn)
-
-        NSLayoutConstraint.activate([
-            box.heightAnchor.constraint(equalToConstant: 46),
-            name.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 10),
-            name.topAnchor.constraint(equalTo: box.topAnchor, constant: 7),
-            name.trailingAnchor.constraint(lessThanOrEqualTo: restoreBtn.leadingAnchor, constant: -4),
-
-            meta.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 10),
-            meta.topAnchor.constraint(equalTo: name.bottomAnchor, constant: 2),
-
-            deleteBtn.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -6),
-            deleteBtn.centerYAnchor.constraint(equalTo: box.centerYAnchor),
-            deleteBtn.widthAnchor.constraint(equalToConstant: 26),
-            deleteBtn.heightAnchor.constraint(equalToConstant: 26),
-
-            restoreBtn.trailingAnchor.constraint(equalTo: deleteBtn.leadingAnchor, constant: -2),
-            restoreBtn.centerYAnchor.constraint(equalTo: box.centerYAnchor),
-            restoreBtn.widthAnchor.constraint(equalToConstant: 26),
-            restoreBtn.heightAnchor.constraint(equalToConstant: 26)
-        ])
-        return box
-    }
-
-    // MARK: - Actions
-
-    @objc private func handleNewMap() {
-        delegate?.sidebarDidRequestNewMap()
-    }
-
-    @objc private func handleToggleTrash() {
+    private func handleToggleTrash() {
         showingTrash.toggle()
         titleLabel.stringValue = showingTrash ? "Papierkorb" : "Mindmaps"
         update(maps: maps, trash: trashItems, selectedMapId: selectedMapId, modeLabel: modeLabel)
     }
-
-    @objc private func handleOpenSettings() {
-        delegate?.sidebarDidRequestSettings()
-    }
-
-    @objc private func handleRestore(_ sender: NSButton) {
-        guard let id = sender.identifier?.rawValue else { return }
-        delegate?.sidebarDidRequestRestoreTrash(id: id)
-    }
-
-    @objc private func handlePermanentDelete(_ sender: NSButton) {
-        guard let id = sender.identifier?.rawValue,
-              let item = trashItems.first(where: { $0.id == id }) else {
-            return
-        }
-        delegate?.sidebarDidRequestPermanentDeleteTrash(item: item)
-    }
-
-    func controlTextDidChange(_ obj: Notification) {
-        searchQuery = searchField.stringValue
-        rebuildList()
-    }
 }
 
-private final class FlippedClipContainer: NSView {
-    override var isFlipped: Bool { true }
-}
+// MARK: - Sidebar Map Row (fixed 28 pt dot column, hover delete icon, clean selection pill)
 
 private final class SidebarMapRowView: NSView {
     private let onSelect: () -> Void
@@ -349,58 +291,90 @@ private final class SidebarMapRowView: NSView {
     private var isHovered = false
     private var trackingArea: NSTrackingArea?
 
-    init(summary: MapSummary, dotColor: RGBAColor, isSelected: Bool, onSelect: @escaping () -> Void, onDelete: @escaping () -> Void) {
+    private let dotView = NSView()
+    private let titleLabel: NSTextField
+    private let countLabel: NSTextField
+    private let deleteButton: CustomButton
+
+    init(
+        summary: MapSummary,
+        dotColor: RGBAColor,
+        isSelected: Bool,
+        onSelect: @escaping () -> Void,
+        onDelete: @escaping () -> Void
+    ) {
         self.isSelected = isSelected
         self.onSelect = onSelect
         self.onDelete = onDelete
+        self.titleLabel = NSTextField(labelWithString: summary.title)
+        self.countLabel = NSTextField(labelWithString: "\(summary.nodeCount)")
+        self.deleteButton = CustomButton(icon: .trash, iconSize: 12, tooltip: "In den Papierkorb", style: .glassSubtle, cornerRadius: 7)
         super.init(frame: .zero)
 
         wantsLayer = true
         layer?.cornerRadius = DesignMetrics.radiusRow
         layer?.cornerCurve = .continuous
-        translatesAutoresizingMaskIntoConstraints = false
 
-        let dot = NSView()
-        dot.wantsLayer = true
-        dot.layer?.cornerRadius = 4
-        dot.layer?.backgroundColor = dotColor.cgColor
-        dot.translatesAutoresizingMaskIntoConstraints = false
+        dotView.wantsLayer = true
+        dotView.layer?.cornerRadius = 4
+        dotView.layer?.backgroundColor = dotColor.cgColor
 
-        let title = NSTextField(labelWithString: summary.title)
-        title.font = NSFont.systemFont(ofSize: 13, weight: isSelected ? .semibold : .regular)
-        title.lineBreakMode = .byTruncatingTail
-        title.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.font = NSFont.systemFont(ofSize: 13, weight: isSelected ? .semibold : .regular)
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.isSelectable = false
 
-        let count = NSTextField(labelWithString: "\(summary.nodeCount)")
-        count.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-        count.translatesAutoresizingMaskIntoConstraints = false
+        countLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        countLabel.alignment = .right
+        countLabel.isSelectable = false
 
-        addSubview(dot)
-        addSubview(title)
-        addSubview(count)
+        deleteButton.isHidden = true
+        deleteButton.onClick = onDelete
 
-        NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 32),
-            dot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            dot.centerYAnchor.constraint(equalTo: centerYAnchor),
-            dot.widthAnchor.constraint(equalToConstant: 8),
-            dot.heightAnchor.constraint(equalToConstant: 8),
+        addSubview(dotView)
+        addSubview(titleLabel)
+        addSubview(countLabel)
+        addSubview(deleteButton)
 
-            title.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 8),
-            title.centerYAnchor.constraint(equalTo: centerYAnchor),
-            title.trailingAnchor.constraint(lessThanOrEqualTo: count.leadingAnchor, constant: -6),
-
-            count.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            count.centerYAnchor.constraint(equalTo: centerYAnchor)
-        ])
-
-        let palette = MindmapTheme.palette(for: effectiveAppearance)
-        title.textColor = palette.textOnGlass.nsColor
-        count.textColor = palette.textOnGlassSecondary.nsColor
-        applyBackground()
+        applyColors()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    /// Dot and labels must not swallow the click that selects the row.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        return hit === deleteButton ? hit : self
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        if newSize != frame.size { needsLayout = true }
+        super.setFrameSize(newSize)
+    }
+
+    override func layout() {
+        super.layout()
+        let h = bounds.height
+        let w = bounds.width
+
+        // Fixed 28 pt dot column so every map title starts at the exact same x coordinate!
+        dotView.frame = NSRect(x: 10, y: floor((h - 8) / 2), width: 8, height: 8)
+
+        let trailingWidth: CGFloat = isHovered ? 28 : 30
+        deleteButton.frame = NSRect(x: w - 28, y: floor((h - 22) / 2), width: 22, height: 22)
+        countLabel.frame = NSRect(x: w - 34, y: floor((h - 14) / 2), width: 24, height: 14)
+
+        let titleX: CGFloat = 28
+        let titleH: CGFloat = 17
+        titleLabel.frame = NSRect(
+            x: titleX,
+            y: floor((h - titleH) / 2),
+            width: max(20, w - titleX - trailingWidth - 8),
+            height: titleH
+        )
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -412,32 +386,51 @@ private final class SidebarMapRowView: NSView {
 
     override func mouseEntered(with event: NSEvent) {
         isHovered = true
-        applyBackground()
+        deleteButton.isHidden = false
+        countLabel.isHidden = true
+        applyColors()
+        needsLayout = true
     }
 
     override func mouseExited(with event: NSEvent) {
         isHovered = false
-        applyBackground()
+        deleteButton.isHidden = true
+        countLabel.isHidden = false
+        applyColors()
+        needsLayout = true
     }
 
     override func mouseUp(with event: NSEvent) {
-        onSelect()
+        let pt = convert(event.locationInWindow, from: nil)
+        if !deleteButton.isHidden && deleteButton.frame.contains(pt) {
+            return
+        }
+        if bounds.contains(pt) {
+            onSelect()
+        }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = NSMenu()
-        let del = NSMenuItem(title: "In den Papierkorb", action: #selector(handleDelete), keyEquivalent: "")
+        let del = NSMenuItem(title: "In den Papierkorb", action: #selector(handleMenuDelete), keyEquivalent: "")
         del.target = self
         menu.addItem(del)
         return menu
     }
 
-    @objc private func handleDelete() {
+    @objc private func handleMenuDelete() {
         onDelete()
     }
 
-    private func applyBackground() {
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyColors()
+    }
+
+    private func applyColors() {
         let palette = MindmapTheme.palette(for: effectiveAppearance)
+        titleLabel.textColor = palette.textOnGlass.nsColor
+        countLabel.textColor = palette.textOnGlassSecondary.nsColor
         if isSelected {
             layer?.backgroundColor = palette.glassBtnActive.cgColor
         } else if isHovered {
@@ -445,5 +438,71 @@ private final class SidebarMapRowView: NSView {
         } else {
             layer?.backgroundColor = NSColor.clear.cgColor
         }
+    }
+}
+
+// MARK: - Sidebar Trash Row
+
+private final class SidebarTrashRowView: NSView {
+    private let nameLabel: NSTextField
+    private let metaLabel: NSTextField
+    private let restoreButton: CustomButton
+    private let deleteButton: CustomButton
+
+    init(item: TrashItem, onRestore: @escaping () -> Void, onDelete: @escaping () -> Void) {
+        nameLabel = NSTextField(labelWithString: item.title)
+        metaLabel = NSTextField(labelWithString: "\(item.nodeCount) Knoten")
+        restoreButton = CustomButton(icon: .restore, iconSize: 13, tooltip: "Wiederherstellen", style: .glassSubtle, cornerRadius: 8, onClick: onRestore)
+        deleteButton = CustomButton(icon: .trash, iconSize: 13, tooltip: "Endgültig löschen", style: .glassSubtle, cornerRadius: 8, onClick: onDelete)
+        super.init(frame: .zero)
+
+        wantsLayer = true
+        layer?.cornerRadius = DesignMetrics.radiusRow
+        layer?.cornerCurve = .continuous
+
+        nameLabel.font = NSFont.systemFont(ofSize: 12.5, weight: .medium)
+        nameLabel.lineBreakMode = .byTruncatingTail
+        nameLabel.isSelectable = false
+
+        metaLabel.font = NSFont.systemFont(ofSize: 11)
+        metaLabel.isSelectable = false
+
+        addSubview(nameLabel)
+        addSubview(metaLabel)
+        addSubview(restoreButton)
+        addSubview(deleteButton)
+        applyColors()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
+
+    override var isFlipped: Bool { true }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        if newSize != frame.size { needsLayout = true }
+        super.setFrameSize(newSize)
+    }
+
+    override func layout() {
+        super.layout()
+        let w = bounds.width
+        let h = bounds.height
+        deleteButton.frame = NSRect(x: w - 30, y: floor((h - 24) / 2), width: 24, height: 24)
+        restoreButton.frame = NSRect(x: w - 58, y: floor((h - 24) / 2), width: 24, height: 24)
+        let textW = max(20, w - 72)
+        nameLabel.frame = NSRect(x: 10, y: 7, width: textW, height: 16)
+        metaLabel.frame = NSRect(x: 10, y: 25, width: textW, height: 14)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyColors()
+    }
+
+    private func applyColors() {
+        let palette = MindmapTheme.palette(for: effectiveAppearance)
+        layer?.backgroundColor = palette.glassBtn.cgColor
+        nameLabel.textColor = palette.textOnGlass.nsColor
+        metaLabel.textColor = palette.textOnGlassSecondary.nsColor
     }
 }

@@ -8,6 +8,7 @@ import {
 import {
   IconCheck,
   IconChevronRight,
+  IconDownload,
   IconDuplicate,
   IconHelp,
   IconMore,
@@ -33,6 +34,8 @@ export interface StartScreenProps {
   onDuplicateMap: (map: MapSummary) => void;
   onOpenTrash: () => void;
   onOpenShortcuts: () => void;
+  onOpenGlobalSearch: (initialQuery?: string) => void;
+  onOpenImportExport: () => void;
 }
 
 export function StartScreen({
@@ -51,6 +54,8 @@ export function StartScreen({
   onDuplicateMap,
   onOpenTrash,
   onOpenShortcuts,
+  onOpenGlobalSearch,
+  onOpenImportExport,
 }: StartScreenProps): React.ReactElement {
   const [query, setQuery] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
@@ -248,6 +253,30 @@ export function StartScreen({
                     className="mm-menu-item"
                     onClick={() => {
                       setMenuOpen(false);
+                      onOpenGlobalSearch(query);
+                    }}
+                  >
+                    <IconSearch size={16} />
+                    <span>In allen Mindmaps suchen</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="mm-menu-item"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenImportExport();
+                    }}
+                  >
+                    <IconDownload size={16} />
+                    <span>Import & Export</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="mm-menu-item"
+                    onClick={() => {
+                      setMenuOpen(false);
                       onOpenTrash();
                     }}
                   >
@@ -272,16 +301,31 @@ export function StartScreen({
           </div>
         </header>
 
-        <div className="mm-search-wrap">
+        <div className="mm-search-wrap mm-search-wrap--with-btn">
           <IconSearch size={16} className="mm-search-icon" />
           <input
             type="search"
             className="mm-search-input"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && query.trim().length > 0) {
+                e.preventDefault();
+                onOpenGlobalSearch(query);
+              }
+            }}
             placeholder="Suchen"
             aria-label="Mindmaps suchen"
           />
+          <button
+            type="button"
+            className="mm-search-global-btn"
+            onClick={() => onOpenGlobalSearch(query)}
+            aria-label="Volltextsuche in allen Mindmaps"
+            title="Volltextsuche in allen Mindmaps (⌘K)"
+          >
+            Alle
+          </button>
         </div>
 
         {offline && (

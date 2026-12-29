@@ -74,3 +74,20 @@ export {
 export { DEFAULT_HISTORY_LIMIT, HistoryStack } from './history.js';
 
 export { generateMarkdown } from './markdown.js';
+
+export {
+  PHYSICS_FORMULA_SNIPPETS,
+  hasMath,
+  parseMathSegments,
+  type FormulaSnippet,
+  type FormulaSnippetGroup,
+  type MathSegment,
+  type MathSegmentType,
+} from './math.js';
+
+export {
+  exportToFreeplaneXml,
+  importFromFreeplaneXml,
+  parseMarkdownToMindmap,
+  type ImportOptions,
+} from './importExport.js';

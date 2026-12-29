@@ -1,0 +1,288 @@
+export interface PaperlessConfig {
+  baseUrl?: string;
+  token?: string;
+  timeoutMs?: number;
+  taxonomyTtlMs?: number;
+  fetchFn?: typeof fetch;
+}
+
+export interface PaperlessStatusResponse {
+  configured: boolean;
+  reachable: boolean;
+  baseUrl: string;
+  error?: string;
+}
+
+export interface PaperlessSearchItem {
+  documentId: number;
+  title: string;
+  correspondent: string | null;
+  documentType: string | null;
+  created: string | null;
+  detailsUrl: string;
+}
+
+export interface PaperlessSearchResponse {
+  configured: boolean;
+  reachable: boolean;
+  baseUrl: string;
+  results: PaperlessSearchItem[];
+  error?: string;
+}
+
+interface TaxonomyCache {
+  correspondents: Map<number, string>;
+  documentTypes: Map<number, string>;
+  fetchedAt: number;
+}
+
+interface PaperlessListPayload<T> {
+  results?: T[];
+}
+
+interface PaperlessDocumentDto {
+  id: number;
+  title?: string;
+  correspondent?: number | null;
+  document_type?: number | null;
+  created?: string | null;
+  added?: string | null;
+}
+
+interface PaperlessNamedDto {
+  id: number;
+  name?: string;
+}
+
+const DEFAULT_PAPERLESS_URL = 'https://paperless.pi';
+const DEFAULT_TIMEOUT_MS = 4000;
+const DEFAULT_TAXONOMY_TTL_MS = 5 * 60 * 1000;
+
+function normalizeBaseUrl(raw?: string): string {
+  const trimmed = (raw ?? DEFAULT_PAPERLESS_URL).trim();
+  const effective = trimmed.length > 0 ? trimmed : DEFAULT_PAPERLESS_URL;
+  return effective.replace(/\/+$/, '');
+}
+
+function sanitizeErrorMessage(err: unknown, timeoutMs: number): string {
+  if (err instanceof Error) {
+    if (err.name === 'AbortError' || err.name === 'TimeoutError') {
+      return `Zeitüberschreitung nach ${Math.round(timeoutMs / 1000)} s.`;
+    }
+    const code = (err as { code?: string; cause?: { code?: string } }).cause?.code ??
+      (err as { code?: string }).code;
+    if (
+      code === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' ||
+      code === 'DEPTH_ZERO_SELF_SIGNED_CERT' ||
+      code === 'SELF_SIGNED_CERT_IN_CHAIN' ||
+      code === 'CERT_HAS_EXPIRED' ||
+      code === 'ERR_TLS_CERT_ALTNAME_INVALID'
+    ) {
+      return 'TLS-Zertifikatsprüfung fehlgeschlagen (Stammzertifikat prüfen).';
+    }
+    if (code === 'ECONNREFUSED' || code === 'ENOTFOUND' || code === 'EHOSTUNREACH') {
+      return 'Paperless-ngx ist momentan nicht erreichbar.';
+    }
+  }
+  return 'Paperless-ngx ist momentan nicht erreichbar.';
+}
+
+/**
+ * Strictly READ-ONLY proxy client for Paperless-ngx.
+ * - Uses only HTTP GET requests.
+ * - Never disables TLS certificate verification.
+ * - Never logs or exposes the configured API token.
+ * - Degrades gracefully on timeouts, missing tokens, or network failures.
+ */
+export class PaperlessClient {
+  readonly baseUrl: string;
+  private readonly token: string;
+  private readonly timeoutMs: number;
+  private readonly taxonomyTtlMs: number;
+  private readonly fetchFn: typeof fetch;
+  private taxonomyCache: TaxonomyCache | null = null;
+
+  constructor(config: PaperlessConfig = {}) {
+    this.baseUrl = normalizeBaseUrl(config.baseUrl);
+    this.token = (config.token ?? '').trim();
+    this.timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.taxonomyTtlMs = config.taxonomyTtlMs ?? DEFAULT_TAXONOMY_TTL_MS;
+    this.fetchFn = config.fetchFn ?? globalThis.fetch.bind(globalThis);
+  }
+
+  get isConfigured(): boolean {
+    return this.token.length > 0;
+  }
+
+  private async fetchGetJson<T>(pathAndQuery: string): Promise<T> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+
+    try {
+      const url = `${this.baseUrl}${pathAndQuery}`;
+      const response = await this.fetchFn(url, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Token ${this.token}`,
+        },
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        const statusErr = new Error(`HTTP ${response.status}`);
+        (statusErr as { httpStatus?: number }).httpStatus = response.status;
+        throw statusErr;
+      }
+
+      return (await response.json()) as T;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async getTaxonomies(): Promise<TaxonomyCache> {
+    const now = Date.now();
+    if (
+      this.taxonomyCache &&
+      now - this.taxonomyCache.fetchedAt < this.taxonomyTtlMs
+    ) {
+      return this.taxonomyCache;
+    }
+
+    const correspondents = new Map<number, string>();
+    const documentTypes = new Map<number, string>();
+
+    const [corrRes, typeRes] = await Promise.allSettled([
+      this.fetchGetJson<PaperlessListPayload<PaperlessNamedDto>>(
+        '/api/correspondents/?page_size=500',
+      ),
+      this.fetchGetJson<PaperlessListPayload<PaperlessNamedDto>>(
+        '/api/document_types/?page_size=500',
+      ),
+    ]);
+
+    if (corrRes.status === 'fulfilled' && Array.isArray(corrRes.value.results)) {
+      for (const item of corrRes.value.results) {
+        if (typeof item.id === 'number' && typeof item.name === 'string') {
+          correspondents.set(item.id, item.name);
+        }
+      }
+    }
+
+    if (typeRes.status === 'fulfilled' && Array.isArray(typeRes.value.results)) {
+      for (const item of typeRes.value.results) {
+        if (typeof item.id === 'number' && typeof item.name === 'string') {
+          documentTypes.set(item.id, item.name);
+        }
+      }
+    }
+
+    this.taxonomyCache = {
+      correspondents,
+      documentTypes,
+      fetchedAt: now,
+    };
+    return this.taxonomyCache;
+  }
+
+  async getStatus(): Promise<PaperlessStatusResponse> {
+    if (!this.isConfigured) {
+      return {
+        configured: false,
+        reachable: false,
+        baseUrl: this.baseUrl,
+      };
+    }
+
+    try {
+      await this.fetchGetJson<PaperlessListPayload<PaperlessDocumentDto>>(
+        '/api/documents/?page_size=1',
+      );
+      return {
+        configured: true,
+        reachable: true,
+        baseUrl: this.baseUrl,
+      };
+    } catch (err) {
+      const httpStatus = (err as { httpStatus?: number }).httpStatus;
+      const error = httpStatus
+        ? `Paperless-ngx antwortete mit HTTP ${httpStatus}.`
+        : sanitizeErrorMessage(err, this.timeoutMs);
+      return {
+        configured: true,
+        reachable: false,
+        baseUrl: this.baseUrl,
+        error,
+      };
+    }
+  }
+
+  async search(query: string): Promise<PaperlessSearchResponse> {
+    if (!this.isConfigured) {
+      return {
+        configured: false,
+        reachable: false,
+        baseUrl: this.baseUrl,
+        results: [],
+        error: 'Paperless-Token nicht konfiguriert.',
+      };
+    }
+
+    const trimmed = query.trim();
+    const pathAndQuery =
+      trimmed.length > 0
+        ? `/api/documents/?query=${encodeURIComponent(trimmed)}&page_size=25`
+        : '/api/documents/?ordering=-created&page_size=25';
+
+    try {
+      const [docsPayload, taxonomies] = await Promise.all([
+        this.fetchGetJson<PaperlessListPayload<PaperlessDocumentDto>>(pathAndQuery),
+        this.getTaxonomies(),
+      ]);
+
+      const rawResults = Array.isArray(docsPayload.results) ? docsPayload.results : [];
+      const results: PaperlessSearchItem[] = [];
+
+      for (const doc of rawResults) {
+        if (typeof doc.id !== 'number') continue;
+        const correspondent =
+          typeof doc.correspondent === 'number'
+            ? (taxonomies.correspondents.get(doc.correspondent) ?? null)
+            : null;
+        const documentType =
+          typeof doc.document_type === 'number'
+            ? (taxonomies.documentTypes.get(doc.document_type) ?? null)
+            : null;
+
+        results.push({
+          documentId: doc.id,
+          title: typeof doc.title === 'string' && doc.title.length > 0 ? doc.title : `Dokument #${doc.id}`,
+          correspondent,
+          documentType,
+          created: doc.created ?? doc.added ?? null,
+          detailsUrl: `${this.baseUrl}/documents/${doc.id}/details`,
+        });
+      }
+
+      return {
+        configured: true,
+        reachable: true,
+        baseUrl: this.baseUrl,
+        results,
+      };
+    } catch (err) {
+      const httpStatus = (err as { httpStatus?: number }).httpStatus;
+      const error = httpStatus
+        ? `Paperless-ngx antwortete mit HTTP ${httpStatus}.`
+        : sanitizeErrorMessage(err, this.timeoutMs);
+      return {
+        configured: true,
+        reachable: false,
+        baseUrl: this.baseUrl,
+        results: [],
+        error,
+      };
+    }
+  }
+}

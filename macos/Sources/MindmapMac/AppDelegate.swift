@@ -82,6 +82,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         addItem(to: fileMenu, title: "Neue Mindmap", action: #selector(menuNewMap), key: "n")
         addItem(to: fileMenu, title: "Neue Schnellnotiz", action: #selector(menuQuickNote), key: "N", modifiers: [.command, .shift])
         fileMenu.addItem(.separator())
+
+        let importItem = NSMenuItem(title: "Importieren", action: nil, keyEquivalent: "")
+        let importMenu = NSMenu(title: "Importieren")
+        addItem(to: importMenu, title: "Markdown (.md)…", action: #selector(menuImportMarkdown), key: "")
+        addItem(to: importMenu, title: "Freeplane (.mm)…", action: #selector(menuImportFreeplane), key: "")
+        importItem.submenu = importMenu
+        fileMenu.addItem(importItem)
+
+        let exportItem = NSMenuItem(title: "Exportieren", action: nil, keyEquivalent: "")
+        let exportMenu = NSMenu(title: "Exportieren")
+        addItem(to: exportMenu, title: "Markdown (.md)…", action: #selector(menuExportMarkdown), key: "")
+        addItem(to: exportMenu, title: "Freeplane (.mm)…", action: #selector(menuExportFreeplane), key: "")
+        exportMenu.addItem(.separator())
+        addItem(to: exportMenu, title: "Bild (PNG 2×)…", action: #selector(menuExportPNG), key: "")
+        addItem(to: exportMenu, title: "PDF-Dokument (.pdf)…", action: #selector(menuExportPDF), key: "")
+        exportMenu.addItem(.separator())
+        addItem(to: exportMenu, title: "Alle Mindmaps als ZIP…", action: #selector(menuExportZip), key: "")
+        exportItem.submenu = exportMenu
+        fileMenu.addItem(exportItem)
+
+        fileMenu.addItem(.separator())
+        addItem(to: fileMenu, title: "Ältere Stände…", action: #selector(menuShowHistory), key: "")
+        fileMenu.addItem(.separator())
         fileMenu.addItem(withTitle: "Fenster schließen", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         fileItem.submenu = fileMenu
         mainMenu.addItem(fileItem)
@@ -95,7 +118,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         editMenu.addItem(withTitle: "Ausschneiden", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         editMenu.addItem(withTitle: "Kopieren", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         editMenu.addItem(withTitle: "Einsetzen", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        addItem(to: editMenu, title: "Bild aus Zwischenablage anhängen", action: #selector(menuPasteImage), key: "V", modifiers: [.command, .shift])
         editMenu.addItem(withTitle: "Alles auswählen", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenu.addItem(.separator())
+        addItem(to: editMenu, title: "Alle Mindmaps durchsuchen…", action: #selector(menuGlobalSearch), key: "k")
         editItem.submenu = editMenu
         mainMenu.addItem(editItem)
 
@@ -111,6 +137,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         addItem(to: nodeMenu, title: "Teilbaum ein-/ausklappen", action: #selector(menuToggleCollapse), key: "")
         addItem(to: nodeMenu, title: "Querverbindung anlegen", action: #selector(menuStartCrossLink), key: "l")
         nodeMenu.addItem(.separator())
+        addItem(to: nodeMenu, title: "Bild anhängen…", action: #selector(menuAttachImage), key: "")
+        addItem(to: nodeMenu, title: "Skizze zeichnen…", action: #selector(menuDrawSketch), key: "")
+        addItem(to: nodeMenu, title: "Paperless-Dokument verknüpfen…", action: #selector(menuLinkPaperless), key: "")
+        nodeMenu.addItem(.separator())
         addItem(to: nodeMenu, title: "Knoten löschen (⌫)", action: #selector(menuDeleteNode), key: "")
         nodeItem.submenu = nodeMenu
         mainMenu.addItem(nodeItem)
@@ -118,6 +148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 5. Ansicht
         let viewItem = NSMenuItem()
         let viewMenu = NSMenu(title: "Ansicht")
+        addItem(to: viewMenu, title: "Mindmap / Gliederung umschalten", action: #selector(menuToggleDisplayMode), key: "o", modifiers: [.command, .option])
         addItem(to: viewMenu, title: "Seitenleiste ein-/ausblenden", action: #selector(menuToggleSidebar), key: "s", modifiers: [.command, .option])
         addItem(to: viewMenu, title: "Inspektor ein-/ausblenden", action: #selector(menuToggleInspector), key: "i", modifiers: [.command, .option])
         addItem(to: viewMenu, title: "Glas-Effekt ein-/ausschalten", action: #selector(menuToggleGlass), key: "g", modifiers: [.command, .option])
@@ -167,15 +198,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func menuOpenSettings() { mainWindowController?.openServerSettings() }
     @objc private func menuNewMap() { mainWindowController?.createNewMap() }
     @objc private func menuQuickNote() { mainWindowController?.createQuickNote() }
+    @objc private func menuImportMarkdown() { mainWindowController?.importMarkdownFile() }
+    @objc private func menuImportFreeplane() { mainWindowController?.importFreeplaneFile() }
+    @objc private func menuExportMarkdown() { mainWindowController?.exportMarkdownFile() }
+    @objc private func menuExportFreeplane() { mainWindowController?.exportFreeplaneFile() }
+    @objc private func menuExportPNG() { mainWindowController?.exportPNGFile() }
+    @objc private func menuExportPDF() { mainWindowController?.exportPDFFile() }
+    @objc private func menuExportZip() { mainWindowController?.exportAllMapsZip() }
+    @objc private func menuShowHistory() { mainWindowController?.openHistorySheet() }
     @objc private func menuUndo() { mainWindowController?.performUndo() }
     @objc private func menuRedo() { mainWindowController?.performRedo() }
+    @objc private func menuPasteImage() { mainWindowController?.pasteImageFromClipboard() }
+    @objc private func menuGlobalSearch() { mainWindowController?.openGlobalSearch() }
     @objc private func menuAddChild() { mainWindowController?.addChildToSelected() }
     @objc private func menuAddSibling() { mainWindowController?.addSiblingToSelected() }
     @objc private func menuEditNode() { mainWindowController?.editSelectedNode() }
     @objc private func menuToggleDone() { mainWindowController?.toggleSelectedTaskChecked() }
     @objc private func menuToggleCollapse() { mainWindowController?.toggleSelectedCollapse() }
     @objc private func menuStartCrossLink() { mainWindowController?.startCrossLinkFromSelected() }
+    @objc private func menuAttachImage() { mainWindowController?.attachImageToSelected() }
+    @objc private func menuDrawSketch() { mainWindowController?.drawSketchForSelected() }
+    @objc private func menuLinkPaperless() { mainWindowController?.openPaperlessSearchForSelected() }
     @objc private func menuDeleteNode() { mainWindowController?.deleteSelectedNode() }
+    @objc private func menuToggleDisplayMode() { mainWindowController?.toggleDisplayMode() }
     @objc private func menuToggleSidebar() { mainWindowController?.toggleSidebar() }
     @objc private func menuToggleInspector() { mainWindowController?.toggleInspector() }
     @objc private func menuToggleGlass() { mainWindowController?.toggleGlassEffect() }

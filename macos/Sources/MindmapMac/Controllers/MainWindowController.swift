@@ -1,18 +1,27 @@
 import AppKit
 import MindmapCore
 
-/// Main application window controller following DESIGN.md §7 (Catalina AppKit + max 5 NSVisualEffectView).
+/// Main application window controller following DESIGN.md §7 (Catalina AppKit, custom controls, max 5 NSVisualEffectView).
 final class MainWindowController: NSWindowController,
                                   NSWindowDelegate,
                                   NSTextFieldDelegate,
                                   MindmapCanvasDelegate,
+                                  OutlineViewDelegate,
                                   SidebarViewDelegate,
                                   InspectorViewDelegate,
                                   FloatingToolbarDelegate {
 
+    enum DisplayMode {
+        case mindmap
+        case outline
+    }
+
     let state: AppState
 
     private let canvasView = MindmapCanvasView()
+    private let outlineView = OutlineView()
+    private let topDragStrip = WindowDragView()
+    private let collapsedWindowButtons = WindowButtonsView()
     private let topbarBackdrop = GlassBackdropView()
     private let leadingCapsule = TopbarCapsuleView()
     private let trailingCapsule = TopbarCapsuleView()
@@ -22,35 +31,52 @@ final class MainWindowController: NSWindowController,
     private let toastView = ToastView()
 
     // Leading topbar controls
-    private let sidebarToggleButton: GlassActionButton
+    private let sidebarToggleButton: CustomButton
     private let mapTitleField = NSTextField()
     private let saveStatusView = SaveStatusIndicatorView()
 
     // Trailing topbar controls
-    private let undoButton: GlassActionButton
-    private let redoButton: GlassActionButton
-    private let themeButton: GlassActionButton
-    private let helpButton: GlassActionButton
-    private let inspectorToggleButton: GlassActionButton
+    private let modeMindmapButton: CustomButton
+    private let modeOutlineButton: CustomButton
+    private let searchButton: CustomButton
+    private let historyButton: CustomButton
+    private let undoButton: CustomButton
+    private let redoButton: CustomButton
+    private let themeButton: CustomButton
+    private let helpButton: CustomButton
+    private let inspectorToggleButton: CustomButton
 
     // Dynamic layout constraints
     private var leadingCapsuleLeftConstraint: NSLayoutConstraint?
+    private var mapTitleWidthConstraint: NSLayoutConstraint?
     private var isInspectorVisible = false
+    private var isInFullScreen = false
+    private var displayMode: DisplayMode = .mindmap
 
     // Retained modal sheet controllers while presented
     private var activeConflictSheet: ConflictSheetController?
     private var activeSettingsSheet: ServerSettingsSheetController?
     private var activeShortcutsSheet: ShortcutsHelpSheetController?
+    private var activeConfirmSheet: ConfirmDialogController?
+    private var activeSketchSheet: SketchSheetController?
+    private var activeLightboxSheet: AttachmentLightboxSheetController?
+    private var activePaperlessSheet: PaperlessSearchSheetController?
+    private var activeGlobalSearchSheet: GlobalSearchSheetController?
+    private var activeHistorySheet: HistorySheetController?
 
     init(state: AppState) {
         self.state = state
 
-        sidebarToggleButton = GlassActionButton(icon: .sidebar, tooltip: "Seitenleiste ein-/ausblenden (⌥⌘S)", target: nil, action: nil)
-        undoButton = GlassActionButton(icon: .undo, tooltip: "Rückgängig (⌘Z)", target: nil, action: nil)
-        redoButton = GlassActionButton(icon: .redo, tooltip: "Wiederholen (⇧⌘Z)", target: nil, action: nil)
-        themeButton = GlassActionButton(icon: .themeAuto, tooltip: "Erscheinungsbild wählen", target: nil, action: nil)
-        helpButton = GlassActionButton(icon: .help, tooltip: "Tastenkürzel (?)", target: nil, action: nil)
-        inspectorToggleButton = GlassActionButton(icon: .inspector, tooltip: "Inspektor ein-/ausblenden (⌥⌘I)", target: nil, action: nil)
+        sidebarToggleButton = CustomButton(icon: .sidebar, tooltip: "Seitenleiste ein-/ausblenden (⌥⌘S)", style: .glassSubtle, cornerRadius: 13)
+        modeMindmapButton = CustomButton(icon: .mindmap, iconSize: 13, title: "Mindmap", tooltip: "Mindmap-Ansicht", style: .glassSubtle, cornerRadius: 13)
+        modeOutlineButton = CustomButton(icon: .outline, iconSize: 13, title: "Gliederung", tooltip: "Gliederungsansicht (⌥⌘O)", style: .glassSubtle, cornerRadius: 13)
+        searchButton = CustomButton(icon: .search, tooltip: "Alle Mindmaps durchsuchen (⌘K)", style: .glassSubtle, cornerRadius: 13)
+        historyButton = CustomButton(icon: .history, tooltip: "Ältere Stände", style: .glassSubtle, cornerRadius: 13)
+        undoButton = CustomButton(icon: .undo, tooltip: "Rückgängig (⌘Z)", style: .glassSubtle, cornerRadius: 13)
+        redoButton = CustomButton(icon: .redo, tooltip: "Wiederholen (⇧⌘Z)", style: .glassSubtle, cornerRadius: 13)
+        themeButton = CustomButton(icon: .themeAuto, tooltip: "Erscheinungsbild wählen", style: .glassSubtle, cornerRadius: 13)
+        helpButton = CustomButton(icon: .help, tooltip: "Tastenkürzel (?)", style: .glassSubtle, cornerRadius: 13)
+        inspectorToggleButton = CustomButton(icon: .inspector, tooltip: "Inspektor ein-/ausblenden (⌥⌘I)", style: .glassSubtle, cornerRadius: 13)
 
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
@@ -62,6 +88,7 @@ final class MainWindowController: NSWindowController,
         window.minSize = NSSize(width: 900, height: 600)
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
+        window.hideSystemButtons(true)
         window.center()
 
         super.init(window: window)
@@ -86,7 +113,17 @@ final class MainWindowController: NSWindowController,
         root.wantsLayer = true
 
         canvasView.delegate = self
+        canvasView.assetImageProvider = { [weak self] mapId, att in
+            self?.state.cachedImage(mapId: mapId, attachment: att)
+        }
         canvasView.translatesAutoresizingMaskIntoConstraints = false
+
+        outlineView.delegate = self
+        outlineView.isHidden = true
+        outlineView.translatesAutoresizingMaskIntoConstraints = false
+
+        topDragStrip.translatesAutoresizingMaskIntoConstraints = false
+        collapsedWindowButtons.translatesAutoresizingMaskIntoConstraints = false
 
         sidebarView.delegate = self
         sidebarView.isHidden = !state.isSidebarVisible
@@ -104,10 +141,13 @@ final class MainWindowController: NSWindowController,
         trailingCapsule.translatesAutoresizingMaskIntoConstraints = false
         toastView.translatesAutoresizingMaskIntoConstraints = false
 
-        // Z-order (bottom -> top): Canvas -> Topbar Backdrop -> Sidebar -> Topbar Capsules -> Bottom Toolbar -> Inspector -> Toast
+        // Z-order: Canvas & Outline -> Top Drag Strip -> Topbar Backdrop -> Sidebar -> WindowButtons (collapsed) -> Topbar Capsules -> Bottom Toolbar -> Inspector -> Toast
         root.addSubview(canvasView)
+        root.addSubview(outlineView)
+        root.addSubview(topDragStrip)
         root.addSubview(topbarBackdrop)
         root.addSubview(sidebarView)
+        root.addSubview(collapsedWindowButtons)
         root.addSubview(leadingCapsule)
         root.addSubview(trailingCapsule)
         root.addSubview(bottomToolbar)
@@ -120,7 +160,7 @@ final class MainWindowController: NSWindowController,
         let gap = DesignMetrics.shellGap
         let leadingLeft = leadingCapsule.leadingAnchor.constraint(
             equalTo: root.leadingAnchor,
-            constant: state.isSidebarVisible ? (gap + DesignMetrics.sidebarWidth + gap) : 82
+            constant: leadingCapsuleLeftOffset()
         )
         leadingCapsuleLeftConstraint = leadingLeft
 
@@ -129,6 +169,16 @@ final class MainWindowController: NSWindowController,
             canvasView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             canvasView.topAnchor.constraint(equalTo: root.topAnchor),
             canvasView.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+
+            outlineView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            outlineView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            outlineView.topAnchor.constraint(equalTo: root.topAnchor),
+            outlineView.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+
+            topDragStrip.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            topDragStrip.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            topDragStrip.topAnchor.constraint(equalTo: root.topAnchor),
+            topDragStrip.heightAnchor.constraint(equalToConstant: 44),
 
             topbarBackdrop.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             topbarBackdrop.trailingAnchor.constraint(equalTo: root.trailingAnchor),
@@ -139,6 +189,11 @@ final class MainWindowController: NSWindowController,
             sidebarView.topAnchor.constraint(equalTo: root.topAnchor, constant: gap),
             sidebarView.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -gap),
             sidebarView.widthAnchor.constraint(equalToConstant: DesignMetrics.sidebarWidth),
+
+            collapsedWindowButtons.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
+            collapsedWindowButtons.centerYAnchor.constraint(equalTo: leadingCapsule.centerYAnchor),
+            collapsedWindowButtons.widthAnchor.constraint(equalToConstant: WindowButtonsView.size.width),
+            collapsedWindowButtons.heightAnchor.constraint(equalToConstant: WindowButtonsView.size.height),
 
             leadingLeft,
             leadingCapsule.topAnchor.constraint(equalTo: root.topAnchor, constant: gap),
@@ -159,20 +214,38 @@ final class MainWindowController: NSWindowController,
             toastView.centerXAnchor.constraint(equalTo: root.centerXAnchor),
             toastView.bottomAnchor.constraint(equalTo: bottomToolbar.topAnchor, constant: -10)
         ])
+
+        updateWindowButtonPlacement()
+    }
+
+    private func leadingCapsuleLeftOffset() -> CGFloat {
+        let gap = DesignMetrics.shellGap
+        if state.isSidebarVisible {
+            return gap + DesignMetrics.sidebarWidth + gap
+        }
+        return isInFullScreen ? gap : 82
+    }
+
+    private func updateWindowButtonPlacement() {
+        window?.hideSystemButtons(!isInFullScreen)
+        sidebarView.setShowsWindowButtons(!isInFullScreen)
+        collapsedWindowButtons.isHidden = isInFullScreen || state.isSidebarVisible
+        leadingCapsuleLeftConstraint?.constant = leadingCapsuleLeftOffset()
     }
 
     private func setupLeadingCapsule() {
-        sidebarToggleButton.target = self
-        sidebarToggleButton.action = #selector(toggleSidebar)
-        sidebarToggleButton.cornerRadius = 13
+        sidebarToggleButton.fixedSize = NSSize(width: 26, height: 26)
+        sidebarToggleButton.onClick = { [weak self] in self?.toggleSidebar() }
         sidebarToggleButton.translatesAutoresizingMaskIntoConstraints = false
 
         mapTitleField.isBordered = false
         mapTitleField.isBezeled = false
         mapTitleField.drawsBackground = false
         mapTitleField.focusRingType = .none
+        mapTitleField.textColor = MindmapTheme.textOnGlass
         mapTitleField.font = NSFont.systemFont(ofSize: 13.5, weight: .semibold)
         mapTitleField.lineBreakMode = .byTruncatingTail
+        mapTitleField.usesSingleLineMode = true
         mapTitleField.delegate = self
         mapTitleField.translatesAutoresizingMaskIntoConstraints = false
 
@@ -181,6 +254,12 @@ final class MainWindowController: NSWindowController,
                 self?.presentConflictSheet(details: details)
             }
         }
+
+        // An editable text field has no intrinsic width, so the title sets it (between 90 and 220 pt).
+        let titleWidth = mapTitleField.widthAnchor.constraint(equalToConstant: 90)
+        titleWidth.priority = .defaultHigh
+        titleWidth.isActive = true
+        mapTitleWidthConstraint = titleWidth
 
         leadingCapsule.addSubview(sidebarToggleButton)
         leadingCapsule.addSubview(mapTitleField)
@@ -195,7 +274,7 @@ final class MainWindowController: NSWindowController,
             mapTitleField.leadingAnchor.constraint(equalTo: sidebarToggleButton.trailingAnchor, constant: 6),
             mapTitleField.centerYAnchor.constraint(equalTo: leadingCapsule.centerYAnchor),
             mapTitleField.widthAnchor.constraint(greaterThanOrEqualToConstant: 90),
-            mapTitleField.widthAnchor.constraint(lessThanOrEqualToConstant: 260),
+            mapTitleField.widthAnchor.constraint(lessThanOrEqualToConstant: 220),
 
             saveStatusView.leadingAnchor.constraint(equalTo: mapTitleField.trailingAnchor, constant: 12),
             saveStatusView.trailingAnchor.constraint(equalTo: leadingCapsule.trailingAnchor, constant: -12),
@@ -204,15 +283,27 @@ final class MainWindowController: NSWindowController,
     }
 
     private func setupTrailingCapsule() {
-        undoButton.target = self; undoButton.action = #selector(performUndo)
-        redoButton.target = self; redoButton.action = #selector(performRedo)
-        themeButton.target = self; themeButton.action = #selector(showThemeMenu(_:))
-        helpButton.target = self; helpButton.action = #selector(showShortcutsHelp)
-        inspectorToggleButton.target = self; inspectorToggleButton.action = #selector(toggleInspector)
+        modeMindmapButton.horizontalPadding = 8
+        modeMindmapButton.onClick = { [weak self] in self?.setDisplayMode(.mindmap) }
+        modeOutlineButton.horizontalPadding = 8
+        modeOutlineButton.onClick = { [weak self] in self?.setDisplayMode(.outline) }
 
-        let buttons = [undoButton, redoButton, themeButton, helpButton, inspectorToggleButton]
-        for btn in buttons {
-            btn.cornerRadius = 13
+        searchButton.onClick = { [weak self] in self?.openGlobalSearch() }
+        historyButton.onClick = { [weak self] in self?.openHistorySheet() }
+        undoButton.onClick = { [weak self] in self?.performUndo() }
+        redoButton.onClick = { [weak self] in self?.performRedo() }
+        themeButton.onClick = { [weak self] in self?.showThemeMenu() }
+        helpButton.onClick = { [weak self] in self?.showShortcutsHelp() }
+        inspectorToggleButton.onClick = { [weak self] in self?.toggleInspector() }
+
+        for btn in [modeMindmapButton, modeOutlineButton] {
+            btn.translatesAutoresizingMaskIntoConstraints = false
+            btn.heightAnchor.constraint(equalToConstant: 26).isActive = true
+        }
+
+        let iconButtons = [searchButton, historyButton, undoButton, redoButton, themeButton, helpButton, inspectorToggleButton]
+        for btn in iconButtons {
+            btn.fixedSize = NSSize(width: 26, height: 26)
             btn.translatesAutoresizingMaskIntoConstraints = false
             NSLayoutConstraint.activate([
                 btn.widthAnchor.constraint(equalToConstant: 26),
@@ -220,9 +311,10 @@ final class MainWindowController: NSWindowController,
             ])
         }
 
-        let stack = NSStackView(views: buttons)
+        let allItems: [NSView] = [modeMindmapButton, modeOutlineButton] + iconButtons
+        let stack = NSStackView(views: allItems)
         stack.orientation = .horizontal
-        stack.spacing = 4
+        stack.spacing = 3
         stack.alignment = .centerY
         stack.translatesAutoresizingMaskIntoConstraints = false
 
@@ -255,6 +347,30 @@ final class MainWindowController: NSWindowController,
         )
     }
 
+    // MARK: - Window Delegate
+
+    func windowDidResize(_ notification: Notification) {
+        updateTopbarBackdropCapsules()
+    }
+
+    func windowWillEnterFullScreen(_ notification: Notification) {
+        isInFullScreen = true
+        updateWindowButtonPlacement()
+        updateTopbarBackdropCapsules()
+    }
+
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+        isInFullScreen = false
+        updateWindowButtonPlacement()
+        updateTopbarBackdropCapsules()
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        isInFullScreen = false
+        updateWindowButtonPlacement()
+        updateTopbarBackdropCapsules()
+    }
+
     // MARK: - Syncing Views
 
     @objc private func handleStateDidChange() {
@@ -267,6 +383,7 @@ final class MainWindowController: NSWindowController,
         let selNode = selId.flatMap { doc.nodes[$0] }
 
         canvasView.update(document: doc, selectedNodeId: selId)
+        updateOutlineIfVisible()
         sidebarView.update(
             maps: state.mapSummaries,
             trash: state.trashItems,
@@ -283,14 +400,22 @@ final class MainWindowController: NSWindowController,
         if window?.firstResponder !== mapTitleField.currentEditor() {
             mapTitleField.stringValue = doc.title
         }
-        let palette = MindmapTheme.palette(for: window?.contentView?.effectiveAppearance)
-        mapTitleField.textColor = palette.textOnGlass.nsColor
+        if let font = mapTitleField.font {
+            let width = (doc.title as NSString).size(withAttributes: [.font: font]).width
+            mapTitleWidthConstraint?.constant = ceil(width) + 8
+        }
         saveStatusView.update(status: state.saveStatus)
+
+        modeMindmapButton.isActive = (displayMode == .mindmap)
+        modeOutlineButton.isActive = (displayMode == .outline)
+        canvasView.isHidden = (displayMode != .mindmap)
+        outlineView.isHidden = (displayMode != .outline)
+        bottomToolbar.isHidden = (displayMode != .mindmap)
 
         undoButton.isEnabled = state.history.canUndo
         redoButton.isEnabled = state.history.canRedo
-        inspectorToggleButton.setActive(isInspectorVisible)
-        sidebarToggleButton.setActive(state.isSidebarVisible)
+        inspectorToggleButton.isActive = isInspectorVisible
+        sidebarToggleButton.isActive = state.isSidebarVisible
 
         switch state.appearanceMode {
         case .system: themeButton.setIcon(.themeAuto)
@@ -304,6 +429,12 @@ final class MainWindowController: NSWindowController,
         }
     }
 
+    /// Rebuilding all outline rows is expensive, so a hidden outline is only refreshed once it is shown.
+    private func updateOutlineIfVisible() {
+        guard displayMode == .outline else { return }
+        outlineView.update(document: state.currentDocument, selectedNodeId: state.selectedNodeId, insets: visibleCanvasInsets())
+    }
+
     private func updateTopbarBackdropCapsules() {
         guard let root = window?.contentView else { return }
         root.layoutSubtreeIfNeeded()
@@ -312,50 +443,64 @@ final class MainWindowController: NSWindowController,
         topbarBackdrop.setCapsules([leadFrame, trailFrame])
     }
 
-    func windowDidResize(_ notification: Notification) {
-        updateTopbarBackdropCapsules()
-    }
-
     private func visibleCanvasInsets() -> NSEdgeInsets {
         let gap = DesignMetrics.shellGap
-        let left: CGFloat = state.isSidebarVisible ? (DesignMetrics.sidebarWidth + gap * 2) : 20
-        let right: CGFloat = isInspectorVisible ? (DesignMetrics.inspectorWidth + gap * 2) : 20
-        return NSEdgeInsets(top: 60, left: left, bottom: 72, right: right)
+        let left: CGFloat = state.isSidebarVisible ? (DesignMetrics.sidebarWidth + gap * 2 + 16) : 32
+        let right: CGFloat = isInspectorVisible ? (DesignMetrics.inspectorWidth + gap * 2 + 16) : 32
+        return NSEdgeInsets(top: 64, left: left, bottom: 76, right: right)
     }
 
-    // MARK: - Commands (called by Menu & Buttons)
+    // MARK: - Commands
+
+    private func commitPendingEdits() {
+        window?.makeFirstResponder(displayMode == .mindmap ? canvasView : outlineView)
+    }
+
+    func setDisplayMode(_ mode: DisplayMode) {
+        guard mode != displayMode else { return }
+        commitPendingEdits()
+        displayMode = mode
+        syncAllViews()
+        // Otherwise the hidden canvas could keep the keyboard and delete nodes with Backspace.
+        window?.makeFirstResponder(mode == .mindmap ? canvasView : outlineView)
+    }
+
+    @objc func toggleDisplayMode() {
+        setDisplayMode(displayMode == .mindmap ? .outline : .mindmap)
+    }
 
     @objc func createNewMap() {
+        commitPendingEdits()
         state.createNewMap(title: "Neue Mindmap") { [weak self] doc in
+            self?.setDisplayMode(.mindmap)
             self?.fitCanvasToVisibleArea()
             self?.canvasView.beginInlineEditing(nodeId: doc.rootId)
         }
     }
 
     @objc func createQuickNote() {
+        commitPendingEdits()
         state.createQuickNote { [weak self] newId in
+            self?.setDisplayMode(.mindmap)
             self?.canvasView.beginInlineEditing(nodeId: newId)
         }
     }
 
-    @objc func performUndo() {
-        state.undo()
-    }
-
-    @objc func performRedo() {
-        state.redo()
-    }
+    @objc func performUndo() { state.undo() }
+    @objc func performRedo() { state.redo() }
 
     @objc func addChildToSelected() {
+        commitPendingEdits()
         guard let target = state.selectedNodeId ?? Optional(state.currentDocument.rootId) else { return }
-        if let newId = state.addChild(to: target) {
+        if let newId = state.addChild(to: target), displayMode == .mindmap {
             canvasView.beginInlineEditing(nodeId: newId)
         }
     }
 
     @objc func addSiblingToSelected() {
+        commitPendingEdits()
         guard let target = state.selectedNodeId else { return }
-        if let newId = state.addSibling(of: target) {
+        if let newId = state.addSibling(of: target), displayMode == .mindmap {
             canvasView.beginInlineEditing(nodeId: newId)
         }
     }
@@ -366,7 +511,7 @@ final class MainWindowController: NSWindowController,
     }
 
     @objc func editSelectedNode() {
-        guard let target = state.selectedNodeId else { return }
+        guard let target = state.selectedNodeId, displayMode == .mindmap else { return }
         canvasView.beginInlineEditing(nodeId: target)
     }
 
@@ -382,6 +527,7 @@ final class MainWindowController: NSWindowController,
 
     @objc func startCrossLinkFromSelected() {
         guard let target = state.selectedNodeId else { return }
+        setDisplayMode(.mindmap)
         canvasView.startCrossLinkMode(from: target)
         toastView.show(message: "Klicke auf den Zielknoten für die Querverbindung (Esc zum Abbrechen)")
     }
@@ -389,11 +535,9 @@ final class MainWindowController: NSWindowController,
     @objc func toggleSidebar() {
         state.isSidebarVisible.toggle()
         sidebarView.isHidden = !state.isSidebarVisible
-        let gap = DesignMetrics.shellGap
-        leadingCapsuleLeftConstraint?.constant = state.isSidebarVisible
-            ? (gap + DesignMetrics.sidebarWidth + gap)
-            : 82
-        sidebarToggleButton.setActive(state.isSidebarVisible)
+        sidebarToggleButton.isActive = state.isSidebarVisible
+        updateWindowButtonPlacement()
+        updateOutlineIfVisible()
         window?.contentView?.layoutSubtreeIfNeeded()
         updateTopbarBackdropCapsules()
     }
@@ -401,7 +545,8 @@ final class MainWindowController: NSWindowController,
     @objc func toggleInspector() {
         isInspectorVisible.toggle()
         inspectorView.isHidden = !isInspectorVisible
-        inspectorToggleButton.setActive(isInspectorVisible)
+        inspectorToggleButton.isActive = isInspectorVisible
+        updateOutlineIfVisible()
         window?.contentView?.layoutSubtreeIfNeeded()
     }
 
@@ -419,29 +564,314 @@ final class MainWindowController: NSWindowController,
         canvasView.fitToBounds(insets: visibleCanvasInsets())
     }
 
-    @objc func openServerSettings() {
+    // MARK: - Etappe 3: Image & Sketch Attachments
+
+    @objc func attachImageToSelected() {
+        guard let target = state.selectedNodeId ?? Optional(state.currentDocument.rootId) else { return }
+        attachImage(to: target)
+    }
+
+    func attachImage(to nodeId: String) {
         guard let win = window else { return }
-        let sheet = ServerSettingsSheetController(state: state)
-        activeSettingsSheet = sheet
-        if let sheetWin = sheet.window {
-            win.beginSheet(sheetWin) { [weak self] _ in
-                self?.activeSettingsSheet = nil
+        let panel = NSOpenPanel()
+        panel.title = "Bild anhängen"
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.allowedFileTypes = ["png", "jpg", "jpeg", "webp", "gif"]
+        panel.beginSheetModal(for: win) { [weak self] response in
+            guard response == .OK, let url = panel.url, let data = try? Data(contentsOf: url) else { return }
+            let ext = url.pathExtension.lowercased()
+            let mime: String
+            switch ext {
+            case "jpg", "jpeg": mime = "image/jpeg"
+            case "webp": mime = "image/webp"
+            case "gif": mime = "image/gif"
+            default: mime = "image/png"
+            }
+            let imgSize = NSImage(data: data)?.size
+            self?.state.attachImage(to: nodeId, data: data, filename: url.lastPathComponent, mimeType: mime, size: imgSize)
+        }
+    }
+
+    @objc func drawSketchForSelected() {
+        guard let target = state.selectedNodeId ?? Optional(state.currentDocument.rootId) else { return }
+        openSketchEditor(for: target, existing: nil)
+    }
+
+    @objc func pasteImageFromClipboard() {
+        guard let target = state.selectedNodeId ?? Optional(state.currentDocument.rootId) else { return }
+        let pb = NSPasteboard.general
+        if let png = pb.data(forType: .png), !png.isEmpty {
+            let imgSize = NSImage(data: png)?.size
+            state.attachImage(to: target, data: png, filename: "zwischenablage.png", mimeType: "image/png", size: imgSize)
+            return
+        }
+        if let tiff = pb.data(forType: .tiff),
+           let rep = NSBitmapImageRep(data: tiff),
+           let png = rep.representation(using: .png, properties: [:]) {
+            let imgSize = NSImage(data: png)?.size
+            state.attachImage(to: target, data: png, filename: "zwischenablage.png", mimeType: "image/png", size: imgSize)
+            return
+        }
+        toastView.show(message: "Kein Bild in der Zwischenablage gefunden.")
+    }
+
+    private func openSketchEditor(for nodeId: String, existing: NodeAttachment?) {
+        guard let win = window, activeSketchSheet == nil else { return }
+        func showSheet(initialSVG: String?) {
+            let sheet = SketchSheetController(initialSVG: initialSVG) { [weak self] svg in
+                self?.activeSketchSheet = nil
+                if let svg = svg {
+                    self?.state.saveSketch(to: nodeId, svg: svg, existingAttachment: existing)
+                }
+            }
+            self.activeSketchSheet = sheet
+            sheet.present(from: win)
+        }
+
+        if let existing = existing {
+            state.loadSketchSVG(mapId: state.currentDocument.id, attachment: existing) { [weak self] svg in
+                // An empty editor would overwrite the stored sketch on save.
+                guard let svg = svg else {
+                    self?.toastView.show(message: "Skizze konnte nicht geladen werden.")
+                    return
+                }
+                showSheet(initialSVG: svg)
+            }
+        } else {
+            showSheet(initialSVG: nil)
+        }
+    }
+
+    private func openAttachmentLightbox(nodeId: String, attachment: NodeAttachment) {
+        guard let win = window, activeLightboxSheet == nil else { return }
+        let img = state.cachedImage(mapId: state.currentDocument.id, attachment: attachment)
+        let sheet = AttachmentLightboxSheetController(attachment: attachment, image: img) { [weak self] action in
+            self?.activeLightboxSheet = nil
+            switch action {
+            case .close:
+                break
+            case .editSketch:
+                self?.openSketchEditor(for: nodeId, existing: attachment)
+            case .remove:
+                self?.state.removeAttachment(from: nodeId, attachment: attachment)
             }
         }
+        activeLightboxSheet = sheet
+        sheet.present(from: win)
+    }
+
+    // MARK: - Etappe 4: Paperless-ngx
+
+    @objc func openPaperlessSearchForSelected() {
+        guard let target = state.selectedNodeId ?? Optional(state.currentDocument.rootId) else { return }
+        openPaperlessSearch(for: target)
+    }
+
+    private func openPaperlessSearch(for nodeId: String) {
+        guard let win = window, activePaperlessSheet == nil else { return }
+        let sheet = PaperlessSearchSheetController(state: state) { [weak self] link in
+            self?.activePaperlessSheet = nil
+            if let link = link {
+                self?.state.addPaperlessLink(to: nodeId, link: link)
+                self?.toastView.show(message: "Dokument verknüpft")
+            }
+        }
+        activePaperlessSheet = sheet
+        sheet.present(from: win)
+    }
+
+    private func openPaperlessLink(_ link: PaperlessLink) {
+        if let url = state.paperlessDetailsURL(for: link.documentId) {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    // MARK: - Etappe 5: Global Search, History, Import & Export
+
+    @objc func openGlobalSearch() {
+        guard let win = window, activeGlobalSearchSheet == nil else { return }
+        let sheet = GlobalSearchSheetController(state: state) { [weak self] hit in
+            self?.activeGlobalSearchSheet = nil
+            guard let self = self, let hit = hit else { return }
+            if hit.mapId == self.state.currentDocument.id {
+                self.state.selectNode(hit.nodeId)
+            } else {
+                self.state.openMap(id: hit.mapId, selecting: hit.nodeId) { [weak self] in
+                    self?.fitCanvasToVisibleArea()
+                }
+            }
+        }
+        activeGlobalSearchSheet = sheet
+        sheet.present(from: win)
+    }
+
+    @objc func openHistorySheet() {
+        guard let win = window, activeHistorySheet == nil else { return }
+        let sheet = HistorySheetController(state: state) { [weak self] in
+            self?.activeHistorySheet = nil
+        }
+        activeHistorySheet = sheet
+        sheet.present(from: win)
+    }
+
+    @objc func importMarkdownFile() {
+        guard let win = window else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Markdown-Liste importieren"
+        panel.allowedFileTypes = ["md", "markdown", "txt"]
+        panel.beginSheetModal(for: win) { [weak self] response in
+            guard response == .OK, let url = panel.url, let text = try? String(contentsOf: url, encoding: .utf8) else { return }
+            let fallbackTitle = url.deletingPathExtension().lastPathComponent
+            let doc = ImportExport.parseMarkdownToMindmap(text, title: nil)
+            var finalDoc = doc
+            if finalDoc.title == "Importierte Mindmap" && !fallbackTitle.isEmpty {
+                finalDoc.title = fallbackTitle
+            }
+            self?.state.importDocument(finalDoc) { [weak self] _ in
+                self?.fitCanvasToVisibleArea()
+            }
+        }
+    }
+
+    @objc func importFreeplaneFile() {
+        guard let win = window else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Freeplane-Mindmap (.mm) importieren"
+        panel.allowedFileTypes = ["mm", "xml"]
+        panel.beginSheetModal(for: win) { [weak self] response in
+            guard response == .OK, let url = panel.url, let xml = try? String(contentsOf: url, encoding: .utf8) else { return }
+            do {
+                let doc = try ImportExport.importFromFreeplaneXml(xml)
+                self?.state.importDocument(doc) { [weak self] _ in
+                    self?.fitCanvasToVisibleArea()
+                }
+            } catch {
+                self?.toastView.show(message: error.localizedDescription)
+            }
+        }
+    }
+
+    @objc func exportMarkdownFile() {
+        guard let win = window else { return }
+        let panel = NSSavePanel()
+        panel.title = "Als Markdown exportieren"
+        panel.allowedFileTypes = ["md"]
+        panel.nameFieldStringValue = "\(state.currentDocument.id).md"
+        panel.beginSheetModal(for: win) { [weak self] response in
+            guard let self = self, response == .OK, let url = panel.url else { return }
+            let md = MindmapOperations.generateMarkdown(self.state.currentDocument)
+            do {
+                try md.write(to: url, atomically: true, encoding: .utf8)
+                self.toastView.show(message: "Markdown exportiert")
+            } catch {
+                self.toastView.show(message: "Export fehlgeschlagen: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    @objc func exportFreeplaneFile() {
+        guard let win = window else { return }
+        let panel = NSSavePanel()
+        panel.title = "Als Freeplane (.mm) exportieren"
+        panel.allowedFileTypes = ["mm"]
+        panel.nameFieldStringValue = "\(state.currentDocument.id).mm"
+        panel.beginSheetModal(for: win) { [weak self] response in
+            guard let self = self, response == .OK, let url = panel.url else { return }
+            let xml = ImportExport.exportToFreeplaneXml(self.state.currentDocument)
+            do {
+                try xml.write(to: url, atomically: true, encoding: .utf8)
+                self.toastView.show(message: "Freeplane-Datei exportiert")
+            } catch {
+                self.toastView.show(message: "Export fehlgeschlagen: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    @objc func exportPNGFile() {
+        guard let win = window else { return }
+        let panel = NSSavePanel()
+        panel.title = "Als Bild (PNG 2×) exportieren"
+        panel.allowedFileTypes = ["png"]
+        panel.nameFieldStringValue = "\(state.currentDocument.id).png"
+        panel.beginSheetModal(for: win) { [weak self] response in
+            guard let self = self, response == .OK, let url = panel.url else { return }
+            guard let data = self.canvasView.renderExportPNGData(scale: 2.0) else {
+                self.toastView.show(message: "PNG-Export fehlgeschlagen")
+                return
+            }
+            do {
+                try data.write(to: url, options: .atomic)
+                self.toastView.show(message: "PNG-Bild exportiert")
+            } catch {
+                self.toastView.show(message: "Export fehlgeschlagen: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    @objc func exportPDFFile() {
+        guard let win = window else { return }
+        let panel = NSSavePanel()
+        panel.title = "Als PDF exportieren"
+        panel.allowedFileTypes = ["pdf"]
+        panel.nameFieldStringValue = "\(state.currentDocument.id).pdf"
+        panel.beginSheetModal(for: win) { [weak self] response in
+            guard let self = self, response == .OK, let url = panel.url else { return }
+            let pdfData = self.canvasView.renderExportPDFData()
+            do {
+                try pdfData.write(to: url, options: .atomic)
+                self.toastView.show(message: "PDF exportiert")
+            } catch {
+                self.toastView.show(message: "Export fehlgeschlagen: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    @objc func exportAllMapsZip() {
+        guard let win = window else { return }
+        let panel = NSSavePanel()
+        panel.title = "Alle Mindmaps als ZIP sichern"
+        panel.allowedFileTypes = ["zip"]
+        panel.nameFieldStringValue = "mindmaps-backup.zip"
+        panel.beginSheetModal(for: win) { [weak self] response in
+            guard let self = self, response == .OK, let url = panel.url else { return }
+            self.state.downloadAllMapsZip { result in
+                switch result {
+                case .success(let data):
+                    do {
+                        try data.write(to: url, options: .atomic)
+                        self.toastView.show(message: "ZIP-Backup gespeichert")
+                    } catch {
+                        self.toastView.show(message: "Speichern fehlgeschlagen: \(error.localizedDescription)")
+                    }
+                case .failure(let err):
+                    self.toastView.show(message: err.localizedDescriptionGerman)
+                }
+            }
+        }
+    }
+
+    // MARK: - Settings, Shortcuts, Theme & Conflict
+
+    @objc func openServerSettings() {
+        guard let win = window, activeSettingsSheet == nil else { return }
+        let sheet = ServerSettingsSheetController(state: state) { [weak self] in
+            self?.activeSettingsSheet = nil
+        }
+        activeSettingsSheet = sheet
+        sheet.present(from: win)
     }
 
     @objc func showShortcutsHelp() {
-        guard let win = window else { return }
-        let sheet = ShortcutsHelpSheetController()
-        activeShortcutsSheet = sheet
-        if let sheetWin = sheet.window {
-            win.beginSheet(sheetWin) { [weak self] _ in
-                self?.activeShortcutsSheet = nil
-            }
+        guard let win = window, activeShortcutsSheet == nil else { return }
+        let sheet = ShortcutsHelpSheetController { [weak self] in
+            self?.activeShortcutsSheet = nil
         }
+        activeShortcutsSheet = sheet
+        sheet.present(from: win)
     }
 
-    @objc private func showThemeMenu(_ sender: NSButton) {
+    private func showThemeMenu() {
         let menu = NSMenu(title: "Erscheinungsbild")
         for mode in AppearanceMode.allCases {
             let item = NSMenuItem(title: mode.displayName, action: #selector(selectThemeItem(_:)), keyEquivalent: "")
@@ -450,7 +880,7 @@ final class MainWindowController: NSWindowController,
             item.state = (state.appearanceMode == mode) ? .on : .off
             menu.addItem(item)
         }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 6), in: sender)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: themeButton)
     }
 
     @objc private func selectThemeItem(_ sender: NSMenuItem) {
@@ -468,9 +898,7 @@ final class MainWindowController: NSWindowController,
             }
         }
         activeConflictSheet = sheet
-        if let sheetWin = sheet.window {
-            win.beginSheet(sheetWin, completionHandler: nil)
-        }
+        sheet.present(from: win)
     }
 
     @objc private func handleToastNotification(_ note: Notification) {
@@ -497,7 +925,9 @@ final class MainWindowController: NSWindowController,
         } else {
             field.stringValue = state.currentDocument.title
         }
-        window?.makeFirstResponder(canvasView)
+        if obj.userInfo?["NSTextMovement"] as? Int == NSTextMovement.return.rawValue {
+            window?.makeFirstResponder(canvasView)
+        }
     }
 
     // MARK: - MindmapCanvasDelegate
@@ -519,9 +949,7 @@ final class MainWindowController: NSWindowController,
     }
     func canvasDidRenameNode(_ nodeId: String, text: String) { state.renameNode(nodeId, text: text) }
     func canvasDidDeleteNode(_ nodeId: String) { state.deleteNode(nodeId) }
-    func canvasDidMoveNode(_ nodeId: String, toParentId: String) {
-        _ = state.moveNode(nodeId, toParentId: toParentId)
-    }
+    func canvasDidMoveNode(_ nodeId: String, toParentId: String) { _ = state.moveNode(nodeId, toParentId: toParentId) }
     func canvasDidToggleCollapse(_ nodeId: String) { state.toggleCollapse(nodeId) }
     func canvasDidSetCollapsed(_ nodeId: String, collapsed: Bool) { state.setCollapsed(nodeId, collapsed: collapsed) }
     func canvasDidToggleTaskChecked(_ nodeId: String) { state.toggleTaskChecked(nodeId) }
@@ -535,38 +963,59 @@ final class MainWindowController: NSWindowController,
         canvasView.startCrossLinkMode(from: nodeId)
         toastView.show(message: "Klicke auf den Zielknoten für die Querverbindung (Esc zum Abbrechen)")
     }
-    func canvasDidCancelCrossLink() {
-        toastView.hide()
-    }
+    func canvasDidCancelCrossLink() { toastView.hide() }
     func canvasDidRequestFit() { fitCanvasToVisibleArea() }
     func canvasDidRequestShortcutsHelp() { showShortcutsHelp() }
+    func canvasDidClickAttachment(nodeId: String, attachment: NodeAttachment) {
+        openAttachmentLightbox(nodeId: nodeId, attachment: attachment)
+    }
+    func canvasDidClickPaperlessLink(_ link: PaperlessLink) {
+        openPaperlessLink(link)
+    }
+    func canvasDidPasteImage(nodeId: String, data: Data) {
+        let imgSize = NSImage(data: data)?.size
+        state.attachImage(to: nodeId, data: data, filename: "zwischenablage.png", mimeType: "image/png", size: imgSize)
+    }
+
+    // MARK: - OutlineViewDelegate
+
+    func outlineDidSelectNode(_ nodeId: String) { state.selectNode(nodeId) }
+    func outlineDidRenameNode(_ nodeId: String, text: String) { state.renameNode(nodeId, text: text) }
+    func outlineDidToggleTaskChecked(_ nodeId: String) { state.toggleTaskChecked(nodeId) }
+    func outlineDidToggleCollapse(_ nodeId: String) { state.toggleCollapse(nodeId) }
+    func outlineDidAddChild(parentId: String) { _ = state.addChild(to: parentId) }
+    func outlineDidAddSibling(siblingId: String) { _ = state.addSibling(of: siblingId) }
+    func outlineDidDeleteNode(_ nodeId: String) { state.deleteNode(nodeId) }
 
     // MARK: - SidebarViewDelegate
 
     func sidebarDidSelectMap(id: String) {
-        state.openMap(id: id)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+        commitPendingEdits()
+        state.openMap(id: id) { [weak self] in
             self?.fitCanvasToVisibleArea()
         }
     }
     func sidebarDidRequestNewMap() { createNewMap() }
     func sidebarDidRequestDeleteMap(id: String) { state.moveMapToTrash(id: id) }
     func sidebarDidRequestRestoreTrash(id: String) { state.restoreTrashItem(id: id) }
+
     func sidebarDidRequestPermanentDeleteTrash(item: TrashItem) {
-        guard let win = window else { return }
-        let alert = NSAlert()
-        alert.messageText = "Endgültig löschen?"
-        alert.informativeText = "„\(item.title)“ und alle \(item.nodeCount) Knoten werden entfernt. Das lässt sich nicht rückgängig machen."
-        alert.alertStyle = .warning
-        // Cancel is first (focused) so Return never triggers permanent deletion accidentally (DESIGN.md §8.3).
-        alert.addButton(withTitle: "Abbrechen")
-        alert.addButton(withTitle: "Löschen")
-        alert.beginSheetModal(for: win) { [weak self] response in
-            if response == .alertSecondButtonReturn {
+        guard let win = window, activeConfirmSheet == nil else { return }
+        let dialog = ConfirmDialogController(
+            title: "Endgültig löschen?",
+            message: "„\(item.title)“ und alle \(item.nodeCount) Knoten werden entfernt. Das lässt sich nicht rückgängig machen.",
+            confirmTitle: "Löschen",
+            isDestructive: true
+        ) { [weak self] confirmed in
+            self?.activeConfirmSheet = nil
+            if confirmed {
                 self?.state.deleteTrashPermanently(id: item.id)
             }
         }
+        activeConfirmSheet = dialog
+        dialog.present(from: win)
     }
+
     func sidebarDidRequestSettings() { openServerSettings() }
 
     // MARK: - InspectorViewDelegate
@@ -579,6 +1028,19 @@ final class MainWindowController: NSWindowController,
     func inspectorDidUpdateNote(_ nodeId: String, note: String) { state.setNodeNote(nodeId, note: note) }
     func inspectorDidRequestAddCrossLink(from nodeId: String) { canvasDidRequestStartCrossLink(from: nodeId) }
     func inspectorDidRemoveCrossLink(id linkId: String) { state.removeCrossLink(id: linkId) }
+    func inspectorDidRequestAttachImage(to nodeId: String) { attachImage(to: nodeId) }
+    func inspectorDidRequestDrawSketch(to nodeId: String) { openSketchEditor(for: nodeId, existing: nil) }
+    func inspectorDidClickAttachment(nodeId: String, attachment: NodeAttachment) {
+        openAttachmentLightbox(nodeId: nodeId, attachment: attachment)
+    }
+    func inspectorDidRemoveAttachment(nodeId: String, attachment: NodeAttachment) {
+        state.removeAttachment(from: nodeId, attachment: attachment)
+    }
+    func inspectorDidRequestLinkPaperless(to nodeId: String) { openPaperlessSearch(for: nodeId) }
+    func inspectorDidOpenPaperlessLink(_ link: PaperlessLink) { openPaperlessLink(link) }
+    func inspectorDidRemovePaperlessLink(nodeId: String, documentId: Int) {
+        state.removePaperlessLink(from: nodeId, documentId: documentId)
+    }
     func inspectorDidClose() { toggleInspector() }
 
     // MARK: - FloatingToolbarDelegate
@@ -588,6 +1050,7 @@ final class MainWindowController: NSWindowController,
     func toolbarDidZoomIn() { zoomInCanvas() }
     func toolbarDidFit() { fitCanvasToVisibleArea() }
     func toolbarDidAddMainBranch() {
+        commitPendingEdits()
         if let newId = state.addChild(to: state.currentDocument.rootId) {
             canvasView.beginInlineEditing(nodeId: newId)
         }
@@ -621,25 +1084,35 @@ final class MainWindowController: NSWindowController,
         }
 
         state.activateDemoModeForScreenshots()
-        state.isSidebarVisible = true
-        sidebarView.isHidden = false
-        leadingCapsuleLeftConstraint?.constant = DesignMetrics.shellGap + DesignMetrics.sidebarWidth + DesignMetrics.shellGap
-        isInspectorVisible = true
-        inspectorView.isHidden = false
         win.setContentSize(NSSize(width: 1280, height: 800))
         win.orderFrontRegardless()
 
         var allOk = true
 
-        func renderShot(name: String, appearance: NSAppearance.Name, next: @escaping () -> Void) {
+        func renderShot(
+            name: String,
+            appearance: NSAppearance.Name,
+            showInspector: Bool,
+            selectedNodeId: String?,
+            next: @escaping () -> Void
+        ) {
             NSApp.appearance = NSAppearance(named: appearance)
             win.appearance = NSAppearance(named: appearance)
+
+            displayMode = .mindmap
+            state.isSidebarVisible = true
+            sidebarView.isHidden = false
+            isInspectorVisible = showInspector
+            inspectorView.isHidden = !showInspector
+            state.selectNode(selectedNodeId)
+            updateWindowButtonPlacement()
+
             syncAllViews()
             content.layoutSubtreeIfNeeded()
             fitCanvasToVisibleArea()
             updateTopbarBackdropCapsules()
+            content.displayIfNeeded()
 
-            // Verify DESIGN.md §7.2 glass budget: max 5 NSVisualEffectView visible simultaneously
             let materialCount = GlassBudgetCheck.countVisibleMaterials(in: content)
             if materialCount > 5 {
                 fputs("ERROR: Too many NSVisualEffectViews visible in \(name): \(materialCount) > 5\n", stderr)
@@ -648,6 +1121,9 @@ final class MainWindowController: NSWindowController,
 
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                 content.layoutSubtreeIfNeeded()
+                self.updateTopbarBackdropCapsules()
+                content.displayIfNeeded()
+
                 let bounds = content.bounds
                 guard let rep = content.bitmapImageRepForCachingDisplay(in: bounds) else {
                     fputs("ERROR: Could not create bitmap rep for \(name)\n", stderr)
@@ -671,9 +1147,11 @@ final class MainWindowController: NSWindowController,
             }
         }
 
-        renderShot(name: "demo-light.png", appearance: .aqua) {
-            renderShot(name: "demo-dark.png", appearance: .darkAqua) {
-                completion(allOk)
+        renderShot(name: "macos-light-main.png", appearance: .aqua, showInspector: false, selectedNodeId: nil) {
+            renderShot(name: "macos-dark-main.png", appearance: .darkAqua, showInspector: false, selectedNodeId: nil) {
+                renderShot(name: "macos-light-inspector.png", appearance: .aqua, showInspector: true, selectedNodeId: "d_n2") {
+                    completion(allOk)
+                }
             }
         }
     }

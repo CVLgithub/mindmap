@@ -11,17 +11,23 @@ import {
   getVisibleNodeIds,
   type CrossLink,
   type MindmapDocument,
+  type NodeAttachment,
   type NodeColorId,
 } from '@mindmap/core';
 import {
   ApiNetworkError,
+  assetUrl,
   createMap,
+  createSketchAsset,
+  deleteAsset,
   deleteMap,
   deleteTrashPermanently,
   getMap,
   listMaps,
   listTrash,
   restoreTrash,
+  updateSketchAsset,
+  uploadImageAsset,
   type MapSummary,
   type TrashItem,
 } from './api/client';
@@ -42,19 +48,29 @@ import { useMindmapSession } from './state/useMindmapSession';
 import { StartScreen } from './components/StartScreen';
 import { TrashView } from './components/TrashView';
 import { Sidebar } from './components/Sidebar';
-import { Topbar } from './components/Topbar';
+import { Topbar, type MapViewMode } from './components/Topbar';
 import {
   MindmapCanvas,
   type MindmapCanvasHandle,
 } from './components/MindmapCanvas';
+import { OutlineView } from './components/OutlineView';
 import { MobileActionBar } from './components/MobileActionBar';
 import { MobileEditorBar } from './components/MobileEditorBar';
+import { FormulaToolbar } from './components/FormulaToolbar';
+import { FormulaLivePreview } from './components/RichNodeText';
+import { hasUnescapedDollar } from './utils/math';
 import {
   DesktopContextBar,
   NodeContextMenu,
 } from './components/DesktopContextBar';
 import { InspectorPanel } from './components/InspectorPanel';
 import { ConflictDialog } from './components/ConflictDialog';
+import { AttachmentLightbox } from './components/AttachmentLightbox';
+import { SketchEditorModal } from './components/SketchEditorModal';
+import { PaperlessLinkModal } from './components/PaperlessLinkModal';
+import { GlobalSearchModal } from './components/GlobalSearchModal';
+import { ImportExportModal } from './components/ImportExportModal';
+import { HistoryModal } from './components/HistoryModal';
 import {
   CanvasSearchBar,
   CrossLinkDialog,
@@ -121,11 +137,33 @@ export function App(): React.ReactElement {
   );
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(false);
   const [shortcutsOpen, setShortcutsOpen] = useState<boolean>(false);
+  const [viewMode, setViewMode] = useState<MapViewMode>('mindmap');
+
+  // Etappen 3, 4, 5 modals & upload targets
+  const [lightboxState, setLightboxState] = useState<{
+    nodeId: string;
+    attachment: NodeAttachment;
+  } | null>(null);
+  const [sketchState, setSketchState] = useState<{
+    nodeId: string;
+    existingAttachment?: NodeAttachment;
+  } | null>(null);
+  const [paperlessNodeId, setPaperlessNodeId] = useState<string | null>(null);
+  const [globalSearchOpen, setGlobalSearchOpen] = useState<boolean>(false);
+  const [globalSearchInitialQuery, setGlobalSearchInitialQuery] = useState<string>('');
+  const [importExportOpen, setImportExportOpen] = useState<boolean>(false);
+  const [historyOpen, setHistoryOpen] = useState<boolean>(false);
+
+  const imageUploadNodeIdRef = useRef<string | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
 
   // Canvas interaction state
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
   const [editingInitialText, setEditingInitialText] = useState<string | null>(null);
+  const [editingDraft, setEditingDraft] = useState<string>('');
+  const [desktopFormulaBarOpen, setDesktopFormulaBarOpen] = useState<boolean>(false);
   const [connectFromId, setConnectFromId] = useState<string | null>(null);
   const [editingCrossLink, setEditingCrossLink] = useState<CrossLink | null>(null);
   const [contextMenu, setContextMenu] = useState<{
@@ -305,6 +343,9 @@ export function App(): React.ReactElement {
           setSelectedNodeId(options.selectNodeId);
           setEditingNodeId(null);
           setEditingInitialText(null);
+          window.setTimeout(() => {
+            canvasRef.current?.panToNode(options.selectNodeId!);
+          }, 90);
         } else {
           // On mobile, leave unselected on initial open so bottom bar shows "+ Ast / Einpassen / Suchen"
           const isNarrow = window.innerWidth < 768;
@@ -555,6 +596,8 @@ export function App(): React.ReactElement {
       session.renameNodeText(editingNodeId, editDraftRef.current);
       setEditingNodeId(null);
       setEditingInitialText(null);
+      setEditingDraft('');
+      setDesktopFormulaBarOpen(false);
     }
   }, [editingNodeId, session]);
 
@@ -562,13 +605,22 @@ export function App(): React.ReactElement {
     setSelectedNodeId(nodeId);
     setEditingInitialText(replaceWithChar !== undefined ? replaceWithChar : null);
     setEditingNodeId(nodeId);
-  }, []);
+    const initial =
+      replaceWithChar !== undefined
+        ? replaceWithChar
+        : session.doc?.nodes[nodeId]?.text ?? '';
+    editDraftRef.current = initial;
+    setEditingDraft(initial);
+    setDesktopFormulaBarOpen(hasUnescapedDollar(initial));
+  }, [session.doc]);
 
   const handleCommitEdit = useCallback(
     (nodeId: string, text: string) => {
       session.renameNodeText(nodeId, text);
       setEditingNodeId(null);
       setEditingInitialText(null);
+      setEditingDraft('');
+      setDesktopFormulaBarOpen(false);
     },
     [session],
   );
@@ -576,6 +628,8 @@ export function App(): React.ReactElement {
   const handleCancelEdit = useCallback(() => {
     setEditingNodeId(null);
     setEditingInitialText(null);
+    setEditingDraft('');
+    setDesktopFormulaBarOpen(false);
   }, []);
 
   const handleAddChild = useCallback(
@@ -743,9 +797,101 @@ export function App(): React.ReactElement {
     }
   }, [activeSearchMatchId, searchOpen]);
 
+  // ---------- Etappe 3: Image Upload, Clipboard Paste & Sketch Handlers ----------
+  const handleUploadImageFile = useCallback(
+    async (nodeId: string, file: File | Blob, sourceLabel = 'Bild angehängt') => {
+      if (!activeDoc) return;
+      try {
+        const res = await uploadImageAsset(activeDoc.id, file);
+        session.addNodeAttachment(nodeId, res.attachment);
+        showToast(sourceLabel);
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : 'Bild konnte nicht hochgeladen werden.',
+        );
+      }
+    },
+    [activeDoc, session, showToast],
+  );
+
+  const triggerImagePicker = useCallback((nodeId: string, useCamera: boolean) => {
+    imageUploadNodeIdRef.current = nodeId;
+    if (useCamera) {
+      cameraInputRef.current?.click();
+    } else {
+      imageInputRef.current?.click();
+    }
+  }, []);
+
+  const handleDeleteAttachment = useCallback(
+    async (nodeId: string, attachment: NodeAttachment) => {
+      if (!activeDoc) return;
+      session.removeNodeAttachment(nodeId, attachment.id);
+      setLightboxState((prev) =>
+        prev && prev.attachment.id === attachment.id ? null : prev,
+      );
+      try {
+        await deleteAsset(activeDoc.id, attachment.filename);
+      } catch {
+        /* non-fatal if already removed or offline */
+      }
+      showToast('Anhang entfernt');
+    },
+    [activeDoc, session, showToast],
+  );
+
+  // Global clipboard paste for images when a node is selected (Etappe 3)
+  useEffect(() => {
+    if (view !== 'map' || !activeDoc || !selectedNodeId) return;
+    const onPaste = (e: ClipboardEvent) => {
+      if (editingNodeId !== null) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (item && item.type && item.type.startsWith('image/')) {
+          const blob = item.getAsFile();
+          if (blob) {
+            e.preventDefault();
+            void handleUploadImageFile(
+              selectedNodeId,
+              blob,
+              'Bild aus Zwischenablage eingefügt',
+            );
+            break;
+          }
+        }
+      }
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [activeDoc, editingNodeId, handleUploadImageFile, selectedNodeId, view]);
+
+  // Global Cmd/Ctrl+K shortcut for global search from any view
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setGlobalSearchInitialQuery('');
+        setGlobalSearchOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   // ---------- Global Keyboard Shortcuts (DESIGN.md §6.4) ----------
   useEffect(() => {
-    if (view !== 'map' || !activeDoc) return;
+    if (view !== 'map' || !activeDoc || viewMode !== 'mindmap') return;
 
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
@@ -789,7 +935,18 @@ export function App(): React.ReactElement {
         return;
       }
 
-      if (inInput || editingNodeId !== null || session.conflictDialogOpen || editingCrossLink) {
+      if (
+        inInput ||
+        editingNodeId !== null ||
+        session.conflictDialogOpen ||
+        editingCrossLink ||
+        sketchState !== null ||
+        paperlessNodeId !== null ||
+        globalSearchOpen ||
+        importExportOpen ||
+        historyOpen ||
+        lightboxState !== null
+      ) {
         return;
       }
 
@@ -965,6 +1122,7 @@ export function App(): React.ReactElement {
     dismissToast,
     editingCrossLink,
     editingNodeId,
+    globalSearchOpen,
     handleAddChild,
     handleAddSibling,
     handleCreateMap,
@@ -973,11 +1131,17 @@ export function App(): React.ReactElement {
     handleSetColor,
     handleStartConnect,
     handleStartEditing,
+    historyOpen,
+    importExportOpen,
+    lightboxState,
+    paperlessNodeId,
     searchOpen,
     selectedNodeId,
     session,
     shortcutsOpen,
+    sketchState,
     view,
+    viewMode,
   ]);
 
   // Compute screen coordinates for Desktop Context Bar
@@ -993,6 +1157,22 @@ export function App(): React.ReactElement {
       placeBelow,
     };
   }, [cameraTick, ctxBarDelayedVisible, selectedNode]);
+
+  // Compute screen coordinates for Desktop Formula Dock while editing
+  const desktopEditorDockPos = useMemo(() => {
+    void cameraTick;
+    void editingDraft;
+    if (isMobile || !editingNodeId || !canvasRef.current) return null;
+    const rect = canvasRef.current.getNodeScreenRect(editingNodeId);
+    if (!rect) return null;
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const placeAbove = spaceBelow < 170 && rect.top > 180;
+    return {
+      x: Math.max(220, Math.min(window.innerWidth - 220, rect.centerX)),
+      y: placeAbove ? rect.top - 12 : rect.bottom + 12,
+      placeAbove,
+    };
+  }, [cameraTick, editingDraft, editingNodeId, isMobile]);
 
   const contextMenuNode =
     contextMenu && activeDoc ? activeDoc.nodes[contextMenu.nodeId] ?? null : null;
@@ -1016,6 +1196,11 @@ export function App(): React.ReactElement {
           onDuplicateMap={(m) => void handleDuplicateMap(m)}
           onOpenTrash={handleOpenTrash}
           onOpenShortcuts={() => setShortcutsOpen(true)}
+          onOpenGlobalSearch={(q) => {
+            setGlobalSearchInitialQuery(q ?? '');
+            setGlobalSearchOpen(true);
+          }}
+          onOpenImportExport={() => setImportExportOpen(true)}
         />
       )}
 
@@ -1054,45 +1239,112 @@ export function App(): React.ReactElement {
 
           {activeDoc && (
             <>
-              <MindmapCanvas
-                ref={canvasRef}
-                doc={activeDoc}
-                selectedNodeId={selectedNodeId}
-                editingNodeId={editingNodeId}
-                editingInitialText={editingInitialText}
-                selectedLinkId={editingCrossLink?.id ?? null}
-                connectFromId={connectFromId}
-                searchMatchIds={searchMatchSet}
-                activeSearchMatchId={activeSearchMatchId}
-                isMobile={isMobile}
-                sidebarOpen={!isMobile && sidebarOpen}
-                inspectorOpen={!isMobile && inspectorOpen}
-                onSelectNode={(id) => {
-                  setContextMenu(null);
-                  setSelectedNodeId(id);
+              {/* Hidden file inputs for image library & mobile camera (Etappe 3) */}
+              <input
+                ref={imageInputRef}
+                type="file"
+                accept="image/*"
+                hidden
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  const targetNode = imageUploadNodeIdRef.current ?? selectedNodeId;
+                  if (file && targetNode) {
+                    void handleUploadImageFile(targetNode, file);
+                  }
                 }}
-                onStartEditing={handleStartEditing}
-                onCommitEdit={handleCommitEdit}
-                onCancelEdit={handleCancelEdit}
-                onEditDraftChange={(txt) => {
-                  editDraftRef.current = txt;
-                }}
-                onToggleChecked={(id) => session.toggleTaskCheckedFlag(id)}
-                onToggleCollapse={(id) => session.toggleCollapseNode(id)}
-                onMoveNode={(nodeId, newParentId, idx, side) =>
-                  session.moveNodeTo(nodeId, newParentId, idx, side)
-                }
-                onCompleteConnect={handleCompleteConnect}
-                onSelectLink={(link) => setEditingCrossLink(link)}
-                onNodeContextMenu={(nodeId, x, y) => {
-                  setSelectedNodeId(nodeId);
-                  setContextMenu({ nodeId, x, y });
-                }}
-                onMeasuredSizes={session.applyMeasuredSizes}
-                onZoomChange={setZoom}
-                onInteractingChange={setCanvasInteracting}
-                onCameraChange={() => setCameraTick((t) => t + 1)}
               />
+              <input
+                ref={cameraInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                hidden
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  const targetNode = imageUploadNodeIdRef.current ?? selectedNodeId;
+                  if (file && targetNode) {
+                    void handleUploadImageFile(targetNode, file, 'Foto angehängt');
+                  }
+                }}
+              />
+
+              {viewMode === 'mindmap' ? (
+                <MindmapCanvas
+                  ref={canvasRef}
+                  doc={activeDoc}
+                  selectedNodeId={selectedNodeId}
+                  editingNodeId={editingNodeId}
+                  editingInitialText={editingInitialText}
+                  selectedLinkId={editingCrossLink?.id ?? null}
+                  connectFromId={connectFromId}
+                  searchMatchIds={searchMatchSet}
+                  activeSearchMatchId={activeSearchMatchId}
+                  isMobile={isMobile}
+                  sidebarOpen={!isMobile && sidebarOpen}
+                  inspectorOpen={!isMobile && inspectorOpen}
+                  onSelectNode={(id) => {
+                    setContextMenu(null);
+                    setSelectedNodeId(id);
+                  }}
+                  onStartEditing={handleStartEditing}
+                  onCommitEdit={handleCommitEdit}
+                  onCancelEdit={handleCancelEdit}
+                  onEditDraftChange={(txt) => {
+                    editDraftRef.current = txt;
+                    setEditingDraft(txt);
+                    if (!isMobile && hasUnescapedDollar(txt)) {
+                      setDesktopFormulaBarOpen(true);
+                    }
+                  }}
+                  onToggleChecked={(id) => session.toggleTaskCheckedFlag(id)}
+                  onToggleCollapse={(id) => session.toggleCollapseNode(id)}
+                  onMoveNode={(nodeId, newParentId, idx, side) =>
+                    session.moveNodeTo(nodeId, newParentId, idx, side)
+                  }
+                  onCompleteConnect={handleCompleteConnect}
+                  onSelectLink={(link) => setEditingCrossLink(link)}
+                  onOpenAttachment={(nodeId, attachment) =>
+                    setLightboxState({ nodeId, attachment })
+                  }
+                  onNodeContextMenu={(nodeId, x, y) => {
+                    setSelectedNodeId(nodeId);
+                    setContextMenu({ nodeId, x, y });
+                  }}
+                  onMeasuredSizes={session.applyMeasuredSizes}
+                  onZoomChange={setZoom}
+                  onInteractingChange={setCanvasInteracting}
+                  onCameraChange={() => setCameraTick((t) => t + 1)}
+                />
+              ) : (
+                <OutlineView
+                  doc={activeDoc}
+                  selectedNodeId={selectedNodeId}
+                  editingNodeId={editingNodeId}
+                  sidebarOpen={!isMobile && sidebarOpen}
+                  inspectorOpen={!isMobile && inspectorOpen}
+                  isMobile={isMobile}
+                  onSelectNode={(id) => setSelectedNodeId(id)}
+                  onStartEditing={(id) => handleStartEditing(id)}
+                  onCommitEdit={handleCommitEdit}
+                  onCancelEdit={handleCancelEdit}
+                  onAddChild={(pid) => handleAddChild(pid)}
+                  onAddSibling={(nid) => {
+                    setSelectedNodeId(nid);
+                    handleAddSibling('after');
+                  }}
+                  onToggleChecked={(id) => session.toggleTaskCheckedFlag(id)}
+                  onToggleCollapse={(id) => session.toggleCollapseNode(id)}
+                  onMoveNode={(nid, newParentId, idx) =>
+                    session.moveNodeTo(nid, newParentId, idx)
+                  }
+                  onDeleteNode={(nid) => handleDeleteNode(nid)}
+                  onOpenAttachment={(nodeId, attachment) =>
+                    setLightboxState({ nodeId, attachment })
+                  }
+                />
+              )}
 
               {/* Desktop Collapsible Glass Sidebar */}
               {!isMobile && (
@@ -1108,6 +1360,11 @@ export function App(): React.ReactElement {
                   onDeleteMap={(m) => void handleDeleteMapFromList(m)}
                   onOpenTrash={handleOpenTrash}
                   onOpenHome={handleGoHome}
+                  onOpenGlobalSearch={(q) => {
+                    setGlobalSearchInitialQuery(q ?? '');
+                    setGlobalSearchOpen(true);
+                  }}
+                  onOpenImportExport={() => setImportExportOpen(true)}
                 />
               )}
 
@@ -1121,6 +1378,7 @@ export function App(): React.ReactElement {
                 zoom={zoom}
                 sidebarOpen={!isMobile && sidebarOpen}
                 inspectorOpen={!isMobile && inspectorOpen}
+                viewMode={viewMode}
                 theme={theme}
                 trashCount={trashItems.length}
                 isMobile={isMobile}
@@ -1133,6 +1391,10 @@ export function App(): React.ReactElement {
                   });
                 }}
                 onToggleInspector={() => setInspectorOpen((v) => !v)}
+                onChangeViewMode={(mode) => {
+                  commitActiveEditIfAny();
+                  setViewMode(mode);
+                }}
                 onRenameTitle={session.renameMapTitle}
                 onUndo={() => session.undo()}
                 onRedo={() => session.redo()}
@@ -1143,6 +1405,12 @@ export function App(): React.ReactElement {
                 onSetTheme={setTheme}
                 onOpenShortcuts={() => setShortcutsOpen(true)}
                 onOpenSearch={() => setSearchOpen(true)}
+                onOpenGlobalSearch={() => {
+                  setGlobalSearchInitialQuery('');
+                  setGlobalSearchOpen(true);
+                }}
+                onOpenImportExport={() => setImportExportOpen(true)}
+                onOpenHistory={() => setHistoryOpen(true)}
                 onOpenTrash={handleOpenTrash}
                 onOpenConflict={() => session.setConflictDialogOpen(true)}
                 onStatusTap={(msg) => showToast(msg)}
@@ -1178,7 +1446,7 @@ export function App(): React.ReactElement {
               />
 
               {/* Desktop Context Bar above selected node (hidden when Inspector open -> <= 5 glass) */}
-              {!isMobile && selectedNode && contextBarPos && (
+              {!isMobile && viewMode === 'mindmap' && selectedNode && contextBarPos && (
                 <DesktopContextBar
                   visible={ctxBarDelayedVisible}
                   node={selectedNode}
@@ -1221,6 +1489,9 @@ export function App(): React.ReactElement {
                     session.toggleCollapseNode(contextMenuNode.id)
                   }
                   onStartConnect={() => handleStartConnect(contextMenuNode.id)}
+                  onAttachImage={() => triggerImagePicker(contextMenuNode.id, false)}
+                  onDrawSketch={() => setSketchState({ nodeId: contextMenuNode.id })}
+                  onLinkPaperless={() => setPaperlessNodeId(contextMenuNode.id)}
                   onOpenInspector={() => setInspectorOpen(true)}
                   onDuplicate={() => handleDuplicateNode(contextMenuNode.id)}
                   onDelete={() => handleDeleteNode(contextMenuNode.id)}
@@ -1242,11 +1513,28 @@ export function App(): React.ReactElement {
                   onStartConnect={handleStartConnect}
                   onEditCrossLink={(link) => setEditingCrossLink(link)}
                   onDeleteCrossLink={(linkId) => session.removeCrossLinkEdge(linkId)}
+                  onPickImage={(id) => triggerImagePicker(id, false)}
+                  onPickCamera={(id) => triggerImagePicker(id, true)}
+                  onNewSketch={(id) => setSketchState({ nodeId: id })}
+                  onOpenAttachment={(nodeId, attachment) =>
+                    setLightboxState({ nodeId, attachment })
+                  }
+                  onEditSketch={(nodeId, attachment) =>
+                    setSketchState({ nodeId, existingAttachment: attachment })
+                  }
+                  onDeleteAttachment={(nodeId, attachment) =>
+                    void handleDeleteAttachment(nodeId, attachment)
+                  }
+                  onOpenPaperless={(id) => setPaperlessNodeId(id)}
+                  onRemovePaperlessLink={(nodeId, docId) => {
+                    session.removeNodePaperlessLink(nodeId, docId);
+                    showToast('Dokument-Verknüpfung entfernt');
+                  }}
                 />
               )}
 
               {/* Mobile Floating Bottom Action Bar */}
-              {isMobile && (
+              {isMobile && viewMode === 'mindmap' && (
                 <MobileActionBar
                   visible={editingNodeId === null}
                   selectedNode={selectedNode}
@@ -1277,6 +1565,18 @@ export function App(): React.ReactElement {
                   onStartConnect={() => {
                     if (selectedNode) handleStartConnect(selectedNode.id);
                   }}
+                  onPickImage={() => {
+                    if (selectedNode) triggerImagePicker(selectedNode.id, false);
+                  }}
+                  onPickCamera={() => {
+                    if (selectedNode) triggerImagePicker(selectedNode.id, true);
+                  }}
+                  onDrawSketch={() => {
+                    if (selectedNode) setSketchState({ nodeId: selectedNode.id });
+                  }}
+                  onLinkPaperless={() => {
+                    if (selectedNode) setPaperlessNodeId(selectedNode.id);
+                  }}
                   onDuplicate={() => handleDuplicateNode()}
                   onDelete={() => handleDeleteNode()}
                   onFitView={() => canvasRef.current?.fitView(true)}
@@ -1284,13 +1584,58 @@ export function App(): React.ReactElement {
                 />
               )}
 
+              {/* Desktop Floating Formula Dock & Live Preview while editing */}
+              {!isMobile &&
+                viewMode === 'mindmap' &&
+                editingNodeId !== null &&
+                desktopEditorDockPos && (
+                  <div
+                    className={`mm-desktop-editor-dock${desktopEditorDockPos.placeAbove ? ' is-above' : ''}`}
+                    style={{
+                      left: `${desktopEditorDockPos.x}px`,
+                      top: `${desktopEditorDockPos.y}px`,
+                    }}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onPointerDown={(e) => e.preventDefault()}
+                  >
+                    {hasUnescapedDollar(editingDraft) && (
+                      <FormulaLivePreview draft={editingDraft} />
+                    )}
+                    <div className="mm-desktop-formula-bar mm-glass">
+                      <button
+                        type="button"
+                        className={`mm-formula-fx-toggle${desktopFormulaBarOpen ? ' is-active' : ''}`}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onPointerDown={(e) => e.preventDefault()}
+                        onClick={() => setDesktopFormulaBarOpen((v) => !v)}
+                        aria-expanded={desktopFormulaBarOpen}
+                        title="Formel-Bausteine ein-/ausblenden"
+                      >
+                        fx
+                      </button>
+                      {desktopFormulaBarOpen && (
+                        <FormulaToolbar
+                          compact
+                          onInsert={(snippet) =>
+                            canvasRef.current?.insertFormulaSnippet(snippet)
+                          }
+                        />
+                      )}
+                    </div>
+                  </div>
+                )}
+
               {/* Mobile Floating Editor Bar above Virtual Keyboard */}
-              {isMobile && (
+              {isMobile && viewMode === 'mindmap' && (
                 <MobileEditorBar
                   visible={editingNodeId !== null}
                   hasTask={Boolean(
                     editingNodeId && activeDoc.nodes[editingNodeId]?.task !== null,
                   )}
+                  editingDraft={editingDraft}
+                  onInsertSnippet={(snippet) =>
+                    canvasRef.current?.insertFormulaSnippet(snippet)
+                  }
                   onAddChild={() => handleAddChild(editingNodeId ?? undefined)}
                   onAddSibling={() => handleAddSibling('after')}
                   onToggleTask={() => {
@@ -1299,6 +1644,94 @@ export function App(): React.ReactElement {
                   onDone={() => commitActiveEditIfAny()}
                 />
               )}
+
+              {/* Etappe 3: Attachment Lightbox */}
+              <AttachmentLightbox
+                mapId={activeDoc.id}
+                attachment={lightboxState?.attachment ?? null}
+                onClose={() => setLightboxState(null)}
+                onEditSketch={(att) => {
+                  if (!lightboxState) return;
+                  const targetNodeId = lightboxState.nodeId;
+                  setLightboxState(null);
+                  setSketchState({ nodeId: targetNodeId, existingAttachment: att });
+                }}
+                onDelete={(att) => {
+                  if (!lightboxState) return;
+                  void handleDeleteAttachment(lightboxState.nodeId, att);
+                }}
+              />
+
+              {/* Etappe 3: Finger / Apple Pencil SVG Sketch Editor */}
+              <SketchEditorModal
+                open={sketchState !== null}
+                existingSvgUrl={
+                  sketchState?.existingAttachment
+                    ? assetUrl(
+                        activeDoc.id,
+                        sketchState.existingAttachment.filename,
+                        Date.now(),
+                      )
+                    : null
+                }
+                onClose={() => setSketchState(null)}
+                onSave={async (svg, width, height) => {
+                  if (!sketchState) return;
+                  if (sketchState.existingAttachment) {
+                    await updateSketchAsset(
+                      activeDoc.id,
+                      sketchState.existingAttachment.filename,
+                      svg,
+                    );
+                    session.touchNodeAttachment(
+                      sketchState.nodeId,
+                      sketchState.existingAttachment.id,
+                    );
+                    showToast('Skizze aktualisiert');
+                  } else {
+                    const res = await createSketchAsset(
+                      activeDoc.id,
+                      svg,
+                      width,
+                      height,
+                      'Skizze',
+                    );
+                    session.addNodeAttachment(sketchState.nodeId, res.attachment);
+                    showToast('Skizze angehängt');
+                  }
+                  setSketchState(null);
+                }}
+              />
+
+              {/* Etappe 4: Paperless-ngx Document Linker */}
+              <PaperlessLinkModal
+                open={paperlessNodeId !== null}
+                existingIds={
+                  paperlessNodeId
+                    ? (activeDoc.nodes[paperlessNodeId]?.paperlessLinks.map(
+                        (l) => l.documentId,
+                      ) ?? [])
+                    : []
+                }
+                onSelectDocument={(link) => {
+                  if (!paperlessNodeId) return;
+                  session.addNodePaperlessLink(paperlessNodeId, link);
+                  showToast('Dokument verknüpft');
+                }}
+                onClose={() => setPaperlessNodeId(null)}
+              />
+
+              {/* Etappe 5: History Versions Modal */}
+              <HistoryModal
+                open={historyOpen}
+                mapId={activeDoc.id}
+                mapTitle={activeDoc.title}
+                onRestored={(restored) => {
+                  session.replaceFromServer(restored);
+                  showToast(`Stand #${restored.revision} wiederhergestellt`);
+                }}
+                onClose={() => setHistoryOpen(false)}
+              />
 
               {/* CrossLink Edit Dialog */}
               {editingCrossLink && (
@@ -1349,6 +1782,36 @@ export function App(): React.ReactElement {
           )}
         </main>
       )}
+
+      {/* Etappe 5: Global Search across all mindmaps */}
+      <GlobalSearchModal
+        open={globalSearchOpen}
+        initialQuery={globalSearchInitialQuery}
+        onSelectResult={(mapId, nodeId) => {
+          if (activeDoc?.id === mapId && view === 'map') {
+            setSelectedNodeId(nodeId);
+            if (viewMode === 'mindmap') {
+              canvasRef.current?.panToNode(nodeId);
+            }
+          } else {
+            void handleOpenMap(mapId, { selectNodeId: nodeId });
+          }
+        }}
+        onClose={() => setGlobalSearchOpen(false)}
+      />
+
+      {/* Etappe 5: Import & Export Modal */}
+      <ImportExportModal
+        open={importExportOpen}
+        activeDoc={view === 'map' ? activeDoc : null}
+        onImportedMap={(created) => {
+          updateMapSummaryFromDoc(created);
+          showToast('Mindmap importiert');
+          void handleOpenMap(created.id, { preloaded: created });
+        }}
+        onToast={(msg) => showToast(msg)}
+        onClose={() => setImportExportOpen(false)}
+      />
 
       {/* Shortcuts Help Dialog (?) */}
       <ShortcutsDialog

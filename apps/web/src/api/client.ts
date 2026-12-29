@@ -1,4 +1,4 @@
-import type { MindmapDocument } from '@mindmap/core';
+import type { MindmapDocument, NodeAttachment } from '@mindmap/core';
 
 export interface MapSummary {
   id: string;
@@ -30,6 +30,52 @@ export interface RestoreTrashResult {
   map: MindmapDocument;
   restoredFrom: string;
   renamed: boolean;
+}
+
+export interface SaveAssetResult {
+  attachment: NodeAttachment;
+  url: string;
+}
+
+export interface PaperlessStatusResponse {
+  configured: boolean;
+  reachable: boolean;
+  baseUrl: string;
+  error?: string;
+}
+
+export interface PaperlessSearchItem {
+  documentId: number;
+  title: string;
+  correspondent: string | null;
+  documentType: string | null;
+  created: string | null;
+  detailsUrl: string;
+}
+
+export interface PaperlessSearchResponse {
+  configured: boolean;
+  reachable: boolean;
+  baseUrl: string;
+  results: PaperlessSearchItem[];
+  error?: string;
+}
+
+export type GlobalSearchMatchType =
+  | 'title'
+  | 'node'
+  | 'note'
+  | 'crossLink'
+  | 'paperless';
+
+export interface GlobalSearchResultItem {
+  mapId: string;
+  mapTitle: string;
+  nodeId: string;
+  nodeText: string;
+  matchType: GlobalSearchMatchType;
+  breadcrumb: string[];
+  snippet: string;
 }
 
 export class ApiNetworkError extends Error {
@@ -70,12 +116,15 @@ export class ApiError extends Error {
 }
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const isFormData =
+    typeof FormData !== 'undefined' && init?.body instanceof FormData;
+
   let response: Response;
   try {
     response = await fetch(url, {
       ...init,
       headers: {
-        ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(init?.body && !isFormData ? { 'Content-Type': 'application/json' } : {}),
         ...(init?.headers ?? {}),
       },
     });
@@ -203,14 +252,25 @@ export async function deleteTrashPermanently(trashId: string): Promise<void> {
   );
 }
 
-export async function listHistory(id: string): Promise<HistoryVersionInfo[]> {
+// ---------- History (Etappe 5) ----------
+export async function listMapHistory(id: string): Promise<HistoryVersionInfo[]> {
   const data = await requestJson<{ versions: HistoryVersionInfo[] }>(
     `/api/maps/${encodeURIComponent(id)}/history`,
   );
   return data.versions;
 }
 
-export async function restoreHistory(
+export async function getHistoryVersion(
+  id: string,
+  versionId: string,
+): Promise<MindmapDocument> {
+  const data = await requestJson<{ map: MindmapDocument }>(
+    `/api/maps/${encodeURIComponent(id)}/history/${encodeURIComponent(versionId)}`,
+  );
+  return data.map;
+}
+
+export async function restoreHistoryVersion(
   id: string,
   versionId: string,
 ): Promise<MindmapDocument> {
@@ -221,4 +281,150 @@ export async function restoreHistory(
     },
   );
   return data.map;
+}
+
+// ---------- Assets: Images & SVG Sketches (Etappe 3) ----------
+export function assetUrl(
+  mapId: string,
+  filename: string,
+  cacheBuster?: string | number,
+): string {
+  const base = `/api/maps/${encodeURIComponent(mapId)}/assets/${encodeURIComponent(filename)}`;
+  return cacheBuster !== undefined ? `${base}?v=${encodeURIComponent(String(cacheBuster))}` : base;
+}
+
+export async function uploadImageAsset(
+  mapId: string,
+  file: File | Blob,
+  options?: { filename?: string; width?: number; height?: number; alt?: string },
+): Promise<SaveAssetResult> {
+  const form = new FormData();
+  const fallbackName =
+    file instanceof File && file.name
+      ? file.name
+      : file.type === 'image/jpeg'
+        ? 'bild.jpg'
+        : file.type === 'image/webp'
+          ? 'bild.webp'
+          : 'bild.png';
+  form.append('file', file, options?.filename ?? fallbackName);
+  form.append('type', 'image');
+  if (options?.width) form.append('width', String(Math.round(options.width)));
+  if (options?.height) form.append('height', String(Math.round(options.height)));
+  if (options?.alt) form.append('alt', options.alt);
+
+  return requestJson<SaveAssetResult>(
+    `/api/maps/${encodeURIComponent(mapId)}/assets`,
+    {
+      method: 'POST',
+      body: form,
+    },
+  );
+}
+
+export async function createSketchAsset(
+  mapId: string,
+  svg: string,
+  width: number,
+  height: number,
+  alt?: string,
+): Promise<SaveAssetResult> {
+  return requestJson<SaveAssetResult>(
+    `/api/maps/${encodeURIComponent(mapId)}/assets`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        type: 'sketch',
+        svg,
+        width,
+        height,
+        alt: alt ?? 'Skizze',
+      }),
+    },
+  );
+}
+
+export async function updateSketchAsset(
+  mapId: string,
+  filename: string,
+  svg: string,
+): Promise<{ filename: string; url: string }> {
+  return requestJson<{ filename: string; url: string }>(
+    `/api/maps/${encodeURIComponent(mapId)}/assets/${encodeURIComponent(filename)}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ svg }),
+    },
+  );
+}
+
+export async function deleteAsset(mapId: string, filename: string): Promise<void> {
+  await requestJson<{ deleted: string }>(
+    `/api/maps/${encodeURIComponent(mapId)}/assets/${encodeURIComponent(filename)}`,
+    {
+      method: 'DELETE',
+    },
+  );
+}
+
+// ---------- Paperless-ngx Read-Only Proxy (Etappe 4) ----------
+export async function getPaperlessStatus(): Promise<PaperlessStatusResponse> {
+  return requestJson<PaperlessStatusResponse>('/api/paperless/status');
+}
+
+export async function searchPaperless(query: string): Promise<PaperlessSearchResponse> {
+  return requestJson<PaperlessSearchResponse>(
+    `/api/paperless/search?q=${encodeURIComponent(query)}`,
+  );
+}
+
+// ---------- Global Search (Etappe 5) ----------
+export async function searchAllMaps(
+  query: string,
+  limit = 50,
+): Promise<{ query: string; results: GlobalSearchResultItem[] }> {
+  return requestJson<{ query: string; results: GlobalSearchResultItem[] }>(
+    `/api/search?q=${encodeURIComponent(query)}&limit=${limit}`,
+  );
+}
+
+// ---------- Import / Export (Etappe 5) ----------
+export async function importMarkdown(
+  markdown: string,
+  title?: string,
+): Promise<MindmapDocument> {
+  const data = await requestJson<{ map: MindmapDocument }>('/api/import/markdown', {
+    method: 'POST',
+    body: JSON.stringify({
+      markdown,
+      ...(title && title.trim().length > 0 ? { title: title.trim() } : {}),
+    }),
+  });
+  return data.map;
+}
+
+export async function importFreeplane(
+  xml: string,
+  title?: string,
+): Promise<MindmapDocument> {
+  const data = await requestJson<{ map: MindmapDocument }>('/api/import/freeplane', {
+    method: 'POST',
+    body: JSON.stringify({
+      xml,
+      ...(title && title.trim().length > 0 ? { title: title.trim() } : {}),
+    }),
+  });
+  return data.map;
+}
+
+export function exportMarkdownUrl(mapId: string): string {
+  return `/api/maps/${encodeURIComponent(mapId)}/export/markdown`;
+}
+
+export function exportFreeplaneUrl(mapId: string): string {
+  return `/api/maps/${encodeURIComponent(mapId)}/export/freeplane`;
+}
+
+export function exportZipUrl(): string {
+  return '/api/export/zip';
 }

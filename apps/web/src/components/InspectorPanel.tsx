@@ -1,10 +1,24 @@
 import React from 'react';
-import type { CrossLink, MindmapDocument, MindmapNode, NodeColorId } from '@mindmap/core';
+import type {
+  CrossLink,
+  MindmapDocument,
+  MindmapNode,
+  NodeAttachment,
+  NodeColorId,
+} from '@mindmap/core';
+import { assetUrl } from '../api/client';
 import { BRANCH_COLORS, formatDateTime } from '../utils/format';
+import { hasUnescapedDollar } from '../utils/math';
+import { RichNodeText } from './RichNodeText';
 import {
+  IconBrush,
+  IconCamera,
   IconClose,
   IconCollapse,
+  IconDocument,
   IconExpand,
+  IconExternalLink,
+  IconImage,
   IconLink,
   IconTrash,
 } from './Icons';
@@ -22,6 +36,14 @@ interface InspectorPanelProps {
   onStartConnect: (nodeId: string) => void;
   onEditCrossLink: (link: CrossLink) => void;
   onDeleteCrossLink: (linkId: string) => void;
+  onPickImage: (nodeId: string) => void;
+  onPickCamera: (nodeId: string) => void;
+  onNewSketch: (nodeId: string) => void;
+  onOpenAttachment: (nodeId: string, attachment: NodeAttachment) => void;
+  onEditSketch: (nodeId: string, attachment: NodeAttachment) => void;
+  onDeleteAttachment: (nodeId: string, attachment: NodeAttachment) => void;
+  onOpenPaperless: (nodeId: string) => void;
+  onRemovePaperlessLink: (nodeId: string, documentId: number) => void;
 }
 
 export function InspectorPanel({
@@ -37,6 +59,14 @@ export function InspectorPanel({
   onStartConnect,
   onEditCrossLink,
   onDeleteCrossLink,
+  onPickImage,
+  onPickCamera,
+  onNewSketch,
+  onOpenAttachment,
+  onEditSketch,
+  onDeleteAttachment,
+  onOpenPaperless,
+  onRemovePaperlessLink,
 }: InspectorPanelProps): React.ReactElement {
   const isRoot = Boolean(node && node.id === doc.rootId);
   const relatedLinks = node
@@ -67,7 +97,9 @@ export function InspectorPanel({
         </div>
       ) : (
         <div className="mm-inspector-body">
-          <div className="mm-inspector-node-name">{node.text || 'Leerer Knoten'}</div>
+          <div className="mm-inspector-node-name">
+            <RichNodeText text={node.text} placeholder="Leerer Knoten" />
+          </div>
 
           {!isRoot && (
             <section className="mm-inspector-section">
@@ -153,6 +185,148 @@ export function InspectorPanel({
               onChange={(e) => onSetNote(node.id, e.target.value)}
               placeholder="Notiz zum Knoten…"
             />
+            {node.note && hasUnescapedDollar(node.note) && (
+              <div className="mm-inspector-math-preview" aria-live="polite">
+                <div className="mm-inspector-label">Formelvorschau</div>
+                <RichNodeText text={node.note} />
+              </div>
+            )}
+          </section>
+
+          {/* Etappe 3: Bilder & SVG-Skizzen */}
+          <section className="mm-inspector-section">
+            <div className="mm-inspector-label">Bilder & Skizzen</div>
+            <div className="mm-inspector-row">
+              <button
+                type="button"
+                className="mm-btn mm-btn--sm mm-btn--tonal"
+                onClick={() => onPickImage(node.id)}
+              >
+                <IconImage size={14} />
+                <span>Bild</span>
+              </button>
+              <button
+                type="button"
+                className="mm-btn mm-btn--sm mm-btn--tonal"
+                onClick={() => onPickCamera(node.id)}
+              >
+                <IconCamera size={14} />
+                <span>Kamera</span>
+              </button>
+              <button
+                type="button"
+                className="mm-btn mm-btn--sm mm-btn--tonal"
+                onClick={() => onNewSketch(node.id)}
+              >
+                <IconBrush size={14} />
+                <span>Skizze</span>
+              </button>
+            </div>
+            {node.attachments.length > 0 && (
+              <div className="mm-inspector-thumbs">
+                {node.attachments.map((att) => {
+                  const isSketch =
+                    att.type === 'sketch' || att.mimeType === 'image/svg+xml';
+                  return (
+                    <div key={att.id} className="mm-inspector-thumb-card">
+                      <button
+                        type="button"
+                        className={`mm-inspector-thumb-img-btn${isSketch ? ' is-sketch' : ''}`}
+                        onClick={() => onOpenAttachment(node.id, att)}
+                      >
+                        <img
+                          src={assetUrl(doc.id, att.filename, att.createdAt)}
+                          alt={att.alt || att.filename}
+                        />
+                      </button>
+                      <div className="mm-inspector-thumb-actions">
+                        {isSketch && (
+                          <button
+                            type="button"
+                            className="mm-icon-btn mm-icon-btn--sm"
+                            aria-label="Skizze weiterbearbeiten"
+                            title="Weiterbearbeiten"
+                            onClick={() => onEditSketch(node.id, att)}
+                          >
+                            <IconBrush size={13} />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="mm-icon-btn mm-icon-btn--sm"
+                          aria-label="Anhang löschen"
+                          title="Löschen"
+                          onClick={() => onDeleteAttachment(node.id, att)}
+                        >
+                          <IconTrash size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* Etappe 4: Paperless-ngx Dokumente */}
+          <section className="mm-inspector-section">
+            <div className="mm-inspector-label-row">
+              <span className="mm-inspector-label">Paperless-Dokumente</span>
+              <button
+                type="button"
+                className="mm-text-btn"
+                onClick={() => onOpenPaperless(node.id)}
+              >
+                <IconDocument size={14} />
+                <span>Verknüpfen</span>
+              </button>
+            </div>
+            {node.paperlessLinks.length === 0 ? (
+              <div className="mm-inspector-muted">Keine Dokumente verknüpft</div>
+            ) : (
+              <ul className="mm-inspector-links">
+                {node.paperlessLinks.map((pl) => (
+                  <li key={pl.documentId} className="mm-inspector-link-item">
+                    <a
+                      href={`https://paperless.pi/documents/${pl.documentId}/details`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mm-inspector-link-main"
+                    >
+                      <span className="mm-inspector-link-target">
+                        {pl.title}
+                      </span>
+                      {(pl.correspondent || pl.documentType) && (
+                        <span className="mm-inspector-link-label">
+                          {[pl.correspondent, pl.documentType]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </span>
+                      )}
+                    </a>
+                    <a
+                      href={`https://paperless.pi/documents/${pl.documentId}/details`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mm-icon-btn mm-icon-btn--sm"
+                      aria-label="In Paperless öffnen"
+                      title="In Paperless öffnen"
+                    >
+                      <IconExternalLink size={13} />
+                    </a>
+                    <button
+                      type="button"
+                      className="mm-icon-btn mm-icon-btn--sm"
+                      aria-label="Verknüpfung entfernen"
+                      title="Entfernen"
+                      onClick={() => onRemovePaperlessLink(node.id, pl.documentId)}
+                    >
+                      <IconTrash size={14} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
 
           <section className="mm-inspector-section">

@@ -8,10 +8,10 @@ Eine ruhige, selbst gehostete Mindmap-Anwendung für Web (iPhone-PWA & Desktop) 
 
 ```text
 mindmap/
-├── packages/core/   # Browser- und Node-freies Kernpaket (@mindmap/core): Datenmodell, Baum-Operationen, Layout, Undo/Redo, Markdown
-├── apps/server/     # Fastify-REST-API (@mindmap/server), atomare Dateispeicherung, Versionsverlauf (.history/), Papierkorb (.trash/)
-├── apps/web/        # React/Vite-Web-PWA (iPhone & Desktop, lokal gebündelte Schrift & Icons, Safari-15-kompatibel)
-└── macos/           # Native macOS-App für 10.15 Catalina (AppKit + CoreGraphics, x86_64, ohne SwiftUI/Concurrency)
+├── packages/core/   # Browser- und Node-freies Kernpaket (@mindmap/core): Datenmodell, Baum-Operationen, Layout, Undo/Redo, Formeln, Markdown & Freeplane (.mm)
+├── apps/server/     # Fastify-REST-API (@mindmap/server), atomare Dateispeicherung, Assets, Paperless-Read-Only-Proxy, Suchindex, ZIP-Export, .history/ & .trash/
+├── apps/web/        # React/Vite-Web-PWA (iPhone & Desktop, lokales Inter & KaTeX, SVG-Skizzen, Gliederung, PNG/PDF-Export, Safari-15-kompatibel)
+└── macos/           # Native macOS-App für 10.15 Catalina (AppKit + CoreGraphics, x86_64, eigene Controls ohne Aqua/SwiftUI/Concurrency)
 ```
 
 **Warum Node.js + TypeScript/Fastify als Backend?** Node.js mit TypeScript und Fastify teilt das browserfreie Kernpaket `@mindmap/core` direkt zwischen Server, Web-App und einer späteren Expo-App bei etwa 35–50 MB RAM-Bedarf und minimalem Wartungsaufwand.
@@ -28,8 +28,8 @@ Voraussetzung sind Docker und Docker Compose v2 auf dem Host (z. B. dem Lifebook
 
    Prüfe bei Bedarf `.env`:
    - `PORT` (Standard `8109`) und `DATA_DIR_HOST` (Standard `./daten`)
-   - `CADDY_ROOT_CA_HOST`: zeigt standardmäßig auf `/usr/local/share/ca-certificates/caddy-pi-root.crt` und wird schreibgeschützt nach `/certs/caddy-pi-root.crt` gemountet (`NODE_EXTRA_CA_CERTS`), damit der Server internen `*.pi`-Zertifikaten vertraut (z. B. für die vorbereitete Paperless-Anbindung).
-   - `PAPERLESS_URL` / `PAPERLESS_TOKEN`: optional, für spätere Paperless-Verknüpfungen vorbereitet.
+   - `CADDY_ROOT_CA_HOST`: zeigt standardmäßig auf `/usr/local/share/ca-certificates/caddy-pi-root.crt` und wird schreibgeschützt nach `/certs/caddy-pi-root.crt` gemountet (`NODE_EXTRA_CA_CERTS`), damit der Server internen `*.pi`-Zertifikaten vertraut (z. B. für die Paperless-Anbindung ohne TLS-Prüfung abzuschalten).
+   - `PAPERLESS_URL` / `PAPERLESS_TOKEN`: optional für die schreibgeschützte Paperless-ngx-Dokumentensuche (Token steht niemals im Code oder Repository; ist Paperless nicht erreichbar, läuft alles andere normal weiter).
 
 2. Datenordner anlegen (optional, sonst legt Docker ihn an) und Container starten:
 

@@ -1,0 +1,669 @@
+import AppKit
+import MindmapCore
+
+// MARK: - Editable SVG Sketch Model & Codec (100% compatible with apps/web SketchEditorModal)
+
+struct SketchStroke: Equatable {
+    let id: String
+    let colorHex: String
+    let width: CGFloat
+    var points: [CGPoint]
+}
+
+enum SketchSVGCodec {
+    static let canvasWidth: CGFloat = 800
+    static let canvasHeight: CGFloat = 520
+
+    static let paletteHexes: [(name: String, hex: String)] = [
+        ("Stift", "#1c1c1e"),
+        ("Blau", "#2c5fb3"),
+        ("Grün", "#276b43"),
+        ("Kupfer", "#9a4a19"),
+        ("Ziegel", "#ad3338"),
+        ("Violett", "#6547b0")
+    ]
+
+    static func encodeSVG(strokes: [SketchStroke]) -> String {
+        var lines: [String] = [
+            "<svg viewBox=\"0 0 \(Int(canvasWidth)) \(Int(canvasHeight))\" width=\"\(Int(canvasWidth))\" height=\"\(Int(canvasHeight))\" xmlns=\"http://www.w3.org/2000/svg\">",
+            "  <rect width=\"100%\" height=\"100%\" fill=\"#ffffff\"/>"
+        ]
+
+        for stroke in strokes where !stroke.points.isEmpty {
+            let ptsAttr = stroke.points.map { String(format: "%.1f,%.1f", $0.x, $0.y) }.joined(separator: " ")
+            let d = buildSvgPathData(points: stroke.points)
+            lines.append("  <path data-stroke-id=\"\(stroke.id)\" data-color=\"\(stroke.colorHex)\" data-width=\"\(String(format: "%.1f", stroke.width))\" data-points=\"\(ptsAttr)\" d=\"\(d)\" fill=\"none\" stroke=\"\(stroke.colorHex)\" stroke-width=\"\(String(format: "%.1f", stroke.width))\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>")
+        }
+
+        lines.append("</svg>")
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    static func decodeSVG(_ svg: String) -> [SketchStroke] {
+        guard let data = svg.data(using: .utf8) else { return [] }
+        let delegate = SketchSVGParserDelegate()
+        let parser = XMLParser(data: data)
+        parser.delegate = delegate
+        _ = parser.parse()
+        return delegate.strokes
+    }
+
+    static func renderImage(svg: String, targetSize: NSSize = NSSize(width: 400, height: 260)) -> NSImage? {
+        let strokes = decodeSVG(svg)
+        let image = NSImage(size: targetSize, flipped: true) { rect in
+            NSColor.white.setFill()
+            NSBezierPath(rect: rect).fill()
+
+            let scaleX = rect.width / canvasWidth
+            let scaleY = rect.height / canvasHeight
+            let scale = min(scaleX, scaleY)
+            let offsetX = (rect.width - canvasWidth * scale) / 2
+            let offsetY = (rect.height - canvasHeight * scale) / 2
+
+            for stroke in strokes where !stroke.points.isEmpty {
+                let color = nsColor(fromHex: stroke.colorHex)
+                color.setStroke()
+                color.setFill()
+                if stroke.points.count == 1 {
+                    let p = stroke.points[0]
+                    let r = max(1.0, stroke.width * scale * 0.5)
+                    let dot = NSRect(x: offsetX + p.x * scale - r, y: offsetY + p.y * scale - r, width: r * 2, height: r * 2)
+                    NSBezierPath(ovalIn: dot).fill()
+                } else {
+                    let path = NSBezierPath()
+                    path.lineWidth = max(1.0, stroke.width * scale)
+                    path.lineCapStyle = .round
+                    path.lineJoinStyle = .round
+                    let first = stroke.points[0]
+                    path.move(to: NSPoint(x: offsetX + first.x * scale, y: offsetY + first.y * scale))
+                    for i in 1..<stroke.points.count {
+                        let p = stroke.points[i]
+                        path.line(to: NSPoint(x: offsetX + p.x * scale, y: offsetY + p.y * scale))
+                    }
+                    path.stroke()
+                }
+            }
+            return true
+        }
+        return image
+    }
+
+    static func nsColor(fromHex hex: String) -> NSColor {
+        let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        guard cleaned.count == 6, let value = UInt64(cleaned, radix: 16) else {
+            return NSColor(srgbRed: 0.11, green: 0.11, blue: 0.12, alpha: 1.0)
+        }
+        return NSColor(
+            srgbRed: CGFloat((value >> 16) & 0xFF) / 255.0,
+            green: CGFloat((value >> 8) & 0xFF) / 255.0,
+            blue: CGFloat(value & 0xFF) / 255.0,
+            alpha: 1.0
+        )
+    }
+
+    private static func buildSvgPathData(points: [CGPoint]) -> String {
+        guard let first = points.first else { return "" }
+        if points.count == 1 {
+            return String(format: "M %.1f %.1f L %.1f %.1f", first.x, first.y, first.x + 0.1, first.y + 0.1)
+        }
+        var parts = [String(format: "M %.1f %.1f", first.x, first.y)]
+        for i in 1..<(points.count - 1) {
+            let cur = points[i]
+            let next = points[i + 1]
+            let midX = (cur.x + next.x) * 0.5
+            let midY = (cur.y + next.y) * 0.5
+            parts.append(String(format: "Q %.1f %.1f %.1f %.1f", cur.x, cur.y, midX, midY))
+        }
+        if let last = points.last {
+            parts.append(String(format: "L %.1f %.1f", last.x, last.y))
+        }
+        return parts.joined(separator: " ")
+    }
+}
+
+private final class SketchSVGParserDelegate: NSObject, XMLParserDelegate {
+    var strokes: [SketchStroke] = []
+    private var counter = 0
+
+    func parser(
+        _ parser: XMLParser,
+        didStartElement elementName: String,
+        namespaceURI: String?,
+        qualifiedName qName: String?,
+        attributes attributeDict: [String: String] = [:]
+    ) {
+        guard elementName.lowercased() == "path" else { return }
+        guard let rawPts = attributeDict["data-points"], !rawPts.isEmpty else { return }
+
+        var pts: [CGPoint] = []
+        for token in rawPts.split(separator: " ") {
+            let comps = token.split(separator: ",")
+            if comps.count == 2, let x = Double(comps[0]), let y = Double(comps[1]) {
+                pts.append(CGPoint(x: x, y: y))
+            }
+        }
+        guard !pts.isEmpty else { return }
+        counter += 1
+        let id = attributeDict["data-stroke-id"] ?? "s_\(counter)"
+        let color = attributeDict["data-color"] ?? attributeDict["stroke"] ?? "#1c1c1e"
+        let width = CGFloat(Double(attributeDict["data-width"] ?? attributeDict["stroke-width"] ?? "3") ?? 3.0)
+        strokes.append(SketchStroke(id: id, colorHex: color, width: width, points: pts))
+    }
+}
+
+// MARK: - Interactive CoreGraphics Sketch Canvas
+
+private final class SketchDrawingView: NSView {
+    enum Tool { case pen, eraser }
+
+    var tool: Tool = .pen
+    var selectedColorHex: String = SketchSVGCodec.paletteHexes[0].hex
+    var strokeWidth: CGFloat = 3.0
+    var strokes: [SketchStroke] = [] {
+        didSet { needsDisplay = true }
+    }
+    var onStrokesChanged: (() -> Void)?
+
+    private var activeStroke: SketchStroke?
+    private var hasEraseUndo = false
+    private var undoStack: [[SketchStroke]] = []
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = 12
+        layer?.cornerCurve = .continuous
+        layer?.borderWidth = 1
+        layer?.masksToBounds = true
+        layer?.backgroundColor = NSColor.white.cgColor
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    var canUndo: Bool { !undoStack.isEmpty }
+
+    func undo() {
+        guard let prev = undoStack.popLast() else { return }
+        strokes = prev
+        onStrokesChanged?()
+    }
+
+    func clearAll() {
+        guard !strokes.isEmpty else { return }
+        pushUndo()
+        strokes = []
+        onStrokesChanged?()
+    }
+
+    private func pushUndo() {
+        undoStack.append(strokes)
+        if undoStack.count > 60 { undoStack.removeFirst() }
+    }
+
+    private func viewToCanvas(_ pt: CGPoint) -> CGPoint {
+        guard bounds.width > 0, bounds.height > 0 else { return .zero }
+        return CGPoint(
+            x: max(0, min(SketchSVGCodec.canvasWidth, pt.x * SketchSVGCodec.canvasWidth / bounds.width)),
+            y: max(0, min(SketchSVGCodec.canvasHeight, pt.y * SketchSVGCodec.canvasHeight / bounds.height))
+        )
+    }
+
+    private func canvasToView(_ pt: CGPoint) -> CGPoint {
+        CGPoint(
+            x: pt.x * bounds.width / SketchSVGCodec.canvasWidth,
+            y: pt.y * bounds.height / SketchSVGCodec.canvasHeight
+        )
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let pt = viewToCanvas(convert(event.locationInWindow, from: nil))
+        switch tool {
+        case .pen:
+            pushUndo()
+            activeStroke = SketchStroke(
+                id: "s_\(UUID().uuidString.prefix(8))",
+                colorHex: selectedColorHex,
+                width: strokeWidth,
+                points: [pt]
+            )
+            needsDisplay = true
+        case .eraser:
+            hasEraseUndo = false
+            eraseAt(pt)
+        }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        let pt = viewToCanvas(convert(event.locationInWindow, from: nil))
+        switch tool {
+        case .pen:
+            guard var current = activeStroke else { return }
+            if let last = current.points.last, hypot(last.x - pt.x, last.y - pt.y) < 1.5 { return }
+            current.points.append(pt)
+            activeStroke = current
+            needsDisplay = true
+        case .eraser:
+            eraseAt(pt)
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if let finished = activeStroke {
+            strokes.append(finished)
+            activeStroke = nil
+            onStrokesChanged?()
+        }
+    }
+
+    private func eraseAt(_ canvasPt: CGPoint) {
+        let radius: CGFloat = 16
+        let remaining = strokes.filter { stroke in
+            !stroke.points.contains { hypot($0.x - canvasPt.x, $0.y - canvasPt.y) <= radius }
+        }
+        if remaining.count != strokes.count {
+            // One undo step per eraser drag, even if the first hit comes while dragging.
+            if !hasEraseUndo { pushUndo() }
+            hasEraseUndo = true
+            strokes = remaining
+            onStrokesChanged?()
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        ctx.setFillColor(NSColor.white.cgColor)
+        ctx.fill(bounds)
+
+        // Subtle drawing grid dots
+        ctx.setFillColor(RGBAColor(0x111114, 0.07).cgColor)
+        let step: CGFloat = 24
+        var x: CGFloat = step
+        while x < bounds.width {
+            var y: CGFloat = step
+            while y < bounds.height {
+                ctx.fillEllipse(in: CGRect(x: x - 0.8, y: y - 0.8, width: 1.6, height: 1.6))
+                y += step
+            }
+            x += step
+        }
+
+        let scale = bounds.width / max(1, SketchSVGCodec.canvasWidth)
+        let allStrokes = activeStroke.map { strokes + [$0] } ?? strokes
+        for stroke in allStrokes where !stroke.points.isEmpty {
+            let color = SketchSVGCodec.nsColor(fromHex: stroke.colorHex)
+            ctx.saveGState()
+            ctx.setStrokeColor(color.cgColor)
+            ctx.setFillColor(color.cgColor)
+            ctx.setLineWidth(max(1.2, stroke.width * scale))
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+
+            if stroke.points.count == 1 {
+                let p = canvasToView(stroke.points[0])
+                let r = max(1.0, stroke.width * scale * 0.5)
+                ctx.fillEllipse(in: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2))
+            } else {
+                ctx.beginPath()
+                let first = canvasToView(stroke.points[0])
+                ctx.move(to: first)
+                for i in 1..<stroke.points.count {
+                    ctx.addLine(to: canvasToView(stroke.points[i]))
+                }
+                ctx.strokePath()
+            }
+            ctx.restoreGState()
+        }
+    }
+}
+
+// MARK: - SketchSheetController (CustomDialogPanel, ZERO Aqua!)
+
+final class SketchSheetController: NSWindowController {
+    /// Leaves 652 x 424 pt for the canvas: the 800:520 ratio of the SVG, so nothing gets distorted.
+    private static let panelSize = NSSize(width: 700, height: 584)
+
+    private let drawingView = SketchDrawingView()
+    private let penBtn: CustomButton
+    private let eraserBtn: CustomButton
+    private let undoBtn: CustomButton
+    private let clearBtn: CustomButton
+    private var widthButtons: [(CGFloat, CustomButton)] = []
+    private var colorDots: [(String, NSView)] = []
+    private let onComplete: (String?) -> Void
+
+    init(initialSVG: String? = nil, onComplete: @escaping (String?) -> Void) {
+        self.onComplete = onComplete
+        penBtn = CustomButton(icon: .edit, iconSize: 13, title: "Stift", style: .pillNeutral, cornerRadius: 14)
+        eraserBtn = CustomButton(icon: .eraser, iconSize: 13, title: "Radierer", style: .pillNeutral, cornerRadius: 14)
+        undoBtn = CustomButton(icon: .undo, iconSize: 13, tooltip: "Rückgängig", style: .pillNeutral, cornerRadius: 14)
+        clearBtn = CustomButton(title: "Leeren", style: .pillNeutral, cornerRadius: 14)
+
+        let panel = CustomDialogPanel(size: Self.panelSize, title: "Skizze zeichnen")
+        super.init(window: panel)
+
+        if let svg = initialSVG {
+            drawingView.strokes = SketchSVGCodec.decodeSVG(svg)
+        }
+        panel.onCancel = { [weak self] in self?.finish(svg: nil) }
+        panel.onConfirm = nil
+        buildUI(in: panel)
+        refreshToolStates()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
+
+    func present(from host: NSWindow) {
+        guard let panel = window as? CustomDialogPanel else { return }
+        panel.beginAsSheet(of: host, completion: nil)
+    }
+
+    private func buildUI(in panel: CustomDialogPanel) {
+        let surface = CustomDialogSurface(frame: NSRect(origin: .zero, size: Self.panelSize))
+        panel.contentView = surface
+        let content = surface.contentView
+        let palette = MindmapTheme.palette(for: content.effectiveAppearance)
+
+        let title = NSTextField(labelWithString: "Skizze zeichnen")
+        title.font = NSFont.systemFont(ofSize: 17, weight: .bold)
+        title.textColor = palette.textOnGlass.nsColor
+        title.isSelectable = false
+        title.translatesAutoresizingMaskIntoConstraints = false
+
+        penBtn.horizontalPadding = 10
+        penBtn.onClick = { [weak self] in
+            self?.drawingView.tool = .pen
+            self?.refreshToolStates()
+        }
+        eraserBtn.horizontalPadding = 10
+        eraserBtn.onClick = { [weak self] in
+            self?.drawingView.tool = .eraser
+            self?.refreshToolStates()
+        }
+        undoBtn.fixedSize = NSSize(width: 30, height: 28)
+        undoBtn.onClick = { [weak self] in
+            self?.drawingView.undo()
+            self?.refreshToolStates()
+        }
+        clearBtn.horizontalPadding = 10
+        clearBtn.onClick = { [weak self] in
+            self?.drawingView.clearAll()
+            self?.refreshToolStates()
+        }
+
+        // 3 stroke widths
+        let widths: [(String, CGFloat)] = [("Dünn", 2.0), ("Mittel", 3.5), ("Dick", 6.0)]
+        for (lbl, w) in widths {
+            let btn = CustomButton(title: lbl, style: .pillNeutral, cornerRadius: 12)
+            btn.horizontalPadding = 8
+            btn.onClick = { [weak self] in
+                self?.drawingView.strokeWidth = w
+                self?.drawingView.tool = .pen
+                self?.refreshToolStates()
+            }
+            btn.translatesAutoresizingMaskIntoConstraints = false
+            btn.heightAnchor.constraint(equalToConstant: 26).isActive = true
+            widthButtons.append((w, btn))
+        }
+
+        // 6 muted drawing colors
+        let colorStack = NSStackView()
+        colorStack.orientation = .horizontal
+        colorStack.spacing = 6
+        colorStack.alignment = .centerY
+        for entry in SketchSVGCodec.paletteHexes {
+            let dot = SketchColorDot(hex: entry.hex, name: entry.name) { [weak self] hex in
+                self?.drawingView.selectedColorHex = hex
+                self?.drawingView.tool = .pen
+                self?.refreshToolStates()
+            }
+            colorStack.addArrangedSubview(dot)
+            colorDots.append((entry.hex, dot))
+        }
+
+        var toolItems: [NSView] = [penBtn, eraserBtn, colorStack]
+        for entry in widthButtons { toolItems.append(entry.1) }
+        toolItems.append(undoBtn)
+        toolItems.append(clearBtn)
+        let toolBar = NSStackView(views: toolItems)
+        toolBar.orientation = .horizontal
+        toolBar.spacing = 8
+        toolBar.alignment = .centerY
+        toolBar.translatesAutoresizingMaskIntoConstraints = false
+
+        for btn in [penBtn, eraserBtn, undoBtn, clearBtn] {
+            btn.translatesAutoresizingMaskIntoConstraints = false
+            btn.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        }
+
+        drawingView.layer?.borderColor = palette.borderMedium.cgColor
+        drawingView.translatesAutoresizingMaskIntoConstraints = false
+        drawingView.onStrokesChanged = { [weak self] in self?.refreshToolStates() }
+
+        let cancelBtn = CustomButton(title: "Abbrechen", style: .pillNeutral, cornerRadius: 17) { [weak self] in
+            self?.finish(svg: nil)
+        }
+        let saveBtn = CustomButton(title: "Skizze speichern", style: .pillPrimary, cornerRadius: 17) { [weak self] in
+            guard let self = self else { return }
+            let svg = SketchSVGCodec.encodeSVG(strokes: self.drawingView.strokes)
+            self.finish(svg: svg)
+        }
+        for btn in [cancelBtn, saveBtn] {
+            btn.horizontalPadding = 16
+            btn.translatesAutoresizingMaskIntoConstraints = false
+            btn.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        }
+
+        for view in [title, toolBar, drawingView, cancelBtn, saveBtn] {
+            content.addSubview(view)
+        }
+
+        NSLayoutConstraint.activate([
+            title.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+            title.topAnchor.constraint(equalTo: content.topAnchor, constant: 20),
+
+            toolBar.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+            toolBar.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -24),
+            toolBar.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 12),
+
+            drawingView.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+            drawingView.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            drawingView.topAnchor.constraint(equalTo: toolBar.bottomAnchor, constant: 12),
+            drawingView.bottomAnchor.constraint(equalTo: saveBtn.topAnchor, constant: -16),
+
+            saveBtn.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            saveBtn.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -18),
+
+            cancelBtn.trailingAnchor.constraint(equalTo: saveBtn.leadingAnchor, constant: -8),
+            cancelBtn.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -18)
+        ])
+    }
+
+    private func refreshToolStates() {
+        penBtn.style = (drawingView.tool == .pen) ? .pillPrimary : .pillNeutral
+        eraserBtn.style = (drawingView.tool == .eraser) ? .pillPrimary : .pillNeutral
+        undoBtn.isEnabled = drawingView.canUndo
+        clearBtn.isEnabled = !drawingView.strokes.isEmpty
+        for (w, btn) in widthButtons {
+            btn.style = abs(drawingView.strokeWidth - w) < 0.2 ? .pillPrimary : .pillNeutral
+        }
+        for (hex, dot) in colorDots {
+            (dot as? SketchColorDot)?.isSelected = (drawingView.selectedColorHex == hex)
+        }
+    }
+
+    private func finish(svg: String?) {
+        if let win = window, let parent = win.sheetParent {
+            parent.endSheet(win)
+        } else {
+            window?.close()
+        }
+        onComplete(svg)
+    }
+}
+
+private final class SketchColorDot: NSView {
+    let hex: String
+    var isSelected: Bool = false {
+        didSet { needsDisplay = true }
+    }
+    private let onPick: (String) -> Void
+
+    init(hex: String, name: String, onPick: @escaping (String) -> Void) {
+        self.hex = hex
+        self.onPick = onPick
+        super.init(frame: NSRect(x: 0, y: 0, width: 22, height: 22))
+        toolTip = name
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(name)
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 22),
+            heightAnchor.constraint(equalToConstant: 22)
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let palette = MindmapTheme.palette(for: effectiveAppearance)
+        let color = SketchSVGCodec.nsColor(fromHex: hex)
+        ctx.setFillColor(color.cgColor)
+        ctx.fillEllipse(in: bounds.insetBy(dx: 3, dy: 3))
+        if isSelected {
+            ctx.setStrokeColor(palette.nodeSelectedRing.cgColor)
+            ctx.setLineWidth(2.0)
+            ctx.strokeEllipse(in: bounds.insetBy(dx: 1, dy: 1))
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        if bounds.contains(pt) { onPick(hex) }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        onPick(hex)
+        return true
+    }
+}
+
+// MARK: - Attachment Lightbox Sheet (CustomDialogPanel)
+
+final class AttachmentLightboxSheetController: NSWindowController {
+    enum Action {
+        case close
+        case editSketch
+        case remove
+    }
+
+    private let onAction: (Action) -> Void
+
+    init(
+        attachment: NodeAttachment,
+        image: NSImage?,
+        onAction: @escaping (Action) -> Void
+    ) {
+        self.onAction = onAction
+        let panel = CustomDialogPanel(size: NSSize(width: 680, height: 500), title: attachment.alt ?? attachment.filename)
+        super.init(window: panel)
+        panel.onCancel = { [weak self] in self?.finish(.close) }
+        panel.onConfirm = { [weak self] in self?.finish(.close) }
+
+        let surface = CustomDialogSurface(frame: NSRect(x: 0, y: 0, width: 680, height: 500))
+        panel.contentView = surface
+        let content = surface.contentView
+        let palette = MindmapTheme.palette(for: content.effectiveAppearance)
+
+        let title = NSTextField(labelWithString: attachment.alt?.isEmpty == false ? (attachment.alt ?? attachment.filename) : attachment.filename)
+        title.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
+        title.textColor = palette.textOnGlass.nsColor
+        title.lineBreakMode = .byTruncatingMiddle
+        title.yieldToLayout()
+        title.isSelectable = false
+        title.translatesAutoresizingMaskIntoConstraints = false
+
+        let frameBox = NSView()
+        frameBox.wantsLayer = true
+        frameBox.layer?.cornerRadius = 12
+        frameBox.layer?.backgroundColor = palette.surface.cgColor
+        frameBox.layer?.borderWidth = 1
+        frameBox.layer?.borderColor = palette.borderSubtle.cgColor
+        frameBox.translatesAutoresizingMaskIntoConstraints = false
+
+        let imgView = NSImageView()
+        imgView.image = image
+        imgView.imageScaling = .scaleProportionallyUpOrDown
+        // A large photo must never stretch the sheet to its own size.
+        imgView.yieldToLayout()
+        imgView.translatesAutoresizingMaskIntoConstraints = false
+        frameBox.addSubview(imgView)
+
+        let removeBtn = CustomButton(icon: .trash, iconSize: 13, title: "Entfernen", style: .pillDanger, cornerRadius: 17) { [weak self] in
+            self?.finish(.remove)
+        }
+        let editBtn = CustomButton(icon: .sketch, iconSize: 13, title: "Weiterbearbeiten", style: .pillNeutral, cornerRadius: 17) { [weak self] in
+            self?.finish(.editSketch)
+        }
+        editBtn.isHidden = (attachment.type != .sketch)
+
+        let closeBtn = CustomButton(title: "Schließen", style: .pillPrimary, cornerRadius: 17) { [weak self] in
+            self?.finish(.close)
+        }
+
+        for btn in [removeBtn, editBtn, closeBtn] {
+            btn.horizontalPadding = 14
+            btn.translatesAutoresizingMaskIntoConstraints = false
+            btn.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        }
+
+        for view in [title, frameBox, removeBtn, editBtn, closeBtn] {
+            content.addSubview(view)
+        }
+
+        NSLayoutConstraint.activate([
+            title.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+            title.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            title.topAnchor.constraint(equalTo: content.topAnchor, constant: 20),
+
+            frameBox.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+            frameBox.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            frameBox.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 12),
+            frameBox.bottomAnchor.constraint(equalTo: closeBtn.topAnchor, constant: -16),
+
+            imgView.leadingAnchor.constraint(equalTo: frameBox.leadingAnchor, constant: 12),
+            imgView.trailingAnchor.constraint(equalTo: frameBox.trailingAnchor, constant: -12),
+            imgView.topAnchor.constraint(equalTo: frameBox.topAnchor, constant: 12),
+            imgView.bottomAnchor.constraint(equalTo: frameBox.bottomAnchor, constant: -12),
+
+            removeBtn.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+            removeBtn.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -18),
+
+            closeBtn.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            closeBtn.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -18),
+
+            editBtn.trailingAnchor.constraint(equalTo: closeBtn.leadingAnchor, constant: -8),
+            editBtn.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -18)
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
+
+    func present(from host: NSWindow) {
+        guard let panel = window as? CustomDialogPanel else { return }
+        panel.beginAsSheet(of: host, completion: nil)
+    }
+
+    private func finish(_ action: Action) {
+        if let win = window, let parent = win.sheetParent {
+            parent.endSheet(win)
+        } else {
+            window?.close()
+        }
+        onAction(action)
+    }
+}

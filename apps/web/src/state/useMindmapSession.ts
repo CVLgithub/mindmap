@@ -18,7 +18,9 @@ import {
   toggleTaskChecked,
   updateCrossLink,
   type MindmapDocument,
+  type NodeAttachment,
   type NodeColorId,
+  type PaperlessLink,
   type Size,
 } from '@mindmap/core';
 import {
@@ -715,6 +717,148 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     [commitChange],
   );
 
+  // ---------- Etappe 3: Attachments (Images & SVG Sketches) ----------
+  const addNodeAttachment = useCallback(
+    (nodeId: string, attachment: NodeAttachment) => {
+      commitChange((current) => {
+        const node = current.nodes[nodeId];
+        if (!node) return current;
+        const now = new Date().toISOString();
+        const nextNode = {
+          ...node,
+          attachments: [...node.attachments, attachment],
+          updatedAt: now,
+        };
+        return computeLayout({
+          ...current,
+          updatedAt: now,
+          nodes: {
+            ...current.nodes,
+            [nodeId]: nextNode,
+          },
+        });
+      });
+    },
+    [commitChange],
+  );
+
+  const touchNodeAttachment = useCallback(
+    (nodeId: string, attachmentId: string) => {
+      commitChange((current) => {
+        const node = current.nodes[nodeId];
+        if (!node) return current;
+        const now = new Date().toISOString();
+        const nextAttachments = node.attachments.map((att) =>
+          att.id === attachmentId ? { ...att, createdAt: now } : att,
+        );
+        return {
+          ...current,
+          updatedAt: now,
+          nodes: {
+            ...current.nodes,
+            [nodeId]: {
+              ...node,
+              attachments: nextAttachments,
+              updatedAt: now,
+            },
+          },
+        };
+      });
+    },
+    [commitChange],
+  );
+
+  const removeNodeAttachment = useCallback(
+    (nodeId: string, attachmentId: string) => {
+      commitChange((current) => {
+        const node = current.nodes[nodeId];
+        if (!node) return current;
+        const now = new Date().toISOString();
+        const nextAttachments = node.attachments.filter((a) => a.id !== attachmentId);
+        if (nextAttachments.length === node.attachments.length) return current;
+        return computeLayout({
+          ...current,
+          updatedAt: now,
+          nodes: {
+            ...current.nodes,
+            [nodeId]: {
+              ...node,
+              attachments: nextAttachments,
+              updatedAt: now,
+            },
+          },
+        });
+      });
+    },
+    [commitChange],
+  );
+
+  // ---------- Etappe 4: Paperless-ngx Links ----------
+  const addNodePaperlessLink = useCallback(
+    (nodeId: string, link: PaperlessLink) => {
+      commitChange((current) => {
+        const node = current.nodes[nodeId];
+        if (!node) return current;
+        if (node.paperlessLinks.some((l) => l.documentId === link.documentId)) {
+          return current;
+        }
+        const now = new Date().toISOString();
+        return computeLayout({
+          ...current,
+          updatedAt: now,
+          nodes: {
+            ...current.nodes,
+            [nodeId]: {
+              ...node,
+              paperlessLinks: [...node.paperlessLinks, link],
+              updatedAt: now,
+            },
+          },
+        });
+      });
+    },
+    [commitChange],
+  );
+
+  const removeNodePaperlessLink = useCallback(
+    (nodeId: string, documentId: number) => {
+      commitChange((current) => {
+        const node = current.nodes[nodeId];
+        if (!node) return current;
+        const nextLinks = node.paperlessLinks.filter((l) => l.documentId !== documentId);
+        if (nextLinks.length === node.paperlessLinks.length) return current;
+        const now = new Date().toISOString();
+        return computeLayout({
+          ...current,
+          updatedAt: now,
+          nodes: {
+            ...current.nodes,
+            [nodeId]: {
+              ...node,
+              paperlessLinks: nextLinks,
+              updatedAt: now,
+            },
+          },
+        });
+      });
+    },
+    [commitChange],
+  );
+
+  // ---------- Etappe 5: History Restore Replace ----------
+  const replaceFromServer = useCallback(
+    (restoredDoc: MindmapDocument) => {
+      clearPending(restoredDoc.id);
+      conflictRef.current = null;
+      setConflict(null);
+      setConflictDialogOpen(false);
+      loadDocumentIntoSession(restoredDoc, restoredDoc.revision, false);
+      setSaveStatus('saved');
+      callbacksRef.current.onMapSaved?.(restoredDoc);
+    },
+    [loadDocumentIntoSession],
+  );
+
   // ---------- Conflict Resolution ----------
   const resolveConflictKeepBoth = useCallback(async (): Promise<MindmapDocument | null> => {
     const active = conflictRef.current;
@@ -813,6 +957,12 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     addCrossLinkEdge,
     updateCrossLinkEdge,
     removeCrossLinkEdge,
+    addNodeAttachment,
+    touchNodeAttachment,
+    removeNodeAttachment,
+    addNodePaperlessLink,
+    removeNodePaperlessLink,
+    replaceFromServer,
     resolveConflictKeepBoth,
     resolveConflictKeepLocal,
     resolveConflictKeepServer,

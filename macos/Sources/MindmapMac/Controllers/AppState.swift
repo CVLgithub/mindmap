@@ -37,6 +37,11 @@ final class AppState {
     private let demoStore = DemoStore()
     private let draftCache = DraftCache()
 
+    private var assetDataCache: [String: Data] = [:]
+    private var assetImageCache: [String: NSImage] = [:]
+    private var inFlightAssetKeys: Set<String> = []
+    private(set) var paperlessBaseURLString: String = "https://paperless.pi"
+
     private(set) var serverURLString: String
     private(set) var isDemoMode: Bool
     private(set) var appearanceMode: AppearanceMode
@@ -262,20 +267,28 @@ final class AppState {
 
     // MARK: - Map Lifecycle
 
-    func openMap(id: String) {
+    /// `completion` runs once after the map has really been opened (server answers take their time).
+    func openMap(id: String, selecting nodeId: String? = nil, completion: (() -> Void)? = nil) {
         if isDemoMode {
             guard let doc = demoStore.getMap(id: id) else { return }
             setCurrentDocument(doc, resetHistory: true)
+            selectIfPresent(nodeId)
             saveStatus = .saved(Date())
             notifyChange()
+            completion?()
             return
         }
+
+        var hasOpened = false
 
         if let draft = draftCache.loadDraft(for: id) {
             setCurrentDocument(draft.map, resetHistory: true)
             expectedRevision = draft.expectedRevision
+            selectIfPresent(nodeId)
             saveStatus = .offlineSaved
             notifyChange()
+            hasOpened = true
+            completion?()
         }
 
         apiClient?.getMap(id: id) { [weak self] result in
@@ -298,8 +311,10 @@ final class AppState {
                         }
                     } else {
                         self.setCurrentDocument(serverDoc, resetHistory: true)
+                        self.selectIfPresent(nodeId)
                         self.saveStatus = .saved(Date())
                         self.notifyChange()
+                        if !hasOpened { completion?() }
                     }
                 case .failure(let err):
                     self.lastErrorMessage = err.localizedDescriptionGerman
@@ -357,8 +372,7 @@ final class AppState {
                 }
                 return
             }
-            openMap(id: existing.id)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            openMap(id: existing.id) { [weak self] in
                 guard let self = self else { return }
                 if let added = self.addChild(to: self.currentDocument.rootId, text: "Neue Notiz") {
                     completion?(added)
@@ -483,6 +497,10 @@ final class AppState {
         notifyChange()
     }
 
+    private func selectIfPresent(_ nodeId: String?) {
+        if let nodeId = nodeId, currentDocument.nodes[nodeId] != nil { selectedNodeId = nodeId }
+    }
+
     private func setCurrentDocument(_ doc: MindmapDocument, resetHistory: Bool) {
         currentDocument = doc
         expectedRevision = doc.revision
@@ -599,6 +617,406 @@ final class AppState {
     func removeCrossLink(id linkId: String) {
         let next = MindmapOperations.removeCrossLink(in: currentDocument, linkId: linkId)
         applyDocumentEdit(next)
+    }
+
+    // MARK: - Etappe 3: Attachments (Images & Editable SVG Sketches)
+
+    private func assetCacheKey(mapId: String, filename: String) -> String {
+        "\(mapId)/\(filename)"
+    }
+
+    func cachedImage(mapId: String, attachment: NodeAttachment) -> NSImage? {
+        let key = assetCacheKey(mapId: mapId, filename: attachment.filename)
+        if let img = assetImageCache[key] { return img }
+
+        if let data = assetDataCache[key] ?? demoStore.loadAssetData(mapId: mapId, filename: attachment.filename) {
+            if let decoded = decodeImage(data: data, attachment: attachment) {
+                assetImageCache[key] = decoded
+                return decoded
+            }
+        }
+
+        if !isDemoMode && !inFlightAssetKeys.contains(key) {
+            inFlightAssetKeys.insert(key)
+            apiClient?.fetchAssetData(mapId: mapId, filename: attachment.filename) { [weak self] result in
+                DispatchQueue.main.async {
+                    guard let self = self else { return }
+                    self.inFlightAssetKeys.remove(key)
+                    if case .success(let data) = result {
+                        self.assetDataCache[key] = data
+                        if let img = self.decodeImage(data: data, attachment: attachment) {
+                            self.assetImageCache[key] = img
+                            self.notifyChange()
+                        }
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
+    func loadSketchSVG(mapId: String, attachment: NodeAttachment, completion: @escaping (String?) -> Void) {
+        let key = assetCacheKey(mapId: mapId, filename: attachment.filename)
+        if let data = assetDataCache[key] ?? demoStore.loadAssetData(mapId: mapId, filename: attachment.filename),
+           let svg = String(data: data, encoding: .utf8) {
+            completion(svg)
+            return
+        }
+        guard !isDemoMode else {
+            completion(nil)
+            return
+        }
+        apiClient?.fetchAssetData(mapId: mapId, filename: attachment.filename) { [weak self] result in
+            DispatchQueue.main.async {
+                if case .success(let data) = result {
+                    self?.assetDataCache[key] = data
+                    completion(String(data: data, encoding: .utf8))
+                } else {
+                    completion(nil)
+                }
+            }
+        }
+    }
+
+    private func decodeImage(data: Data, attachment: NodeAttachment) -> NSImage? {
+        if attachment.type == .sketch || attachment.mimeType == "image/svg+xml" {
+            if let svg = String(data: data, encoding: .utf8),
+               let rendered = SketchSVGCodec.renderImage(svg: svg) {
+                return rendered
+            }
+        }
+        return NSImage(data: data)
+    }
+
+    func attachImage(to nodeId: String, data: Data, filename: String, mimeType: String, size: NSSize?) {
+        let mapId = currentDocument.id
+        if isDemoMode {
+            let safeExt = (filename as NSString).pathExtension.isEmpty ? "png" : (filename as NSString).pathExtension.lowercased()
+            let storedName = "img-\(MindmapIdentifiers.generateId(prefix: "a")).\(safeExt)"
+            let att = NodeAttachment(
+                id: MindmapIdentifiers.generateId(prefix: "att"),
+                type: .image,
+                filename: storedName,
+                mimeType: mimeType,
+                width: size.map { Double($0.width) },
+                height: size.map { Double($0.height) },
+                alt: filename,
+                createdAt: MindmapIdentifiers.isoTimestamp()
+            )
+            demoStore.saveAssetData(mapId: mapId, filename: storedName, data: data)
+            let key = assetCacheKey(mapId: mapId, filename: storedName)
+            assetDataCache[key] = data
+            if let img = NSImage(data: data) { assetImageCache[key] = img }
+            let next = MindmapOperations.addAttachment(in: currentDocument, nodeId: nodeId, attachment: att)
+            applyDocumentEdit(next)
+            postToast(message: "Bild angehängt", actionTitle: nil, action: nil)
+            return
+        }
+
+        apiClient?.uploadImageAsset(
+            mapId: mapId,
+            data: data,
+            filename: filename,
+            mimeType: mimeType,
+            width: size.map { Double($0.width) },
+            height: size.map { Double($0.height) },
+            alt: filename
+        ) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                switch result {
+                case .success(let uploaded):
+                    let key = self.assetCacheKey(mapId: mapId, filename: uploaded.attachment.filename)
+                    self.assetDataCache[key] = data
+                    if let img = NSImage(data: data) { self.assetImageCache[key] = img }
+                    // Every map has a "root" node: never attach to a map opened during the upload.
+                    guard self.currentDocument.id == mapId else {
+                        self.postToast(message: "Hochgeladen, aber nicht angehängt: Die Mindmap wurde gewechselt.", actionTitle: nil, action: nil)
+                        return
+                    }
+                    let next = MindmapOperations.addAttachment(in: self.currentDocument, nodeId: nodeId, attachment: uploaded.attachment)
+                    self.applyDocumentEdit(next)
+                    self.postToast(message: "Bild angehängt", actionTitle: nil, action: nil)
+                case .failure(let err):
+                    self.postToast(message: err.localizedDescriptionGerman, actionTitle: nil, action: nil)
+                }
+            }
+        }
+    }
+
+    func saveSketch(to nodeId: String, svg: String, existingAttachment: NodeAttachment?) {
+        let mapId = currentDocument.id
+        let data = svg.data(using: .utf8) ?? Data()
+
+        if isDemoMode {
+            if let existing = existingAttachment {
+                demoStore.saveAssetData(mapId: mapId, filename: existing.filename, data: data)
+                let key = assetCacheKey(mapId: mapId, filename: existing.filename)
+                assetDataCache[key] = data
+                assetImageCache[key] = SketchSVGCodec.renderImage(svg: svg)
+                notifyChange()
+                postToast(message: "Skizze aktualisiert", actionTitle: nil, action: nil)
+            } else {
+                let filename = "skizze-\(MindmapIdentifiers.generateId(prefix: "s")).svg"
+                let att = NodeAttachment(
+                    id: MindmapIdentifiers.generateId(prefix: "att"),
+                    type: .sketch,
+                    filename: filename,
+                    mimeType: "image/svg+xml",
+                    width: Double(SketchSVGCodec.canvasWidth),
+                    height: Double(SketchSVGCodec.canvasHeight),
+                    alt: "Skizze",
+                    createdAt: MindmapIdentifiers.isoTimestamp()
+                )
+                demoStore.saveAssetData(mapId: mapId, filename: filename, data: data)
+                let key = assetCacheKey(mapId: mapId, filename: filename)
+                assetDataCache[key] = data
+                assetImageCache[key] = SketchSVGCodec.renderImage(svg: svg)
+                let next = MindmapOperations.addAttachment(in: currentDocument, nodeId: nodeId, attachment: att)
+                applyDocumentEdit(next)
+                postToast(message: "Skizze gespeichert", actionTitle: nil, action: nil)
+            }
+            return
+        }
+
+        if let existing = existingAttachment {
+            apiClient?.updateSketchAsset(mapId: mapId, filename: existing.filename, svg: svg) { [weak self] result in
+                DispatchQueue.main.async {
+                    guard let self = self else { return }
+                    switch result {
+                    case .success:
+                        let key = self.assetCacheKey(mapId: mapId, filename: existing.filename)
+                        self.assetDataCache[key] = data
+                        self.assetImageCache[key] = SketchSVGCodec.renderImage(svg: svg)
+                        self.notifyChange()
+                        self.postToast(message: "Skizze aktualisiert", actionTitle: nil, action: nil)
+                    case .failure(let err):
+                        self.postToast(message: err.localizedDescriptionGerman, actionTitle: nil, action: nil)
+                    }
+                }
+            }
+        } else {
+            apiClient?.createSketchAsset(mapId: mapId, svg: svg, alt: "Skizze") { [weak self] result in
+                DispatchQueue.main.async {
+                    guard let self = self else { return }
+                    switch result {
+                    case .success(let uploaded):
+                        let key = self.assetCacheKey(mapId: mapId, filename: uploaded.attachment.filename)
+                        self.assetDataCache[key] = data
+                        self.assetImageCache[key] = SketchSVGCodec.renderImage(svg: svg)
+                        // Every map has a "root" node: never attach to a map opened during the upload.
+                        guard self.currentDocument.id == mapId else {
+                            self.postToast(message: "Hochgeladen, aber nicht angehängt: Die Mindmap wurde gewechselt.", actionTitle: nil, action: nil)
+                            return
+                        }
+                        let next = MindmapOperations.addAttachment(in: self.currentDocument, nodeId: nodeId, attachment: uploaded.attachment)
+                        self.applyDocumentEdit(next)
+                        self.postToast(message: "Skizze gespeichert", actionTitle: nil, action: nil)
+                    case .failure(let err):
+                        self.postToast(message: err.localizedDescriptionGerman, actionTitle: nil, action: nil)
+                    }
+                }
+            }
+        }
+    }
+
+    func removeAttachment(from nodeId: String, attachment: NodeAttachment) {
+        let mapId = currentDocument.id
+        let key = assetCacheKey(mapId: mapId, filename: attachment.filename)
+        assetDataCache.removeValue(forKey: key)
+        assetImageCache.removeValue(forKey: key)
+        if isDemoMode {
+            demoStore.deleteAssetData(mapId: mapId, filename: attachment.filename)
+        } else {
+            apiClient?.deleteAsset(mapId: mapId, filename: attachment.filename) { _ in }
+        }
+        let next = MindmapOperations.removeAttachment(in: currentDocument, nodeId: nodeId, attachmentId: attachment.id)
+        applyDocumentEdit(next)
+    }
+
+    // MARK: - Etappe 4: Paperless-ngx Links
+
+    func addPaperlessLink(to nodeId: String, link: PaperlessLink) {
+        let next = MindmapOperations.addPaperlessLink(in: currentDocument, nodeId: nodeId, link: link)
+        applyDocumentEdit(next)
+    }
+
+    func removePaperlessLink(from nodeId: String, documentId: Int) {
+        let next = MindmapOperations.removePaperlessLink(in: currentDocument, nodeId: nodeId, documentId: documentId)
+        applyDocumentEdit(next)
+    }
+
+    func searchPaperless(query: String, completion: @escaping (PaperlessSearchResponse) -> Void) {
+        if isDemoMode {
+            let res = demoStore.searchDemoPaperless(query: query)
+            paperlessBaseURLString = res.baseUrl
+            completion(res)
+            return
+        }
+        guard let client = apiClient else {
+            completion(PaperlessSearchResponse(
+                configured: false,
+                reachable: false,
+                baseUrl: paperlessBaseURLString,
+                results: [],
+                error: "Kein Server konfiguriert."
+            ))
+            return
+        }
+        client.searchPaperless(query: query) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                switch result {
+                case .success(let resp):
+                    self.paperlessBaseURLString = resp.baseUrl
+                    completion(resp)
+                case .failure(let err):
+                    completion(PaperlessSearchResponse(
+                        configured: false,
+                        reachable: false,
+                        baseUrl: self.paperlessBaseURLString,
+                        results: [],
+                        error: err.localizedDescriptionGerman
+                    ))
+                }
+            }
+        }
+    }
+
+    func paperlessDetailsURL(for documentId: Int) -> URL? {
+        var base = paperlessBaseURLString
+        while base.hasSuffix("/") { base.removeLast() }
+        return URL(string: "\(base)/documents/\(documentId)/details")
+    }
+
+    // MARK: - Etappe 5: Global Search, Import/Export, History & ZIP
+
+    func searchAllMaps(query: String, completion: @escaping ([SearchResultItem]) -> Void) {
+        if isDemoMode {
+            completion(demoStore.searchAllMaps(query: query))
+            return
+        }
+        apiClient?.searchAllMaps(query: query) { result in
+            DispatchQueue.main.async {
+                if case .success(let items) = result {
+                    completion(items)
+                } else {
+                    completion([])
+                }
+            }
+        }
+    }
+
+    func listHistory(completion: @escaping ([HistoryVersionInfo]) -> Void) {
+        let mapId = currentDocument.id
+        if isDemoMode {
+            completion(demoStore.listHistory(mapId: mapId))
+            return
+        }
+        apiClient?.listHistory(mapId: mapId) { result in
+            DispatchQueue.main.async {
+                if case .success(let versions) = result {
+                    completion(versions)
+                } else {
+                    completion([])
+                }
+            }
+        }
+    }
+
+    func fetchHistoryVersion(versionId: String, completion: @escaping (MindmapDocument?) -> Void) {
+        let mapId = currentDocument.id
+        if isDemoMode {
+            completion(demoStore.getHistoryVersion(mapId: mapId, versionId: versionId))
+            return
+        }
+        apiClient?.fetchHistoryVersion(mapId: mapId, versionId: versionId) { result in
+            DispatchQueue.main.async {
+                if case .success(let doc) = result {
+                    completion(doc)
+                } else {
+                    completion(nil)
+                }
+            }
+        }
+    }
+
+    func restoreHistoryVersion(versionId: String, completion: @escaping (Bool) -> Void) {
+        let mapId = currentDocument.id
+        if isDemoMode {
+            guard let restored = demoStore.restoreHistoryVersion(mapId: mapId, versionId: versionId) else {
+                completion(false)
+                return
+            }
+            setCurrentDocument(restored, resetHistory: true)
+            mapSummaries = demoStore.listMaps()
+            postToast(message: "Stand wiederhergestellt (Revision \(restored.revision))", actionTitle: nil, action: nil)
+            notifyChange()
+            completion(true)
+            return
+        }
+        apiClient?.restoreHistoryVersion(mapId: mapId, versionId: versionId) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                switch result {
+                case .success(let restored):
+                    self.setCurrentDocument(restored, resetHistory: true)
+                    self.saveStatus = .saved(Date())
+                    self.refreshMapListOnly()
+                    self.postToast(message: "Stand wiederhergestellt (Revision \(restored.revision))", actionTitle: nil, action: nil)
+                    self.notifyChange()
+                    completion(true)
+                case .failure(let err):
+                    self.postToast(message: err.localizedDescriptionGerman, actionTitle: nil, action: nil)
+                    completion(false)
+                }
+            }
+        }
+    }
+
+    func importDocument(_ doc: MindmapDocument, completion: ((MindmapDocument) -> Void)? = nil) {
+        if isDemoMode {
+            let stored = demoStore.importMap(doc)
+            mapSummaries = demoStore.listMaps()
+            setCurrentDocument(stored, resetHistory: true)
+            saveStatus = .saved(Date())
+            postToast(message: "„\(stored.title)“ importiert", actionTitle: nil, action: nil)
+            notifyChange()
+            completion?(stored)
+            return
+        }
+        apiClient?.createMap(title: doc.title, id: doc.id, map: doc) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                switch result {
+                case .success(let created):
+                    self.setCurrentDocument(created, resetHistory: true)
+                    self.saveStatus = .saved(Date())
+                    self.refreshMapListOnly()
+                    self.postToast(message: "„\(created.title)“ importiert", actionTitle: nil, action: nil)
+                    self.notifyChange()
+                    completion?(created)
+                case .failure(let err):
+                    self.postToast(message: err.localizedDescriptionGerman, actionTitle: nil, action: nil)
+                }
+            }
+        }
+    }
+
+    func downloadAllMapsZip(completion: @escaping (Result<Data, MindmapAPIError>) -> Void) {
+        if isDemoMode {
+            completion(.failure(.network("ZIP-Sicherung aller Maps erfordert eine Server-Verbindung.")))
+            return
+        }
+        guard let client = apiClient else {
+            completion(.failure(.invalidURL(serverURLString)))
+            return
+        }
+        client.downloadAllMapsZip { result in
+            DispatchQueue.main.async {
+                completion(result)
+            }
+        }
     }
 
     func undo() {

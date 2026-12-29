@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 public struct ConflictDetails: Equatable {
     public let serverMap: MindmapDocument
@@ -230,6 +233,219 @@ public final class MindmapAPIClient {
         }
     }
 
+    // MARK: - Etappe 3: Assets (Images & Editable SVG Sketches)
+
+    public func assetURL(mapId: String, filename: String) -> URL? {
+        guard let encodedMap = encodePathComponent(mapId),
+              let encodedFile = encodeAssetFilename(filename) else {
+            return nil
+        }
+        return endpointURL(for: "/api/maps/\(encodedMap)/assets/\(encodedFile)")
+    }
+
+    public func uploadImageAsset(
+        mapId: String,
+        data: Data,
+        filename: String,
+        mimeType: String,
+        width: Double? = nil,
+        height: Double? = nil,
+        alt: String? = nil,
+        completion: @escaping (Result<AssetUploadResult, MindmapAPIError>) -> Void
+    ) {
+        guard let encodedMap = encodePathComponent(mapId) else {
+            completion(.failure(.invalidURL(mapId)))
+            return
+        }
+        let boundary = "MindmapBoundary-\(UUID().uuidString)"
+        var body = Data()
+        func appendText(_ string: String) {
+            if let d = string.data(using: .utf8) { body.append(d) }
+        }
+        func appendField(name: String, value: String) {
+            appendText("--\(boundary)\r\n")
+            appendText("Content-Disposition: form-data; name=\"\(name)\"\r\n\r\n")
+            appendText("\(value)\r\n")
+        }
+
+        appendField(name: "type", value: "image")
+        if let w = width { appendField(name: "width", value: "\(Int(w.rounded()))") }
+        if let h = height { appendField(name: "height", value: "\(Int(h.rounded()))") }
+        if let alt = alt, !alt.isEmpty { appendField(name: "alt", value: alt) }
+
+        let safeFilename = filename.replacingOccurrences(of: "\"", with: "_")
+        appendText("--\(boundary)\r\n")
+        appendText("Content-Disposition: form-data; name=\"file\"; filename=\"\(safeFilename)\"\r\n")
+        appendText("Content-Type: \(mimeType)\r\n\r\n")
+        body.append(data)
+        appendText("\r\n--\(boundary)--\r\n")
+
+        performRequest(
+            method: "POST",
+            path: "/api/maps/\(encodedMap)/assets",
+            bodyData: body,
+            contentType: "multipart/form-data; boundary=\(boundary)",
+            completion: completion
+        )
+    }
+
+    public func createSketchAsset(
+        mapId: String,
+        svg: String,
+        width: Double = 800,
+        height: Double = 520,
+        alt: String? = nil,
+        completion: @escaping (Result<AssetUploadResult, MindmapAPIError>) -> Void
+    ) {
+        guard let encodedMap = encodePathComponent(mapId) else {
+            completion(.failure(.invalidURL(mapId)))
+            return
+        }
+        struct SketchBody: Encodable {
+            let type: String
+            let svg: String
+            let width: Double
+            let height: Double
+            let alt: String?
+        }
+        do {
+            let body = try encoder.encode(SketchBody(type: "sketch", svg: svg, width: width, height: height, alt: alt))
+            performRequest(method: "POST", path: "/api/maps/\(encodedMap)/assets", bodyData: body, completion: completion)
+        } catch {
+            completion(.failure(.decoding(error.localizedDescription)))
+        }
+    }
+
+    public func updateSketchAsset(
+        mapId: String,
+        filename: String,
+        svg: String,
+        completion: @escaping (Result<AssetUploadResult, MindmapAPIError>) -> Void
+    ) {
+        guard let encodedMap = encodePathComponent(mapId),
+              let encodedFile = encodeAssetFilename(filename) else {
+            completion(.failure(.invalidURL("\(mapId)/\(filename)")))
+            return
+        }
+        struct UpdateBody: Encodable { let svg: String }
+        do {
+            let body = try encoder.encode(UpdateBody(svg: svg))
+            performRequest(method: "PUT", path: "/api/maps/\(encodedMap)/assets/\(encodedFile)", bodyData: body, completion: completion)
+        } catch {
+            completion(.failure(.decoding(error.localizedDescription)))
+        }
+    }
+
+    public func fetchAssetData(
+        mapId: String,
+        filename: String,
+        completion: @escaping (Result<Data, MindmapAPIError>) -> Void
+    ) {
+        guard let encodedMap = encodePathComponent(mapId),
+              let encodedFile = encodeAssetFilename(filename) else {
+            completion(.failure(.invalidURL("\(mapId)/\(filename)")))
+            return
+        }
+        performRawRequest(method: "GET", path: "/api/maps/\(encodedMap)/assets/\(encodedFile)", completion: completion)
+    }
+
+    public func deleteAsset(
+        mapId: String,
+        filename: String,
+        completion: @escaping (Result<String, MindmapAPIError>) -> Void
+    ) {
+        guard let encodedMap = encodePathComponent(mapId),
+              let encodedFile = encodeAssetFilename(filename) else {
+            completion(.failure(.invalidURL("\(mapId)/\(filename)")))
+            return
+        }
+        struct DeletedEnvelope: Decodable { let deleted: String }
+        performRequest(method: "DELETE", path: "/api/maps/\(encodedMap)/assets/\(encodedFile)", bodyData: nil) { (result: Result<DeletedEnvelope, MindmapAPIError>) in
+            completion(result.map { $0.deleted })
+        }
+    }
+
+    // MARK: - Etappe 4: Paperless-ngx (strictly GET-only via backend proxy)
+
+    public func fetchPaperlessStatus(completion: @escaping (Result<PaperlessStatusResponse, MindmapAPIError>) -> Void) {
+        performRequest(method: "GET", path: "/api/paperless/status", bodyData: nil, completion: completion)
+    }
+
+    public func searchPaperless(
+        query: String,
+        completion: @escaping (Result<PaperlessSearchResponse, MindmapAPIError>) -> Void
+    ) {
+        let encoded = Self.encodeQueryValue(query)
+        performRequest(method: "GET", path: "/api/paperless/search?q=\(encoded)", bodyData: nil, completion: completion)
+    }
+
+    // MARK: - Etappe 5: Global Search, History & ZIP Backup
+
+    public func searchAllMaps(
+        query: String,
+        limit: Int = 50,
+        completion: @escaping (Result<[SearchResultItem], MindmapAPIError>) -> Void
+    ) {
+        struct SearchResponse: Decodable {
+            let query: String
+            let results: [SearchResultItem]
+        }
+        let encoded = Self.encodeQueryValue(query)
+        performRequest(method: "GET", path: "/api/search?q=\(encoded)&limit=\(limit)", bodyData: nil) { (result: Result<SearchResponse, MindmapAPIError>) in
+            completion(result.map { $0.results })
+        }
+    }
+
+    public func listHistory(
+        mapId: String,
+        completion: @escaping (Result<[HistoryVersionInfo], MindmapAPIError>) -> Void
+    ) {
+        guard let encodedMap = encodePathComponent(mapId) else {
+            completion(.failure(.invalidURL(mapId)))
+            return
+        }
+        struct HistoryListEnvelope: Decodable { let versions: [HistoryVersionInfo] }
+        performRequest(method: "GET", path: "/api/maps/\(encodedMap)/history", bodyData: nil) { (result: Result<HistoryListEnvelope, MindmapAPIError>) in
+            completion(result.map { $0.versions })
+        }
+    }
+
+    public func fetchHistoryVersion(
+        mapId: String,
+        versionId: String,
+        completion: @escaping (Result<MindmapDocument, MindmapAPIError>) -> Void
+    ) {
+        guard let encodedMap = encodePathComponent(mapId),
+              let encodedVer = encodeAssetFilename(versionId) else {
+            completion(.failure(.invalidURL("\(mapId)/\(versionId)")))
+            return
+        }
+        struct MapEnvelope: Decodable { let map: MindmapDocument }
+        performRequest(method: "GET", path: "/api/maps/\(encodedMap)/history/\(encodedVer)", bodyData: nil) { (result: Result<MapEnvelope, MindmapAPIError>) in
+            completion(result.map { $0.map })
+        }
+    }
+
+    public func restoreHistoryVersion(
+        mapId: String,
+        versionId: String,
+        completion: @escaping (Result<MindmapDocument, MindmapAPIError>) -> Void
+    ) {
+        guard let encodedMap = encodePathComponent(mapId),
+              let encodedVer = encodeAssetFilename(versionId) else {
+            completion(.failure(.invalidURL("\(mapId)/\(versionId)")))
+            return
+        }
+        struct MapEnvelope: Decodable { let map: MindmapDocument }
+        performRequest(method: "POST", path: "/api/maps/\(encodedMap)/history/\(encodedVer)/restore", bodyData: nil) { (result: Result<MapEnvelope, MindmapAPIError>) in
+            completion(result.map { $0.map })
+        }
+    }
+
+    public func downloadAllMapsZip(completion: @escaping (Result<Data, MindmapAPIError>) -> Void) {
+        performRawRequest(method: "GET", path: "/api/export/zip", completion: completion)
+    }
+
     // MARK: - Conflict Payload Parsing (exposed for unit tests)
 
     public static func parseErrorResponse(statusCode: Int, data: Data) -> MindmapAPIError {
@@ -273,16 +489,65 @@ public final class MindmapAPIClient {
         return id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)
     }
 
+    /// `.urlQueryAllowed` keeps `&`, `+` and `=`, which would cut off terms such as "A & B".
+    static func encodeQueryValue(_ value: String) -> String {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+    }
+
+    private func encodeAssetFilename(_ name: String) -> String? {
+        guard !name.isEmpty, !name.contains("/"), !name.contains("\\"), !name.contains(".."), !name.hasPrefix(".") else {
+            return nil
+        }
+        return name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)
+    }
+
     private func endpointURL(for path: String) -> URL? {
         var base = baseURL.absoluteString
         while base.hasSuffix("/") { base.removeLast() }
         return URL(string: base + path)
     }
 
+    private func performRawRequest(
+        method: String,
+        path: String,
+        completion: @escaping (Result<Data, MindmapAPIError>) -> Void
+    ) {
+        guard let url = endpointURL(for: path) else {
+            completion(.failure(.invalidURL(path)))
+            return
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+
+        let host = baseURL.host ?? baseURL.absoluteString
+        let dataTask = session.dataTask(with: request) { data, response, error in
+            if let error = error {
+                completion(.failure(Self.classifyTransportError(error, host: host)))
+                return
+            }
+            guard let http = response as? HTTPURLResponse else {
+                completion(.failure(.network("Ungültige Serverantwort von „\(host)“.")))
+                return
+            }
+            let responseData = data ?? Data()
+            guard (200...299).contains(http.statusCode) else {
+                completion(.failure(Self.parseErrorResponse(statusCode: http.statusCode, data: responseData)))
+                return
+            }
+            completion(.success(responseData))
+        }
+        dataTask.resume()
+    }
+
     private func performRequest<T: Decodable>(
         method: String,
         path: String,
         bodyData: Data?,
+        contentType: String = "application/json; charset=utf-8",
         completion: @escaping (Result<T, MindmapAPIError>) -> Void
     ) {
         guard let url = endpointURL(for: path) else {
@@ -295,7 +560,7 @@ public final class MindmapAPIClient {
         request.cachePolicy = .reloadIgnoringLocalCacheData
         if let bodyData = bodyData {
             request.httpBody = bodyData
-            request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+            request.setValue(contentType, forHTTPHeaderField: "Content-Type")
         }
 
         let host = baseURL.host ?? baseURL.absoluteString

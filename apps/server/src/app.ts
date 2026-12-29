@@ -1,9 +1,17 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import cors from '@fastify/cors';
+import multipart, { type MultipartValue } from '@fastify/multipart';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { FORMAT_VERSION } from '@mindmap/core';
+import { zipSync } from 'fflate';
+import {
+  FORMAT_VERSION,
+  exportToFreeplaneXml,
+  generateMarkdown,
+  importFromFreeplaneXml,
+  parseMarkdownToMindmap,
+} from '@mindmap/core';
 import {
   AlreadyExistsError,
   ConflictError,
@@ -11,27 +19,81 @@ import {
   NotFoundError,
   ValidationError,
 } from './errors.js';
-import { FileSystemStorage } from './storage.js';
+import { PaperlessClient, type PaperlessConfig } from './paperless.js';
+import { SearchIndex } from './searchIndex.js';
+import { FileSystemStorage, MAX_ASSET_BYTES } from './storage.js';
 
 export interface BuildAppOptions {
   dataDir: string;
   staticDir?: string;
   logger?: boolean;
+  paperless?: PaperlessConfig;
+}
+
+function readMultipartField(
+  fields: Record<string, unknown> | undefined,
+  key: string,
+): string | undefined {
+  if (!fields) return undefined;
+  const raw = fields[key];
+  if (!raw) return undefined;
+  const candidate = Array.isArray(raw) ? raw[0] : raw;
+  if (
+    candidate &&
+    typeof candidate === 'object' &&
+    'value' in candidate &&
+    typeof (candidate as MultipartValue<unknown>).value === 'string'
+  ) {
+    return (candidate as MultipartValue<string>).value;
+  }
+  return undefined;
+}
+
+function parseOptionalPositiveNumber(value: string | number | undefined): number | undefined {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value > 0 ? value : undefined;
+  }
+  if (typeof value === 'string' && value.trim().length > 0) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+  }
+  return undefined;
 }
 
 export async function buildApp(options: BuildAppOptions): Promise<FastifyInstance> {
   const app = Fastify({
     logger: options.logger ?? false,
-    bodyLimit: 10 * 1024 * 1024, // 10 MiB for large mindmaps
+    bodyLimit: 16 * 1024 * 1024, // 16 MiB for large mindmaps & SVG sketches
   });
 
   const storage = new FileSystemStorage(options.dataDir);
   await storage.init();
 
+  const searchIndex = new SearchIndex();
+  await searchIndex.rebuild(storage);
+
+  const paperless = new PaperlessClient(options.paperless);
+
   await app.register(cors, {
     origin: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   });
+
+  await app.register(multipart, {
+    limits: {
+      fileSize: MAX_ASSET_BYTES,
+      files: 1,
+    },
+  });
+
+  // Allow raw image/svg+xml request bodies for PUT /api/maps/:id/assets/:filename
+  app.addContentTypeParser(
+    'image/svg+xml',
+    { parseAs: 'string' },
+    (_request, body, done) => {
+      done(null, body);
+    },
+  );
 
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof ConflictError) {
@@ -114,6 +176,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
         title: body.title,
         map: body.map,
       });
+      searchIndex.upsertMap(map);
       return reply.code(201).send({ map });
     },
   );
@@ -137,11 +200,13 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       body.map,
       body.expectedRevision,
     );
+    searchIndex.upsertMap(map);
     return { map };
   });
 
   app.delete<{ Params: { id: string } }>('/api/maps/:id', async (request) => {
     const trashed = await storage.moveToTrash(request.params.id);
+    searchIndex.removeMap(request.params.id);
     return { trashed };
   });
 
@@ -155,6 +220,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     '/api/trash/:id/restore',
     async (request) => {
       const result = await storage.restoreFromTrash(request.params.id);
+      searchIndex.upsertMap(result.map);
       return result;
     },
   );
@@ -173,6 +239,17 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     },
   );
 
+  app.get<{ Params: { id: string; versionId: string } }>(
+    '/api/maps/:id/history/:versionId',
+    async (request) => {
+      const map = await storage.getHistoryVersion(
+        request.params.id,
+        request.params.versionId,
+      );
+      return { map };
+    },
+  );
+
   app.post<{ Params: { id: string; versionId: string } }>(
     '/api/maps/:id/history/:versionId/restore',
     async (request) => {
@@ -180,7 +257,237 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
         request.params.id,
         request.params.versionId,
       );
+      searchIndex.upsertMap(map);
       return { map };
+    },
+  );
+
+  // Etappe 3: Assets (Images & SVG Sketches)
+  app.post<{
+    Params: { id: string };
+    Body?: {
+      type?: 'image' | 'sketch';
+      svg?: string;
+      width?: number;
+      height?: number;
+      alt?: string;
+      filename?: string;
+    };
+  }>('/api/maps/:id/assets', async (request, reply) => {
+    if (request.isMultipart()) {
+      const filePart = await request.file();
+      if (!filePart) {
+        throw new ValidationError('No file provided in multipart upload.');
+      }
+
+      const buffer = await filePart.toBuffer();
+      const fields = filePart.fields as Record<string, unknown> | undefined;
+      const typeField = readMultipartField(fields, 'type');
+      const assetType: 'image' | 'sketch' =
+        typeField === 'sketch' ? 'sketch' : 'image';
+
+      const result = await storage.saveAsset(request.params.id, {
+        filename: readMultipartField(fields, 'filename') ?? filePart.filename,
+        mimeType: filePart.mimetype,
+        buffer,
+        type: assetType,
+        width: parseOptionalPositiveNumber(readMultipartField(fields, 'width')),
+        height: parseOptionalPositiveNumber(readMultipartField(fields, 'height')),
+        alt: readMultipartField(fields, 'alt'),
+      });
+
+      return reply.code(201).send(result);
+    }
+
+    const body = request.body;
+    if (!body || typeof body !== 'object' || typeof body.svg !== 'string') {
+      throw new ValidationError(
+        'Expected multipart/form-data file upload or JSON { type: "sketch", svg: "<svg..." }.',
+      );
+    }
+
+    const result = await storage.saveAsset(request.params.id, {
+      filename: body.filename,
+      mimeType: 'image/svg+xml',
+      buffer: Buffer.from(body.svg, 'utf8'),
+      type: body.type === 'image' ? 'image' : 'sketch',
+      width: parseOptionalPositiveNumber(body.width),
+      height: parseOptionalPositiveNumber(body.height),
+      alt: body.alt,
+    });
+
+    return reply.code(201).send(result);
+  });
+
+  app.put<{
+    Params: { id: string; filename: string };
+    Body?: string | { svg?: string };
+  }>('/api/maps/:id/assets/:filename', async (request) => {
+    let svgText: string | undefined;
+    if (typeof request.body === 'string') {
+      svgText = request.body;
+    } else if (
+      request.body &&
+      typeof request.body === 'object' &&
+      typeof request.body.svg === 'string'
+    ) {
+      svgText = request.body.svg;
+    }
+
+    if (typeof svgText !== 'string') {
+      throw new ValidationError(
+        'Expected JSON { svg: "<svg..." } or raw image/svg+xml body.',
+      );
+    }
+
+    const updated = await storage.updateAsset(
+      request.params.id,
+      request.params.filename,
+      Buffer.from(svgText, 'utf8'),
+    );
+    return updated;
+  });
+
+  app.get<{ Params: { id: string; filename: string } }>(
+    '/api/maps/:id/assets/:filename',
+    async (request, reply) => {
+      const { buffer, mimeType } = await storage.readAsset(
+        request.params.id,
+        request.params.filename,
+      );
+      const cacheControl =
+        mimeType === 'image/svg+xml' ? 'no-cache' : 'private, max-age=60';
+      return reply
+        .header('Content-Type', mimeType)
+        .header('Cache-Control', cacheControl)
+        .header('X-Content-Type-Options', 'nosniff')
+        .send(buffer);
+    },
+  );
+
+  app.delete<{ Params: { id: string; filename: string } }>(
+    '/api/maps/:id/assets/:filename',
+    async (request) => {
+      await storage.deleteAsset(request.params.id, request.params.filename);
+      return { deleted: request.params.filename };
+    },
+  );
+
+  // Etappe 4: Paperless-ngx Read-Only Proxy
+  app.get('/api/paperless/status', async () => {
+    return paperless.getStatus();
+  });
+
+  app.get<{ Querystring: { q?: string } }>(
+    '/api/paperless/search',
+    async (request) => {
+      const q = typeof request.query?.q === 'string' ? request.query.q : '';
+      return paperless.search(q);
+    },
+  );
+
+  // Etappe 5: Global In-Memory Search Index
+  app.get<{ Querystring: { q?: string; limit?: string } }>(
+    '/api/search',
+    async (request) => {
+      const query = typeof request.query?.q === 'string' ? request.query.q : '';
+      const rawLimit = Number(request.query?.limit ?? '50');
+      const limit = Number.isFinite(rawLimit)
+        ? Math.max(1, Math.min(200, Math.round(rawLimit)))
+        : 50;
+      const results = searchIndex.search(query, limit);
+      return { query, results };
+    },
+  );
+
+  app.post('/api/search/rebuild', async () => {
+    return searchIndex.rebuild(storage);
+  });
+
+  // Etappe 5: ZIP Backup Export
+  app.get('/api/export/zip', async (_request, reply) => {
+    const entries = await storage.collectZipEntries();
+    const archive = zipSync(entries, { level: 6 });
+    return reply
+      .header('Content-Type', 'application/zip')
+      .header('Content-Disposition', 'attachment; filename="mindmaps-backup.zip"')
+      .header('Cache-Control', 'no-store')
+      .send(Buffer.from(archive));
+  });
+
+  // Etappe 5: Markdown & Freeplane Import / Export
+  app.post<{ Body?: { markdown?: string; title?: string; id?: string } }>(
+    '/api/import/markdown',
+    async (request, reply) => {
+      const body = request.body;
+      if (!body || typeof body !== 'object' || typeof body.markdown !== 'string') {
+        throw new ValidationError('Request body must contain { markdown: string, title? }.');
+      }
+
+      const parsed = parseMarkdownToMindmap(body.markdown, {
+        title: body.title,
+      });
+
+      const map = await storage.createMap({
+        id: body.id,
+        title: body.title ?? parsed.title,
+        map: parsed,
+      });
+      searchIndex.upsertMap(map);
+      return reply.code(201).send({ map });
+    },
+  );
+
+  app.post<{ Body?: { xml?: string; title?: string; id?: string } }>(
+    '/api/import/freeplane',
+    async (request, reply) => {
+      const body = request.body;
+      if (!body || typeof body !== 'object' || typeof body.xml !== 'string') {
+        throw new ValidationError('Request body must contain { xml: string, title? }.');
+      }
+
+      let parsed;
+      try {
+        parsed = importFromFreeplaneXml(body.xml, {
+          title: body.title,
+        });
+      } catch (err) {
+        throw new ValidationError(
+          err instanceof Error ? err.message : 'Invalid Freeplane XML.',
+        );
+      }
+
+      const map = await storage.createMap({
+        id: body.id,
+        title: body.title ?? parsed.title,
+        map: parsed,
+      });
+      searchIndex.upsertMap(map);
+      return reply.code(201).send({ map });
+    },
+  );
+
+  app.get<{ Params: { id: string } }>(
+    '/api/maps/:id/export/markdown',
+    async (request, reply) => {
+      const map = await storage.getMap(request.params.id);
+      const md = generateMarkdown(map);
+      return reply
+        .header('Content-Type', 'text/markdown; charset=utf-8')
+        .header('Content-Disposition', `attachment; filename="${map.id}.md"`)
+        .send(md);
+    },
+  );
+
+  app.get<{ Params: { id: string } }>(
+    '/api/maps/:id/export/freeplane',
+    async (request, reply) => {
+      const map = await storage.getMap(request.params.id);
+      const xml = exportToFreeplaneXml(map);
+      return reply
+        .header('Content-Type', 'application/xml; charset=utf-8')
+        .header('Content-Disposition', `attachment; filename="${map.id}.mm"`)
+        .send(xml);
     },
   );
 

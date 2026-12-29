@@ -15,16 +15,26 @@ import {
   type CrossLink,
   type MindmapDocument,
   type MindmapNode,
+  type NodeAttachment,
   type NodeColorId,
   type Size,
   type TaskProgress,
 } from '@mindmap/core';
+import { assetUrl } from '../api/client';
 import {
   computeEffectiveColors,
   computeNodeDepths,
   getBranchColorClass,
 } from '../utils/format';
-import { IconCheck, IconNote } from './Icons';
+import {
+  applyFormulaSnippet,
+  hasDisplayMath,
+  hasMathSegments,
+  hasUnescapedDollar,
+  type FormulaSnippet,
+} from '../utils/math';
+import { RichNodeText } from './RichNodeText';
+import { IconCheck, IconDocument, IconNote } from './Icons';
 
 export interface CameraState {
   tx: number;
@@ -38,6 +48,7 @@ export interface MindmapCanvasHandle {
   zoomOut: () => void;
   setZoom: (nextZoom: number) => void;
   panToNode: (nodeId: string, options?: { minZoom?: number; targetBottomY?: number }) => void;
+  insertFormulaSnippet: (snippet: FormulaSnippet) => void;
   getNodeScreenRect: (nodeId: string) => {
     left: number;
     top: number;
@@ -74,6 +85,7 @@ export interface MindmapCanvasProps {
   ) => void;
   onCompleteConnect: (targetNodeId: string) => void;
   onSelectLink: (link: CrossLink) => void;
+  onOpenAttachment: (nodeId: string, attachment: NodeAttachment) => void;
   onNodeContextMenu: (nodeId: string, x: number, y: number) => void;
   onMeasuredSizes: (updates: Array<{ id: string; size: Size }>) => void;
   onZoomChange: (zoom: number) => void;
@@ -185,6 +197,7 @@ interface DragState {
 
 /* ================= Memoized Node Card ================= */
 interface NodeCardProps {
+  mapId: string;
   node: MindmapNode;
   depth: number;
   effectiveColor: NodeColorId | null;
@@ -203,13 +216,18 @@ interface NodeCardProps {
   onDoubleClickNode: (e: React.MouseEvent, nodeId: string) => void;
   onToggleChecked: (nodeId: string) => void;
   onToggleCollapse: (nodeId: string) => void;
+  onOpenAttachment: (nodeId: string, attachment: NodeAttachment) => void;
   onCommitEdit: (nodeId: string, text: string) => void;
   onCancelEdit: () => void;
   onEditDraftChange?: (text: string) => void;
   registerNodeElement: (nodeId: string, el: HTMLDivElement | null) => void;
+  registerEditorActions: (
+    actions: { insertSnippet: (snippet: FormulaSnippet) => void } | null,
+  ) => void;
 }
 
 const NodeCard = React.memo(function NodeCard({
+  mapId,
   node,
   depth,
   effectiveColor,
@@ -228,14 +246,26 @@ const NodeCard = React.memo(function NodeCard({
   onDoubleClickNode,
   onToggleChecked,
   onToggleCollapse,
+  onOpenAttachment,
   onCommitEdit,
   onCancelEdit,
   onEditDraftChange,
   registerNodeElement,
+  registerEditorActions,
 }: NodeCardProps): React.ReactElement {
   const [draft, setDraft] = useState(node.text);
+  const draftRef = useRef(node.text);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const committedRef = useRef(false);
+
+  draftRef.current = draft;
+
+  const resizeTextarea = useCallback(() => {
+    const ta = textareaRef.current;
+    if (!ta) return;
+    ta.style.height = 'auto';
+    ta.style.height = `${ta.scrollHeight}px`;
+  }, []);
 
   useEffect(() => {
     if (isEditing) {
@@ -243,7 +273,35 @@ const NodeCard = React.memo(function NodeCard({
       const startVal =
         editingInitialText !== null ? editingInitialText : node.text;
       setDraft(startVal);
+      draftRef.current = startVal;
       onEditDraftChange?.(startVal);
+
+      registerEditorActions({
+        insertSnippet: (snippet: FormulaSnippet) => {
+          const ta = textareaRef.current;
+          const current = draftRef.current;
+          const selStart = ta ? ta.selectionStart : current.length;
+          const selEnd = ta ? ta.selectionEnd : current.length;
+          const { nextText, nextCursor } = applyFormulaSnippet(
+            current,
+            selStart,
+            selEnd,
+            snippet,
+          );
+          draftRef.current = nextText;
+          setDraft(nextText);
+          onEditDraftChange?.(nextText);
+          window.requestAnimationFrame(() => {
+            const input = textareaRef.current;
+            if (!input) return;
+            input.focus({ preventScroll: true });
+            input.setSelectionRange(nextCursor, nextCursor);
+            input.style.height = 'auto';
+            input.style.height = `${input.scrollHeight}px`;
+          });
+        },
+      });
+
       const t = window.setTimeout(() => {
         const ta = textareaRef.current;
         if (!ta) return;
@@ -256,17 +314,19 @@ const NodeCard = React.memo(function NodeCard({
         ta.style.height = 'auto';
         ta.style.height = `${ta.scrollHeight}px`;
       }, 15);
-      return () => window.clearTimeout(t);
+      return () => {
+        window.clearTimeout(t);
+        registerEditorActions(null);
+      };
     }
     return undefined;
-  }, [isEditing, editingInitialText, node.text, onEditDraftChange]);
-
-  const resizeTextarea = useCallback(() => {
-    const ta = textareaRef.current;
-    if (!ta) return;
-    ta.style.height = 'auto';
-    ta.style.height = `${ta.scrollHeight}px`;
-  }, []);
+  }, [
+    isEditing,
+    editingInitialText,
+    node.text,
+    onEditDraftChange,
+    registerEditorActions,
+  ]);
 
   const commit = useCallback(
     (value: string) => {
@@ -289,12 +349,16 @@ const NodeCard = React.memo(function NodeCard({
   const isDone = Boolean(node.task && node.task.checked);
   const allDescDone = progress.total > 0 && progress.done === progress.total;
   const isLeft = node.side === 'left';
+  const nodeHasMath = useMemo(() => hasMathSegments(node.text), [node.text]);
+  const nodeHasDisplayMath = useMemo(() => hasDisplayMath(node.text), [node.text]);
 
   const classNames = [
     'mm-node',
     tierClass,
     colorClass,
     hasOwnSubColor ? 'mm-node--sub-accent' : '',
+    nodeHasMath ? 'mm-node--has-math' : '',
+    nodeHasDisplayMath ? 'mm-node--has-display-math' : '',
     isSelected ? 'is-selected' : '',
     isEditing ? 'is-editing' : '',
     isDropTarget ? 'is-drop-target' : '',
@@ -393,9 +457,7 @@ const NodeCard = React.memo(function NodeCard({
               }}
             />
           ) : (
-            <div className="mm-node-text">
-              {node.text || <span className="mm-node-placeholder">Neuer Knoten</span>}
-            </div>
+            <RichNodeText text={node.text} placeholder="Neuer Knoten" />
           )}
         </div>
 
@@ -417,6 +479,61 @@ const NodeCard = React.memo(function NodeCard({
           </span>
         )}
       </div>
+
+      {/* Etappe 3: Attachment Thumbnails (Images & SVG Sketches) */}
+      {node.attachments.length > 0 && (
+        <div
+          className="mm-node-attachments"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          {node.attachments.map((att) => {
+            const isSketch = att.type === 'sketch' || att.mimeType === 'image/svg+xml';
+            return (
+              <button
+                key={att.id}
+                type="button"
+                className={`mm-node-thumb${isSketch ? ' mm-node-thumb--sketch' : ''}`}
+                title={att.alt || (isSketch ? 'Skizze ansehen' : 'Bild ansehen')}
+                aria-label={att.alt || (isSketch ? 'Skizze öffnen' : 'Bild öffnen')}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenAttachment(node.id, att);
+                }}
+              >
+                <img
+                  src={assetUrl(mapId, att.filename, att.createdAt)}
+                  alt={att.alt || att.filename}
+                  loading="lazy"
+                  draggable={false}
+                />
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Etappe 4: Paperless-ngx Document Chips */}
+      {node.paperlessLinks.length > 0 && (
+        <div
+          className="mm-node-paperless"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          {node.paperlessLinks.map((pl) => (
+            <a
+              key={pl.documentId}
+              href={`https://paperless.pi/documents/${pl.documentId}/details`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mm-node-doc-chip"
+              title={`${pl.title}${pl.correspondent ? ` · ${pl.correspondent}` : ''}`}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <IconDocument size={12} />
+              <span className="mm-node-doc-chip-text">{pl.title}</span>
+            </a>
+          ))}
+        </div>
+      )}
 
       {/* Collapse badge (+4) at outgoing edge (DESIGN.md §4.6) */}
       {node.collapsed && hiddenCount > 0 && (
@@ -463,6 +580,7 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
       onMoveNode,
       onCompleteConnect,
       onSelectLink,
+      onOpenAttachment,
       onNodeContextMenu,
       onMeasuredSizes,
       onZoomChange,
@@ -492,8 +610,18 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
     const pendingSizeUpdatesRef = useRef<Map<string, Size>>(new Map());
     const sizeRafRef = useRef<number | null>(null);
     const interactEndTimerRef = useRef<number | null>(null);
+    const editorActionsRef = useRef<{
+      insertSnippet: (snippet: FormulaSnippet) => void;
+    } | null>(null);
     const docRef = useRef<MindmapDocument>(doc);
     docRef.current = doc;
+
+    const registerEditorActions = useCallback(
+      (actions: { insertSnippet: (snippet: FormulaSnippet) => void } | null) => {
+        editorActionsRef.current = actions;
+      },
+      [],
+    );
 
     // Visible nodes & derived O(N) maps
     const visibleIds = useMemo(() => getVisibleNodeIds(doc), [doc]);
@@ -750,6 +878,9 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
           zoomAroundScreenPoint(nextZoom, rect.width / 2, rect.height / 2, true);
         },
         panToNode,
+        insertFormulaSnippet: (snippet: FormulaSnippet) => {
+          editorActionsRef.current?.insertSnippet(snippet);
+        },
         getNodeScreenRect,
       }),
       [fitView, getNodeScreenRect, panToNode, zoomAroundScreenPoint],
@@ -795,9 +926,12 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
         const vv = window.visualViewport;
         const kbInset = vv ? Math.max(0, window.innerHeight - bottom) : 0;
         if (isMobile || kbInset > 80) {
-          // Bottom of node should sit 16px above Editor Bar (48px height + 8px gap above keyboard)
-          const editorBarTop = bottom - 48 - 8;
-          const targetBottom = editorBarTop - 16;
+          // Account for EditorBar (48px + 8px gap) + stacked FormulaToolbar (44px + 8px gap) + optional preview
+          const editingNode = docRef.current.nodes[editingNodeId];
+          const extraPreview =
+            editingNode && hasUnescapedDollar(editingNode.text) ? 68 : 0;
+          const stackedChromeHeight = 48 + 8 + 44 + 8 + extraPreview;
+          const targetBottom = bottom - stackedChromeHeight - 16;
           panToNode(editingNodeId, {
             minZoom: 1.0,
             targetBottomY: targetBottom,
@@ -905,7 +1039,27 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
 
       nodeElementsRef.current.forEach((el) => observer.observe(el));
 
+      // Re-measure all mounted nodes once KaTeX & Inter web fonts finish loading so large formulas never overlap
+      let cancelled = false;
+      if (typeof document !== 'undefined' && document.fonts && document.fonts.ready) {
+        void document.fonts.ready.then(() => {
+          if (cancelled) return;
+          const batch: Array<{ id: string; size: Size }> = [];
+          nodeElementsRef.current.forEach((el, id) => {
+            const w = Math.ceil(el.offsetWidth);
+            const h = Math.ceil(el.offsetHeight);
+            if (w > 0 && h > 0) {
+              batch.push({ id, size: { width: w, height: h } });
+            }
+          });
+          if (batch.length > 0) {
+            onMeasuredSizes(batch);
+          }
+        });
+      }
+
       return () => {
+        cancelled = true;
         observer.disconnect();
         resizeObserverRef.current = null;
         if (sizeRafRef.current !== null) {
@@ -1663,6 +1817,7 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
             return (
               <NodeCard
                 key={id}
+                mapId={doc.id}
                 node={node}
                 depth={depth}
                 effectiveColor={effectiveColor}
@@ -1681,10 +1836,12 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
                 onDoubleClickNode={handleDoubleClickNode}
                 onToggleChecked={onToggleChecked}
                 onToggleCollapse={onToggleCollapse}
+                onOpenAttachment={onOpenAttachment}
                 onCommitEdit={onCommitEdit}
                 onCancelEdit={onCancelEdit}
                 onEditDraftChange={onEditDraftChange}
                 registerNodeElement={registerNodeElement}
+                registerEditorActions={registerEditorActions}
               />
             );
           })}
@@ -1703,7 +1860,7 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
               aria-hidden="true"
             >
               <div className="mm-node-inner">
-                <div className="mm-node-text">{draggedNode.text || 'Knoten'}</div>
+                <RichNodeText text={draggedNode.text} placeholder="Knoten" />
               </div>
             </div>
           )}

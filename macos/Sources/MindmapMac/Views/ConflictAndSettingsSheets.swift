@@ -51,7 +51,6 @@ final class MindmapMiniPreviewView: NSView {
             }
         }
 
-        // Branches
         ctx.setLineWidth(max(0.8, 1.4 * scale))
         ctx.setLineCap(.round)
         for id in visible {
@@ -68,17 +67,11 @@ final class MindmapMiniPreviewView: NSView {
             ctx.strokePath()
         }
 
-        // Nodes
         for id in visible {
             guard let rect = rects[id] else { continue }
             let radius = min(4, rect.height / 2)
             let path = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
-            let fill: RGBAColor
-            if id == document.rootId {
-                fill = palette.nodeRootBg
-            } else {
-                fill = palette.surface
-            }
+            let fill = (id == document.rootId) ? palette.nodeRootBg : palette.surface
             ctx.addPath(path)
             ctx.setFillColor(fill.cgColor)
             ctx.fillPath()
@@ -103,7 +96,7 @@ final class MindmapMiniPreviewView: NSView {
     }
 }
 
-// MARK: - Conflict Dialog Sheet (DESIGN.md §8.2)
+// MARK: - Conflict Dialog Sheet (CustomDialogPanel + CustomButton pills, ZERO Aqua!)
 
 final class ConflictSheetController: NSWindowController {
     private let localDoc: MindmapDocument
@@ -119,35 +112,37 @@ final class ConflictSheetController: NSWindowController {
         self.details = details
         self.onResolve = onResolve
 
-        let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 720, height: 470),
-            styleMask: [.titled],
-            backing: .buffered,
-            defer: false
-        )
-        panel.titleVisibility = .hidden
-        panel.titlebarAppearsTransparent = true
-        panel.isMovableByWindowBackground = true
+        let panel = CustomDialogPanel(size: NSSize(width: 740, height: 486), title: "Zwei Fassungen")
         super.init(window: panel)
-        buildUI()
+
+        panel.onConfirm = { [weak self] in self?.finish(.keepBoth) }
+        panel.onCancel = { [weak self] in self?.finish(nil) }
+        buildUI(in: panel)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
 
-    private func buildUI() {
-        guard let content = window?.contentView else { return }
+    func present(from host: NSWindow) {
+        guard let panel = window as? CustomDialogPanel else { return }
+        panel.beginAsSheet(of: host, completion: nil)
+    }
+
+    private func buildUI(in panel: CustomDialogPanel) {
+        let surface = CustomDialogSurface(frame: NSRect(x: 0, y: 0, width: 740, height: 486))
+        panel.contentView = surface
+        let content = surface.contentView
         let palette = MindmapTheme.palette(for: content.effectiveAppearance)
-        content.wantsLayer = true
-        content.layer?.backgroundColor = palette.chromeBg.cgColor
 
         let title = NSTextField(labelWithString: "Zwei Fassungen")
-        title.font = NSFont.systemFont(ofSize: 17, weight: .semibold)
-        title.textColor = palette.text.nsColor
+        title.font = NSFont.systemFont(ofSize: 17, weight: .bold)
+        title.textColor = palette.textOnGlass.nsColor
+        title.isSelectable = false
         title.translatesAutoresizingMaskIntoConstraints = false
 
         let subtitle = NSTextField(wrappingLabelWithString: "Diese Mindmap wurde auf einem anderen Gerät geändert, während du hier gearbeitet hast. Wähle, was gelten soll.")
         subtitle.font = NSFont.systemFont(ofSize: 13)
-        subtitle.textColor = palette.textSecondary.nsColor
+        subtitle.textColor = palette.textOnGlassSecondary.nsColor
+        subtitle.isSelectable = false
         subtitle.translatesAutoresizingMaskIntoConstraints = false
 
         let diff = MindmapOperations.diffDocuments(local: localDoc, server: details.serverMap)
@@ -178,24 +173,30 @@ final class ConflictSheetController: NSWindowController {
             : "\(diff.summaryText) — \(diff.previewTitles.joined(separator: " · "))"
         let summary = NSTextField(labelWithString: diffText)
         summary.font = NSFont.systemFont(ofSize: 12, weight: .medium)
-        summary.textColor = palette.textSecondary.nsColor
+        summary.textColor = palette.textOnGlassSecondary.nsColor
         summary.lineBreakMode = .byTruncatingTail
+        summary.yieldToLayout()
+        summary.isSelectable = false
         summary.translatesAutoresizingMaskIntoConstraints = false
 
-        let laterBtn = NSButton(title: "Später", target: self, action: #selector(actLater))
-        laterBtn.keyEquivalent = "\u{1b}"
-        laterBtn.translatesAutoresizingMaskIntoConstraints = false
+        let laterBtn = CustomButton(title: "Später", style: .glassSubtle, cornerRadius: 17) { [weak self] in
+            self?.finish(nil)
+        }
+        let useServerBtn = CustomButton(title: "Server übernehmen", style: .pillNeutral, cornerRadius: 17) { [weak self] in
+            self?.finish(.useServer)
+        }
+        let keepMineBtn = CustomButton(title: "Meine übernehmen", style: .pillNeutral, cornerRadius: 17) { [weak self] in
+            self?.finish(.keepMine)
+        }
+        let keepBothBtn = CustomButton(title: "Beide behalten", style: .pillPrimary, cornerRadius: 17) { [weak self] in
+            self?.finish(.keepBoth)
+        }
 
-        let useServerBtn = NSButton(title: "Server übernehmen", target: self, action: #selector(actUseServer))
-        useServerBtn.translatesAutoresizingMaskIntoConstraints = false
-
-        let keepMineBtn = NSButton(title: "Meine übernehmen", target: self, action: #selector(actKeepMine))
-        keepMineBtn.translatesAutoresizingMaskIntoConstraints = false
-
-        let keepBothBtn = NSButton(title: "Beide behalten", target: self, action: #selector(actKeepBoth))
-        keepBothBtn.keyEquivalent = "\r"
-        keepBothBtn.bezelStyle = .rounded
-        keepBothBtn.translatesAutoresizingMaskIntoConstraints = false
+        for btn in [laterBtn, useServerBtn, keepMineBtn, keepBothBtn] {
+            btn.horizontalPadding = 14
+            btn.translatesAutoresizingMaskIntoConstraints = false
+            btn.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        }
 
         for view in [title, subtitle, columns, summary, laterBtn, useServerBtn, keepMineBtn, keepBothBtn] {
             content.addSubview(view)
@@ -213,6 +214,8 @@ final class ConflictSheetController: NSWindowController {
             columns.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
             columns.topAnchor.constraint(equalTo: subtitle.bottomAnchor, constant: 16),
             columns.heightAnchor.constraint(equalToConstant: 268),
+            localCard.heightAnchor.constraint(equalTo: columns.heightAnchor),
+            serverCard.heightAnchor.constraint(equalTo: columns.heightAnchor),
 
             summary.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
             summary.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
@@ -251,11 +254,13 @@ final class ConflictSheetController: NSWindowController {
         let title = NSTextField(labelWithString: heading)
         title.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
         title.textColor = palette.text.nsColor
+        title.isSelectable = false
         title.translatesAutoresizingMaskIntoConstraints = false
 
         let meta = NSTextField(labelWithString: "Geändert \(MindmapIdentifiers.formatGermanDateTime(doc.updatedAt)) · \(doc.nodes.count) Knoten")
         meta.font = NSFont.systemFont(ofSize: 11.5)
         meta.textColor = palette.textSecondary.nsColor
+        meta.isSelectable = false
         meta.translatesAutoresizingMaskIntoConstraints = false
 
         let preview = MindmapMiniPreviewView(document: doc, added: added, changed: changed)
@@ -286,81 +291,87 @@ final class ConflictSheetController: NSWindowController {
         }
         onResolve(resolution)
     }
-
-    @objc private func actKeepBoth() { finish(.keepBoth) }
-    @objc private func actKeepMine() { finish(.keepMine) }
-    @objc private func actUseServer() { finish(.useServer) }
-    @objc private func actLater() { finish(nil) }
 }
 
-// MARK: - Server Settings Sheet
+// MARK: - Server Settings Sheet (CustomDialogPanel + PaddedTextFieldBox + CustomToggleSwitch + CustomButton)
 
 final class ServerSettingsSheetController: NSWindowController {
     private let state: AppState
-    private let urlField = NSTextField()
-    private let demoCheckbox = NSButton(checkboxWithTitle: "Lokalen Demo-Modus verwenden (ohne Server)", target: nil, action: nil)
+    private let urlBox = PaddedTextFieldBox(placeholder: MindmapAPIClient.defaultBaseURLString, showSearchIcon: false, isOnGlass: false)
+    private let demoToggle = CustomToggleSwitch(title: "Lokalen Demo-Modus verwenden (ohne Server)")
     private let statusLabel = NSTextField(wrappingLabelWithString: "")
-    private let testButton = NSButton(title: "Verbindung testen", target: nil, action: nil)
+    private let testButton: CustomButton
+    private let onDismiss: () -> Void
 
-    init(state: AppState) {
+    init(state: AppState, onDismiss: @escaping () -> Void) {
         self.state = state
-        let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 480, height: 270),
-            styleMask: [.titled],
-            backing: .buffered,
-            defer: false
-        )
-        panel.titleVisibility = .hidden
-        panel.titlebarAppearsTransparent = true
+        self.onDismiss = onDismiss
+        self.testButton = CustomButton(title: "Verbindung testen", style: .pillNeutral, cornerRadius: 16)
+
+        let panel = CustomDialogPanel(size: NSSize(width: 500, height: 300), title: "Server & Modus")
         super.init(window: panel)
-        buildUI()
+
+        panel.onConfirm = { [weak self] in self?.handleSave() }
+        panel.onCancel = { [weak self] in self?.closeSheet() }
+        buildUI(in: panel)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
 
-    private func buildUI() {
-        guard let content = window?.contentView else { return }
+    func present(from host: NSWindow) {
+        guard let panel = window as? CustomDialogPanel else { return }
+        panel.beginAsSheet(of: host, completion: nil)
+    }
+
+    private func buildUI(in panel: CustomDialogPanel) {
+        let surface = CustomDialogSurface(frame: NSRect(x: 0, y: 0, width: 500, height: 300))
+        panel.contentView = surface
+        let content = surface.contentView
         let palette = MindmapTheme.palette(for: content.effectiveAppearance)
-        content.wantsLayer = true
-        content.layer?.backgroundColor = palette.chromeBg.cgColor
 
         let title = NSTextField(labelWithString: "Server & Modus")
-        title.font = NSFont.systemFont(ofSize: 17, weight: .semibold)
-        title.textColor = palette.text.nsColor
+        title.font = NSFont.systemFont(ofSize: 17, weight: .bold)
+        title.textColor = palette.textOnGlass.nsColor
+        title.isSelectable = false
         title.translatesAutoresizingMaskIntoConstraints = false
 
         let urlCaption = NSTextField(labelWithString: "Server-Adresse")
         urlCaption.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
-        urlCaption.textColor = palette.textSecondary.nsColor
+        urlCaption.textColor = palette.textOnGlassSecondary.nsColor
+        urlCaption.isSelectable = false
         urlCaption.translatesAutoresizingMaskIntoConstraints = false
 
-        urlField.stringValue = state.serverURLString
-        urlField.placeholderString = MindmapAPIClient.defaultBaseURLString
-        urlField.font = NSFont.systemFont(ofSize: 13)
-        urlField.translatesAutoresizingMaskIntoConstraints = false
+        urlBox.stringValue = state.serverURLString
+        urlBox.onReturn = { [weak self] in self?.handleSave() }
+        urlBox.translatesAutoresizingMaskIntoConstraints = false
 
-        demoCheckbox.state = state.isDemoMode ? .on : .off
-        demoCheckbox.font = NSFont.systemFont(ofSize: 13)
-        demoCheckbox.translatesAutoresizingMaskIntoConstraints = false
+        demoToggle.isOn = state.isDemoMode
+        demoToggle.translatesAutoresizingMaskIntoConstraints = false
 
-        testButton.target = self
-        testButton.action = #selector(handleTestConnection)
+        testButton.horizontalPadding = 14
         testButton.translatesAutoresizingMaskIntoConstraints = false
+        testButton.onClick = { [weak self] in self?.handleTestConnection() }
 
         statusLabel.font = NSFont.systemFont(ofSize: 12)
-        statusLabel.textColor = palette.textSecondary.nsColor
+        statusLabel.textColor = palette.textOnGlassSecondary.nsColor
         statusLabel.stringValue = "HTTPS-Zertifikate werden strikt über den macOS-Schlüsselbund geprüft."
+        statusLabel.isSelectable = false
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        let cancelBtn = NSButton(title: "Abbrechen", target: self, action: #selector(handleCancel))
-        cancelBtn.keyEquivalent = "\u{1b}"
-        cancelBtn.translatesAutoresizingMaskIntoConstraints = false
+        let cancelBtn = CustomButton(title: "Abbrechen", style: .pillNeutral, cornerRadius: 17) { [weak self] in
+            self?.closeSheet()
+        }
+        let saveBtn = CustomButton(title: "Speichern", style: .pillPrimary, cornerRadius: 17) { [weak self] in
+            self?.handleSave()
+        }
 
-        let saveBtn = NSButton(title: "Speichern", target: self, action: #selector(handleSave))
-        saveBtn.keyEquivalent = "\r"
-        saveBtn.translatesAutoresizingMaskIntoConstraints = false
+        for btn in [cancelBtn, saveBtn] {
+            btn.horizontalPadding = 16
+            btn.translatesAutoresizingMaskIntoConstraints = false
+            btn.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        }
 
-        for view in [title, urlCaption, urlField, demoCheckbox, testButton, statusLabel, cancelBtn, saveBtn] {
+        for view in [title, urlCaption, urlBox, demoToggle, testButton, statusLabel, cancelBtn, saveBtn] {
             content.addSubview(view)
         }
 
@@ -371,19 +382,23 @@ final class ServerSettingsSheetController: NSWindowController {
             urlCaption.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
             urlCaption.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 16),
 
-            urlField.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
-            urlField.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
-            urlField.topAnchor.constraint(equalTo: urlCaption.bottomAnchor, constant: 6),
+            urlBox.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+            urlBox.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            urlBox.topAnchor.constraint(equalTo: urlCaption.bottomAnchor, constant: 6),
+            urlBox.heightAnchor.constraint(equalToConstant: 32),
 
-            demoCheckbox.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
-            demoCheckbox.topAnchor.constraint(equalTo: urlField.bottomAnchor, constant: 14),
+            demoToggle.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+            demoToggle.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            demoToggle.topAnchor.constraint(equalTo: urlBox.bottomAnchor, constant: 14),
+            demoToggle.heightAnchor.constraint(equalToConstant: 24),
 
             testButton.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
-            testButton.topAnchor.constraint(equalTo: demoCheckbox.bottomAnchor, constant: 14),
+            testButton.topAnchor.constraint(equalTo: demoToggle.bottomAnchor, constant: 14),
+            testButton.heightAnchor.constraint(equalToConstant: 32),
 
             statusLabel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
             statusLabel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
-            statusLabel.topAnchor.constraint(equalTo: testButton.bottomAnchor, constant: 8),
+            statusLabel.topAnchor.constraint(equalTo: testButton.bottomAnchor, constant: 10),
 
             saveBtn.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
             saveBtn.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20),
@@ -393,8 +408,8 @@ final class ServerSettingsSheetController: NSWindowController {
         ])
     }
 
-    @objc private func handleTestConnection() {
-        let candidate = urlField.stringValue
+    private func handleTestConnection() {
+        let candidate = urlBox.stringValue
         statusLabel.stringValue = "Verbindung wird geprüft…"
         testButton.isEnabled = false
         state.testConnection(urlString: candidate) { [weak self] result in
@@ -409,12 +424,8 @@ final class ServerSettingsSheetController: NSWindowController {
         }
     }
 
-    @objc private func handleSave() {
-        state.updateConnectionSettings(serverURL: urlField.stringValue, demoMode: demoCheckbox.state == .on)
-        closeSheet()
-    }
-
-    @objc private func handleCancel() {
+    private func handleSave() {
+        state.updateConnectionSettings(serverURL: urlBox.stringValue, demoMode: demoToggle.isOn)
         closeSheet()
     }
 
@@ -424,36 +435,41 @@ final class ServerSettingsSheetController: NSWindowController {
         } else {
             window?.close()
         }
+        onDismiss()
     }
 }
 
-// MARK: - Keyboard Shortcuts Sheet (DESIGN.md §6.4)
+// MARK: - Keyboard Shortcuts Sheet (CustomDialogPanel + CustomButton)
 
 final class ShortcutsHelpSheetController: NSWindowController {
-    init() {
-        let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 560, height: 390),
-            styleMask: [.titled],
-            backing: .buffered,
-            defer: false
-        )
-        panel.titleVisibility = .hidden
-        panel.titlebarAppearsTransparent = true
+    private let onDismiss: () -> Void
+
+    init(onDismiss: @escaping () -> Void) {
+        self.onDismiss = onDismiss
+        let panel = CustomDialogPanel(size: NSSize(width: 580, height: 400), title: "Tastenkürzel")
         super.init(window: panel)
-        buildUI()
+        panel.onCancel = { [weak self] in self?.closeSheet() }
+        panel.onConfirm = { [weak self] in self?.closeSheet() }
+        buildUI(in: panel)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
 
-    private func buildUI() {
-        guard let content = window?.contentView else { return }
+    func present(from host: NSWindow) {
+        guard let panel = window as? CustomDialogPanel else { return }
+        panel.beginAsSheet(of: host, completion: nil)
+    }
+
+    private func buildUI(in panel: CustomDialogPanel) {
+        let surface = CustomDialogSurface(frame: NSRect(x: 0, y: 0, width: 580, height: 400))
+        panel.contentView = surface
+        let content = surface.contentView
         let palette = MindmapTheme.palette(for: content.effectiveAppearance)
-        content.wantsLayer = true
-        content.layer?.backgroundColor = palette.chromeBg.cgColor
 
         let title = NSTextField(labelWithString: "Tastenkürzel")
-        title.font = NSFont.systemFont(ofSize: 17, weight: .semibold)
-        title.textColor = palette.text.nsColor
+        title.font = NSFont.systemFont(ofSize: 17, weight: .bold)
+        title.textColor = palette.textOnGlass.nsColor
+        title.isSelectable = false
         title.translatesAutoresizingMaskIntoConstraints = false
 
         let leftPairs: [(String, String)] = [
@@ -488,8 +504,10 @@ final class ShortcutsHelpSheetController: NSWindowController {
         columns.alignment = .top
         columns.translatesAutoresizingMaskIntoConstraints = false
 
-        let closeBtn = NSButton(title: "Schließen", target: self, action: #selector(handleClose))
-        closeBtn.keyEquivalent = "\u{1b}"
+        let closeBtn = CustomButton(title: "Schließen", style: .pillPrimary, cornerRadius: 17) { [weak self] in
+            self?.closeSheet()
+        }
+        closeBtn.horizontalPadding = 16
         closeBtn.translatesAutoresizingMaskIntoConstraints = false
 
         for view in [title, columns, closeBtn] { content.addSubview(view) }
@@ -503,7 +521,8 @@ final class ShortcutsHelpSheetController: NSWindowController {
             columns.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 18),
 
             closeBtn.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
-            closeBtn.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20)
+            closeBtn.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20),
+            closeBtn.heightAnchor.constraint(equalToConstant: 34)
         ])
     }
 
@@ -520,12 +539,14 @@ final class ShortcutsHelpSheetController: NSWindowController {
 
             let left = NSTextField(labelWithString: action)
             left.font = NSFont.systemFont(ofSize: 12.5)
-            left.textColor = palette.text.nsColor
+            left.textColor = palette.textOnGlass.nsColor
+            left.isSelectable = false
             left.translatesAutoresizingMaskIntoConstraints = false
 
             let badge = NSTextField(labelWithString: key)
             badge.font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
-            badge.textColor = palette.textSecondary.nsColor
+            badge.textColor = palette.textOnGlassSecondary.nsColor
+            badge.isSelectable = false
             badge.translatesAutoresizingMaskIntoConstraints = false
 
             row.addSubview(left)
@@ -543,11 +564,104 @@ final class ShortcutsHelpSheetController: NSWindowController {
         return stack
     }
 
-    @objc private func handleClose() {
+    private func closeSheet() {
         if let win = window, let parent = win.sheetParent {
             parent.endSheet(win)
         } else {
             window?.close()
         }
+        onDismiss()
+    }
+}
+
+// MARK: - Destructive Confirm Dialog Sheet (replaces NSAlert, DESIGN.md §8.3)
+
+final class ConfirmDialogController: NSWindowController {
+    private let onDecision: (Bool) -> Void
+
+    init(
+        title: String,
+        message: String,
+        confirmTitle: String,
+        isDestructive: Bool = true,
+        onDecision: @escaping (Bool) -> Void
+    ) {
+        self.onDecision = onDecision
+        let panel = CustomDialogPanel(size: NSSize(width: 410, height: 186), title: title)
+        super.init(window: panel)
+
+        // Never bind Return to a destructive confirmation (DESIGN.md §8.3).
+        panel.onConfirm = isDestructive ? nil : { [weak self] in self?.finish(true) }
+        panel.onCancel = { [weak self] in self?.finish(false) }
+
+        let surface = CustomDialogSurface(frame: NSRect(x: 0, y: 0, width: 410, height: 186))
+        panel.contentView = surface
+        let content = surface.contentView
+        let palette = MindmapTheme.palette(for: content.effectiveAppearance)
+
+        let titleField = NSTextField(labelWithString: title)
+        titleField.font = NSFont.systemFont(ofSize: 17, weight: .bold)
+        titleField.textColor = palette.textOnGlass.nsColor
+        titleField.isSelectable = false
+        titleField.translatesAutoresizingMaskIntoConstraints = false
+
+        let msgField = NSTextField(wrappingLabelWithString: message)
+        msgField.font = NSFont.systemFont(ofSize: 13)
+        msgField.textColor = palette.textOnGlassSecondary.nsColor
+        msgField.isSelectable = false
+        msgField.translatesAutoresizingMaskIntoConstraints = false
+
+        let cancelBtn = CustomButton(title: "Abbrechen", style: .pillNeutral, cornerRadius: 17) { [weak self] in
+            self?.finish(false)
+        }
+        let confirmBtn = CustomButton(
+            title: confirmTitle,
+            style: isDestructive ? .pillDanger : .pillPrimary,
+            cornerRadius: 17
+        ) { [weak self] in
+            self?.finish(true)
+        }
+
+        for btn in [cancelBtn, confirmBtn] {
+            btn.horizontalPadding = 16
+            btn.translatesAutoresizingMaskIntoConstraints = false
+            btn.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        }
+
+        for view in [titleField, msgField, cancelBtn, confirmBtn] {
+            content.addSubview(view)
+        }
+
+        NSLayoutConstraint.activate([
+            titleField.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+            titleField.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            titleField.topAnchor.constraint(equalTo: content.topAnchor, constant: 22),
+
+            msgField.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+            msgField.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            msgField.topAnchor.constraint(equalTo: titleField.bottomAnchor, constant: 8),
+
+            confirmBtn.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            confirmBtn.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20),
+
+            cancelBtn.trailingAnchor.constraint(equalTo: confirmBtn.leadingAnchor, constant: -8),
+            cancelBtn.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20)
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
+
+    func present(from host: NSWindow) {
+        guard let panel = window as? CustomDialogPanel else { return }
+        panel.beginAsSheet(of: host, completion: nil)
+    }
+
+    private func finish(_ confirmed: Bool) {
+        if let win = window, let parent = win.sheetParent {
+            parent.endSheet(win)
+        } else {
+            window?.close()
+        }
+        onDecision(confirmed)
     }
 }

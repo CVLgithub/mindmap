@@ -173,34 +173,43 @@ final class GlassEdge {
 // MARK: - GlassSurfaceView (NSVisualEffectView + Tint + Edge + letOverflow)
 
 /// Single floating glass surface following DESIGN.md §7.2 & GLASS-DESIGN.md.
-/// Uses one `NSVisualEffectView` (`.withinWindow`, `.active`) with a tint layer and cached 9-slice edge.
+/// Uses one `NSVisualEffectView` with a tint layer and cached 9-slice edge.
 final class GlassSurfaceView: NSView {
     private let clipView = NSView()
     private let effectView = NSVisualEffectView()
     private let tintLayer = CALayer()
+    private let edgeHostLayer = CALayer()
     private var edge: GlassEdge?
     private var observer: GlassObserver?
 
     let kind: GlassKind
+    let blending: NSVisualEffectView.BlendingMode
     let shadowStyle: GlassShadow
+    let clipsEdgeToBounds: Bool
     let contentContainer = NSView()
 
     var cornerRadius: CGFloat {
         didSet {
             guard cornerRadius != oldValue else { return }
             clipView.layer?.cornerRadius = cornerRadius
+            if clipsEdgeToBounds { edgeHostLayer.cornerRadius = cornerRadius }
+            applyBlending()
             needsLayout = true
         }
     }
 
     init(
         kind: GlassKind,
+        blending: NSVisualEffectView.BlendingMode = .withinWindow,
         shadow: GlassShadow = .panel,
-        cornerRadius: CGFloat
+        cornerRadius: CGFloat,
+        clipsEdgeToBounds: Bool = false
     ) {
         self.kind = kind
+        self.blending = blending
         self.shadowStyle = shadow
         self.cornerRadius = cornerRadius
+        self.clipsEdgeToBounds = clipsEdgeToBounds
         super.init(frame: .zero)
 
         wantsLayer = true
@@ -217,8 +226,6 @@ final class GlassSurfaceView: NSView {
         case .panel: effectView.material = .sidebar
         case .sheet: effectView.material = .popover
         }
-        effectView.blendingMode = .withinWindow
-        effectView.state = .active
         effectView.wantsLayer = true
         clipView.addSubview(effectView)
 
@@ -228,7 +235,31 @@ final class GlassSurfaceView: NSView {
         contentContainer.wantsLayer = true
         clipView.addSubview(contentContainer)
 
-        edge = GlassEdge(on: layer)
+        // Constraints instead of frames: toolbar and toast get their width from their content, and
+        // content never has to fit into a zero-sized container during the first layout pass.
+        for (view, host) in [(clipView, self), (effectView, clipView), (contentContainer, clipView)] as [(NSView, NSView)] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                view.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+                view.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+                view.topAnchor.constraint(equalTo: host.topAnchor),
+                view.bottomAnchor.constraint(equalTo: host.bottomAnchor)
+            ])
+        }
+
+        if clipsEdgeToBounds {
+            edgeHostLayer.stopImplicitAnimations()
+            edgeHostLayer.cornerRadius = cornerRadius
+            edgeHostLayer.cornerCurve = .continuous
+            edgeHostLayer.masksToBounds = true
+            edgeHostLayer.zPosition = 2
+            layer?.addSublayer(edgeHostLayer)
+            edge = GlassEdge(on: edgeHostLayer)
+        } else {
+            edge = GlassEdge(on: layer)
+        }
+
+        applyBlending()
         observer = GlassObserver { [weak self] in self?.applyAppearance() }
         applyAppearance()
     }
@@ -239,11 +270,16 @@ final class GlassSurfaceView: NSView {
 
     override func layout() {
         super.layout()
-        letOverflow()
-        clipView.frame = bounds
-        effectView.frame = clipView.bounds
-        tintLayer.frame = effectView.bounds
-        contentContainer.frame = clipView.bounds
+        if !clipsEdgeToBounds {
+            letOverflow()
+        }
+        tintLayer.frame = bounds
+        if clipsEdgeToBounds {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            edgeHostLayer.frame = bounds
+            CATransaction.commit()
+        }
         updateEdge()
     }
 
@@ -256,6 +292,24 @@ final class GlassSurfaceView: NSView {
         super.viewDidMoveToWindow()
         applyAppearance()
         needsLayout = true
+    }
+
+    private func applyBlending() {
+        effectView.blendingMode = blending
+        effectView.state = (blending == .behindWindow) ? .followsWindowActiveState : .active
+        effectView.maskImage = (blending == .behindWindow) ? Self.roundedMask(radius: cornerRadius) : nil
+    }
+
+    private static func roundedMask(radius: CGFloat) -> NSImage {
+        let side = 2 * radius + 1
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+            return true
+        }
+        image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
+        image.resizingMode = .stretch
+        return image
     }
 
     private func applyAppearance() {
@@ -284,9 +338,10 @@ final class GlassSurfaceView: NSView {
     }
 }
 
-// MARK: - Shared Topbar Backdrop (one NSVisualEffectView masked to all topbar capsules)
+// MARK: - Shared Topbar Backdrop (non-flipped, matching window.contentView!)
 
 /// Shares a single `NSVisualEffectView` across both topbar capsules so the app never exceeds 5 materials.
+/// Stays non-flipped (`isFlipped == false`) just like `window.contentView` so mask coordinates align 1:1.
 final class GlassBackdropView: NSView {
     private let effectView = NSVisualEffectView()
     private var observer: GlassObserver?
@@ -307,7 +362,6 @@ final class GlassBackdropView: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
 
-    override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     func setCapsules(_ rects: [NSRect]) {
@@ -341,7 +395,8 @@ final class GlassBackdropView: NSView {
         guard !effectView.isHidden, bounds.width > 0, bounds.height > 0 else { return }
         let rects = capsuleRects
         let size = bounds.size
-        effectView.maskImage = NSImage(size: size, flipped: true) { _ in
+        // Non-flipped image matches non-flipped view coordinates 1:1.
+        effectView.maskImage = NSImage(size: size, flipped: false) { _ in
             NSColor.black.setFill()
             for r in rects where r.width > 0 && r.height > 0 {
                 let radius = r.height / 2
@@ -352,7 +407,7 @@ final class GlassBackdropView: NSView {
     }
 }
 
-/// Topbar capsule that draws its tint and cached 9-slice edge while relying on `GlassBackdropView` for blur.
+/// Topbar capsule drawing its tint and 9-slice edge while relying on `GlassBackdropView` for blur.
 final class TopbarCapsuleView: NSView {
     private let fillLayer = CALayer()
     private var edge: GlassEdge?
@@ -407,184 +462,6 @@ final class TopbarCapsuleView: NSView {
         fillLayer.backgroundColor = ground
         CATransaction.commit()
         needsLayout = true
-    }
-}
-
-// MARK: - Tinted Button on Glass (NEVER glass on glass!)
-
-/// Button sitting on a glass surface. Uses subtle tint (`--mm-glass-btn-*`), never its own NSVisualEffectView.
-final class GlassActionButton: NSButton {
-    enum Style {
-        case subtle
-        case primaryAccent
-        case dangerAccent
-    }
-
-    private var trackingArea: NSTrackingArea?
-    private var isHovered = false
-    private let iconView = NSImageView()
-    private let labelField = NSTextField(labelWithString: "")
-    private var buttonStyle: Style = .subtle
-    private var isSelectedState: Bool = false
-
-    var cornerRadius: CGFloat = 15 {
-        didSet {
-            layer?.cornerRadius = cornerRadius
-        }
-    }
-
-    init(
-        icon: VectorIcon? = nil,
-        title: String? = nil,
-        tooltip: String? = nil,
-        style: Style = .subtle,
-        target: AnyObject?,
-        action: Selector?
-    ) {
-        self.buttonStyle = style
-        super.init(frame: .zero)
-        self.target = target
-        self.action = action
-        self.isBordered = false
-        self.title = ""
-        self.focusRingType = .none
-        self.toolTip = tooltip
-        self.wantsLayer = true
-        self.layer?.cornerRadius = cornerRadius
-        self.layer?.cornerCurve = .continuous
-
-        if let icon = icon {
-            iconView.image = VectorIcons.image(icon, size: 15)
-            iconView.imageScaling = .scaleNone
-            iconView.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(iconView)
-        }
-
-        if let title = title, !title.isEmpty {
-            labelField.stringValue = title
-            labelField.font = NSFont.systemFont(ofSize: 12, weight: .medium)
-            labelField.lineBreakMode = .byTruncatingTail
-            labelField.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(labelField)
-        }
-
-        setupConstraints(hasIcon: icon != nil, hasTitle: title?.isEmpty == false)
-        if let tip = tooltip {
-            setAccessibilityLabel(tip)
-        } else if let title = title {
-            setAccessibilityLabel(title)
-        }
-        applyColors()
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
-
-    func setIcon(_ icon: VectorIcon, size: CGFloat = 15) {
-        iconView.image = VectorIcons.image(icon, size: size)
-        applyColors()
-    }
-
-    func setButtonTitle(_ title: String) {
-        labelField.stringValue = title
-        applyColors()
-    }
-
-    func setActive(_ active: Bool) {
-        isSelectedState = active
-        applyColors()
-    }
-
-    override var isEnabled: Bool {
-        didSet {
-            alphaValue = isEnabled ? 1.0 : 0.42
-            applyColors()
-        }
-    }
-
-    private func setupConstraints(hasIcon: Bool, hasTitle: Bool) {
-        if hasIcon && hasTitle {
-            NSLayoutConstraint.activate([
-                iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 9),
-                iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
-                labelField.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 5),
-                labelField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-                labelField.centerYAnchor.constraint(equalTo: centerYAnchor)
-            ])
-        } else if hasIcon {
-            NSLayoutConstraint.activate([
-                iconView.centerXAnchor.constraint(equalTo: centerXAnchor),
-                iconView.centerYAnchor.constraint(equalTo: centerYAnchor)
-            ])
-        } else if hasTitle {
-            NSLayoutConstraint.activate([
-                labelField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-                labelField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-                labelField.centerYAnchor.constraint(equalTo: centerYAnchor)
-            ])
-        }
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let existing = trackingArea { removeTrackingArea(existing) }
-        // Explicit bounds tracking area (never .inVisibleRect with letOverflow).
-        let area = NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .activeInKeyWindow],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(area)
-        trackingArea = area
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        super.mouseEntered(with: event)
-        guard isEnabled else { return }
-        isHovered = true
-        applyColors()
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        super.mouseExited(with: event)
-        isHovered = false
-        applyColors()
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyColors()
-    }
-
-    private func applyColors() {
-        let palette = MindmapTheme.palette(for: effectiveAppearance)
-        switch buttonStyle {
-        case .subtle:
-            let bg: RGBAColor
-            if isSelectedState {
-                bg = palette.glassBtnActive
-            } else if isHovered {
-                bg = palette.glassBtnHover
-            } else {
-                bg = RGBAColor(0x000000, 0)
-            }
-            layer?.backgroundColor = bg.cgColor
-            let fg = palette.textOnGlass.nsColor
-            iconView.contentTintColor = fg
-            labelField.textColor = fg
-
-        case .primaryAccent:
-            layer?.backgroundColor = (isHovered ? palette.accentHover : palette.accent).cgColor
-            let fg = palette.textOnAccent.nsColor
-            iconView.contentTintColor = fg
-            labelField.textColor = fg
-
-        case .dangerAccent:
-            layer?.backgroundColor = (isHovered ? palette.danger.withAlpha(0.88) : palette.danger).cgColor
-            let fg = palette.textOnAccent.nsColor
-            iconView.contentTintColor = fg
-            labelField.textColor = fg
-        }
     }
 }
 

@@ -1,28 +1,27 @@
 import AppKit
 import MindmapCore
 
-// MARK: - Save Status Indicator (Shape + Color + Neutral Text on Glass, DESIGN.md §8.1)
+// MARK: - Save Status Indicator (Shape + Color + Neutral Text on Glass, ZERO NSButton!)
 
 final class SaveStatusIndicatorView: NSView {
     private let dotView = StatusShapeView()
-    private let statusButton = NSButton(title: "Gespeichert", target: nil, action: nil)
+    private let statusLabel = NSTextField(labelWithString: "Gespeichert")
     var onConflictClick: (() -> Void)?
 
     private var currentStatus: SaveStatus = .saved(Date())
+    private var isClickable = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         translatesAutoresizingMaskIntoConstraints = false
 
         dotView.translatesAutoresizingMaskIntoConstraints = false
-        statusButton.isBordered = false
-        statusButton.font = NSFont.systemFont(ofSize: 12, weight: .medium)
-        statusButton.target = self
-        statusButton.action = #selector(handleClick)
-        statusButton.translatesAutoresizingMaskIntoConstraints = false
+        statusLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        statusLabel.isSelectable = false
+        statusLabel.translatesAutoresizingMaskIntoConstraints = false
 
         addSubview(dotView)
-        addSubview(statusButton)
+        addSubview(statusLabel)
 
         NSLayoutConstraint.activate([
             dotView.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -30,9 +29,9 @@ final class SaveStatusIndicatorView: NSView {
             dotView.widthAnchor.constraint(equalToConstant: 9),
             dotView.heightAnchor.constraint(equalToConstant: 9),
 
-            statusButton.leadingAnchor.constraint(equalTo: dotView.trailingAnchor, constant: 6),
-            statusButton.trailingAnchor.constraint(equalTo: trailingAnchor),
-            statusButton.centerYAnchor.constraint(equalTo: centerYAnchor)
+            statusLabel.leadingAnchor.constraint(equalTo: dotView.trailingAnchor, constant: 6),
+            statusLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
+            statusLabel.centerYAnchor.constraint(equalTo: centerYAnchor)
         ])
         applyStatus()
     }
@@ -44,6 +43,19 @@ final class SaveStatusIndicatorView: NSView {
         applyStatus()
     }
 
+    /// Labels and icons are plain subviews; without this they would swallow the clicks.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        super.hitTest(point) == nil ? nil : self
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard isClickable else { return }
+        let pt = convert(event.locationInWindow, from: nil)
+        if bounds.contains(pt) {
+            onConflictClick?()
+        }
+    }
+
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyStatus()
@@ -52,12 +64,11 @@ final class SaveStatusIndicatorView: NSView {
     private func applyStatus() {
         let palette = MindmapTheme.palette(for: effectiveAppearance)
         let title: String
-        let clickable: Bool
 
         switch currentStatus {
         case .saved(let date):
             title = "Gespeichert"
-            clickable = false
+            isClickable = false
             dotView.kind = .filledCircle(palette.success)
             if let date = date {
                 let df = DateFormatter()
@@ -70,36 +81,27 @@ final class SaveStatusIndicatorView: NSView {
 
         case .saving:
             title = "Speichert…"
-            clickable = false
+            isClickable = false
             dotView.kind = .ring(palette.accent)
             toolTip = "Änderungen werden übertragen"
 
         case .offlineSaved:
             title = "Offline gespeichert"
-            clickable = false
+            isClickable = false
             dotView.kind = .halfCircle(palette.warn)
             toolTip = "Auf diesem Gerät gesichert. Wird übertragen, sobald der Server erreichbar ist."
 
         case .conflict:
             title = "Konflikt"
-            clickable = true
+            isClickable = true
             dotView.kind = .triangle(palette.danger)
             toolTip = "Diese Mindmap wurde woanders geändert. Klicken zum Vergleichen."
         }
 
-        // Neutral text on glass (never colored text on glass, DESIGN.md §2.2!)
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 12, weight: clickable ? .semibold : .medium),
-            .foregroundColor: (clickable ? palette.textOnGlass : palette.textOnGlassSecondary).nsColor
-        ]
-        statusButton.attributedTitle = NSAttributedString(string: title, attributes: attrs)
-        statusButton.isEnabled = clickable
-    }
-
-    @objc private func handleClick() {
-        if case .conflict = currentStatus {
-            onConflictClick?()
-        }
+        // Neutral text on glass (DESIGN.md §2.2: never colored text on glass)
+        statusLabel.stringValue = title
+        statusLabel.font = NSFont.systemFont(ofSize: 12, weight: isClickable ? .semibold : .medium)
+        statusLabel.textColor = (isClickable ? palette.textOnGlass : palette.textOnGlassSecondary).nsColor
     }
 }
 
@@ -148,7 +150,7 @@ private final class StatusShapeView: NSView {
     }
 }
 
-// MARK: - Bottom Floating Glass Toolbar (DESIGN.md §7.2)
+// MARK: - Bottom Floating Glass Toolbar (DESIGN.md §7.2, pure CustomButton!)
 
 protocol FloatingToolbarDelegate: AnyObject {
     func toolbarDidZoomOut()
@@ -172,41 +174,39 @@ final class FloatingToolbarView: NSView {
     private let glass = GlassSurfaceView(kind: .bar, shadow: .floating, cornerRadius: DesignMetrics.toolbarHeight / 2)
     private let stack = NSStackView()
 
-    private let zoomOutBtn: GlassActionButton
-    private let zoomLabelBtn: GlassActionButton
-    private let zoomInBtn: GlassActionButton
-    private let fitBtn: GlassActionButton
+    private let zoomOutBtn: CustomButton
+    private let zoomLabelBtn: CustomButton
+    private let zoomInBtn: CustomButton
+    private let fitBtn: CustomButton
     private let divider = NSView()
 
-    // No-selection button
-    private let addBranchBtn: GlassActionButton
+    private let addBranchBtn: CustomButton
 
-    // Node-selected buttons
-    private let childBtn: GlassActionButton
-    private let siblingBtn: GlassActionButton
-    private let editBtn: GlassActionButton
-    private let checkBtn: GlassActionButton
-    private let colorBtn: GlassActionButton
-    private let collapseBtn: GlassActionButton
-    private let linkBtn: GlassActionButton
-    private let deleteBtn: GlassActionButton
+    private let childBtn: CustomButton
+    private let siblingBtn: CustomButton
+    private let editBtn: CustomButton
+    private let checkBtn: CustomButton
+    private let colorBtn: CustomButton
+    private let collapseBtn: CustomButton
+    private let linkBtn: CustomButton
+    private let deleteBtn: CustomButton
 
     override init(frame frameRect: NSRect) {
-        zoomOutBtn = GlassActionButton(icon: .zoomOut, tooltip: "Verkleinern (⌘−)", target: nil, action: nil)
-        zoomLabelBtn = GlassActionButton(title: "100 %", tooltip: "Auf 100 % zurücksetzen (⌘0)", target: nil, action: nil)
-        zoomInBtn = GlassActionButton(icon: .zoomIn, tooltip: "Vergrößern (⌘+)", target: nil, action: nil)
-        fitBtn = GlassActionButton(icon: .fit, tooltip: "Einpassen (⇧1)", target: nil, action: nil)
+        zoomOutBtn = CustomButton(icon: .zoomOut, tooltip: "Verkleinern (⌘−)", style: .glassSubtle, cornerRadius: 15)
+        zoomLabelBtn = CustomButton(title: "100 %", tooltip: "Auf 100 % zurücksetzen (⌘0)", style: .glassSubtle, cornerRadius: 15)
+        zoomInBtn = CustomButton(icon: .zoomIn, tooltip: "Vergrößern (⌘+)", style: .glassSubtle, cornerRadius: 15)
+        fitBtn = CustomButton(icon: .fit, tooltip: "Einpassen (⇧1)", style: .glassSubtle, cornerRadius: 15)
 
-        addBranchBtn = GlassActionButton(icon: .plus, title: "Ast", tooltip: "Neuen Hauptast anlegen", target: nil, action: nil)
+        addBranchBtn = CustomButton(icon: .plus, iconSize: 13, title: "Ast", tooltip: "Neuen Hauptast anlegen", style: .glassSubtle, cornerRadius: 15)
 
-        childBtn = GlassActionButton(icon: .childNode, tooltip: "Unterknoten (Tab)", target: nil, action: nil)
-        siblingBtn = GlassActionButton(icon: .siblingNode, tooltip: "Geschwister (↵)", target: nil, action: nil)
-        editBtn = GlassActionButton(icon: .edit, tooltip: "Bearbeiten (Leertaste)", target: nil, action: nil)
-        checkBtn = GlassActionButton(icon: .checkFilled, tooltip: "Abhaken (⌘↵)", target: nil, action: nil)
-        colorBtn = GlassActionButton(icon: .palette, tooltip: "Astfarbe wählen (1–8)", target: nil, action: nil)
-        collapseBtn = GlassActionButton(icon: .collapse, tooltip: "Einklappen / Ausklappen", target: nil, action: nil)
-        linkBtn = GlassActionButton(icon: .crossLink, tooltip: "Querverbindung (⌘L)", target: nil, action: nil)
-        deleteBtn = GlassActionButton(icon: .trash, tooltip: "Löschen (⌫)", target: nil, action: nil)
+        childBtn = CustomButton(icon: .childNode, tooltip: "Unterknoten (Tab)", style: .glassSubtle, cornerRadius: 15)
+        siblingBtn = CustomButton(icon: .siblingNode, tooltip: "Geschwister (↵)", style: .glassSubtle, cornerRadius: 15)
+        editBtn = CustomButton(icon: .edit, tooltip: "Bearbeiten (Leertaste)", style: .glassSubtle, cornerRadius: 15)
+        checkBtn = CustomButton(icon: .checkFilled, tooltip: "Abhaken (⌘↵)", style: .glassSubtle, cornerRadius: 15)
+        colorBtn = CustomButton(icon: .palette, tooltip: "Astfarbe wählen (1–8)", style: .glassSubtle, cornerRadius: 15)
+        collapseBtn = CustomButton(icon: .collapse, tooltip: "Einklappen / Ausklappen", style: .glassSubtle, cornerRadius: 15)
+        linkBtn = CustomButton(icon: .crossLink, tooltip: "Querverbindung (⌘L)", style: .glassSubtle, cornerRadius: 15)
+        deleteBtn = CustomButton(icon: .trash, tooltip: "Löschen (⌫)", style: .glassSubtle, cornerRadius: 15)
 
         super.init(frame: frameRect)
         wantsLayer = true
@@ -226,13 +226,12 @@ final class FloatingToolbarView: NSView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        let palette = MindmapTheme.palette(for: effectiveAppearance)
-        divider.layer?.backgroundColor = palette.glassDivider.cgColor
+        divider.layer?.backgroundColor = MindmapTheme.palette(for: effectiveAppearance).glassDivider.cgColor
     }
 
     func update(zoom: CGFloat, selectedNode: MindmapNode?, isRoot: Bool) {
         let percent = Int((zoom * 100).rounded())
-        zoomLabelBtn.setButtonTitle("\(percent) %")
+        zoomLabelBtn.setTitle("\(percent) %", weight: .medium, monospacedDigits: true)
 
         let hasNode = (selectedNode != nil)
         addBranchBtn.isHidden = hasNode
@@ -247,24 +246,26 @@ final class FloatingToolbarView: NSView {
             collapseBtn.isEnabled = !isRoot && !node.childIds.isEmpty
             collapseBtn.setIcon(node.collapsed ? .expand : .collapse)
             checkBtn.setIcon(node.task?.checked == true ? .checkFilled : .checkCircle)
-            checkBtn.setActive(node.task?.checked == true)
+            checkBtn.isActive = (node.task?.checked == true)
         }
+        invalidateIntrinsicContentSize()
+        needsLayout = true
     }
 
     private func wireButtons() {
-        zoomOutBtn.target = self; zoomOutBtn.action = #selector(actZoomOut)
-        zoomLabelBtn.target = self; zoomLabelBtn.action = #selector(actZoomReset)
-        zoomInBtn.target = self; zoomInBtn.action = #selector(actZoomIn)
-        fitBtn.target = self; fitBtn.action = #selector(actFit)
-        addBranchBtn.target = self; addBranchBtn.action = #selector(actAddBranch)
-        childBtn.target = self; childBtn.action = #selector(actChild)
-        siblingBtn.target = self; siblingBtn.action = #selector(actSibling)
-        editBtn.target = self; editBtn.action = #selector(actEdit)
-        checkBtn.target = self; checkBtn.action = #selector(actCheck)
-        colorBtn.target = self; colorBtn.action = #selector(actColorMenu(_:))
-        collapseBtn.target = self; collapseBtn.action = #selector(actCollapse)
-        linkBtn.target = self; linkBtn.action = #selector(actLink)
-        deleteBtn.target = self; deleteBtn.action = #selector(actDelete)
+        zoomOutBtn.onClick = { [weak self] in self?.delegate?.toolbarDidZoomOut() }
+        zoomLabelBtn.onClick = { [weak self] in self?.delegate?.toolbarDidResetZoom() }
+        zoomInBtn.onClick = { [weak self] in self?.delegate?.toolbarDidZoomIn() }
+        fitBtn.onClick = { [weak self] in self?.delegate?.toolbarDidFit() }
+        addBranchBtn.onClick = { [weak self] in self?.delegate?.toolbarDidAddMainBranch() }
+        childBtn.onClick = { [weak self] in self?.delegate?.toolbarDidAddChild() }
+        siblingBtn.onClick = { [weak self] in self?.delegate?.toolbarDidAddSibling() }
+        editBtn.onClick = { [weak self] in self?.delegate?.toolbarDidEditNode() }
+        checkBtn.onClick = { [weak self] in self?.delegate?.toolbarDidToggleTaskChecked() }
+        colorBtn.onClick = { [weak self] in self?.openColorMenu() }
+        collapseBtn.onClick = { [weak self] in self?.delegate?.toolbarDidToggleCollapse() }
+        linkBtn.onClick = { [weak self] in self?.delegate?.toolbarDidStartCrossLink() }
+        deleteBtn.onClick = { [weak self] in self?.delegate?.toolbarDidDeleteNode() }
     }
 
     private func buildLayout() {
@@ -288,7 +289,7 @@ final class FloatingToolbarView: NSView {
 
         let iconButtons = [zoomOutBtn, zoomInBtn, fitBtn, childBtn, siblingBtn, editBtn, checkBtn, colorBtn, collapseBtn, linkBtn, deleteBtn]
         for btn in iconButtons {
-            btn.cornerRadius = 15
+            btn.fixedSize = NSSize(width: 30, height: 30)
             btn.translatesAutoresizingMaskIntoConstraints = false
             NSLayoutConstraint.activate([
                 btn.widthAnchor.constraint(equalToConstant: 30),
@@ -296,20 +297,26 @@ final class FloatingToolbarView: NSView {
             ])
         }
 
-        zoomLabelBtn.cornerRadius = 15
+        zoomLabelBtn.fixedSize = NSSize(width: 56, height: 30)
+        zoomLabelBtn.horizontalPadding = 6
         zoomLabelBtn.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            zoomLabelBtn.widthAnchor.constraint(greaterThanOrEqualToConstant: 52),
+            zoomLabelBtn.widthAnchor.constraint(equalToConstant: 56),
             zoomLabelBtn.heightAnchor.constraint(equalToConstant: 30)
         ])
 
-        addBranchBtn.cornerRadius = 15
+        addBranchBtn.fixedSize = NSSize(width: 66, height: 30)
+        addBranchBtn.horizontalPadding = 10
         addBranchBtn.translatesAutoresizingMaskIntoConstraints = false
-        addBranchBtn.heightAnchor.constraint(equalToConstant: 30).isActive = true
+        NSLayoutConstraint.activate([
+            addBranchBtn.widthAnchor.constraint(equalToConstant: 66),
+            addBranchBtn.heightAnchor.constraint(equalToConstant: 30)
+        ])
 
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 3
+        stack.detachesHiddenViews = true
         stack.translatesAutoresizingMaskIntoConstraints = false
 
         let items: [NSView] = [
@@ -329,25 +336,12 @@ final class FloatingToolbarView: NSView {
         ])
     }
 
-    @objc private func actZoomOut() { delegate?.toolbarDidZoomOut() }
-    @objc private func actZoomReset() { delegate?.toolbarDidResetZoom() }
-    @objc private func actZoomIn() { delegate?.toolbarDidZoomIn() }
-    @objc private func actFit() { delegate?.toolbarDidFit() }
-    @objc private func actAddBranch() { delegate?.toolbarDidAddMainBranch() }
-    @objc private func actChild() { delegate?.toolbarDidAddChild() }
-    @objc private func actSibling() { delegate?.toolbarDidAddSibling() }
-    @objc private func actEdit() { delegate?.toolbarDidEditNode() }
-    @objc private func actCheck() { delegate?.toolbarDidToggleTaskChecked() }
-    @objc private func actCollapse() { delegate?.toolbarDidToggleCollapse() }
-    @objc private func actLink() { delegate?.toolbarDidStartCrossLink() }
-    @objc private func actDelete() { delegate?.toolbarDidDeleteNode() }
-
-    @objc private func actColorMenu(_ sender: NSButton) {
+    private func openColorMenu() {
         let menu = NSMenu(title: "Astfarbe")
         for c in NodeColorId.allCases {
             let item = NSMenuItem(title: c.displayName, action: #selector(actPickColor(_:)), keyEquivalent: "")
             item.target = self
-            item.representedObject = c.rawValue
+            item.representedObject = c as NodeColorId?
             let dot = NSImage(size: NSSize(width: 12, height: 12), flipped: false) { rect in
                 MindmapTheme.branchTokens(for: c, appearance: self.effectiveAppearance).line.nsColor.setFill()
                 NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)).fill()
@@ -359,22 +353,23 @@ final class FloatingToolbarView: NSView {
         menu.addItem(.separator())
         let clear = NSMenuItem(title: "Keine Farbe", action: #selector(actPickColor(_:)), keyEquivalent: "")
         clear.target = self
+        clear.representedObject = nil as NodeColorId?
         menu.addItem(clear)
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 6), in: sender)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: colorBtn.bounds.height + 6), in: colorBtn)
     }
 
     @objc private func actPickColor(_ sender: NSMenuItem) {
-        let color = (sender.representedObject as? String).flatMap { NodeColorId(rawValue: $0) }
+        let color = sender.representedObject as? NodeColorId
         delegate?.toolbarDidSelectColor(color)
     }
 }
 
-// MARK: - Floating Glass Toast Pill (DESIGN.md §8.4)
+// MARK: - Floating Glass Toast Pill (DESIGN.md §8.4, pure CustomButton!)
 
 final class ToastView: NSView {
     private let glass = GlassSurfaceView(kind: .bar, shadow: .floating, cornerRadius: DesignMetrics.toastHeight / 2)
     private let messageLabel = NSTextField(labelWithString: "")
-    private let actionButton = NSButton(title: "", target: nil, action: nil)
+    private let actionButton = CustomButton(title: "", style: .glassSubtle, cornerRadius: 12)
     private var actionHandler: (() -> Void)?
     private var dismissWorkItem: DispatchWorkItem?
 
@@ -395,23 +390,29 @@ final class ToastView: NSView {
         ])
 
         messageLabel.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        messageLabel.isSelectable = false
         messageLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        actionButton.isBordered = false
-        actionButton.target = self
-        actionButton.action = #selector(handleAction)
+        actionButton.horizontalPadding = 10
         actionButton.translatesAutoresizingMaskIntoConstraints = false
+        actionButton.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        actionButton.onClick = { [weak self] in
+            let handler = self?.actionHandler
+            self?.hide()
+            handler?()
+        }
 
         let stack = NSStackView(views: [messageLabel, actionButton])
         stack.orientation = .horizontal
-        stack.spacing = 12
+        stack.spacing = 10
         stack.alignment = .centerY
+        stack.detachesHiddenViews = true
         stack.translatesAutoresizingMaskIntoConstraints = false
 
         glass.contentContainer.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: glass.contentContainer.leadingAnchor, constant: 16),
-            stack.trailingAnchor.constraint(equalTo: glass.contentContainer.trailingAnchor, constant: -16),
+            stack.trailingAnchor.constraint(equalTo: glass.contentContainer.trailingAnchor, constant: -14),
             stack.centerYAnchor.constraint(equalTo: glass.contentContainer.centerYAnchor)
         ])
     }
@@ -430,14 +431,9 @@ final class ToastView: NSView {
         messageLabel.textColor = palette.textOnGlass.nsColor
 
         if let title = actionTitle, !title.isEmpty {
+            actionButton.setTitle(title, weight: .semibold)
             actionButton.isHidden = false
             actionHandler = action
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
-                .foregroundColor: palette.textOnGlass.nsColor,
-                .underlineStyle: NSUnderlineStyle.single.rawValue
-            ]
-            actionButton.attributedTitle = NSAttributedString(string: title, attributes: attrs)
         } else {
             actionButton.isHidden = true
             actionHandler = nil
@@ -457,11 +453,5 @@ final class ToastView: NSView {
     func hide() {
         dismissWorkItem?.cancel()
         isHidden = true
-    }
-
-    @objc private func handleAction() {
-        let handler = actionHandler
-        hide()
-        handler?()
     }
 }

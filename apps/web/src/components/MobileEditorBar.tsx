@@ -1,4 +1,8 @@
 import React from 'react';
+import type { FormulaSnippet } from '../utils/math';
+import { hasUnescapedDollar } from '../utils/math';
+import { FormulaToolbar } from './FormulaToolbar';
+import { FormulaLivePreview } from './RichNodeText';
 import {
   IconAddChild,
   IconAddSibling,
@@ -8,6 +12,8 @@ import {
 interface MobileEditorBarProps {
   visible: boolean;
   hasTask: boolean;
+  editingDraft: string;
+  onInsertSnippet: (snippet: FormulaSnippet) => void;
   onAddChild: () => void;
   onAddSibling: () => void;
   onToggleTask: () => void;
@@ -17,6 +23,8 @@ interface MobileEditorBarProps {
 export function MobileEditorBar({
   visible,
   hasTask,
+  editingDraft,
+  onInsertSnippet,
   onAddChild,
   onAddSibling,
   onToggleTask,
@@ -24,64 +32,76 @@ export function MobileEditorBar({
 }: MobileEditorBarProps): React.ReactElement | null {
   if (!visible) return null;
 
-  const preventBlur = (e: React.PointerEvent) => {
+  const preventBlur = (e: React.PointerEvent | React.MouseEvent) => {
     e.preventDefault();
   };
 
+  const showPreview = hasUnescapedDollar(editingDraft);
+
   return (
-    <div
-      className="mm-mobile-editorbar mm-glass"
-      role="toolbar"
-      aria-label="Editor-Leiste"
-    >
-      <div className="mm-editorbar-left">
-        <button
-          type="button"
-          className="mm-editorbar-btn"
-          onPointerDown={preventBlur}
-          onClick={onAddChild}
-          aria-label="Kind anlegen"
-        >
-          <IconAddChild size={19} />
-          <span>Kind</span>
-        </button>
-        <button
-          type="button"
-          className="mm-editorbar-btn"
-          onPointerDown={preventBlur}
-          onClick={onAddSibling}
-          aria-label="Daneben anlegen"
-        >
-          <IconAddSibling size={19} />
-          <span>Daneben</span>
-        </button>
-        <button
-          type="button"
-          className={`mm-editorbar-btn mm-editorbar-btn--icon${hasTask ? ' is-active' : ''}`}
-          onPointerDown={preventBlur}
-          onClick={onToggleTask}
-          aria-label={hasTask ? 'Checkbox entfernen' : 'Checkbox hinzufügen'}
-          aria-pressed={hasTask}
-        >
-          <IconCheckSquare size={19} />
-        </button>
+    <div className="mm-mobile-editor-stack">
+      {/* Live formula preview directly above the formula toolbar when typing $ */}
+      {showPreview && <FormulaLivePreview draft={editingDraft} compact />}
+
+      {/* Stage 2 Formula Toolbar in the prepared data-slot="formula-toolbar" (DESIGN.md §5.3) */}
+      <div
+        className="mm-editorbar-slot mm-glass"
+        data-slot="formula-toolbar"
+      >
+        <FormulaToolbar onInsert={onInsertSnippet} />
       </div>
 
-      {/* Prepared slot for Stage 2 formula toolbar (DESIGN.md §5.3) */}
       <div
-        className="mm-editorbar-slot"
-        data-slot="formula-toolbar"
-        aria-hidden="true"
-      />
-
-      <button
-        type="button"
-        className="mm-editorbar-done"
-        onPointerDown={preventBlur}
-        onClick={onDone}
+        className="mm-mobile-editorbar mm-glass"
+        role="toolbar"
+        aria-label="Editor-Leiste"
       >
-        Fertig
-      </button>
+        <div className="mm-editorbar-left">
+          <button
+            type="button"
+            className="mm-editorbar-btn"
+            onMouseDown={preventBlur}
+            onPointerDown={preventBlur}
+            onClick={onAddChild}
+            aria-label="Kind anlegen"
+          >
+            <IconAddChild size={19} />
+            <span>Kind</span>
+          </button>
+          <button
+            type="button"
+            className="mm-editorbar-btn"
+            onMouseDown={preventBlur}
+            onPointerDown={preventBlur}
+            onClick={onAddSibling}
+            aria-label="Daneben anlegen"
+          >
+            <IconAddSibling size={19} />
+            <span>Daneben</span>
+          </button>
+          <button
+            type="button"
+            className={`mm-editorbar-btn mm-editorbar-btn--icon${hasTask ? ' is-active' : ''}`}
+            onMouseDown={preventBlur}
+            onPointerDown={preventBlur}
+            onClick={onToggleTask}
+            aria-label={hasTask ? 'Checkbox entfernen' : 'Checkbox hinzufügen'}
+            aria-pressed={hasTask}
+          >
+            <IconCheckSquare size={19} />
+          </button>
+        </div>
+
+        <button
+          type="button"
+          className="mm-editorbar-done"
+          onMouseDown={preventBlur}
+          onPointerDown={preventBlur}
+          onClick={onDone}
+        >
+          Fertig
+        </button>
+      </div>
     </div>
   );
 }

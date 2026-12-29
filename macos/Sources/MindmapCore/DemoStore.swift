@@ -5,6 +5,8 @@ import Foundation
 public final class DemoStore {
     private var maps: [String: MindmapDocument] = [:]
     private var trash: [String: (item: TrashItem, document: MindmapDocument)] = [:]
+    private var historyByMap: [String: [(info: HistoryVersionInfo, document: MindmapDocument)]] = [:]
+    private var assetsByKey: [String: Data] = [:]
 
     public init() {
         seedDemoMaps()
@@ -37,11 +39,180 @@ public final class DemoStore {
     }
 
     public func saveMap(_ doc: MindmapDocument) -> MindmapDocument {
+        if let existing = maps[doc.id], existing != doc {
+            recordHistorySnapshot(existing)
+        }
         var next = doc
         next.revision = (maps[doc.id]?.revision ?? 0) + 1
         next.updatedAt = MindmapIdentifiers.isoTimestamp()
         maps[next.id] = next
         return next
+    }
+
+    public func importMap(_ doc: MindmapDocument) -> MindmapDocument {
+        var next = doc
+        var targetId = next.id
+        var suffix = 2
+        while maps[targetId] != nil {
+            targetId = "\(doc.id)-\(suffix)"
+            suffix += 1
+        }
+        next.id = targetId
+        next.updatedAt = MindmapIdentifiers.isoTimestamp()
+        maps[targetId] = next
+        return next
+    }
+
+    // MARK: - Demo Assets (Etappe 3)
+
+    public func saveAssetData(mapId: String, filename: String, data: Data) {
+        assetsByKey["\(mapId)/\(filename)"] = data
+    }
+
+    public func loadAssetData(mapId: String, filename: String) -> Data? {
+        assetsByKey["\(mapId)/\(filename)"]
+    }
+
+    public func deleteAssetData(mapId: String, filename: String) {
+        assetsByKey.removeValue(forKey: "\(mapId)/\(filename)")
+    }
+
+    // MARK: - Demo Paperless Search (Etappe 4)
+
+    public func searchDemoPaperless(query: String) -> PaperlessSearchResponse {
+        let baseUrl = "https://paperless.pi"
+        let all: [PaperlessSearchItem] = [
+            PaperlessSearchItem(
+                documentId: 101,
+                title: "Skript Experimentalphysik I – Kap. 3: Newtonsche Mechanik",
+                correspondent: "Experimentalphysik I",
+                documentType: "Vorlesungsskript",
+                created: "2026-11-12",
+                detailsUrl: "\(baseUrl)/documents/101/details"
+            ),
+            PaperlessSearchItem(
+                documentId: 108,
+                title: "Übungsblatt 4 – Schiefe Ebene & Raketengleichung",
+                correspondent: "Experimentalphysik I",
+                documentType: "Übungsblatt",
+                created: "2026-12-18",
+                detailsUrl: "\(baseUrl)/documents/108/details"
+            ),
+            PaperlessSearchItem(
+                documentId: 114,
+                title: "Analysis I – Zusammenfassung Folgen & Reihen",
+                correspondent: "Analysis I",
+                documentType: "Skript",
+                created: "2026-12-03",
+                detailsUrl: "\(baseUrl)/documents/114/details"
+            ),
+            PaperlessSearchItem(
+                documentId: 121,
+                title: "Formelsammlung Mechanik & Schwingungen",
+                correspondent: "Prüfungen",
+                documentType: "Formelsammlung",
+                created: "2026-12-20",
+                detailsUrl: "\(baseUrl)/documents/121/details"
+            )
+        ]
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let filtered = q.isEmpty ? all : all.filter {
+            $0.title.lowercased().contains(q)
+                || ($0.correspondent?.lowercased().contains(q) == true)
+                || ($0.documentType?.lowercased().contains(q) == true)
+        }
+        return PaperlessSearchResponse(configured: true, reachable: true, baseUrl: baseUrl, results: filtered, error: nil)
+    }
+
+    // MARK: - Demo Global Search & History (Etappe 5)
+
+    public func searchAllMaps(query: String) -> [SearchResultItem] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return [] }
+        var results: [SearchResultItem] = []
+
+        for doc in maps.values.sorted(by: { $0.updatedAt > $1.updatedAt }) {
+            for (nodeId, node) in doc.nodes {
+                let textLower = node.text.lowercased()
+                let noteLower = (node.note ?? "").lowercased()
+                let paperlessText = node.paperlessLinks.map { $0.title }.joined(separator: " ").lowercased()
+
+                var matchType: String? = nil
+                var snippet = node.text
+                if textLower.contains(q) {
+                    matchType = (nodeId == doc.rootId) ? "title" : "node"
+                    snippet = MathSupport.displayText(for: node.text)
+                } else if noteLower.contains(q) {
+                    matchType = "note"
+                    snippet = node.note ?? node.text
+                } else if paperlessText.contains(q) {
+                    matchType = "paperless"
+                    snippet = node.paperlessLinks.first(where: { $0.title.lowercased().contains(q) })?.title ?? node.text
+                }
+
+                if let mt = matchType {
+                    results.append(
+                        SearchResultItem(
+                            mapId: doc.id,
+                            mapTitle: doc.title,
+                            nodeId: nodeId,
+                            nodeText: MathSupport.displayText(for: node.text),
+                            matchType: mt,
+                            breadcrumb: buildBreadcrumb(doc: doc, nodeId: nodeId),
+                            snippet: snippet
+                        )
+                    )
+                }
+            }
+        }
+        return Array(results.prefix(50))
+    }
+
+    public func listHistory(mapId: String) -> [HistoryVersionInfo] {
+        (historyByMap[mapId] ?? []).map { $0.info }
+    }
+
+    public func getHistoryVersion(mapId: String, versionId: String) -> MindmapDocument? {
+        historyByMap[mapId]?.first(where: { $0.info.versionId == versionId })?.document
+    }
+
+    public func restoreHistoryVersion(mapId: String, versionId: String) -> MindmapDocument? {
+        guard let target = getHistoryVersion(mapId: mapId, versionId: versionId) else { return nil }
+        if let current = maps[mapId] {
+            recordHistorySnapshot(current)
+        }
+        var restored = target
+        restored.revision = (maps[mapId]?.revision ?? restored.revision) + 1
+        restored.updatedAt = MindmapIdentifiers.isoTimestamp()
+        maps[mapId] = restored
+        return restored
+    }
+
+    private func recordHistorySnapshot(_ doc: MindmapDocument) {
+        let versionId = "rev-\(String(format: "%06d", doc.revision))-\(Int(Date().timeIntervalSince1970))"
+        let info = HistoryVersionInfo(
+            versionId: versionId,
+            revision: doc.revision,
+            savedAt: doc.updatedAt,
+            title: doc.title,
+            nodeCount: doc.nodes.count
+        )
+        var list = historyByMap[doc.id] ?? []
+        list.insert((info: info, document: doc), at: 0)
+        if list.count > 20 { list = Array(list.prefix(20)) }
+        historyByMap[doc.id] = list
+    }
+
+    private func buildBreadcrumb(doc: MindmapDocument, nodeId: String) -> [String] {
+        var path: [String] = []
+        var current: String? = nodeId
+        var seen: Set<String> = []
+        while let id = current, !seen.contains(id), let node = doc.nodes[id] {
+            seen.insert(id)
+            path.append(MathSupport.displayText(for: node.text))
+            current = node.parentId
+        }
+        return path.reversed()
     }
 
     @discardableResult
@@ -99,6 +270,16 @@ public final class DemoStore {
         maps[mechanik.id] = mechanik
         maps[analysis.id] = analysis
         maps[uebungsblatt.id] = uebungsblatt
+
+        // Seed initial history snapshots for DemoStore so "Ältere Stände" is immediately inspectable.
+        var earlierMechanik = mechanik
+        earlierMechanik.revision = 3
+        earlierMechanik.updatedAt = "2026-12-27T17:45:00.000Z"
+        recordHistorySnapshot(earlierMechanik)
+        var initialMechanik = mechanik
+        initialMechanik.revision = 2
+        initialMechanik.updatedAt = "2026-12-22T14:10:00.000Z"
+        recordHistorySnapshot(initialMechanik)
 
         // One sample trashed map so the Trash UI can be demonstrated directly.
         let oldDraft = MindmapOperations.createMindmap(
@@ -165,14 +346,22 @@ public final class DemoStore {
         node("b_dyn", parent: "root", children: ["d_n1", "d_n2", "d_n3", "d_reib"],
              text: "Newtonsche Axiome", color: .teal, side: .right)
         node("d_n1", parent: "b_dyn", text: "1. Trägheitsprinzip", side: .right, task: NodeTask(checked: true))
-        node("d_n2", parent: "b_dyn", text: "2. F = dp/dt = m·a", side: .right, task: NodeTask(checked: true),
-             note: "Gilt im Inertialsystem; bei variabler Masse immer dp/dt verwenden.")
+        node("d_n2", parent: "b_dyn", text: "2. $F = m \\cdot a$ bzw. $\\vec{p} = m\\vec{v}$", side: .right, task: NodeTask(checked: true),
+             note: "Gilt im Inertialsystem; bei variabler Masse immer $F = \\frac{dp}{dt}$ verwenden.")
+        nodes["d_n2"]?.paperlessLinks = [
+            PaperlessLink(
+                documentId: 101,
+                title: "Skript Experimentalphysik I – Kap. 3",
+                correspondent: "Experimentalphysik I",
+                documentType: "Vorlesungsskript"
+            )
+        ]
         node("d_n3", parent: "b_dyn", text: "3. Actio = Reactio", side: .right, task: NodeTask(checked: true))
         node("d_reib", parent: "b_dyn", text: "Haft- & Gleitreibung", side: .right, task: NodeTask(checked: false))
 
         node("b_erg", parent: "root", children: ["e_arb", "e_pot", "e_imp"],
              text: "Erhaltungssätze", color: .green, side: .right)
-        node("e_arb", parent: "b_erg", text: "Arbeit W = ∫ F · dr", side: .right, task: NodeTask(checked: true))
+        node("e_arb", parent: "b_erg", text: "Kinetische Energie $$E_{\\text{kin}} = \\frac{1}{2} m v^2$$", side: .right, task: NodeTask(checked: true))
         node("e_pot", parent: "b_erg", text: "Konservative Felder (F = −∇U)", side: .right, task: NodeTask(checked: false))
         node("e_imp", parent: "b_erg", text: "Elastischer & inelastischer Stoß", side: .right, task: NodeTask(checked: false))
 
@@ -375,7 +564,9 @@ public final class DemoStore {
                 text: node.text,
                 depth: depth,
                 hasTask: node.task != nil,
-                hasProgressPill: progress.total > 0
+                hasProgressPill: progress.total > 0,
+                attachmentCount: node.attachments.count,
+                paperlessLinkCount: node.paperlessLinks.count
             )
             updated.nodes[id] = node
         }

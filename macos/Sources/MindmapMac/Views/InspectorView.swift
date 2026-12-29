@@ -10,65 +10,139 @@ protocol InspectorViewDelegate: AnyObject {
     func inspectorDidUpdateNote(_ nodeId: String, note: String)
     func inspectorDidRequestAddCrossLink(from nodeId: String)
     func inspectorDidRemoveCrossLink(id linkId: String)
+    func inspectorDidRequestAttachImage(to nodeId: String)
+    func inspectorDidRequestDrawSketch(to nodeId: String)
+    func inspectorDidClickAttachment(nodeId: String, attachment: NodeAttachment)
+    func inspectorDidRemoveAttachment(nodeId: String, attachment: NodeAttachment)
+    func inspectorDidRequestLinkPaperless(to nodeId: String)
+    func inspectorDidOpenPaperlessLink(_ link: PaperlessLink)
+    func inspectorDidRemovePaperlessLink(nodeId: String, documentId: Int)
     func inspectorDidClose()
 }
 
 /// Optional floating glass inspector panel on the right (300 pt wide, 22 pt radius).
-final class InspectorView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
+/// Preserves OverlayScrollView.onResize + cancelEditing + classic FlippedDocumentView layout.
+/// Includes Etappe 2 (Live Formula Preview + Physics Snippet Bar), Etappe 3 (Attachments), Etappe 4 (Paperless).
+final class InspectorView: NSView, NSTextViewDelegate {
     weak var delegate: InspectorViewDelegate?
 
     private let glass = GlassSurfaceView(kind: .panel, shadow: .panel, cornerRadius: DesignMetrics.radiusPanel)
     private let headerLabel = NSTextField(labelWithString: "Details")
-    private let closeButton: GlassActionButton
+    private let closeButton: CustomButton
+
+    private let scrollView = OverlayScrollView()
+    private let docView = FlippedDocumentView()
 
     private let textLabel = NSTextField(labelWithString: "Knotentext")
-    private let textField = NSTextField()
+    private let textBox = PaddedTextFieldBox(placeholder: "Knotentext (Formeln mit $…$)", showSearchIcon: false, isOnGlass: false)
+
+    // Etappe 2: Live Formula Preview & Physics Formula Snippet Bar
+    private let formulaPreviewBox = NSView()
+    private let formulaPreviewLabel = NSTextField(wrappingLabelWithString: "")
+    private let formulaBarContainer = NSView()
+    private var primarySnippetButtons: [CustomButton] = []
+    private let greekToggleButton: CustomButton
+    private let greekRowContainer = NSView()
+    private var greekSnippetButtons: [CustomButton] = []
+    private var showGreekPalette = false
 
     private let colorLabel = NSTextField(labelWithString: "Astfarbe")
-    private let colorStack = NSStackView()
-    private var colorSwatches: [(NodeColorId?, NSButton)] = []
+    private var colorSwatches: [ColorSwatchView] = []
 
-    private let taskCheckbox = NSButton(checkboxWithTitle: "Als Aufgabe anzeigen", target: nil, action: nil)
-    private let doneCheckbox = NSButton(checkboxWithTitle: "Erledigt", target: nil, action: nil)
-    private let collapseCheckbox = NSButton(checkboxWithTitle: "Teilbaum eingeklappt", target: nil, action: nil)
+    private let taskToggle = CustomToggleSwitch(title: "Als Aufgabe anzeigen")
+    private let doneToggle = CustomToggleSwitch(title: "Erledigt")
+    private let collapseToggle = CustomToggleSwitch(title: "Teilbaum eingeklappt")
+
+    // Etappe 3: Attachments (Images & Editable Sketches)
+    private let attachmentsLabel = NSTextField(labelWithString: "Anhänge")
+    private let addImageButton: CustomButton
+    private let addSketchButton: CustomButton
+    private var attachmentRowViews: [NSView] = []
+
+    // Etappe 4: Paperless-ngx Links
+    private let paperlessLabel = NSTextField(labelWithString: "Paperless")
+    private let addPaperlessButton: CustomButton
+    private var paperlessRowViews: [NSView] = []
 
     private let linksLabel = NSTextField(labelWithString: "Querverbindungen")
-    private let addLinkButton: GlassActionButton
-    private let linksStack = NSStackView()
+    private let addLinkButton: CustomButton
+    private var linkRowViews: [NSView] = []
 
     private let noteLabel = NSTextField(labelWithString: "Notiz")
-    private let noteScroll = NSScrollView()
+    private let noteContainer = NSView()
+    private let noteScroll = OverlayScrollView()
     private let noteTextView = NSTextView()
 
     private let metaLabel = NSTextField(labelWithString: "")
 
     private var currentNodeId: String?
+    private var currentMapId: String?
     private var isUpdatingUI = false
 
     override init(frame frameRect: NSRect) {
-        closeButton = GlassActionButton(icon: .close, tooltip: "Inspektor schließen (⌥⌘I)", target: nil, action: nil)
-        addLinkButton = GlassActionButton(icon: .crossLink, title: "Verbinden", tooltip: "Querverbindung anlegen (⌘L)", target: nil, action: nil)
+        closeButton = CustomButton(icon: .close, iconSize: 13, tooltip: "Inspektor schließen (⌥⌘I)", style: .glassSubtle, cornerRadius: 12)
+        greekToggleButton = CustomButton(title: "αβγ", tooltip: "Griechische Buchstaben anzeigen", style: .glassSubtle, cornerRadius: 7)
+        addImageButton = CustomButton(icon: .image, iconSize: 12, title: "Bild", tooltip: "Bild anhängen", style: .glassSubtle, cornerRadius: 9)
+        addSketchButton = CustomButton(icon: .sketch, iconSize: 12, title: "Skizze", tooltip: "Skizze zeichnen", style: .glassSubtle, cornerRadius: 9)
+        addPaperlessButton = CustomButton(icon: .document, iconSize: 12, title: "Dokument", tooltip: "Paperless-Dokument verknüpfen", style: .glassSubtle, cornerRadius: 9)
+        addLinkButton = CustomButton(icon: .crossLink, iconSize: 12, title: "Verbinden", tooltip: "Querverbindung anlegen (⌘L)", style: .glassSubtle, cornerRadius: 9)
         super.init(frame: frameRect)
 
         wantsLayer = true
         layer?.masksToBounds = false
 
-        closeButton.target = self
-        closeButton.action = #selector(handleClose)
-        closeButton.cornerRadius = 12
+        closeButton.fixedSize = NSSize(width: 24, height: 24)
+        closeButton.onClick = { [weak self] in self?.delegate?.inspectorDidClose() }
 
-        addLinkButton.target = self
-        addLinkButton.action = #selector(handleAddLink)
-        addLinkButton.cornerRadius = 9
+        greekToggleButton.horizontalPadding = 6
+        greekToggleButton.onClick = { [weak self] in
+            guard let self = self else { return }
+            self.showGreekPalette.toggle()
+            self.greekToggleButton.isActive = self.showGreekPalette
+            self.greekRowContainer.isHidden = !self.showGreekPalette
+            self.layoutScrollContent()
+        }
 
-        taskCheckbox.target = self
-        taskCheckbox.action = #selector(handleToggleTask)
+        addImageButton.horizontalPadding = 8
+        addImageButton.onClick = { [weak self] in
+            if let id = self?.currentNodeId { self?.delegate?.inspectorDidRequestAttachImage(to: id) }
+        }
+        addSketchButton.horizontalPadding = 8
+        addSketchButton.onClick = { [weak self] in
+            if let id = self?.currentNodeId { self?.delegate?.inspectorDidRequestDrawSketch(to: id) }
+        }
+        addPaperlessButton.horizontalPadding = 8
+        addPaperlessButton.onClick = { [weak self] in
+            if let id = self?.currentNodeId { self?.delegate?.inspectorDidRequestLinkPaperless(to: id) }
+        }
+        addLinkButton.horizontalPadding = 8
+        addLinkButton.onClick = { [weak self] in
+            if let id = self?.currentNodeId { self?.delegate?.inspectorDidRequestAddCrossLink(from: id) }
+        }
 
-        doneCheckbox.target = self
-        doneCheckbox.action = #selector(handleToggleDone)
+        textBox.onChange = { [weak self] text in
+            self?.updateFormulaPreview(for: text)
+        }
+        textBox.onCommit = { [weak self] text in
+            guard let self = self, !self.isUpdatingUI, let id = self.currentNodeId else { return }
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                self.delegate?.inspectorDidRenameNode(id, text: trimmed)
+            }
+        }
 
-        collapseCheckbox.target = self
-        collapseCheckbox.action = #selector(handleToggleCollapse)
+        taskToggle.onToggle = { [weak self] _ in
+            guard let self = self, !self.isUpdatingUI, let id = self.currentNodeId else { return }
+            self.delegate?.inspectorDidToggleTask(id)
+        }
+        doneToggle.onToggle = { [weak self] _ in
+            guard let self = self, !self.isUpdatingUI, let id = self.currentNodeId else { return }
+            self.delegate?.inspectorDidToggleTaskChecked(id)
+        }
+        collapseToggle.onToggle = { [weak self] _ in
+            guard let self = self, !self.isUpdatingUI, let id = self.currentNodeId else { return }
+            self.delegate?.inspectorDidToggleCollapse(id)
+        }
 
         glass.translatesAutoresizingMaskIntoConstraints = false
         addSubview(glass)
@@ -99,121 +173,93 @@ final class InspectorView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         isUpdatingUI = true
         defer { isUpdatingUI = false }
 
+        // Text typed for another node must never be kept (and later saved) for the new one.
+        let nodeChanged = selectedNodeId != currentNodeId || document.id != currentMapId
         currentNodeId = selectedNodeId
+        currentMapId = document.id
+        if nodeChanged { textBox.cancelEditing() }
+
         guard let nodeId = selectedNodeId, let node = document.nodes[nodeId] else {
-            textField.stringValue = ""
-            textField.isEnabled = false
-            taskCheckbox.isEnabled = false
-            doneCheckbox.isEnabled = false
-            collapseCheckbox.isEnabled = false
+            textBox.stringValue = ""
+            textBox.isEnabled = false
+            updateFormulaPreview(for: "")
+            taskToggle.isEnabled = false
+            taskToggle.isOn = false
+            doneToggle.isEnabled = false
+            doneToggle.isOn = false
+            collapseToggle.isEnabled = false
+            collapseToggle.isOn = false
             noteTextView.string = ""
             noteTextView.isEditable = false
+            addImageButton.isEnabled = false
+            addSketchButton.isEnabled = false
+            addPaperlessButton.isEnabled = false
             addLinkButton.isEnabled = false
             metaLabel.stringValue = "Kein Knoten ausgewählt"
-            rebuildLinks(document: document, nodeId: nil)
             updateSwatchSelection(selected: nil)
+            rebuildAttachments(node: nil)
+            rebuildPaperlessLinks(node: nil)
+            rebuildLinks(document: document, nodeId: nil)
+            layoutScrollContent()
             return
         }
 
-        textField.isEnabled = true
-        if window?.firstResponder !== textField.currentEditor() {
-            textField.stringValue = node.text
+        textBox.isEnabled = true
+        if nodeChanged || window?.firstResponder !== textBox.textField.currentEditor() {
+            textBox.stringValue = node.text
         }
+        updateFormulaPreview(for: textBox.stringValue)
 
-        taskCheckbox.isEnabled = true
-        taskCheckbox.state = (node.task != nil) ? .on : .off
+        taskToggle.isEnabled = true
+        taskToggle.isOn = (node.task != nil)
 
-        doneCheckbox.isEnabled = (node.task != nil)
-        doneCheckbox.state = (node.task?.checked == true) ? .on : .off
+        doneToggle.isEnabled = (node.task != nil)
+        doneToggle.isOn = (node.task?.checked == true)
 
         let canCollapse = (nodeId != document.rootId) && !node.childIds.isEmpty
-        collapseCheckbox.isEnabled = canCollapse
-        collapseCheckbox.state = node.collapsed ? .on : .off
+        collapseToggle.isEnabled = canCollapse
+        collapseToggle.isOn = node.collapsed
 
         noteTextView.isEditable = true
-        if window?.firstResponder !== noteTextView {
+        if nodeChanged || window?.firstResponder !== noteTextView {
             noteTextView.string = node.note ?? ""
         }
 
+        addImageButton.isEnabled = true
+        addSketchButton.isEnabled = true
+        addPaperlessButton.isEnabled = true
         addLinkButton.isEnabled = true
         updateSwatchSelection(selected: node.color)
+        rebuildAttachments(node: node)
+        rebuildPaperlessLinks(node: node)
         rebuildLinks(document: document, nodeId: nodeId)
 
         let created = MindmapIdentifiers.formatGermanDateTime(node.createdAt)
         let updated = MindmapIdentifiers.formatGermanDateTime(node.updatedAt)
         metaLabel.stringValue = "Erstellt: \(created)\nGeändert: \(updated)"
+        layoutScrollContent()
     }
+
+    // MARK: - Build UI
 
     private func buildUI() {
         let host = glass.contentContainer
 
-        headerLabel.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        headerLabel.font = NSFont.systemFont(ofSize: 13.5, weight: .semibold)
+        headerLabel.isSelectable = false
         headerLabel.translatesAutoresizingMaskIntoConstraints = false
         closeButton.translatesAutoresizingMaskIntoConstraints = false
 
-        let sectionFont = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
-        for lbl in [textLabel, colorLabel, linksLabel, noteLabel] {
-            lbl.font = sectionFont
-            lbl.translatesAutoresizingMaskIntoConstraints = false
-        }
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        docView.autoresizingMask = [.width]
+        scrollView.documentView = docView
+        scrollView.onResize = { [weak self] in self?.layoutScrollContent() }
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
 
-        textField.isBezeled = false
-        textField.isBordered = false
-        textField.drawsBackground = true
-        textField.focusRingType = .none
-        textField.font = NSFont.systemFont(ofSize: 13)
-        textField.wantsLayer = true
-        textField.layer?.cornerRadius = 8
-        textField.delegate = self
-        textField.translatesAutoresizingMaskIntoConstraints = false
-
-        colorStack.orientation = .horizontal
-        colorStack.spacing = 6
-        colorStack.alignment = .centerY
-        colorStack.translatesAutoresizingMaskIntoConstraints = false
-        buildColorSwatches()
-
-        for cb in [taskCheckbox, doneCheckbox, collapseCheckbox] {
-            cb.font = NSFont.systemFont(ofSize: 13)
-            cb.translatesAutoresizingMaskIntoConstraints = false
-        }
-
-        addLinkButton.translatesAutoresizingMaskIntoConstraints = false
-
-        linksStack.orientation = .vertical
-        linksStack.alignment = .leading
-        linksStack.spacing = 4
-        linksStack.translatesAutoresizingMaskIntoConstraints = false
-
-        noteScroll.hasVerticalScroller = true
-        noteScroll.autohidesScrollers = true
-        noteScroll.borderType = .noBorder
-        noteScroll.wantsLayer = true
-        noteScroll.layer?.cornerRadius = 10
-        noteScroll.layer?.cornerCurve = .continuous
-        noteScroll.translatesAutoresizingMaskIntoConstraints = false
-
-        noteTextView.isRichText = false
-        noteTextView.isVerticallyResizable = true
-        noteTextView.isHorizontallyResizable = false
-        noteTextView.autoresizingMask = [.width]
-        noteTextView.textContainer?.widthTracksTextView = true
-        noteTextView.font = NSFont.systemFont(ofSize: 13)
-        noteTextView.textContainerInset = NSSize(width: 6, height: 6)
-        noteTextView.delegate = self
-        noteScroll.documentView = noteTextView
-
-        metaLabel.font = NSFont.systemFont(ofSize: 11)
-        metaLabel.maximumNumberOfLines = 2
-        metaLabel.translatesAutoresizingMaskIntoConstraints = false
-
-        for view in [
-            headerLabel, closeButton, textLabel, textField, colorLabel, colorStack,
-            taskCheckbox, doneCheckbox, collapseCheckbox, linksLabel, addLinkButton,
-            linksStack, noteLabel, noteScroll, metaLabel
-        ] {
-            host.addSubview(view)
-        }
+        host.addSubview(headerLabel)
+        host.addSubview(closeButton)
+        host.addSubview(scrollView)
 
         NSLayoutConstraint.activate([
             headerLabel.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 14),
@@ -224,104 +270,236 @@ final class InspectorView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
             closeButton.widthAnchor.constraint(equalToConstant: 24),
             closeButton.heightAnchor.constraint(equalToConstant: 24),
 
-            textLabel.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 14),
-            textLabel.topAnchor.constraint(equalTo: headerLabel.bottomAnchor, constant: 14),
-
-            textField.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 14),
-            textField.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -14),
-            textField.topAnchor.constraint(equalTo: textLabel.bottomAnchor, constant: 6),
-            textField.heightAnchor.constraint(equalToConstant: 28),
-
-            colorLabel.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 14),
-            colorLabel.topAnchor.constraint(equalTo: textField.bottomAnchor, constant: 14),
-
-            colorStack.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 14),
-            colorStack.topAnchor.constraint(equalTo: colorLabel.bottomAnchor, constant: 8),
-
-            taskCheckbox.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 14),
-            taskCheckbox.topAnchor.constraint(equalTo: colorStack.bottomAnchor, constant: 14),
-
-            doneCheckbox.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 32),
-            doneCheckbox.topAnchor.constraint(equalTo: taskCheckbox.bottomAnchor, constant: 6),
-
-            collapseCheckbox.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 14),
-            collapseCheckbox.topAnchor.constraint(equalTo: doneCheckbox.bottomAnchor, constant: 8),
-
-            linksLabel.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 14),
-            linksLabel.topAnchor.constraint(equalTo: collapseCheckbox.bottomAnchor, constant: 16),
-
-            addLinkButton.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -14),
-            addLinkButton.centerYAnchor.constraint(equalTo: linksLabel.centerYAnchor),
-            addLinkButton.heightAnchor.constraint(equalToConstant: 26),
-
-            linksStack.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 14),
-            linksStack.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -14),
-            linksStack.topAnchor.constraint(equalTo: linksLabel.bottomAnchor, constant: 8),
-
-            noteLabel.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 14),
-            noteLabel.topAnchor.constraint(equalTo: linksStack.bottomAnchor, constant: 14),
-
-            noteScroll.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 14),
-            noteScroll.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -14),
-            noteScroll.topAnchor.constraint(equalTo: noteLabel.bottomAnchor, constant: 6),
-            noteScroll.bottomAnchor.constraint(equalTo: metaLabel.topAnchor, constant: -12),
-            noteScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 90),
-
-            metaLabel.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 14),
-            metaLabel.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -14),
-            metaLabel.bottomAnchor.constraint(equalTo: host.bottomAnchor, constant: -14)
+            scrollView.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            scrollView.topAnchor.constraint(equalTo: headerLabel.bottomAnchor, constant: 8),
+            scrollView.bottomAnchor.constraint(equalTo: host.bottomAnchor, constant: -8)
         ])
+
+        let sectionFont = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
+        for lbl in [textLabel, colorLabel, attachmentsLabel, paperlessLabel, linksLabel, noteLabel] {
+            lbl.font = sectionFont
+            lbl.isSelectable = false
+            docView.addSubview(lbl)
+        }
+
+        docView.addSubview(textBox)
+
+        // Etappe 2: Formula preview box
+        formulaPreviewBox.wantsLayer = true
+        formulaPreviewBox.layer?.cornerRadius = 8
+        formulaPreviewBox.layer?.cornerCurve = .continuous
+        formulaPreviewBox.layer?.borderWidth = 1
+        formulaPreviewBox.isHidden = true
+        formulaPreviewLabel.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        formulaPreviewLabel.isSelectable = false
+        formulaPreviewBox.addSubview(formulaPreviewLabel)
+        docView.addSubview(formulaPreviewBox)
+
+        // Etappe 2: Physics snippet chips
+        let coreSnippets = MathSupport.physicsSnippets.filter { $0.group != .greek }.prefix(8)
+        for snip in coreSnippets {
+            let chip = CustomButton(title: snip.preview, tooltip: "\(snip.label) (\(snip.latex))", style: .glassSubtle, cornerRadius: 7) { [weak self] in
+                self?.insertFormulaSnippet(snip)
+            }
+            chip.horizontalPadding = 5
+            formulaBarContainer.addSubview(chip)
+            primarySnippetButtons.append(chip)
+        }
+        formulaBarContainer.addSubview(greekToggleButton)
+        docView.addSubview(formulaBarContainer)
+
+        greekRowContainer.isHidden = true
+        for snip in MathSupport.physicsSnippets.filter({ $0.group == .greek }) {
+            let chip = CustomButton(title: snip.preview, tooltip: "\(snip.label) (\(snip.latex))", style: .glassSubtle, cornerRadius: 7) { [weak self] in
+                self?.insertFormulaSnippet(snip)
+            }
+            chip.horizontalPadding = 5
+            greekRowContainer.addSubview(chip)
+            greekSnippetButtons.append(chip)
+        }
+        docView.addSubview(greekRowContainer)
+
+        let options: [NodeColorId?] = NodeColorId.allCases.map { $0 as NodeColorId? } + [nil]
+        colorSwatches = options.map { colorOpt in
+            let swatch = ColorSwatchView(colorId: colorOpt) { [weak self] chosen in
+                guard let self = self, let id = self.currentNodeId else { return }
+                self.delegate?.inspectorDidSetColor(id, color: chosen)
+            }
+            docView.addSubview(swatch)
+            return swatch
+        }
+
+        docView.addSubview(taskToggle)
+        docView.addSubview(doneToggle)
+        docView.addSubview(collapseToggle)
+        docView.addSubview(addImageButton)
+        docView.addSubview(addSketchButton)
+        docView.addSubview(addPaperlessButton)
+        docView.addSubview(addLinkButton)
+
+        noteContainer.wantsLayer = true
+        noteContainer.layer?.cornerRadius = 10
+        noteContainer.layer?.cornerCurve = .continuous
+        noteContainer.layer?.borderWidth = 1
+
+        noteScroll.hasVerticalScroller = true
+        noteScroll.hasHorizontalScroller = false
+        noteScroll.autoresizingMask = [.width, .height]
+
+        noteTextView.isRichText = false
+        noteTextView.isVerticallyResizable = true
+        noteTextView.isHorizontallyResizable = false
+        noteTextView.autoresizingMask = [.width]
+        noteTextView.textContainer?.widthTracksTextView = true
+        noteTextView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        noteTextView.font = NSFont.systemFont(ofSize: 13)
+        noteTextView.textContainerInset = NSSize(width: 6, height: 6)
+        noteTextView.drawsBackground = false
+        noteTextView.delegate = self
+        noteScroll.documentView = noteTextView
+        noteContainer.addSubview(noteScroll)
+        docView.addSubview(noteContainer)
+
+        metaLabel.font = NSFont.systemFont(ofSize: 11)
+        metaLabel.maximumNumberOfLines = 2
+        metaLabel.isSelectable = false
+        docView.addSubview(metaLabel)
     }
 
-    private func buildColorSwatches() {
-        colorSwatches.removeAll()
-        let options: [NodeColorId?] = NodeColorId.allCases.map { $0 as NodeColorId? } + [nil]
-        for (idx, colorOpt) in options.enumerated() {
-            let btn = NSButton(title: "", target: self, action: #selector(handleSwatchClick(_:)))
-            btn.isBordered = false
-            btn.tag = idx
-            btn.wantsLayer = true
-            btn.layer?.cornerRadius = 11
-            btn.toolTip = colorOpt?.displayName ?? "Keine Farbe"
-            btn.setAccessibilityLabel(colorOpt?.displayName ?? "Keine Farbe")
-            btn.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([
-                btn.widthAnchor.constraint(equalToConstant: 22),
-                btn.heightAnchor.constraint(equalToConstant: 22)
-            ])
-            colorStack.addArrangedSubview(btn)
-            colorSwatches.append((colorOpt, btn))
+    // MARK: - Etappe 2: Formula Preview & Snippet Insertion
+
+    private func updateFormulaPreview(for text: String) {
+        let shouldShow = text.contains("$")
+        let visibilityChanged = formulaPreviewBox.isHidden == shouldShow
+        formulaPreviewBox.isHidden = !shouldShow
+        guard shouldShow else {
+            if visibilityChanged { layoutScrollContent() }
+            return
+        }
+
+        let palette = MindmapTheme.palette(for: effectiveAppearance)
+        let segments = MathSupport.parseMathSegments(text)
+        let errors = segments.compactMap { seg -> String? in
+            guard seg.isMath else { return nil }
+            return MathSupport.validateLatex(seg.content)
+        }
+
+        if let firstErr = errors.first {
+            formulaPreviewBox.layer?.backgroundColor = palette.dangerSoft.cgColor
+            formulaPreviewBox.layer?.borderColor = palette.dangerBorder.cgColor
+            formulaPreviewLabel.textColor = palette.danger.nsColor
+            formulaPreviewLabel.stringValue = "Formelfehler: \(firstErr)"
+        } else {
+            formulaPreviewBox.layer?.backgroundColor = palette.surface.cgColor
+            formulaPreviewBox.layer?.borderColor = palette.borderSubtle.cgColor
+            formulaPreviewLabel.textColor = palette.text.nsColor
+            formulaPreviewLabel.stringValue = "Vorschau: \(MathSupport.displayText(for: text))"
+        }
+        if visibilityChanged {
+            layoutScrollContent()
         }
     }
 
+    private func insertFormulaSnippet(_ snippet: PhysicsFormulaSnippet) {
+        guard let nodeId = currentNodeId else { return }
+        let current = textBox.stringValue
+        let editor = textBox.textField.currentEditor() as? NSTextView
+        let ns = current as NSString
+        var range = editor?.selectedRange() ?? NSRange(location: ns.length, length: 0)
+        range.location = min(range.location, ns.length)
+        range.length = min(range.length, ns.length - range.location)
+
+        // Only the text before the caret decides whether the snippet needs its own `$...$`.
+        let insideMath = MathSupport.endsInsideMath(ns.substring(to: range.location))
+        let insertion = insideMath ? snippet.latex : "$\(snippet.latex)$"
+
+        let updated: String
+        if let editor = editor {
+            updated = ns.replacingCharacters(in: range, with: insertion)
+            editor.insertText(insertion, replacementRange: range)
+            let caret = range.location + (insertion as NSString).length - snippet.cursorBackOffset - (insideMath ? 0 : 1)
+            editor.setSelectedRange(NSRange(location: max(0, min(caret, (updated as NSString).length)), length: 0))
+        } else {
+            updated = (current.isEmpty || insideMath) ? current + insertion : "\(current) \(insertion)"
+            textBox.stringValue = updated
+        }
+
+        updateFormulaPreview(for: updated)
+        delegate?.inspectorDidRenameNode(nodeId, text: updated)
+    }
+
+    // MARK: - Section Rebuilders
+
     private func updateSwatchSelection(selected: NodeColorId?) {
+        for swatch in colorSwatches {
+            swatch.isSelected = (swatch.colorId == selected)
+        }
+    }
+
+    private func rebuildAttachments(node: MindmapNode?) {
+        for v in attachmentRowViews { v.removeFromSuperview() }
+        attachmentRowViews.removeAll(keepingCapacity: true)
+
         let palette = MindmapTheme.palette(for: effectiveAppearance)
-        for (colorOpt, btn) in colorSwatches {
-            if let c = colorOpt {
-                btn.layer?.backgroundColor = MindmapTheme.branchTokens(for: c, appearance: effectiveAppearance).line.cgColor
-            } else {
-                btn.layer?.backgroundColor = palette.surface.cgColor
-            }
-            let isSelected = (colorOpt == selected)
-            btn.layer?.borderWidth = isSelected ? 2.5 : 1.0
-            btn.layer?.borderColor = isSelected ? palette.nodeSelectedRing.cgColor : palette.borderMedium.cgColor
+        guard let node = node else { return }
+        if node.attachments.isEmpty {
+            let none = makeMutedLabel("Keine Bilder oder Skizzen", palette: palette)
+            docView.addSubview(none)
+            attachmentRowViews.append(none)
+            return
+        }
+
+        for att in node.attachments {
+            let label = (att.type == .sketch ? "Skizze: " : "Bild: ") + (att.alt?.isEmpty == false ? (att.alt ?? att.filename) : att.filename)
+            let row = InspectorItemRow(
+                title: label,
+                onClick: { [weak self] in self?.delegate?.inspectorDidClickAttachment(nodeId: node.id, attachment: att) },
+                onRemove: { [weak self] in self?.delegate?.inspectorDidRemoveAttachment(nodeId: node.id, attachment: att) }
+            )
+            docView.addSubview(row)
+            attachmentRowViews.append(row)
+        }
+    }
+
+    private func rebuildPaperlessLinks(node: MindmapNode?) {
+        for v in paperlessRowViews { v.removeFromSuperview() }
+        paperlessRowViews.removeAll(keepingCapacity: true)
+
+        let palette = MindmapTheme.palette(for: effectiveAppearance)
+        guard let node = node else { return }
+        if node.paperlessLinks.isEmpty {
+            let none = makeMutedLabel("Keine Paperless-Dokumente", palette: palette)
+            docView.addSubview(none)
+            paperlessRowViews.append(none)
+            return
+        }
+
+        for link in node.paperlessLinks {
+            let meta = [link.correspondent, link.documentType].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+            let label = meta.isEmpty ? link.title : "\(link.title) (\(meta))"
+            let row = InspectorItemRow(
+                title: label,
+                onClick: { [weak self] in self?.delegate?.inspectorDidOpenPaperlessLink(link) },
+                onRemove: { [weak self] in self?.delegate?.inspectorDidRemovePaperlessLink(nodeId: node.id, documentId: link.documentId) }
+            )
+            docView.addSubview(row)
+            paperlessRowViews.append(row)
         }
     }
 
     private func rebuildLinks(document: MindmapDocument, nodeId: String?) {
-        for sub in linksStack.arrangedSubviews {
-            linksStack.removeArrangedSubview(sub)
-            sub.removeFromSuperview()
-        }
+        for view in linkRowViews { view.removeFromSuperview() }
+        linkRowViews.removeAll(keepingCapacity: true)
+
         let palette = MindmapTheme.palette(for: effectiveAppearance)
         guard let nodeId = nodeId else { return }
 
         let relevant = document.crossLinks.filter { $0.fromId == nodeId || $0.toId == nodeId }
         if relevant.isEmpty {
-            let none = NSTextField(labelWithString: "Keine Querverbindungen")
-            none.font = NSFont.systemFont(ofSize: 12)
-            none.textColor = palette.textOnGlassSecondary.nsColor
-            linksStack.addArrangedSubview(none)
+            let none = makeMutedLabel("Keine Querverbindungen", palette: palette)
+            docView.addSubview(none)
+            linkRowViews.append(none)
             return
         }
 
@@ -329,107 +507,225 @@ final class InspectorView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
             let otherId = (link.fromId == nodeId) ? link.toId : link.fromId
             let otherText = document.nodes[otherId]?.text ?? otherId
             let labelSuffix = link.label.isEmpty ? "" : " (\(link.label))"
-
-            let row = NSView()
-            row.wantsLayer = true
-            row.layer?.cornerRadius = 8
-            row.layer?.backgroundColor = palette.glassBtn.cgColor
-            row.translatesAutoresizingMaskIntoConstraints = false
-
-            let lbl = NSTextField(labelWithString: "→ \(otherText)\(labelSuffix)")
-            lbl.font = NSFont.systemFont(ofSize: 12)
-            lbl.textColor = palette.textOnGlass.nsColor
-            lbl.lineBreakMode = .byTruncatingTail
-            lbl.translatesAutoresizingMaskIntoConstraints = false
-
-            let removeBtn = GlassActionButton(icon: .close, tooltip: "Verbindung entfernen", target: self, action: #selector(handleRemoveLink(_:)))
-            removeBtn.identifier = NSUserInterfaceItemIdentifier(link.id)
-            removeBtn.cornerRadius = 8
-            removeBtn.translatesAutoresizingMaskIntoConstraints = false
-
-            row.addSubview(lbl)
-            row.addSubview(removeBtn)
-
-            NSLayoutConstraint.activate([
-                row.heightAnchor.constraint(equalToConstant: 28),
-                lbl.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 8),
-                lbl.centerYAnchor.constraint(equalTo: row.centerYAnchor),
-                lbl.trailingAnchor.constraint(lessThanOrEqualTo: removeBtn.leadingAnchor, constant: -4),
-                removeBtn.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -4),
-                removeBtn.centerYAnchor.constraint(equalTo: row.centerYAnchor),
-                removeBtn.widthAnchor.constraint(equalToConstant: 22),
-                removeBtn.heightAnchor.constraint(equalToConstant: 22)
-            ])
-            linksStack.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: linksStack.widthAnchor).isActive = true
+            let row = InspectorItemRow(
+                title: "→ \(MathSupport.displayText(for: otherText))\(labelSuffix)",
+                onClick: nil,
+                onRemove: { [weak self] in self?.delegate?.inspectorDidRemoveCrossLink(id: link.id) }
+            )
+            docView.addSubview(row)
+            linkRowViews.append(row)
         }
+    }
+
+    private func makeMutedLabel(_ text: String, palette: MindmapPalette) -> NSTextField {
+        let lbl = NSTextField(labelWithString: text)
+        lbl.font = NSFont.systemFont(ofSize: 12)
+        lbl.textColor = palette.textOnGlassSecondary.nsColor
+        lbl.isSelectable = false
+        return lbl
+    }
+
+    // MARK: - Classic Frame Layout inside FlippedDocumentView
+
+    private func layoutScrollContent() {
+        let width = max(200, scrollView.contentView.bounds.width)
+        let pad: CGFloat = 14
+        let innerW = width - pad * 2
+        var y: CGFloat = 6
+
+        textLabel.frame = NSRect(x: pad, y: y, width: innerW, height: 16)
+        y += 22
+        textBox.frame = NSRect(x: pad, y: y, width: innerW, height: 32)
+        y += 38
+
+        if !formulaPreviewBox.isHidden {
+            let previewH: CGFloat = 34
+            formulaPreviewBox.frame = NSRect(x: pad, y: y, width: innerW, height: previewH)
+            formulaPreviewLabel.frame = NSRect(x: 8, y: 7, width: innerW - 16, height: previewH - 14)
+            y += previewH + 8
+        }
+
+        // Formula snippet buttons wrapped into rows
+        let barHeight = layoutChipWrap(buttons: primarySnippetButtons + [greekToggleButton], in: formulaBarContainer, width: innerW)
+        formulaBarContainer.frame = NSRect(x: pad, y: y, width: innerW, height: barHeight)
+        y += barHeight + 6
+
+        if showGreekPalette {
+            let greekH = layoutChipWrap(buttons: greekSnippetButtons, in: greekRowContainer, width: innerW)
+            greekRowContainer.frame = NSRect(x: pad, y: y, width: innerW, height: greekH)
+            y += greekH + 8
+        }
+
+        y += 8
+        colorLabel.frame = NSRect(x: pad, y: y, width: innerW, height: 16)
+        y += 24
+        var sx = pad
+        for swatch in colorSwatches {
+            swatch.frame = NSRect(x: sx, y: y, width: 22, height: 22)
+            sx += 28
+        }
+        y += 36
+
+        taskToggle.frame = NSRect(x: pad, y: y, width: innerW, height: 24)
+        y += 30
+        doneToggle.frame = NSRect(x: pad + 18, y: y, width: innerW - 18, height: 24)
+        y += 30
+        collapseToggle.frame = NSRect(x: pad, y: y, width: innerW, height: 24)
+        y += 36
+
+        // Etappe 3: Attachments
+        attachmentsLabel.frame = NSRect(x: pad, y: y + 4, width: innerW - 134, height: 16)
+        addImageButton.frame = NSRect(x: width - pad - 130, y: y, width: 60, height: 26)
+        addSketchButton.frame = NSRect(x: width - pad - 66, y: y, width: 66, height: 26)
+        y += 32
+        for row in attachmentRowViews {
+            let h: CGFloat = (row is InspectorItemRow) ? 30 : 18
+            row.frame = NSRect(x: pad, y: y, width: innerW, height: h)
+            y += h + 4
+        }
+        y += 10
+
+        // Etappe 4: Paperless
+        paperlessLabel.frame = NSRect(x: pad, y: y + 4, width: innerW - 102, height: 16)
+        addPaperlessButton.frame = NSRect(x: width - pad - 96, y: y, width: 96, height: 26)
+        y += 32
+        for row in paperlessRowViews {
+            let h: CGFloat = (row is InspectorItemRow) ? 30 : 18
+            row.frame = NSRect(x: pad, y: y, width: innerW, height: h)
+            y += h + 4
+        }
+        y += 10
+
+        // Cross-links
+        linksLabel.frame = NSRect(x: pad, y: y + 4, width: innerW - 104, height: 16)
+        addLinkButton.frame = NSRect(x: width - pad - 96, y: y, width: 96, height: 26)
+        y += 32
+        for row in linkRowViews {
+            let h: CGFloat = (row is InspectorItemRow) ? 30 : 18
+            row.frame = NSRect(x: pad, y: y, width: innerW, height: h)
+            y += h + 4
+        }
+        y += 12
+
+        // Note
+        noteLabel.frame = NSRect(x: pad, y: y, width: innerW, height: 16)
+        y += 22
+        let noteH: CGFloat = 104
+        noteContainer.frame = NSRect(x: pad, y: y, width: innerW, height: noteH)
+        noteScroll.frame = noteContainer.bounds.insetBy(dx: 2, dy: 2)
+        let noteSize = noteScroll.contentSize
+        noteTextView.minSize = NSSize(width: 0, height: noteSize.height)
+        noteTextView.setFrameSize(NSSize(width: noteSize.width, height: max(noteSize.height, noteTextView.frame.height)))
+        noteTextView.sizeToFit()
+        y += noteH + 14
+
+        metaLabel.frame = NSRect(x: pad, y: y, width: innerW, height: 32)
+        y += 40
+
+        let minH = scrollView.contentView.bounds.height
+        docView.frame = NSRect(x: 0, y: 0, width: width, height: max(minH, y))
+    }
+
+    private func layoutChipWrap(buttons: [CustomButton], in container: NSView, width: CGFloat) -> CGFloat {
+        var cx: CGFloat = 0
+        var cy: CGFloat = 0
+        let chipH: CGFloat = 24
+        let gap: CGFloat = 4
+
+        for btn in buttons {
+            let chipW = max(28, min(56, ceil(btn.intrinsicContentSize.width)))
+            if cx > 0 && cx + chipW > width {
+                cx = 0
+                cy += chipH + gap
+            }
+            btn.frame = NSRect(x: cx, y: cy, width: chipW, height: chipH)
+            cx += chipW + gap
+        }
+        return cy + chipH
     }
 
     private func applyColors() {
         let palette = MindmapTheme.palette(for: effectiveAppearance)
         headerLabel.textColor = palette.textOnGlass.nsColor
-        for lbl in [textLabel, colorLabel, linksLabel, noteLabel, metaLabel] {
+        for lbl in [textLabel, colorLabel, attachmentsLabel, paperlessLabel, linksLabel, noteLabel, metaLabel] {
             lbl.textColor = palette.textOnGlassSecondary.nsColor
         }
-        textField.backgroundColor = palette.surface.nsColor
-        textField.textColor = palette.text.nsColor
-        textField.layer?.borderWidth = 1
-        textField.layer?.borderColor = palette.borderSubtle.cgColor
-
-        noteScroll.backgroundColor = palette.surface.nsColor
-        noteScroll.layer?.borderWidth = 1
-        noteScroll.layer?.borderColor = palette.borderSubtle.cgColor
-        noteTextView.backgroundColor = palette.surface.nsColor
+        textBox.applyColors()
+        updateFormulaPreview(for: textBox.stringValue)
+        noteContainer.layer?.backgroundColor = palette.surface.cgColor
+        noteContainer.layer?.borderColor = palette.borderSubtle.cgColor
         noteTextView.textColor = palette.text.nsColor
         noteTextView.insertionPointColor = palette.accentText.nsColor
-    }
-
-    // MARK: - Actions
-
-    @objc private func handleClose() {
-        delegate?.inspectorDidClose()
-    }
-
-    @objc private func handleSwatchClick(_ sender: NSButton) {
-        guard let nodeId = currentNodeId, sender.tag >= 0, sender.tag < colorSwatches.count else { return }
-        delegate?.inspectorDidSetColor(nodeId, color: colorSwatches[sender.tag].0)
-    }
-
-    @objc private func handleToggleTask() {
-        guard !isUpdatingUI, let nodeId = currentNodeId else { return }
-        delegate?.inspectorDidToggleTask(nodeId)
-    }
-
-    @objc private func handleToggleDone() {
-        guard !isUpdatingUI, let nodeId = currentNodeId else { return }
-        delegate?.inspectorDidToggleTaskChecked(nodeId)
-    }
-
-    @objc private func handleToggleCollapse() {
-        guard !isUpdatingUI, let nodeId = currentNodeId else { return }
-        delegate?.inspectorDidToggleCollapse(nodeId)
-    }
-
-    @objc private func handleAddLink() {
-        guard let nodeId = currentNodeId else { return }
-        delegate?.inspectorDidRequestAddCrossLink(from: nodeId)
-    }
-
-    @objc private func handleRemoveLink(_ sender: NSButton) {
-        guard let id = sender.identifier?.rawValue else { return }
-        delegate?.inspectorDidRemoveCrossLink(id: id)
-    }
-
-    func controlTextDidEndEditing(_ obj: Notification) {
-        guard !isUpdatingUI, let nodeId = currentNodeId else { return }
-        let trimmed = textField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty {
-            delegate?.inspectorDidRenameNode(nodeId, text: trimmed)
-        }
+        for swatch in colorSwatches { swatch.needsDisplay = true }
     }
 
     func textDidChange(_ notification: Notification) {
         guard !isUpdatingUI, let nodeId = currentNodeId else { return }
         delegate?.inspectorDidUpdateNote(nodeId, note: noteTextView.string)
+    }
+}
+
+private final class InspectorItemRow: NSView {
+    private let titleLabel: NSTextField
+    private let removeButton: CustomButton
+    private let onClick: (() -> Void)?
+
+    init(title: String, onClick: (() -> Void)?, onRemove: @escaping () -> Void) {
+        self.titleLabel = NSTextField(labelWithString: title)
+        self.removeButton = CustomButton(icon: .close, iconSize: 11, tooltip: "Entfernen", style: .glassSubtle, cornerRadius: 8, onClick: onRemove)
+        self.onClick = onClick
+        super.init(frame: .zero)
+
+        wantsLayer = true
+        layer?.cornerRadius = 8
+        layer?.cornerCurve = .continuous
+
+        titleLabel.font = NSFont.systemFont(ofSize: 12)
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.isSelectable = false
+
+        addSubview(titleLabel)
+        addSubview(removeButton)
+        applyColors()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
+
+    override var isFlipped: Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        return hit === removeButton ? hit : self
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        if newSize != frame.size { needsLayout = true }
+        super.setFrameSize(newSize)
+    }
+
+    override func layout() {
+        super.layout()
+        let w = bounds.width
+        let h = bounds.height
+        removeButton.frame = NSRect(x: w - 26, y: floor((h - 22) / 2), width: 22, height: 22)
+        titleLabel.frame = NSRect(x: 8, y: floor((h - 15) / 2), width: max(20, w - 40), height: 15)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        if !removeButton.frame.contains(pt) && bounds.contains(pt) {
+            onClick?()
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyColors()
+    }
+
+    private func applyColors() {
+        let palette = MindmapTheme.palette(for: effectiveAppearance)
+        layer?.backgroundColor = palette.glassBtn.cgColor
+        titleLabel.textColor = palette.textOnGlass.nsColor
     }
 }

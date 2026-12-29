@@ -183,6 +183,8 @@
   --mm-dot-red: #ad3338;
   --mm-dot-purple: #6547b0;
   --mm-dot-slate: #525d6b;
+  --mm-sketch-ink: #1c1c1e;
+  --mm-sketch-paper: #ffffff;
 }
 
 /* ================= 8 ASTFARBEN – HELL ================= */
@@ -344,6 +346,8 @@
   --mm-dot-red: #f08f91;
   --mm-dot-purple: #b39ef0;
   --mm-dot-slate: #a3adba;
+  --mm-sketch-ink: #1c1c1e;
+  --mm-sketch-paper: #fafafc;
 }
 
 :root[data-theme='dark'] .mm-c1,
@@ -505,6 +509,8 @@
     --mm-dot-red: #f08f91;
     --mm-dot-purple: #b39ef0;
     --mm-dot-slate: #a3adba;
+    --mm-sketch-ink: #1c1c1e;
+    --mm-sketch-paper: #fafafc;
   }
 
   :root:not([data-theme='light']) .mm-c1,

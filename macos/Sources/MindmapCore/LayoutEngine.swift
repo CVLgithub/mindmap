@@ -3,12 +3,14 @@ import Foundation
 /// Automatic, overlap-free tree layout engine supporting `balanced` and `right` directions.
 public enum LayoutEngine {
 
-    /// Estimates node bounding box dimensions from text and node metadata (matching DESIGN.md §4.2).
+    /// Estimates node bounding box dimensions from text, math formulas, attachments, and paperless chips.
     public static func estimateNodeSize(
         text: String,
         depth: Int,
         hasTask: Bool = false,
-        hasProgressPill: Bool = false
+        hasProgressPill: Bool = false,
+        attachmentCount: Int = 0,
+        paperlessLinkCount: Int = 0
     ) -> CanvasSize {
         let minWidth: Double
         let minHeight: Double
@@ -18,10 +20,17 @@ public enum LayoutEngine {
         let charWidth: Double
         let lineHeight: Double
 
+        let segments = MathSupport.parseMathSegments(text)
+        let hasDisplayMath = segments.contains {
+            if case .displayMath = $0 { return true }
+            return false
+        }
+        let hasTallMath = hasDisplayMath || text.contains("\\frac") || text.contains("\\int") || text.contains("\\sum")
+
         if depth == 0 {
             minWidth = 160
             minHeight = 56
-            maxTextWidth = 360
+            maxTextWidth = hasDisplayMath ? 460 : 360
             padH = 20
             padV = 14
             charWidth = 11.2
@@ -29,7 +38,7 @@ public enum LayoutEngine {
         } else if depth == 1 {
             minWidth = 112
             minHeight = 44
-            maxTextWidth = 320
+            maxTextWidth = hasDisplayMath ? 420 : 320
             padH = 16
             padV = 10
             charWidth = 9.4
@@ -37,15 +46,16 @@ public enum LayoutEngine {
         } else {
             minWidth = 56
             minHeight = 36
-            maxTextWidth = 280
+            maxTextWidth = hasDisplayMath ? 380 : 280
             padH = 12
             padV = 8
             charWidth = 8.6
             lineHeight = 22
         }
 
+        let rendered = MathSupport.displayText(for: text)
         let extraWidth: Double = (hasTask ? 26 : 0) + (hasProgressPill ? 46 : 0)
-        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
+        let normalized = rendered.replacingOccurrences(of: "\r\n", with: "\n")
         let rawLines = normalized.isEmpty ? [""] : normalized.components(separatedBy: "\n")
 
         var maxLinePixelWidth: Double = 0
@@ -63,8 +73,17 @@ public enum LayoutEngine {
             }
         }
 
-        let width = max(minWidth, ceil(maxLinePixelWidth + padH * 2 + extraWidth))
-        let height = max(minHeight, ceil(Double(max(1, wrappedLineCount)) * lineHeight + padV * 2))
+        var extraHeight: Double = 0
+        if hasTallMath { extraHeight += 10 }
+        if attachmentCount > 0 { extraHeight += 86 }
+        if paperlessLinkCount > 0 { extraHeight += Double(min(paperlessLinkCount, 2)) * 24 + 6 }
+
+        var contentMinWidth = minWidth
+        if attachmentCount > 0 { contentMinWidth = max(contentMinWidth, 168) }
+        if paperlessLinkCount > 0 { contentMinWidth = max(contentMinWidth, 176) }
+
+        let width = max(contentMinWidth, ceil(maxLinePixelWidth + padH * 2 + extraWidth))
+        let height = max(minHeight, ceil(Double(max(1, wrappedLineCount)) * lineHeight + padV * 2 + extraHeight))
         return CanvasSize(width: width, height: height)
     }
 

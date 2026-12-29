@@ -188,3 +188,37 @@ Bei `PUT /api/maps/:id` übermittelt der Client `{ map, expectedRevision }`. Sti
 - `GET /api/trash` listet alle Einträge im Papierkorb.
 - `POST /api/trash/:id/restore` verschiebt den Ordner zurück nach `<DATA_DIR>/`. Ist die ursprüngliche ID zwischenzeitlich neu vergeben worden, wird automatisch ein freier Suffix (`-2`, `-3`, …) angehängt, `map.json` entsprechend aktualisiert, `.trash-meta.json` entfernt und `map.md` neu erzeugt.
 - Erst `DELETE /api/trash/:id` entfernt den Ordner endgültig vom Dateisystem.
+
+---
+
+## 7. Erweiterungen (Etappen 2–5)
+
+### Formeln (LaTeX-Segmentierung)
+
+- Knotentexte können Inline-Formeln (`$...$`, einzeilig) sowie abgesetzte Formeln (`$$...$$`, auch mehrzeilig) enthalten.
+- Maskierte Dollarzeichen (`\$`) bleiben als normales `$` erhalten; unabgeschlossene Delimiter fallen sicher auf normalen Text zurück.
+- `@mindmap/core` stellt `parseMathSegments()`, `hasMath()` und den Baustein-Katalog `PHYSICS_FORMULA_SNIPPETS` bereit und berücksichtigt hohe Formeln (`\frac`, `\int`, `\sum`, `$$...$$`) bereits in `estimateNodeSize()`.
+
+### Bilder & SVG-Skizzen (`<id>/assets/`)
+
+- Erlaubte MIME-Typen (max. 15 MiB pro Datei): `image/png`, `image/jpeg`, `image/webp`, `image/gif`, `image/svg+xml`.
+- Dateinamen unterliegen der strengen Regel `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$` (kein `..`, kein `/`).
+- Endpunkte:
+  - `POST /api/maps/:id/assets` (`multipart/form-data` für Bilder oder JSON `{ type: "sketch", svg, width?, height?, alt?, filename? }` für SVG-Skizzen)
+  - `PUT /api/maps/:id/assets/:filename` (atomares Aktualisieren bestehender `.svg`-Skizzen via JSON `{ svg }` oder `image/svg+xml`)
+  - `GET /api/maps/:id/assets/:filename` (mit `X-Content-Type-Options: nosniff`; Bilder `Cache-Control: private, max-age=60`, SVGs `no-cache`)
+  - `DELETE /api/maps/:id/assets/:filename`
+
+### Paperless-ngx Read-Only-Proxy
+
+- Konfiguration über `PAPERLESS_URL` (Standard `https://paperless.pi`) und optionales `PAPERLESS_TOKEN` (wird niemals geloggt oder an den Client ausgeliefert).
+- Ausschließlich lesende `GET`-Anfragen mit strikter TLS-Prüfung (`NODE_EXTRA_CA_CERTS`) und kurzem Timeout (4 s).
+- Endpunkte: `GET /api/paperless/status` und `GET /api/paperless/search?q=...` (inkl. lokal für 5 Minuten gecachter Auflösung von Korrespondenten und Dokumenttypen sowie graceful degradation im Offline-Fall).
+
+### Import/Export, globaler Suchindex, ZIP-Backup & Versionsvorschau
+
+- **Markdown & Freeplane (`.mm`)**: Verlustarmer Roundtrip über `parseMarkdownToMindmap`, `exportToFreeplaneXml` und `importFromFreeplaneXml` in `@mindmap/core` sowie die Server-Endpunkte `POST /api/import/markdown`, `POST /api/import/freeplane`, `GET /api/maps/:id/export/markdown` und `GET /api/maps/:id/export/freeplane`.
+- **Globaler In-Memory-Suchindex** (keine Datenbank): `GET /api/search?q=...` durchsucht Titel, Knotentexte, Notizen, Querverbindungen und Paperless-Verknüpfungen über alle aktiven Mindmaps; `POST /api/search/rebuild` baut den Index jederzeit aus `daten/*/map.json` neu auf.
+- **ZIP-Gesamtexport**: `GET /api/export/zip` liefert alle aktiven Mindmaps (`<id>/map.json`, `<id>/map.md`, `<id>/assets/*`) als `mindmaps-backup.zip`.
+- **Versionsvorschau**: `GET /api/maps/:id/history/:versionId` liefert den vollständigen historischen `MindmapDocument`-Stand zur Vorschau vor einem `restore`.
+

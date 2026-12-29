@@ -314,3 +314,134 @@ export function IconHome({ size = 20, className }: IconProps): React.ReactElemen
     </svg>
   );
 }
+
+export function IconImage({ size = 20, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)}>
+      <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+      <circle cx="9" cy="9.5" r="1.5" />
+      <path d="M20.5 15.5l-4.5-4.5-6 6" />
+      <path d="M12.5 14.5l-2.5-2.5-5.5 5.5" />
+    </svg>
+  );
+}
+
+export function IconCamera({ size = 20, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M4.5 8.5A2 2 0 0 1 6.5 6.5h2l1.2-2h4.6l1.2 2h2a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2V8.5z" />
+      <circle cx="12" cy="12.8" r="3.2" />
+    </svg>
+  );
+}
+
+export function IconBrush({ size = 20, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M18.5 3.5a2.1 2.1 0 0 1 2 2.2c0 .6-.2 1.2-.7 1.6L11 16.2l-3.2-3.2L16.7 4.1a2.1 2.1 0 0 1 1.8-.6z" />
+      <path d="M7.8 13C5.8 13.5 4.8 15 4.2 17.3c-.3 1.1-.8 2-1.7 2.4 2.2.8 5.2.6 6.8-1 1-1 1.4-2.1 1.7-2.5" />
+    </svg>
+  );
+}
+
+export function IconEraser({ size = 20, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M14.5 4.5l5 5-8.5 8.5H6.5l-2.5-2.5 10.5-11z" />
+      <path d="M9.5 9.5l5 5" />
+      <path d="M11 18h8.5" />
+    </svg>
+  );
+}
+
+export function IconDocument({ size = 20, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M6.5 3.5h7.5L18.5 8v12a1.5 1.5 0 0 1-1.5 1.5h-10.5A1.5 1.5 0 0 1 5 20V5a1.5 1.5 0 0 1 1.5-1.5z" />
+      <path d="M14 3.5V8h4.5" />
+      <path d="M8.5 12h7M8.5 15.5h5" />
+    </svg>
+  );
+}
+
+export function IconExternalLink({ size = 16, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M14 4.5h5.5V10" />
+      <path d="M19.5 4.5L11 13" />
+      <path d="M16.5 13.5v4.5a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 18V9A1.5 1.5 0 0 1 6 7.5h4.5" />
+    </svg>
+  );
+}
+
+export function IconHistory({ size = 20, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M4.5 12a7.5 7.5 0 1 0 2.1-5.2L4.5 9" />
+      <path d="M4.5 4.5V9H9" />
+      <path d="M12 8.5v4l2.8 1.6" />
+    </svg>
+  );
+}
+
+export function IconDownload({ size = 20, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M12 4.5v10.5" />
+      <path d="M7.5 11l4.5 4.5 4.5-4.5" />
+      <path d="M5 19.5h14" />
+    </svg>
+  );
+}
+
+export function IconUpload({ size = 20, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M12 15V4.5" />
+      <path d="M7.5 9L12 4.5 16.5 9" />
+      <path d="M5 19.5h14" />
+    </svg>
+  );
+}
+
+export function IconOutline({ size = 18, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M4.5 6.5h15" />
+      <path d="M8.5 12h11" />
+      <path d="M8.5 17.5h11" />
+      <circle cx="5" cy="12" r="1" fill="currentColor" stroke="none" />
+      <circle cx="5" cy="17.5" r="1" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+export function IconMindmap({ size = 18, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)}>
+      <rect x="3.5" y="9.5" width="5.5" height="5" rx="1.5" />
+      <rect x="14.5" y="4.5" width="6" height="4.5" rx="1.5" />
+      <rect x="14.5" y="15" width="6" height="4.5" rx="1.5" />
+      <path d="M9 12c2.5 0 2.5-5.2 5.5-5.2" />
+      <path d="M9 12c2.5 0 2.5 5.2 5.5 5.2" />
+    </svg>
+  );
+}
+
+export function IconIndent({ size = 18, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M4 6h16M10 12h10M10 18h10" />
+      <path d="M4 10l3 2-3 2" />
+    </svg>
+  );
+}
+
+export function IconOutdent({ size = 18, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M4 6h16M10 12h10M10 18h10" />
+      <path d="M7 10l-3 2 3 2" />
+    </svg>
+  );
+}
