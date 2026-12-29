@@ -60,7 +60,8 @@ export function StartScreen({
 }: StartScreenProps): React.ReactElement {
   const [query, setQuery] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
-  const [rowMenuId, setRowMenuId] = useState<string | null>(null);
+  // The map opened last is listed twice, so the section belongs to the key
+  const [openRowMenu, setOpenRowMenu] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -86,12 +87,13 @@ export function StartScreen({
     return maps.find((m) => m.id === lastOpenedMapId) ?? null;
   }, [lastOpenedMapId, maps, query]);
 
-  const renderMapRow = (map: MapSummary, isLast: boolean) => {
+  const renderMapRow = (section: string, map: MapSummary, isLast: boolean) => {
     const meta = metaById[map.id];
     const dots = meta?.branchColors ?? [];
     const hasTasks = Boolean(meta && meta.taskTotal > 0);
     const allDone = Boolean(meta && meta.taskTotal > 0 && meta.taskDone === meta.taskTotal);
-    const rowMenuActive = rowMenuId === map.id;
+    const rowKey = `${section}/${map.id}`;
+    const rowMenuActive = openRowMenu === rowKey;
 
     return (
       <div
@@ -147,14 +149,14 @@ export function StartScreen({
             aria-expanded={rowMenuActive}
             onClick={(e) => {
               e.stopPropagation();
-              setRowMenuId((prev) => (prev === map.id ? null : map.id));
+              setOpenRowMenu((prev) => (prev === rowKey ? null : rowKey));
             }}
           >
             <IconMore size={18} />
           </button>
 
           {rowMenuActive && (
-            <Menu className="mm-popover mm-list-row-menu" onClose={() => setRowMenuId(null)}>
+            <Menu className="mm-popover mm-list-row-menu" onClose={() => setOpenRowMenu(null)}>
               <MenuItem
                 icon={<IconDuplicate size={16} />}
                 label="Duplizieren"
@@ -287,7 +289,7 @@ export function StartScreen({
           <section className="mm-list-section" aria-label="Weiterarbeiten">
             <h2 className="mm-section-heading">Weiterarbeiten</h2>
             <div className="mm-list-group">
-              {renderMapRow(lastOpenedMap, true)}
+              {renderMapRow('last', lastOpenedMap, true)}
             </div>
           </section>
         )}
@@ -296,7 +298,7 @@ export function StartScreen({
           <section className="mm-list-section" aria-label="Schnellnotizen">
             <h2 className="mm-section-heading">Schnellnotizen</h2>
             <div className="mm-list-group">
-              {renderMapRow(quickNotesMap, true)}
+              {renderMapRow('notes', quickNotesMap, true)}
             </div>
           </section>
         )}
@@ -321,7 +323,7 @@ export function StartScreen({
           ) : (
             regularMaps.length > 0 && (
               <div className="mm-list-group">
-                {regularMaps.map((m, i) => renderMapRow(m, i === regularMaps.length - 1))}
+                {regularMaps.map((m, i) => renderMapRow('recent', m, i === regularMaps.length - 1))}
               </div>
             )
           )}
