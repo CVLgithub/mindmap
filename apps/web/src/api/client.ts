@@ -79,9 +79,13 @@ export interface GlobalSearchResultItem {
 }
 
 export class ApiNetworkError extends Error {
-  constructor(message = 'Server nicht erreichbar') {
+  /** Set if a proxy answered that the server is not available right now (502, 503, 504). */
+  readonly status: number | null;
+
+  constructor(message = 'Server nicht erreichbar', status: number | null = null) {
     super(message);
     this.name = 'ApiNetworkError';
+    this.status = status;
   }
 }
 
@@ -155,7 +159,10 @@ async function requestJson<T>(
 
   // Treat gateway / service unavailable errors as transient network/restart errors
   if (response.status === 502 || response.status === 503 || response.status === 504) {
-    throw new ApiNetworkError(`Server vorübergehend nicht erreichbar (${response.status})`);
+    throw new ApiNetworkError(
+      `Server vorübergehend nicht erreichbar (${response.status})`,
+      response.status,
+    );
   }
 
   let data: unknown = null;

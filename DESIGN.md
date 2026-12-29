@@ -731,7 +731,18 @@ Punkt 8 px in der Titel-Kapsel (iPhone: nur Punkt, Tippen zeigt einen Toast mit 
 | Gespeichert | gefüllt `--mm-success` | „Gespeichert“ | Tooltip „Zuletzt gespeichert um 14:32“ |
 | Speichert… | Ring 1,5 px `--mm-accent`, pulsiert Deckkraft 1 → 0,35 (1,2 s, ohne bei „Bewegung reduzieren“) | „Speichert…“ | erscheint erst nach 400 ms, damit es bei schnellem Speichern nicht flackert |
 | Offline zwischengespeichert | Halbkreis gefüllt `--mm-warn` | „Offline gespeichert“ | Tooltip/Toast: „Auf diesem Gerät gesichert. Wird übertragen, sobald du online bist.“ |
+| Server-Fehler (5xx) | wie Offline | „Server-Fehler“ | „Server-Fehler, neuer Versuch läuft. Auf diesem Gerät gesichert.“ Abstand 2, 5, 15, dann 60 s |
+| Speicher des Browsers voll und Server nicht erreichbar | Dreieck `--mm-danger` | „Nicht gesichert“ (als Knopf) | bleibender Hinweis „Nicht gesichert. Speicher voll.“; Verlassen der Seite fragt nach |
+| Vom Server abgelehnt (400, 413) | Dreieck `--mm-danger` | „Nicht gespeichert“ (als Knopf) | kein neuer Versuch bis zur nächsten Änderung; bleibender Hinweis |
+| Mindmap gibt es auf dem Server nicht mehr (404) | Dreieck `--mm-danger` | „Gelöscht“ (als Knopf) | kein neuer Versuch; bleibender Hinweis „Diese Mindmap wurde gelöscht.“ |
 | Konflikt | Dreieck `--mm-danger` | „Konflikt“ (als Knopf) | Klick öffnet den Konflikt-Dialog; zusätzlich einmalig Toast „Diese Mindmap wurde woanders geändert. · Ansehen“ |
+
+Grundsatz: Eine Eingabe wird nie still verworfen, und der Status behauptet nie „Gespeichert“ oder „Offline gespeichert“, wenn das nicht stimmt.
+
+**Zustände mit Dreieck** brauchen eine Entscheidung. Ihr Hinweis ist ein Toast mit „Ansehen“, der bleibt, bis man darauf reagiert oder sich das Problem löst. Kurze Toasts verdecken ihn nur vorübergehend. Er erscheint auch auf der Startseite, dann mit dem Titel der Mindmap. „Ansehen“ und der Status öffnen den Dialog, von selbst öffnet er sich nie:
+
+- Gelöscht: „Diese Mindmap wurde gelöscht. Deine letzten Änderungen sind noch hier.“ → **„Als neue Mindmap speichern“** (↵), „Verwerfen“, „Später“.
+- Abgelehnt und Speicher voll: Grund in einem Satz → **„Als Datei sichern“** (↵, Freeplane-Datei), „Später“.
 
 ### 8.2 Konflikt-Dialog
 

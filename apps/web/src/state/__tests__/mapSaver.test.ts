@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMindmap, renameNode, type MindmapDocument } from '@mindmap/core';
-import { ApiConflictError, ApiNetworkError } from '../../api/client';
+import { ApiConflictError, ApiError, ApiNetworkError } from '../../api/client';
 import { MapSaver, type PendingStore } from '../mapSaver';
 import type { PendingSaveEntry } from '../storage';
 
@@ -10,6 +10,8 @@ class FakeServer {
   readonly received: string[] = [];
   offline = false;
   loseNextAnswer = false;
+  /** While set, every save fails with it. */
+  error: Error | null = null;
   /** While set, answers wait until release() is called. */
   private gate: { promise: Promise<void>; open: () => void } | null = null;
 
@@ -32,6 +34,7 @@ class FakeServer {
   save = async (id: string, doc: MindmapDocument, expected: number): Promise<MindmapDocument> => {
     if (this.offline) throw new ApiNetworkError();
     this.received.push(text(doc));
+    if (this.error) throw this.error;
     const gate = this.gate;
     const answer = this.apply(id, doc, expected);
     if (gate) await gate.promise;
@@ -62,8 +65,10 @@ class FakeServer {
 
 class MemoryStore implements PendingStore {
   readonly entries = new Map<string, string>();
-  save(entry: PendingSaveEntry): void {
-    this.entries.set(entry.mapId, JSON.stringify(entry));
+  full = false;
+  save(entry: PendingSaveEntry): boolean {
+    if (!this.full) this.entries.set(entry.mapId, JSON.stringify(entry));
+    return !this.full;
   }
   load(mapId: string): PendingSaveEntry | null {
     const raw = this.entries.get(mapId);
@@ -263,6 +268,84 @@ describe('MapSaver: failures', () => {
     server.release();
     await settle();
     expect(text(store.load('m')!.doc)).toBe('Anderer Tab');
+  });
+});
+
+describe('MapSaver: changes that cannot arrive (S4-06)', () => {
+  it('stops for a deleted map and keeps the changes', async () => {
+    server.error = new ApiError(404, 'not_found', 'Map not found.');
+    saver.change(write(base, 'A'));
+    await settle(500);
+    expect(saver.state('m').status).toBe('deleted');
+    saver.change(write(base, 'B'));
+    await settle(200_000);
+    expect(server.received).toEqual(['A']);
+    expect(text(store.load('m')!.doc)).toBe('B');
+    expect(text(saver.waitingForDecision()[0]!.doc)).toBe('B');
+
+    saver = start(); // also after a restart, for a map that is in no list any more
+    saver.resume();
+    await settle();
+    expect(saver.waitingForDecision()[0]!.state.status).toBe('deleted');
+    saver.discard('m');
+    expect(saver.waitingForDecision()).toEqual([]);
+  });
+
+  it.each([400, 413])('does not repeat a version the server rejects with %i', async (status) => {
+    server.error = new ApiError(status, 'bad_request', 'No.');
+    saver.change(write(base, 'A'));
+    await settle(200_000);
+    expect(server.received).toEqual(['A']);
+    expect(saver.state('m')).toMatchObject({ status: 'failed', rejectedWith: status });
+
+    server.error = null; // the next change may be fine again
+    saver.change(write(base, 'B'));
+    await settle(500);
+    expect(saver.state('m')).toMatchObject({ status: 'saved', rejectedWith: null });
+    expect(server.text()).toBe('B');
+  });
+
+  it.each([
+    ['500', new ApiError(500, 'internal_error', 'Oops')],
+    ['503', new ApiNetworkError('Neustart', 503)],
+  ])('repeats after a server error %s with growing pauses, not as "offline"', async (_n, error) => {
+    server.error = error;
+    saver.change(write(base, 'A'));
+    await settle(450);
+    expect(saver.state('m').status).toBe('retrying');
+    for (const [seconds, attempts] of [[2, 2], [5, 3], [15, 4], [60, 5], [60, 6]] as const) {
+      await settle(seconds * 1000);
+      expect(server.received.length).toBe(attempts);
+    }
+    server.error = null;
+    await settle(60_000);
+    expect(saver.state('m').status).toBe('saved');
+  });
+
+  it('never claims to be stored if the browser storage is full', async () => {
+    store.full = true;
+    server.offline = true;
+    saver.change(write(base, 'A'));
+    expect(saver.hasUnsecured()).toBe(true);
+    await settle(500);
+    expect(saver.state('m').status).toBe('unsecured');
+    store.full = false; // room again
+    await settle(2000);
+    expect(saver.state('m').status).toBe('offline');
+    expect(text(store.load('m')!.doc)).toBe('A');
+    expect(saver.hasUnsecured()).toBe(false);
+    server.offline = false;
+    await settle(5000);
+    expect(server.text()).toBe('A');
+  });
+
+  it('a full storage does not matter while the server takes the changes', async () => {
+    store.full = true;
+    saver.change(write(base, 'A'));
+    await settle(500);
+    expect(statuses).not.toContain('unsecured');
+    expect(saver.state('m').status).toBe('saved');
+    expect(saver.hasUnsecured()).toBe(false);
   });
 });
 

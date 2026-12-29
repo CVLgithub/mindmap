@@ -5,6 +5,9 @@ const PENDING_PREFIX = 'mindmap:pending:';
 /** Kept apart from the pending entry because it changes without the document changing. */
 const SENT_PREFIX = 'mindmap:sent:';
 const CACHE_PREFIX = 'mindmap:cache:';
+/** Ids of the cached maps, last opened at the end. */
+const KEY_CACHE_ORDER = 'mm.cacheOrder';
+const MAX_CACHED_MAPS = 30;
 const META_PREFIX = 'mindmap:meta:';
 const KEY_THEME = 'mm.theme';
 const KEY_SIDEBAR = 'mm.sidebar';
@@ -39,11 +42,13 @@ function safeGet(key: string): string | null {
   }
 }
 
-function safeSet(key: string, value: string): void {
+/** Returns false if the browser refuses, usually because its storage is full. */
+function safeSet(key: string, value: string): boolean {
   try {
     window.localStorage.setItem(key, value);
+    return true;
   } catch {
-    /* ignore storage quota or private mode errors */
+    return false;
   }
 }
 
@@ -55,16 +60,55 @@ function safeRemove(key: string): void {
   }
 }
 
-export function savePending(entry: PendingSaveEntry): void {
+/** Cached maps, the one opened longest ago first. Maps cached by older versions come before all others. */
+function listCachedMapIds(): string[] {
+  let order: string[] = [];
+  try {
+    const parsed: unknown = JSON.parse(safeGet(KEY_CACHE_ORDER) ?? '[]');
+    if (Array.isArray(parsed)) order = parsed.filter((id): id is string => typeof id === 'string');
+  } catch {
+    /* start with an empty order */
+  }
+  const cached = listKeys(CACHE_PREFIX);
+  return [...cached.filter((id) => !order.includes(id)), ...order.filter((id) => cached.includes(id))];
+}
+
+/** Ids of all entries with this prefix. */
+function listKeys(prefix: string): string[] {
+  const ids: string[] = [];
+  try {
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const key = window.localStorage.key(i);
+      if (key?.startsWith(prefix)) ids.push(key.slice(prefix.length));
+    }
+  } catch {
+    /* no access to the storage */
+  }
+  return ids;
+}
+
+/** Makes room by dropping cached maps, oldest first. Unsent changes are never touched. */
+function setMakingRoom(key: string, value: string): boolean {
+  if (safeSet(key, value)) return true;
+  for (const id of listCachedMapIds()) {
+    safeRemove(`${CACHE_PREFIX}${id}`);
+    if (safeSet(key, value)) return true;
+  }
+  return false;
+}
+
+/** Returns false if the changes could not be stored on this device. */
+export function savePending(entry: PendingSaveEntry): boolean {
   const { sent, ...rest } = entry;
-  safeSet(`${PENDING_PREFIX}${entry.mapId}`, JSON.stringify(rest));
+  const stored = setMakingRoom(`${PENDING_PREFIX}${entry.mapId}`, JSON.stringify(rest));
   saveSentHashes(entry.mapId, sent ?? []);
   saveMapMetaFromDoc(entry.doc);
+  return stored;
 }
 
 export function saveSentHashes(mapId: string, hashes: string[]): void {
   const key = `${SENT_PREFIX}${mapId}`;
-  if (hashes.length > 0) safeSet(key, JSON.stringify(hashes));
+  if (hashes.length > 0) setMakingRoom(key, JSON.stringify(hashes));
   else safeRemove(key);
 }
 
@@ -102,24 +146,14 @@ export function clearPending(mapId: string): void {
 }
 
 export function listPendingEntries(): PendingSaveEntry[] {
-  const result: PendingSaveEntry[] = [];
-  try {
-    for (let i = 0; i < window.localStorage.length; i++) {
-      const key = window.localStorage.key(i);
-      if (key && key.startsWith(PENDING_PREFIX)) {
-        const mapId = key.slice(PENDING_PREFIX.length);
-        const entry = loadPending(mapId);
-        if (entry) result.push(entry);
-      }
-    }
-  } catch {
-    /* ignore */
-  }
-  return result;
+  return listKeys(PENDING_PREFIX).flatMap((mapId) => loadPending(mapId) ?? []);
 }
 
 export function saveOfflineCache(doc: MindmapDocument): void {
-  safeSet(`${CACHE_PREFIX}${doc.id}`, JSON.stringify(doc));
+  const ids = [...listCachedMapIds().filter((id) => id !== doc.id), doc.id];
+  while (ids.length > MAX_CACHED_MAPS) safeRemove(`${CACHE_PREFIX}${ids.shift()}`);
+  setMakingRoom(`${CACHE_PREFIX}${doc.id}`, JSON.stringify(doc));
+  safeSet(KEY_CACHE_ORDER, JSON.stringify(ids));
   saveMapMetaFromDoc(doc);
 }
 

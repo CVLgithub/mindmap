@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { SaveStatus } from '../state/useMindmapSession';
+import { needsDecision, type SaveStatus } from '../state/mapSaver';
+import { SAVE_STATUS_LABEL, saveStatusHint } from '../state/saveStatusText';
 import type { ThemePreference } from '../state/storage';
-import { formatTime, formatZoomPercent } from '../utils/format';
+import { formatZoomPercent } from '../utils/format';
 import {
   IconChevronLeft,
   IconDownload,
@@ -57,7 +58,7 @@ export interface TopbarProps {
   onOpenImportExport: () => void;
   onOpenHistory: () => void;
   onOpenTrash: () => void;
-  onOpenConflict: () => void;
+  onOpenSaveProblem: () => void;
   onStatusTap: (message: string) => void;
 }
 
@@ -65,7 +66,7 @@ function StatusGlyph({ status }: { status: SaveStatus }): React.ReactElement {
   if (status === 'saving') {
     return <span className="mm-status-dot mm-status-dot--saving" aria-hidden="true" />;
   }
-  if (status === 'offline') {
+  if (status === 'offline' || status === 'retrying') {
     return (
       <svg
         width="10"
@@ -79,7 +80,7 @@ function StatusGlyph({ status }: { status: SaveStatus }): React.ReactElement {
       </svg>
     );
   }
-  if (status === 'conflict') {
+  if (needsDecision(status)) {
     return (
       <svg
         width="11"
@@ -129,7 +130,7 @@ export function Topbar({
   onOpenImportExport,
   onOpenHistory,
   onOpenTrash,
-  onOpenConflict,
+  onOpenSaveProblem,
   onStatusTap,
 }: TopbarProps): React.ReactElement {
   const [editingTitle, setEditingTitle] = useState(false);
@@ -172,29 +173,13 @@ export function Topbar({
     }
   };
 
-  const statusLabel =
-    saveStatus === 'saved'
-      ? 'Gespeichert'
-      : saveStatus === 'saving'
-        ? 'Speichert…'
-        : saveStatus === 'offline'
-          ? 'Offline gespeichert'
-          : 'Konflikt';
-
-  const statusTooltip =
-    saveStatus === 'saved'
-      ? lastSavedAt
-        ? `Zuletzt gespeichert um ${formatTime(lastSavedAt)}`
-        : 'Gespeichert'
-      : saveStatus === 'saving'
-        ? 'Änderungen werden gespeichert'
-        : saveStatus === 'offline'
-          ? 'Auf diesem Gerät gesichert. Wird übertragen, sobald du online bist.'
-          : 'Diese Mindmap wurde woanders geändert. Tippen zum Vergleichen.';
+  const statusLabel = SAVE_STATUS_LABEL[saveStatus];
+  const statusTooltip = saveStatusHint(saveStatus, lastSavedAt);
+  const statusNeedsDecision = needsDecision(saveStatus);
 
   const handleStatusClick = () => {
-    if (saveStatus === 'conflict') {
-      onOpenConflict();
+    if (statusNeedsDecision) {
+      onOpenSaveProblem();
     } else {
       onStatusTap(statusTooltip);
     }
@@ -402,17 +387,17 @@ export function Topbar({
                   <IconDownload size={20} />
                   <span>Import & Export</span>
                 </button>
-                {saveStatus === 'conflict' && (
+                {statusNeedsDecision && (
                   <button
                     type="button"
                     className="mm-sheet-row"
                     onClick={() => {
                       setMobileMenuOpen(false);
-                      onOpenConflict();
+                      onOpenSaveProblem();
                     }}
                   >
-                    <StatusGlyph status="conflict" />
-                    <span>Konflikt lösen</span>
+                    <StatusGlyph status={saveStatus} />
+                    <span>{saveStatus === 'conflict' ? 'Konflikt lösen' : `${statusLabel}…`}</span>
                   </button>
                 )}
                 <button
@@ -493,7 +478,7 @@ export function Topbar({
 
         <button
           type="button"
-          className={`mm-topbar-status${saveStatus === 'conflict' ? ' mm-topbar-status--conflict' : ''}`}
+          className={`mm-topbar-status${statusNeedsDecision ? ' mm-topbar-status--conflict' : ''}`}
           onClick={handleStatusClick}
           title={statusTooltip}
           aria-label={`Speicherstatus: ${statusLabel}`}

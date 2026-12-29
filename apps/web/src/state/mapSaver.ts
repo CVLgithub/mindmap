@@ -1,9 +1,29 @@
 import type { MindmapDocument } from '@mindmap/core';
-import { ApiConflictError } from '../api/client';
+import { ApiConflictError, ApiError, ApiNetworkError } from '../api/client';
 import { contentHash } from '../utils/contentHash';
 import type { PendingSaveEntry } from './storage';
 
-export type SaveStatus = 'saved' | 'saving' | 'offline' | 'conflict';
+export type SaveStatus =
+  | 'saved'
+  | 'saving'
+  /** Stored on this device, no connection. */
+  | 'offline'
+  /** Stored on this device, the server has an error. The next attempt follows. */
+  | 'retrying'
+  /** Neither on the server nor stored on this device, the browser storage is full. */
+  | 'unsecured'
+  /** The server rejects this version, trying again does not help. */
+  | 'failed'
+  /** The map no longer exists on the server. */
+  | 'deleted'
+  | 'conflict';
+
+/** Why the last attempt to reach the server failed. */
+type Problem = 'offline' | 'retrying' | 'failed' | 'deleted';
+
+const NEEDS_DECISION: readonly SaveStatus[] = ['conflict', 'deleted', 'failed', 'unsecured'];
+
+export const needsDecision = (status: SaveStatus): boolean => NEEDS_DECISION.includes(status);
 
 export interface ConflictState {
   mapId: string;
@@ -17,11 +37,14 @@ export interface SaveState {
   mapId: string;
   status: SaveStatus;
   conflict: ConflictState | null;
+  /** HTTP status if the server rejected the last version. */
+  rejectedWith: number | null;
 }
 
 /** Local copies of changes that are not on the server yet. They survive a restart. */
 export interface PendingStore {
-  save(entry: PendingSaveEntry): void;
+  /** Returns false if there is no room for it. */
+  save(entry: PendingSaveEntry): boolean;
   load(mapId: string): PendingSaveEntry | null;
   saveSent(mapId: string, hashes: string[]): void;
   clear(mapId: string): void;
@@ -54,7 +77,10 @@ interface Entry {
   /** Marks our own local copy, see PendingSaveEntry.stamp. */
   stamp: string | null;
   sending: Promise<void> | null;
-  failed: boolean;
+  problem: Problem | null;
+  rejectedWith: number | null;
+  /** The newest version is stored on this device. */
+  stored: boolean;
   attempts: number;
   conflict: { serverDoc: MindmapDocument; serverRevision: number } | null;
   /** The change has been waiting long enough to say so. */
@@ -81,13 +107,13 @@ export class MapSaver {
 
   constructor(private readonly options: MapSaverOptions) {}
 
-  /** Call after loading a map without unsent changes, `offline` if it only came from the local cache. */
-  track(mapId: string, revision: number, options?: { offline: boolean }): void {
+  /** Call after loading a map without unsent changes, with the problem if it came from the local cache. */
+  track(mapId: string, revision: number, problem: 'offline' | 'retrying' | null = null): void {
     const entry = this.entries.get(mapId);
     if (entry) this.stopTimers(entry);
     this.entries.set(mapId, {
       ...this.createEntry(mapId, revision),
-      failed: options?.offline ?? false,
+      problem,
     });
   }
 
@@ -104,7 +130,7 @@ export class MapSaver {
     entry.doc = doc;
     entry.version += 1;
     this.persist(entry);
-    if (!entry.conflict) {
+    if (canSend(entry)) {
       const waited = Date.now() - entry.dirtySince;
       this.sendLater(entry, Math.max(0, Math.min(SEND_DELAY_MS, MAX_SEND_DELAY_MS - waited)));
     }
@@ -141,7 +167,7 @@ export class MapSaver {
 
   state(mapId: string): SaveState {
     const entry = this.entries.get(mapId);
-    if (!entry) return { mapId, status: 'saved', conflict: null };
+    if (!entry) return { mapId, status: 'saved', conflict: null, rejectedWith: null };
     const conflict: ConflictState | null =
       entry.conflict && entry.doc
         ? {
@@ -151,7 +177,20 @@ export class MapSaver {
             ...entry.conflict,
           }
         : null;
-    return { mapId, status: this.status(entry), conflict };
+    return { mapId, status: this.status(entry), conflict, rejectedWith: entry.rejectedWith };
+  }
+
+  /** Maps whose changes will not reach the server without a decision of the user. */
+  waitingForDecision(): Array<{ state: SaveState; doc: MindmapDocument }> {
+    return [...this.entries.values()].flatMap((entry) => {
+      const state = this.state(entry.mapId);
+      return entry.doc && needsDecision(state.status) ? [{ state, doc: entry.doc }] : [];
+    });
+  }
+
+  /** True while closing the page would lose changes. */
+  hasUnsecured(): boolean {
+    return [...this.entries.values()].some((entry) => isDirty(entry) && !entry.stored);
   }
 
   /** Solves a conflict in favour of this device. Returns false if it could not be saved. */
@@ -182,7 +221,9 @@ export class MapSaver {
       sent: [],
       stamp: null,
       sending: null,
-      failed: false,
+      problem: null,
+      rejectedWith: null,
+      stored: true,
       attempts: 0,
       conflict: null,
       slow: false,
@@ -210,7 +251,8 @@ export class MapSaver {
 
   private status(entry: Entry): SaveStatus {
     if (entry.conflict) return 'conflict';
-    if (entry.failed) return 'offline';
+    if (entry.problem === 'deleted' || entry.problem === 'failed') return entry.problem;
+    if (entry.problem) return entry.stored ? entry.problem : 'unsecured';
     return isDirty(entry) && entry.slow ? 'saving' : 'saved';
   }
 
@@ -223,7 +265,7 @@ export class MapSaver {
   private persist(entry: Entry): void {
     if (!entry.doc) return;
     entry.stamp = Math.random().toString(36).slice(2);
-    this.options.store.save({
+    entry.stored = this.options.store.save({
       mapId: entry.mapId,
       doc: entry.doc,
       expectedRevision: entry.revision,
@@ -250,7 +292,7 @@ export class MapSaver {
   }
 
   private async sendAll(entry: Entry, keepalive: boolean): Promise<void> {
-    while (entry.doc && isDirty(entry) && !entry.conflict) {
+    while (entry.doc && isDirty(entry) && canSend(entry)) {
       if (entry.sendTimer !== null) clearTimeout(entry.sendTimer);
       entry.sendTimer = null;
       const { doc, version } = entry;
@@ -289,7 +331,8 @@ export class MapSaver {
     entry.revision = saved.revision;
     entry.syncedVersion = version;
     entry.sent = [];
-    entry.failed = false;
+    entry.problem = null;
+    entry.rejectedWith = null;
     entry.attempts = 0;
     if (isDirty(entry)) {
       entry.dirtySince = Date.now();
@@ -307,8 +350,14 @@ export class MapSaver {
   private fail(entry: Entry, error: unknown): void {
     if (error instanceof ApiConflictError) {
       entry.conflict = { serverDoc: error.serverMap, serverRevision: error.serverRevision };
+      entry.problem = null;
     } else {
-      entry.failed = true;
+      entry.problem = problemOf(error);
+      entry.rejectedWith = entry.problem === 'failed' ? (error as ApiError).status : null;
+    }
+    // There may be room again since the last attempt
+    if (!entry.stored) this.persist(entry);
+    if (entry.problem === 'offline' || entry.problem === 'retrying') {
       const delay = RETRY_DELAYS_MS[Math.min(entry.attempts, RETRY_DELAYS_MS.length - 1)]!;
       entry.attempts += 1;
       this.sendLater(entry, delay);
@@ -322,6 +371,20 @@ export class MapSaver {
     entry.sendTimer = null;
     entry.slowTimer = null;
   }
+}
+
+/** After a conflict or for a deleted map every attempt has the same result. */
+function canSend(entry: Entry): boolean {
+  return !entry.conflict && entry.problem !== 'deleted';
+}
+
+function problemOf(error: unknown): Problem {
+  if (error instanceof ApiNetworkError) return error.status === null ? 'offline' : 'retrying';
+  if (error instanceof ApiError) {
+    if (error.status === 404 && error.code === 'not_found') return 'deleted';
+    if ([400, 413, 422].includes(error.status)) return 'failed';
+  }
+  return 'retrying';
 }
 
 function isDirty(entry: Entry): boolean {

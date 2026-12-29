@@ -24,6 +24,8 @@ import {
   type Size,
 } from '@mindmap/core';
 import {
+  ApiError,
+  ApiNetworkError,
   createMap,
   deleteMap,
   getMap,
@@ -53,6 +55,14 @@ export interface SessionCallbacks {
   onHide?: () => void;
 }
 
+/** A map, open or not, whose changes need a decision. */
+export interface MapNeedingDecision {
+  mapId: string;
+  title: string;
+  status: SaveStatus;
+  rejectedWith: number | null;
+}
+
 export function useMindmapSession(callbacks: SessionCallbacks) {
   const [doc, setDoc] = useState<MindmapDocument | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
@@ -61,6 +71,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
   const [conflict, setConflict] = useState<ConflictState | null>(null);
   const [conflictDialogOpen, setConflictDialogOpen] = useState<boolean>(false);
+  const [needingDecision, setNeedingDecision] = useState<MapNeedingDecision[]>([]);
   const [canUndo, setCanUndo] = useState<boolean>(false);
   const [canRedo, setCanRedo] = useState<boolean>(false);
 
@@ -86,7 +97,19 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     setConflict(state.conflict);
   }, []);
 
+  const saverRef = useRef<MapSaver | null>(null);
+  const refreshNeedingDecision = useCallback(() => {
+    const next = saverRef.current!.waitingForDecision().map(({ state, doc: local }) => ({
+      mapId: state.mapId,
+      title: local.title,
+      status: state.status,
+      rejectedWith: state.rejectedWith,
+    }));
+    setNeedingDecision((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+  }, []);
+
   const handleSaveState = (state: SaveState, saved?: MindmapDocument) => {
+    refreshNeedingDecision();
     if (saved) {
       saveOfflineCache(saved);
       callbacksRef.current.onMapSaved?.(saved);
@@ -115,7 +138,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
       setConflictDialogOpen(true);
       callbacksRef.current.onConflictDetected?.();
     }
-    if (state.status === 'saved' && before === 'offline') {
+    if (state.status === 'saved' && (before === 'offline' || before === 'retrying')) {
       callbacksRef.current.onOnlineRecovered?.();
     }
   };
@@ -137,6 +160,8 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
       }),
   );
 
+  saverRef.current = saver;
+
   // Changes left behind by an earlier session go out on start, on return and with the connection.
   useEffect(() => {
     const send = () => saver.resume();
@@ -144,14 +169,20 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
       callbacksRef.current.onHide?.();
       saver.flushAll();
     };
+    // The browser asks before leaving; nothing else can keep changes that fit nowhere
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (saver.hasUnsecured()) e.preventDefault();
+    };
     const onVisibility = () => (document.visibilityState === 'hidden' ? hide() : send());
     send();
     window.addEventListener('online', send);
     window.addEventListener('pagehide', hide);
+    window.addEventListener('beforeunload', onBeforeUnload);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       window.removeEventListener('online', send);
       window.removeEventListener('pagehide', hide);
+      window.removeEventListener('beforeunload', onBeforeUnload);
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [saver]);
@@ -202,15 +233,18 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
         return serverDoc;
       } catch (err) {
         if (token !== openTokenRef.current) return null;
-        const cached = loadOfflineCache(mapId);
+        const gone = err instanceof ApiError && err.status === 404;
+        const cached = gone ? null : loadOfflineCache(mapId);
         if (cached) {
-          saver.track(mapId, cached.revision, { offline: true });
+          const offline = err instanceof ApiNetworkError && err.status === null;
+          saver.track(mapId, cached.revision, offline ? 'offline' : 'retrying');
           loadDocumentIntoSession(cached);
           return cached;
         }
 
-        const message =
-          err instanceof Error ? err.message : 'Mindmap konnte nicht geladen werden.';
+        const message = gone
+          ? 'Diese Mindmap gibt es nicht mehr. Vielleicht liegt sie im Papierkorb.'
+          : err instanceof Error ? err.message : 'Mindmap konnte nicht geladen werden.';
         setLoadError(message);
         setLoading(false);
         return null;
@@ -226,7 +260,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     historyRef.current = null;
     setDoc(null);
     setLoading(false);
-    showSaveState({ mapId: '', status: 'saved', conflict: null });
+    showSaveState({ mapId: '', status: 'saved', conflict: null, rejectedWith: null });
     setConflictDialogOpen(false);
     setCanUndo(false);
     setCanRedo(false);
@@ -686,18 +720,35 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     (serverDoc: MindmapDocument) => {
       saver.discard(serverDoc.id);
       saver.track(serverDoc.id, serverDoc.revision);
+      refreshNeedingDecision();
       loadDocumentIntoSession(serverDoc);
       setConflictDialogOpen(false);
       callbacksRef.current.onMapSaved?.(serverDoc);
     },
-    [loadDocumentIntoSession, saver],
+    [loadDocumentIntoSession, refreshNeedingDecision, saver],
   );
 
   /** Sends what is left of a map. Returns false if something could not be saved. */
   const flushMap = useCallback((mapId: string) => saver.flush(mapId), [saver]);
 
-  /** Forgets a map that was deleted here. */
-  const forgetMap = useCallback((mapId: string) => saver.discard(mapId), [saver]);
+  /** Forgets a map that was deleted, with everything unsent. */
+  const forgetMap = useCallback(
+    (mapId: string) => {
+      saver.discard(mapId);
+      refreshNeedingDecision();
+    },
+    [refreshNeedingDecision, saver],
+  );
+
+  /** For a map that was deleted elsewhere: keeps the local version as a new map. */
+  const saveOpenMapAsNew = useCallback(async (): Promise<MindmapDocument | null> => {
+    const local = latestDocRef.current;
+    if (!local) return null;
+    const created = await createMap({ title: local.title, map: local });
+    forgetMap(local.id);
+    callbacksRef.current.onMapCreated?.(created);
+    return created;
+  }, [forgetMap]);
 
   // ---------- Conflict Resolution ----------
   const openConflict = useCallback(
@@ -787,5 +838,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     resolveConflictKeepServer,
     flushMap,
     forgetMap,
+    needingDecision,
+    saveOpenMapAsNew,
   };
 }

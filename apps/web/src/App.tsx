@@ -44,7 +44,7 @@ import {
 } from './state/storage';
 import { computeEffectiveColors } from './utils/format';
 import { useTheme } from './state/useTheme';
-import { useMindmapSession } from './state/useMindmapSession';
+import { useMindmapSession, type SaveStatus } from './state/useMindmapSession';
 import { StartScreen } from './components/StartScreen';
 import { TrashView } from './components/TrashView';
 import { Sidebar } from './components/Sidebar';
@@ -66,6 +66,9 @@ import {
 } from './components/DesktopContextBar';
 import { InspectorPanel } from './components/InspectorPanel';
 import { ConflictDialog } from './components/ConflictDialog';
+import { SaveProblemDialog, type SaveProblem } from './components/SaveProblemDialog';
+import { SAVE_PROBLEM_NOTICE } from './state/saveStatusText';
+import { downloadAsFreeplane } from './utils/downloadMap';
 import { AttachmentLightbox } from './components/AttachmentLightbox';
 import { SketchEditorModal } from './components/SketchEditorModal';
 import { PaperlessLinkModal } from './components/PaperlessLinkModal';
@@ -667,6 +670,55 @@ export function App(): React.ReactElement {
     }
   }, [refreshTrash, showToast, trashItems]);
 
+  // ---------- Changes that cannot reach the server (DESIGN.md §8.1) ----------
+  const [saveProblemOpen, setSaveProblemOpen] = useState<boolean>(false);
+  // Notices the user already reacted to, as "map:status". A new problem brings a new notice.
+  const [seenNotices, setSeenNotices] = useState<string[]>([]);
+  const needingDecision = session.needingDecision;
+
+  useEffect(() => {
+    const keys = needingDecision.map((m) => `${m.mapId}:${m.status}`);
+    setSeenNotices((prev) => (prev.every((k) => keys.includes(k)) ? prev : prev.filter((k) => keys.includes(k))));
+  }, [needingDecision]);
+
+  const openMapId = view === 'map' ? session.doc?.id ?? null : null;
+  const openMapProblem = needingDecision.find((m) => m.mapId === openMapId) ?? null;
+  const saveProblem: SaveProblem | null =
+    openMapProblem && openMapProblem.status !== 'conflict'
+      ? (openMapProblem.status as SaveProblem)
+      : null;
+
+  useEffect(() => {
+    if (!saveProblem) setSaveProblemOpen(false);
+  }, [saveProblem]);
+
+  const showSaveProblem = useCallback(
+    async (mapId: string, status: SaveStatus) => {
+      setSeenNotices((prev) => [...prev, `${mapId}:${status}`]);
+      if (session.doc?.id === mapId) commitActiveEditIfAny();
+      else await handleOpenMap(mapId);
+      if (status === 'conflict') session.setConflictDialogOpen(true);
+      else setSaveProblemOpen(true);
+    },
+    [commitActiveEditIfAny, handleOpenMap, session],
+  );
+
+  const saveNotice = useMemo((): ToastItem | null => {
+    const waiting = needingDecision.filter(
+      (m) => m.status !== 'conflict' && !seenNotices.includes(`${m.mapId}:${m.status}`),
+    );
+    const next = waiting.find((m) => m.mapId === openMapId) ?? waiting[0];
+    if (!next) return null;
+    const text = SAVE_PROBLEM_NOTICE[next.status as keyof typeof SAVE_PROBLEM_NOTICE];
+    return {
+      id: 0,
+      message: next.mapId === openMapId ? text : `„${next.title}“: ${text}`,
+      actionLabel: 'Ansehen',
+      onAction: () => void showSaveProblem(next.mapId, next.status),
+      persistent: true,
+    };
+  }, [needingDecision, openMapId, seenNotices, showSaveProblem]);
+
   // ---------- Node Actions ----------
   const activeDoc = session.doc;
   const selectedNode =
@@ -1023,6 +1075,7 @@ export function App(): React.ReactElement {
         inInput ||
         editingNodeId !== null ||
         session.conflictDialogOpen ||
+        saveProblemOpen ||
         editingCrossLink ||
         sketchState !== null ||
         paperlessNodeId !== null ||
@@ -1530,7 +1583,7 @@ export function App(): React.ReactElement {
                 onOpenImportExport={() => setImportExportOpen(true)}
                 onOpenHistory={() => setHistoryOpen(true)}
                 onOpenTrash={handleOpenTrash}
-                onOpenConflict={() => session.setConflictDialogOpen(true)}
+                onOpenSaveProblem={() => void showSaveProblem(activeDoc.id, session.saveStatus)}
                 onStatusTap={(msg) => showToast(msg)}
               />
 
@@ -1879,6 +1932,29 @@ export function App(): React.ReactElement {
                 />
               )}
 
+              <SaveProblemDialog
+                problem={saveProblemOpen ? saveProblem : null}
+                rejectedWith={openMapProblem?.rejectedWith ?? null}
+                onSaveAsNew={async () => {
+                  const created = await session.saveOpenMapAsNew();
+                  setSaveProblemOpen(false);
+                  if (!created) return;
+                  await handleOpenMap(created.id, { preloaded: created });
+                  showToast('Als neue Mindmap gespeichert');
+                }}
+                onSaveAsFile={() => {
+                  downloadAsFreeplane(activeDoc);
+                  setSaveProblemOpen(false);
+                  showToast('Als Datei gesichert');
+                }}
+                onDiscard={() => {
+                  setSaveProblemOpen(false);
+                  session.forgetMap(activeDoc.id);
+                  handleGoHome();
+                }}
+                onLater={() => setSaveProblemOpen(false)}
+              />
+
               {/* HTTP 409 Conflict Resolution Dialog */}
               <ConflictDialog
                 open={session.conflictDialogOpen}
@@ -1951,7 +2027,7 @@ export function App(): React.ReactElement {
 
       {/* Floating Glass Toast */}
       <Toast
-        toast={toast}
+        toast={toast ?? (saveProblemOpen || session.conflictDialogOpen ? null : saveNotice)}
         onDismiss={dismissToast}
         aboveActionBar={isMobile && (view === 'map' || view === 'home')}
       />
