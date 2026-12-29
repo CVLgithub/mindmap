@@ -371,8 +371,8 @@ export const OutlineView = forwardRef<OutlineViewHandle, OutlineViewProps>(funct
                     className={`mm-node-checkbox${node.task.checked ? ' is-checked' : ''}`}
                     aria-label={
                       node.task.checked
-                        ? 'Aufgabe als unerledigt markieren'
-                        : 'Aufgabe abhaken'
+                        ? 'Als offen markieren'
+                        : 'Als erledigt markieren'
                     }
                     onClick={(e) => {
                       e.stopPropagation();
@@ -556,8 +556,8 @@ export const OutlineView = forwardRef<OutlineViewHandle, OutlineViewProps>(funct
                     type="button"
                     className="mm-outline-act-btn"
                     onClick={() => onAddChild(node.id)}
-                    aria-label="Kind hinzufügen"
-                    title="Kind hinzufügen"
+                    aria-label="Kind anlegen"
+                    title="Kind anlegen"
                   >
                     <IconAddChild size={16} />
                   </button>
@@ -565,7 +565,7 @@ export const OutlineView = forwardRef<OutlineViewHandle, OutlineViewProps>(funct
                     type="button"
                     className="mm-outline-act-btn"
                     onClick={() => onToggleChecked(node.id)}
-                    aria-label="Aufgabe umschalten"
+                    aria-label={node.task?.checked ? 'Als offen markieren' : 'Als erledigt markieren'}
                     title="Erledigt umschalten"
                   >
                     <IconCheckCircle size={16} />

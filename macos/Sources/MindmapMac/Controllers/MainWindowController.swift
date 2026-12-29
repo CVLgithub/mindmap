@@ -92,13 +92,13 @@ final class MainWindowController: NSWindowController,
         sidebarToggleButton = CustomButton(icon: .sidebar, tooltip: "Seitenleiste ein-/ausblenden (⌥⌘S)", style: .glassSubtle, cornerRadius: 13)
         modeMindmapButton = CustomButton(icon: .mindmap, iconSize: 13, title: "Mindmap", tooltip: "Mindmap-Ansicht", style: .glassSubtle, cornerRadius: 13)
         modeOutlineButton = CustomButton(icon: .outline, iconSize: 13, title: "Gliederung", tooltip: "Gliederungsansicht (⌥⌘O)", style: .glassSubtle, cornerRadius: 13)
-        searchButton = CustomButton(icon: .search, tooltip: "Alle Mindmaps durchsuchen (⌘K)", style: .glassSubtle, cornerRadius: 13)
-        historyButton = CustomButton(icon: .history, tooltip: "Ältere Stände", style: .glassSubtle, cornerRadius: 13)
+        searchButton = CustomButton(icon: .search, tooltip: "In allen Mindmaps suchen (⌘K)", style: .glassSubtle, cornerRadius: 13)
+        historyButton = CustomButton(icon: .history, tooltip: "Verlauf", style: .glassSubtle, cornerRadius: 13)
         undoButton = CustomButton(icon: .undo, tooltip: "Rückgängig (⌘Z)", style: .glassSubtle, cornerRadius: 13)
         redoButton = CustomButton(icon: .redo, tooltip: "Wiederholen (⇧⌘Z)", style: .glassSubtle, cornerRadius: 13)
         themeButton = CustomButton(icon: .themeAuto, tooltip: "Erscheinungsbild wählen", style: .glassSubtle, cornerRadius: 13)
         helpButton = CustomButton(icon: .help, tooltip: "Tastenkürzel (?)", style: .glassSubtle, cornerRadius: 13)
-        inspectorToggleButton = CustomButton(icon: .inspector, tooltip: "Inspektor ein-/ausblenden (⌥⌘I)", style: .glassSubtle, cornerRadius: 13)
+        inspectorToggleButton = CustomButton(icon: .inspector, tooltip: "Details ein-/ausblenden (⌥⌘I)", style: .glassSubtle, cornerRadius: 13)
 
         let isScreenshotRun = CommandLine.arguments.contains("--render-demo-screenshots")
         if !isScreenshotRun {
@@ -1143,7 +1143,7 @@ final class MainWindowController: NSWindowController,
     func attachImage(to nodeId: String) {
         guard let win = window else { return }
         let panel = NSOpenPanel()
-        panel.message = "Bilder anhängen"
+        panel.message = "Bild hinzufügen"
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.allowedFileTypes = ["png", "jpg", "jpeg", "webp", "gif", "heic", "heif", "svg"]
@@ -1546,7 +1546,7 @@ final class MainWindowController: NSWindowController,
         }
         guard let win = window else { return }
         let panel = NSSavePanel()
-        panel.message = "Alle Mindmaps als ZIP sichern"
+        panel.message = "Sicherung aller Mindmaps"
         panel.allowedFileTypes = ["zip"]
         panel.nameFieldStringValue = ImportExport.backupZipFileName()
         panel.beginSheetModal(for: win) { [weak self] response in
@@ -1556,7 +1556,7 @@ final class MainWindowController: NSWindowController,
                 case .success(let data):
                     do {
                         try data.write(to: url, options: .atomic)
-                        self.showExportToast("ZIP-Backup gespeichert", url: url)
+                        self.showExportToast("Sicherung gespeichert", url: url)
                     } catch {
                         self.toastView.show(message: "Speichern fehlgeschlagen: \(error.localizedDescription)")
                     }

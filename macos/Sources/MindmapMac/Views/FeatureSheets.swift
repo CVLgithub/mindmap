@@ -274,7 +274,7 @@ final class GlobalSearchSheetController: NSWindowController {
     private let state: AppState
     private let onSelectResult: (SearchResultItem?) -> Void
 
-    private let searchBox = PaddedTextFieldBox(placeholder: "Alle Mindmaps durchsuchen…", showSearchIcon: true, isOnGlass: false)
+    private let searchBox = PaddedTextFieldBox(placeholder: "In allen Mindmaps suchen…", showSearchIcon: true, isOnGlass: false)
     private let statusLabel = NSTextField(labelWithString: "")
     private let resultsList = SearchResultsListView()
     private let closeBtn: CustomButton
@@ -285,7 +285,7 @@ final class GlobalSearchSheetController: NSWindowController {
         self.state = state
         self.onSelectResult = onSelectResult
         self.closeBtn = CustomButton(title: "Schließen", style: .pillNeutral, cornerRadius: 17)
-        let panel = CustomDialogPanel(size: NSSize(width: 600, height: 450), title: "Alle Mindmaps durchsuchen")
+        let panel = CustomDialogPanel(size: NSSize(width: 600, height: 450), title: "In allen Mindmaps suchen")
         super.init(window: panel)
         panel.onCancel = { [weak self] in self?.finish(nil) }
         buildUI(in: panel)
@@ -305,7 +305,7 @@ final class GlobalSearchSheetController: NSWindowController {
         panel.contentView = surface
         let content = surface.contentView
 
-        let title = NSTextField(labelWithString: "Alle Mindmaps durchsuchen")
+        let title = NSTextField(labelWithString: "In allen Mindmaps suchen")
         title.font = NSFont.systemFont(ofSize: 17, weight: .bold)
         title.textColor = MindmapTheme.textOnGlass
         title.isSelectable = false

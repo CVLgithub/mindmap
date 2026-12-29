@@ -483,7 +483,7 @@ private final class OutlineRowView: NSView {
         self.onDelete = onDelete
 
         collapseBtn = CustomButton(icon: node.collapsed ? .expand : .collapse, iconSize: 11, tooltip: "Ein-/Ausklappen", style: .glassSubtle, cornerRadius: 7)
-        addChildBtn = CustomButton(icon: .plus, iconSize: 12, tooltip: "Unterknoten anlegen", style: .glassSubtle, cornerRadius: 8)
+        addChildBtn = CustomButton(icon: .plus, iconSize: 12, tooltip: "Kind anlegen", style: .glassSubtle, cornerRadius: 8)
         deleteBtn = CustomButton(icon: .trash, iconSize: 12, tooltip: "Knoten löschen", style: .glassSubtle, cornerRadius: 8)
         super.init(frame: .zero)
 

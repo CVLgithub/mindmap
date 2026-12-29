@@ -153,7 +153,7 @@ export function MobileActionBar({
               type="button"
               className="mm-actionbar-btn"
               onClick={onAddChild}
-              aria-label="Kind hinzufügen"
+              aria-label="Kind anlegen"
             >
               <IconAddChild size={21} />
               <span>Kind</span>
@@ -162,7 +162,7 @@ export function MobileActionBar({
               type="button"
               className="mm-actionbar-btn"
               onClick={onAddSibling}
-              aria-label="Knoten daneben hinzufügen"
+              aria-label="Daneben anlegen"
             >
               <IconAddSibling size={21} />
               <span>Daneben</span>
@@ -213,7 +213,7 @@ export function MobileActionBar({
               type="button"
               className="mm-actionbar-btn mm-actionbar-btn--wide"
               onClick={onAddMainBranch}
-              aria-label="Neuen Hauptast hinzufügen"
+              aria-label="Hauptast anlegen"
             >
               <IconPlus size={21} />
               <span>+ Ast</span>
@@ -387,7 +387,7 @@ export function MobileActionBar({
               }}
             >
               <IconImage size={20} />
-              <span>Bild aus Mediathek</span>
+              <span>Bild hinzufügen</span>
             </button>
 
             <button

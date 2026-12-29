@@ -1356,22 +1356,22 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
 
         addItem("Bearbeiten", action: #selector(ctxEditNode(_:)))
         menu.addItem(.separator())
-        addItem("Unterknoten anlegen", action: #selector(ctxAddChild(_:)))
-        addItem("Geschwisterknoten anlegen", action: #selector(ctxAddSibling(_:)), enabled: nodeId != document.rootId)
+        addItem("Kind anlegen", action: #selector(ctxAddChild(_:)))
+        addItem("Daneben anlegen", action: #selector(ctxAddSibling(_:)), enabled: nodeId != document.rootId)
         addItem("Duplizieren", action: #selector(ctxDuplicate(_:)), enabled: nodeId != document.rootId)
         menu.addItem(.separator())
         addItem("Kopieren", action: #selector(ctxCopy(_:)))
         addItem("Ausschneiden", action: #selector(ctxCut(_:)), enabled: nodeId != document.rootId)
         addItem("Einsetzen", action: #selector(ctxPaste(_:)), enabled: hasPasteableContent())
         menu.addItem(.separator())
-        addItem(node.task == nil ? "Als Aufgabe markieren" : "Checkbox entfernen", action: #selector(ctxToggleTask(_:)))
+        addItem(node.task == nil ? "Checkbox hinzufügen" : "Checkbox entfernen", action: #selector(ctxToggleTask(_:)))
         if node.task != nil {
-            addItem(node.task?.checked == true ? "Als offen markieren" : "Als erledigt abhaken", action: #selector(ctxToggleDone(_:)))
+            addItem(node.task?.checked == true ? "Als offen markieren" : "Als erledigt markieren", action: #selector(ctxToggleDone(_:)))
         }
         if !node.childIds.isEmpty {
             addItem(node.collapsed ? "Ausklappen" : "Einklappen", action: #selector(ctxToggleCollapse(_:)))
         }
-        addItem("Querverbindung ziehen…", action: #selector(ctxStartCrossLink(_:)))
+        addItem("Querverbindung anlegen…", action: #selector(ctxStartCrossLink(_:)))
 
         // Color submenu
         let colorMenu = NSMenu(title: "Astfarbe")

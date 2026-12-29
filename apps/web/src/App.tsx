@@ -1109,7 +1109,7 @@ export function App(): React.ReactElement {
       if (linkId) {
         showToast('Querverbindung erstellt');
       } else {
-        showToast('Verbindung existiert bereits');
+        showToast('Querverbindung existiert bereits');
       }
     },
     [connectFromId, dismissToast, session, showToast],

@@ -462,7 +462,7 @@ const NodeCard = React.memo(function NodeCard({
             type="button"
             className={`mm-node-checkbox${node.task.checked ? ' is-checked' : ''}`}
             aria-label={
-              node.task.checked ? 'Aufgabe als unerledigt markieren' : 'Aufgabe abhaken'
+              node.task.checked ? 'Als offen markieren' : 'Als erledigt markieren'
             }
             aria-pressed={node.task.checked}
             onPointerDown={(e) => e.stopPropagation()}

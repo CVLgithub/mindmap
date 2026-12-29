@@ -19,11 +19,14 @@ describe('errorText', () => {
     for (const error of errors) {
       const text = errorText(error, FALLBACK);
       if (error instanceof Error) expect(text).not.toContain(error.message);
-      expect(text).toMatch(/fehlgeschlagen|Server/);
+      expect(text).toMatch(/fehlgeschlagen|Server|gibt es nicht mehr/);
     }
   });
 
   it('explains what the user can do something about', () => {
+    expect(errorText(new ApiError(404, 'not_found', 'Map not found.'), FALLBACK)).toBe(
+      'Diese Mindmap gibt es nicht mehr.',
+    );
     expect(errorText(new ApiError(413, 'body_too_large', ''), FALLBACK)).toContain('16 MB');
     expect(errorText(new ApiError(400, 'heic_not_supported', ''), FALLBACK)).toContain('JPEG');
     expect(errorText(new UserError('Bitte noch einmal wählen.'), FALLBACK)).toBe('Bitte noch einmal wählen.');

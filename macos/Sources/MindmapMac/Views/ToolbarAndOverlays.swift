@@ -240,12 +240,12 @@ final class FloatingToolbarView: NSView {
         fitBtn = CustomButton(icon: .fit, tooltip: "Einpassen (⇧1)", style: .glassSubtle, cornerRadius: 15)
 
         childBtn = CustomButton(icon: .childNode, tooltip: "Hauptast anlegen", style: .glassSubtle, cornerRadius: 15)
-        siblingBtn = CustomButton(icon: .siblingNode, tooltip: "Geschwister (↵)", style: .glassSubtle, cornerRadius: 15)
+        siblingBtn = CustomButton(icon: .siblingNode, tooltip: "Daneben anlegen (↵)", style: .glassSubtle, cornerRadius: 15)
         editBtn = CustomButton(icon: .edit, tooltip: "Bearbeiten (Leertaste)", style: .glassSubtle, cornerRadius: 15)
-        checkBtn = CustomButton(icon: .checkFilled, tooltip: "Abhaken (⌘↵)", style: .glassSubtle, cornerRadius: 15)
+        checkBtn = CustomButton(icon: .checkFilled, tooltip: "Als erledigt markieren (⌘↵)", style: .glassSubtle, cornerRadius: 15)
         colorBtn = CustomButton(icon: .palette, tooltip: "Astfarbe wählen (1–8)", style: .glassSubtle, cornerRadius: 15)
         collapseBtn = CustomButton(icon: .collapse, tooltip: "Einklappen / Ausklappen", style: .glassSubtle, cornerRadius: 15)
-        linkBtn = CustomButton(icon: .crossLink, tooltip: "Querverbindung (⌘L)", style: .glassSubtle, cornerRadius: 15)
+        linkBtn = CustomButton(icon: .crossLink, tooltip: "Querverbindung anlegen (⌘L)", style: .glassSubtle, cornerRadius: 15)
         deleteBtn = CustomButton(icon: .trash, tooltip: "Löschen (⌫)", style: .glassSubtle, cornerRadius: 15)
 
         super.init(frame: frameRect)
@@ -279,7 +279,7 @@ final class FloatingToolbarView: NSView {
         hasSelectedNode = hasNode
 
         childBtn.isEnabled = true
-        childBtn.toolTip = hasNode ? "Unterknoten (Tab)" : "Hauptast anlegen"
+        childBtn.toolTip = hasNode ? "Kind anlegen (Tab)" : "Hauptast anlegen"
         childBtn.setAccessibilityLabel(hasNode ? "Kind anlegen" : "Hauptast anlegen")
 
         if let node = selectedNode {

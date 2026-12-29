@@ -145,7 +145,7 @@ export function InspectorPanel({
                 className={`mm-btn mm-btn--sm ${node.task ? 'mm-btn--primary' : 'mm-btn--tonal'}`}
                 onClick={() => onToggleTask(node.id)}
               >
-                {node.task ? 'Checkbox aktiv' : 'Checkbox aktivieren'}
+                {node.task ? 'Checkbox entfernen' : 'Checkbox hinzufügen'}
               </button>
               {node.task && (
                 <button
@@ -153,7 +153,7 @@ export function InspectorPanel({
                   className="mm-btn mm-btn--sm mm-btn--tonal"
                   onClick={() => onToggleChecked(node.id)}
                 >
-                  {node.task.checked ? 'Als offen' : 'Abhaken'}
+                  {node.task.checked ? 'Als offen markieren' : 'Als erledigt markieren'}
                 </button>
               )}
             </div>
@@ -366,7 +366,7 @@ export function InspectorPanel({
                       <button
                         type="button"
                         className="mm-icon-btn mm-icon-btn--sm"
-                        aria-label="Querverbindung löschen"
+                        aria-label="Querverbindung entfernen"
                         onClick={() => onDeleteCrossLink(link.id)}
                       >
                         <IconTrash size={14} />

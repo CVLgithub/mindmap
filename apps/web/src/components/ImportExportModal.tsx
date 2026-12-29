@@ -257,7 +257,7 @@ export function ImportExportModal({
               className="mm-btn mm-btn--primary mm-io-zip-btn"
             >
               <IconDownload size={17} />
-              <span>Alle als ZIP sichern</span>
+              <span>Sicherung aller Mindmaps</span>
             </a>
             <p className="mm-io-hint">
               Enthält alle Mindmaps mit Bildern, so wie sie auf dem Server liegen. Verlauf und Papierkorb

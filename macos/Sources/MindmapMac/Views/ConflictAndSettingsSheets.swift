@@ -329,8 +329,8 @@ final class ConflictSheetController: NSWindowController {
 
         for card in columns.arrangedSubviews { card.removeFromSuperview() }
         for card in [
-            makeVersionCard(heading: "Dieser Mac, \(localTime)", doc: local, other: other, palette: palette),
-            makeVersionCard(heading: "Server, \(otherTime)", doc: other, other: local, palette: palette)
+            makeVersionCard(heading: "Dieses Gerät, \(localTime)", doc: local, other: other, palette: palette),
+            makeVersionCard(heading: "Andere Fassung, \(otherTime)", doc: other, other: local, palette: palette)
         ] {
             columns.addArrangedSubview(card)
             card.heightAnchor.constraint(equalTo: columns.heightAnchor).isActive = true

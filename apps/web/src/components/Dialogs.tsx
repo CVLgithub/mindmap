@@ -252,7 +252,7 @@ export function CrossLinkDialog({
             onClick={onDelete}
           >
             <IconTrash size={16} />
-            <span>Löschen</span>
+            <span>Entfernen</span>
           </button>
           <div className="mm-dialog-actions-right">
             <button type="button" className="mm-btn mm-btn--tonal" onClick={onClose}>

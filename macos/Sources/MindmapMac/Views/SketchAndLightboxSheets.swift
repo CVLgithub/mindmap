@@ -734,7 +734,7 @@ final class AttachmentLightboxSheetController: NSWindowController {
             frameBox.addSubview(sub)
         }
 
-        let removeBtn = CustomButton(icon: .trash, iconSize: 13, title: "Entfernen", style: .pillDanger, cornerRadius: 17) { [weak self] in
+        let removeBtn = CustomButton(icon: .trash, iconSize: 13, title: "Löschen", style: .pillDanger, cornerRadius: 17) { [weak self] in
             guard let self = self else { return }
             self.finish(.remove(self.currentAttachment))
         }

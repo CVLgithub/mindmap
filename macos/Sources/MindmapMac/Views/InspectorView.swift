@@ -54,9 +54,9 @@ final class InspectorView: NSView, NSTextViewDelegate {
     // 3. Color & Tasks (fixed positions above variable sections)
     private let colorLabel = NSTextField(labelWithString: "Astfarbe")
     private var colorSwatches: [ColorSwatchView] = []
-    private let taskToggle = CustomToggleSwitch(title: "Als Aufgabe anzeigen")
+    private let taskToggle = CustomToggleSwitch(title: "Checkbox")
     private let doneToggle = CustomToggleSwitch(title: "Erledigt")
-    private let collapseToggle = CustomToggleSwitch(title: "Teilbaum eingeklappt")
+    private let collapseToggle = CustomToggleSwitch(title: "Eingeklappt")
 
     // 4. Formula (always-reserved preview box + FlippedDocumentView containers so primary row sits on top, S6-08)
     private let formulaLabel = NSTextField(labelWithString: "Formel")
@@ -92,9 +92,9 @@ final class InspectorView: NSView, NSTextViewDelegate {
     private var isUpdatingUI = false
 
     override init(frame frameRect: NSRect) {
-        closeButton = CustomButton(icon: .close, iconSize: 13, tooltip: "Inspektor schließen (⌥⌘I)", style: .glassSubtle, cornerRadius: 12)
+        closeButton = CustomButton(icon: .close, iconSize: 13, tooltip: "Details schließen (⌥⌘I)", style: .glassSubtle, cornerRadius: 12)
         greekToggleButton = CustomButton(title: "αβγ", tooltip: "Griechische Buchstaben anzeigen", style: .glassSubtle, cornerRadius: 7)
-        addImageButton = CustomButton(icon: .image, iconSize: 13, title: "Bild", tooltip: "Bild anhängen", style: .glassSubtle, cornerRadius: 9)
+        addImageButton = CustomButton(icon: .image, iconSize: 13, title: "Bild", tooltip: "Bild hinzufügen", style: .glassSubtle, cornerRadius: 9)
         addSketchButton = CustomButton(icon: .sketch, iconSize: 13, title: "Skizze", tooltip: "Skizze zeichnen", style: .glassSubtle, cornerRadius: 9)
         addPaperlessButton = CustomButton(icon: .document, iconSize: 13, title: "Verknüpfen", tooltip: "Paperless-Dokument verknüpfen", style: .glassSubtle, cornerRadius: 9)
         addLinkButton = CustomButton(icon: .crossLink, iconSize: 13, title: "Neu", tooltip: "Querverbindung anlegen (⌘L)", style: .glassSubtle, cornerRadius: 9)

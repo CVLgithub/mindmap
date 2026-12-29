@@ -139,7 +139,7 @@ final class SidebarView: NSView {
         self.modeLabel = modeLabel
 
         let trashTitle = trash.isEmpty ? "Papierkorb" : "Papierkorb · \(trash.count)"
-        trashToggleButton.setTitle(showingTrash ? "Zurück zu Maps" : trashTitle)
+        trashToggleButton.setTitle(showingTrash ? "Zurück zu Mindmaps" : trashTitle)
         trashToggleButton.isActive = showingTrash
         modeButton.setTitle(modeLabel)
         rebuildList(scrollToSelection: selectionChanged && !showingTrash)

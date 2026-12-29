@@ -1520,7 +1520,7 @@ final class AppState {
             if let img = NSImage(data: data) { assetImageCache[key] = img }
             let next = MindmapOperations.addAttachment(in: currentDocument, nodeId: nodeId, attachment: att)
             applyDocumentEdit(next)
-            postToast(message: "Bild angehängt", actionTitle: nil, action: nil)
+            postToast(message: "Bild hinzugefügt", actionTitle: nil, action: nil)
             return
         }
 
@@ -1814,7 +1814,7 @@ final class AppState {
 
     func downloadAllMapsZip(completion: @escaping (Result<Data, MindmapAPIError>) -> Void) {
         if isDemoMode {
-            completion(.failure(.network("ZIP-Sicherung aller Maps erfordert eine Server-Verbindung.")))
+            completion(.failure(.network("Sicherung aller Mindmaps erfordert eine Server-Verbindung.")))
             return
         }
         guard let client = apiClient else {
