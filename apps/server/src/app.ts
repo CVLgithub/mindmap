@@ -512,13 +512,25 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       root: staticDir,
       prefix: '/',
       wildcard: false,
+      cacheControl: false,
+      setHeaders: (res, filePath) => {
+        // Names under assets/ contain a hash of the content. Everything else is checked every time, so
+        // that no old index.html or service worker keeps an old version alive
+        const isHashed = filePath.startsWith(path.join(staticDir, 'assets') + path.sep);
+        res.setHeader(
+          'Cache-Control',
+          isHashed ? 'public, max-age=31536000, immutable' : 'no-cache',
+        );
+      },
     });
 
     app.setNotFoundHandler((request, reply) => {
       if (request.url.startsWith('/api/') || request.url === '/api') {
         return reply.code(404).send({ error: 'not_found', message: 'Route not found.' });
       }
-      if (request.method === 'GET' && fs.existsSync(path.join(staticDir, 'index.html'))) {
+      // A missing file must not look like the page, e.g. a script of an old version
+      const isPage = !request.url.startsWith('/assets/');
+      if (request.method === 'GET' && isPage && fs.existsSync(path.join(staticDir, 'index.html'))) {
         return reply.sendFile('index.html');
       }
       return reply.code(404).send({ error: 'not_found', message: 'Not found.' });

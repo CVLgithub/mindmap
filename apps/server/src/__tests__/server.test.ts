@@ -357,12 +357,24 @@ describe('@mindmap/server API & FileSystemStorage', () => {
     const staticDir = path.join(tmpDir, '_static');
     await fs.mkdir(staticDir, { recursive: true });
     await fs.writeFile(path.join(staticDir, 'index.html'), '<!doctype html><html><body>Mindmap SPA</body></html>');
+    await fs.writeFile(path.join(staticDir, 'sw.js'), '/* service worker */');
+    await fs.mkdir(path.join(staticDir, 'assets'));
+    await fs.writeFile(path.join(staticDir, 'assets', 'index-abc.js'), '/* app */');
 
     const app = await buildApp({ dataDir: path.join(tmpDir, 'data'), staticDir });
     try {
       const spaRes = await app.inject({ method: 'GET', url: '/maps/projekt-1' });
       expect(spaRes.statusCode).toBe(200);
       expect(spaRes.body).toContain('Mindmap SPA');
+
+      for (const url of ['/', '/index.html', '/sw.js', '/maps/projekt-1']) {
+        const res = await app.inject({ method: 'GET', url });
+        expect([url, res.statusCode, res.headers['cache-control']]).toEqual([url, 200, 'no-cache']);
+      }
+      const asset = await app.inject({ method: 'GET', url: '/assets/index-abc.js' });
+      expect(asset.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+      const oldAsset = await app.inject({ method: 'GET', url: '/assets/index-old.js' });
+      expect(oldAsset.statusCode).toBe(404);
 
       const api404 = await app.inject({ method: 'GET', url: '/api/does-not-exist' });
       expect(api404.statusCode).toBe(404);

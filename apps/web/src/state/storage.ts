@@ -1,4 +1,5 @@
 import type { MindmapDocument, NodeColorId } from '@mindmap/core';
+import type { MapSummary } from '../api/client';
 import type { QuickNote } from './quickNotes';
 import { computeTotalTaskProgress, extractFirstBranchColors } from '../utils/format';
 
@@ -12,6 +13,7 @@ const CACHE_PREFIX = 'mindmap:cache:';
 const KEY_CACHE_ORDER = 'mm.cacheOrder';
 const MAX_CACHED_MAPS = 30;
 const META_PREFIX = 'mindmap:meta:';
+const KEY_MAP_LIST = 'mindmap:list';
 const KEY_THEME = 'mm.theme';
 const KEY_SIDEBAR = 'mm.sidebar';
 const KEY_LAST_MAP = 'mm.lastMapId';
@@ -230,6 +232,25 @@ export function loadMapMeta(mapId: string): MapMetaCache | null {
   } catch {
     return null;
   }
+}
+
+/** The list of maps as the server had it last, null if it was never loaded. */
+export function loadMapList(): MapSummary[] | null {
+  try {
+    const parsed: unknown = JSON.parse(safeGet(KEY_MAP_LIST) ?? 'null');
+    return Array.isArray(parsed) ? (parsed as MapSummary[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveMapList(maps: MapSummary[]): void {
+  setMakingRoom(KEY_MAP_LIST, JSON.stringify(maps));
+}
+
+/** True if the map can be opened without the server. */
+export function isOnDevice(mapId: string): boolean {
+  return safeGet(`${CACHE_PREFIX}${mapId}`) !== null || safeGet(`${PENDING_PREFIX}${mapId}`) !== null;
 }
 
 export function getThemePreference(): ThemePreference {

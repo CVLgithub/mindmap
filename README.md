@@ -94,6 +94,18 @@ curl -sk -o /dev/null -w '%{http_code}\n' https://mindmap.pi/api/health
 # Erwartet: 200
 ```
 
+## Auf dem iPhone ohne Netz starten
+
+Die Web-App lässt sich in Safari über „Teilen → Zum Home-Bildschirm“ ablegen. Danach startet sie auch ohne Verbindung: Übersicht und schon einmal geöffnete Mindmaps sind da, neue Mindmaps und Schnellnotizen werden später übertragen.
+
+Safari erlaubt das nur über **HTTPS mit einem Zertifikat, dem das iPhone vertraut**. Mit `tls internal` stellt Caddy das Zertifikat selbst aus. Dafür einmal je Gerät:
+
+1. Das Stammzertifikat von Caddy (`pki/authorities/local/root.crt` im Datenordner von Caddy) auf das iPhone bringen, zum Beispiel per AirDrop, und das Profil unter „Einstellungen → Allgemein → VPN und Geräteverwaltung“ installieren.
+2. Unter „Einstellungen → Allgemein → Info → Zertifikatsvertrauenseinstellungen“ das Zertifikat einschalten.
+3. Die Adresse in Safari öffnen. Es darf keine Zertifikatswarnung mehr erscheinen. (`curl -k` prüft das nicht, es ignoriert das Zertifikat.)
+
+Ohne HTTPS läuft die App wie bisher, sie braucht dann beim Start den Server. Eine neue Version gilt ab dem nächsten Start der App, nie mitten beim Schreiben.
+
 ## Update
 
 ```bash

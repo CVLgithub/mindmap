@@ -34,6 +34,8 @@ export interface StartScreenProps {
   lastOpenedMapId: string | null;
   loading: boolean;
   offline: boolean;
+  /** False without connection for a map that was never opened on this device. */
+  isAvailable: (mapId: string) => boolean;
   theme: ThemePreference;
   onSetTheme: (t: ThemePreference) => void;
   onOpenMap: (id: string) => void;
@@ -58,6 +60,7 @@ export function StartScreen({
   lastOpenedMapId,
   loading,
   offline,
+  isAvailable,
   theme,
   onSetTheme,
   onOpenMap,
@@ -100,11 +103,12 @@ export function StartScreen({
     const allDone = Boolean(meta && meta.taskTotal > 0 && meta.taskDone === meta.taskTotal);
     const rowKey = `${section}/${map.id}`;
     const rowMenuActive = openRowMenu === rowKey;
+    const available = isAvailable(map.id);
 
     return (
       <div
         key={map.id}
-        className={`mm-list-row${isLast ? ' mm-list-row--last' : ''}`}
+        className={`mm-list-row${isLast ? ' mm-list-row--last' : ''}${available ? '' : ' is-unavailable'}`}
       >
         <button
           type="button"
@@ -132,7 +136,9 @@ export function StartScreen({
             <span className="mm-list-row-meta">
               {stuckMapIds.has(map.id)
                 ? 'Noch nicht übertragen'
-                : formatRelativeTime(map.updatedAt)}{' '}
+                : available
+                  ? formatRelativeTime(map.updatedAt)
+                  : 'Nur mit Verbindung'}{' '}
               · {map.nodeCount} Knoten
             </span>
           </span>
@@ -337,6 +343,13 @@ export function StartScreen({
           {loading && maps.length === 0 ? (
             <div className="mm-empty-state">
               <p className="mm-empty-desc">Lade Mindmaps…</p>
+            </div>
+          ) : offline && maps.length === 0 ? (
+            <div className="mm-empty-state">
+              <p className="mm-empty-title">Keine Verbindung</p>
+              <p className="mm-empty-desc">
+                Deine Mindmaps erscheinen, sobald der Server erreichbar ist.
+              </p>
             </div>
           ) : regularMaps.length === 0 && !quickNotesMap ? (
             <div className="mm-empty-state">

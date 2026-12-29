@@ -442,6 +442,11 @@ textarea:focus-visible {
   color: var(--mm-text-secondary);
 }
 
+.mm-list-row.is-unavailable .mm-list-dots,
+.mm-list-row.is-unavailable .mm-list-row-title {
+  opacity: 0.5;
+}
+
 .mm-list-row-actions {
   position: relative;
   flex-shrink: 0;

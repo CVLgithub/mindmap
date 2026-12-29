@@ -14,7 +14,6 @@ import {
   type NodeColorId,
 } from '@mindmap/core';
 import {
-  ApiNetworkError,
   assetUrl,
   createMap,
   createSketchAsset,
@@ -31,7 +30,10 @@ import {
   getLastOpenedMapId,
   getLastUsedColor,
   getSidebarPreference,
+  isOnDevice,
+  loadMapList,
   loadMapMeta,
+  saveMapList,
   saveMapMetaFromDoc,
   setLastOpenedMapId,
   setLastUsedColor,
@@ -165,12 +167,19 @@ export function App(): React.ReactElement {
   const isMobile = useIsMobile();
 
   const [view, setView] = useState<AppView>(() => parseHashRoute().view);
-  const [serverMaps, setMaps] = useState<MapSummary[]>([]);
+  const [serverMaps, setMaps] = useState<MapSummary[]>(() => loadMapList() ?? []);
+  /** The list is the one of the server, not empty because it was never loaded. */
+  const [mapsKnown, setMapsKnown] = useState<boolean>(() => loadMapList() !== null);
   const [mapsLoading, setMapsLoading] = useState<boolean>(true);
   const [mapsOffline, setMapsOffline] = useState<boolean>(false);
   const [trashItems, setTrashItems] = useState<TrashItem[]>([]);
   const [trashLoading, setTrashLoading] = useState<boolean>(false);
-  const [metaById, setMetaById] = useState<Record<string, MapMetaCache>>({});
+  const [metaById, setMetaById] = useState<Record<string, MapMetaCache>>(() =>
+    Object.fromEntries((loadMapList() ?? []).flatMap(({ id }) => {
+      const meta = loadMapMeta(id);
+      return meta ? [[id, meta]] : [];
+    })),
+  );
   const [lastOpenedMapId, setLastOpenedMapIdState] = useState<string | null>(() =>
     getLastOpenedMapId(),
   );
@@ -432,6 +441,7 @@ export function App(): React.ReactElement {
         listTrash(),
       ]);
       setMaps(fetchedMaps);
+      setMapsKnown(true);
       setTrashItems(fetchedTrash);
       setMapsOffline(false);
 
@@ -464,14 +474,27 @@ export function App(): React.ReactElement {
           }),
         );
       }
-    } catch (err) {
-      if (err instanceof ApiNetworkError) {
-        setMapsOffline(true);
-      }
+    } catch {
+      // Whatever the reason, what is shown now is what this device knows
+      setMapsOffline(true);
     } finally {
       setMapsLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    if (mapsKnown) saveMapList(serverMaps);
+  }, [mapsKnown, serverMaps]);
+
+  const wasOfflineRef = useRef(mapsOffline);
+  wasOfflineRef.current = mapsOffline;
+  useEffect(() => {
+    const onOnline = () => {
+      if (wasOfflineRef.current) void refreshLists();
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [refreshLists]);
 
   const refreshTrash = useCallback(async () => {
     setTrashLoading(true);
@@ -1576,6 +1599,7 @@ export function App(): React.ReactElement {
           lastOpenedMapId={lastOpenedMapId}
           loading={mapsLoading}
           offline={mapsOffline}
+          isAvailable={(id) => !mapsOffline || isOnDevice(id)}
           theme={theme}
           onSetTheme={setTheme}
           onOpenMap={(id) => void handleOpenMap(id)}

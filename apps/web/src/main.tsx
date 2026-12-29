@@ -4,6 +4,7 @@ import 'katex/dist/katex.min.css';
 import './styles/tokens.css';
 import './styles/app.css';
 import { App } from './App';
+import { registerServiceWorker } from './serviceWorker';
 
 const rootEl = document.getElementById('root');
 if (rootEl) {
@@ -13,3 +14,5 @@ if (rootEl) {
     </React.StrictMode>,
   );
 }
+
+registerServiceWorker();
