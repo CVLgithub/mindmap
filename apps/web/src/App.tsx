@@ -49,11 +49,18 @@ import {
   outlineArrowKey,
   visibleNode,
 } from './state/treeSelection';
-import { summaryOf, withWaitingMaps } from './state/mapList';
+import {
+  QUICK_NOTES_ID,
+  QUICK_NOTES_TITLE,
+  isQuickNotesMap,
+  summaryOf,
+  withWaitingMaps,
+} from './state/mapList';
+import { useQuickNotes } from './state/useQuickNotes';
 import { addAttachment, replaceAttachment } from './state/attachments';
 import { useImageUploads } from './state/useImageUploads';
 import { JUMP_MIN_ZOOM } from './utils/camera';
-import { holdKeyboard } from './utils/keyboard';
+import { holdKeyboard, type HeldKeyboard } from './utils/keyboard';
 import { ignoreSecondTap } from './utils/doubleTap';
 import { useIsMobile } from './utils/screen';
 import { MAX_PASTE_LINES, parsePastedText } from './utils/pasteText';
@@ -88,6 +95,7 @@ import { SketchEditorModal } from './components/SketchEditorModal';
 import { PaperlessLinkModal } from './components/PaperlessLinkModal';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
 import { ImportExportModal } from './components/ImportExportModal';
+import { QuickNotesDialog } from './components/QuickNotesDialog';
 import { HistoryModal } from './components/HistoryModal';
 import {
   CanvasSearchBar,
@@ -101,8 +109,27 @@ type AppView = 'home' | 'map' | 'trash';
 /** Longer than React needs to render the editor that takes the focus. */
 const KEYBOARD_HANDOVER_MS = 300;
 
-const QUICK_NOTES_ID = 'schnellnotizen';
-const QUICK_NOTES_TITLE = 'Schnellnotizen';
+/** After this time a quick note is written without the map. */
+const QUICK_NOTE_WAIT_MS = 4000;
+
+function within<T>(ms: number, promise: Promise<T>): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => {
+      window.setTimeout(() => reject(new Error('too slow')), ms);
+    }),
+  ]);
+}
+
+async function loadQuickNotesMap(knownId: string | undefined): Promise<MindmapDocument> {
+  if (knownId) return getMap(knownId);
+  try {
+    return await createMap({ id: QUICK_NOTES_ID, title: QUICK_NOTES_TITLE });
+  } catch {
+    // It may exist although the list does not show it yet
+    return getMap(QUICK_NOTES_ID);
+  }
+}
 
 function parseHashRoute(): { view: AppView; mapId: string | null } {
   const hash = window.location.hash || '';
@@ -230,10 +257,10 @@ export function App(): React.ReactElement {
     setDesktopFormulaBarOpen(hasUnescapedDollar(draft));
   }, []);
 
-  /** previousId is selected again if the new node stays empty. */
+  /** previousId is selected again if the new node stays empty. typed is its text so far. */
   const beginNewNode = useCallback(
-    (nodeId: string, previousId: string | null) => {
-      beginEdit(nodeId, '', true);
+    (nodeId: string, previousId: string | null, typed = '') => {
+      beginEdit(nodeId, typed, true);
       newNodeRef.current = { previousId, keepEmpty: false };
     },
     [beginEdit],
@@ -561,46 +588,69 @@ export function App(): React.ReactElement {
     window.setTimeout(keyboard.release, KEYBOARD_HANDOVER_MS);
   }, [beginEdit, enterMap, leavePage, session, updateMapSummaryFromDoc]);
 
-  // 1-Tap: Schnellnotiz -> opens/creates "Schnellnotizen", adds a main branch & starts editing!
+  const quickNotes = useQuickNotes({
+    maps,
+    isLocal: session.isLocal,
+    changeMap: session.changeMap,
+    flushMap: session.flushMap,
+    onDelivered: (count, saved) => {
+      if (saved) updateMapSummaryFromDoc(saved);
+      if (saved && session.doc?.id === saved.id) void session.refreshOpenMap();
+      showToast(count === 1 ? 'Notiz übertragen' : `${count} Notizen übertragen`);
+    },
+  });
+
+  const [quickNoteOpening, setQuickNoteOpening] = useState(false);
+  const quickNoteKeyboardRef = useRef<HeldKeyboard | null>(null);
+  /**
+   * One tap to a new main branch of „Schnellnotizen“ with its text being edited. The map is loaded
+   * first, because a note added to an old version would cause a conflict. If that is not possible
+   * right now, the note is written into a dialog and follows later.
+   */
   const handleQuickNote = useCallback(async () => {
+    if (quickNoteKeyboardRef.current) {
+      quickNoteKeyboardRef.current.hold();
+      return;
+    }
+    const keyboard = holdKeyboard();
     const navigation = leavePage();
+    const existing = maps.find(isQuickNotesMap);
+    const local = existing && session.isLocal(existing.id);
+    if (!local && (mapsOffline || !navigator.onLine)) {
+      quickNotes.openDialog();
+      window.setTimeout(keyboard.release, KEYBOARD_HANDOVER_MS);
+      return;
+    }
+
+    quickNoteKeyboardRef.current = keyboard;
+    const slow = window.setTimeout(() => setQuickNoteOpening(true), 200);
     try {
-      const existing = maps.find(
-        (m) =>
-          m.id === QUICK_NOTES_ID ||
-          m.title.toLowerCase() === QUICK_NOTES_TITLE.toLowerCase(),
-      );
+      const loaded = local
+        ? undefined
+        : await within(
+            QUICK_NOTE_WAIT_MS,
+            // Waiting notes first, they would make the loaded version an old one
+            quickNotes.send().then(() => loadQuickNotesMap(existing?.id)),
+          );
+      if (navigation !== navigationRef.current) return;
+      const target = await session.openMap(loaded?.id ?? existing!.id, { preloaded: loaded });
+      if (navigation !== navigationRef.current) return;
+      if (!target) throw new Error('not loaded');
+      if (loaded) updateMapSummaryFromDoc(loaded);
+      enterMap(target.id);
 
-      let targetDoc: MindmapDocument;
-      if (existing) {
-        const opened = await session.openMap(existing.id);
-        if (navigation !== navigationRef.current) return;
-        if (!opened) throw new Error('not loaded');
-        targetDoc = opened;
-      } else {
-        try {
-          targetDoc = await createMap({
-            id: QUICK_NOTES_ID,
-            title: QUICK_NOTES_TITLE,
-          });
-        } catch {
-          // Might already exist on server even if list wasn't refreshed
-          targetDoc = await getMap(QUICK_NOTES_ID);
-        }
-        updateMapSummaryFromDoc(targetDoc);
-        if (navigation !== navigationRef.current) return;
-        await session.openMap(targetDoc.id, { preloaded: targetDoc });
-      }
-
-      enterMap(targetDoc.id);
-
-      const newNodeId = session.addChildNode(targetDoc.rootId, '');
-      if (newNodeId) {
-        beginNewNode(newNodeId, isMobile ? null : targetDoc.rootId);
-        showNewNode(newNodeId);
+      const nodeId = session.addChildNode(target.rootId, '');
+      if (nodeId) {
+        beginNewNode(nodeId, isMobile ? null : target.rootId, keyboard.typed());
+        showNewNode(nodeId);
       }
     } catch {
-      showToast('Schnellnotiz konnte nicht geöffnet werden.');
+      if (navigation === navigationRef.current) quickNotes.openDialog(keyboard.typed());
+    } finally {
+      quickNoteKeyboardRef.current = null;
+      window.clearTimeout(slow);
+      setQuickNoteOpening(false);
+      window.setTimeout(keyboard.release, KEYBOARD_HANDOVER_MS);
     }
   }, [
     beginNewNode,
@@ -608,9 +658,10 @@ export function App(): React.ReactElement {
     isMobile,
     leavePage,
     maps,
+    mapsOffline,
+    quickNotes,
     session,
     showNewNode,
-    showToast,
     updateMapSummaryFromDoc,
   ]);
 
@@ -1471,6 +1522,9 @@ export function App(): React.ReactElement {
           metaById={metaById}
           trashCount={trashItems.length}
           stuckMapIds={stuckMapIds}
+          waitingNotes={quickNotes.notes.length}
+          quickNoteOpening={quickNoteOpening}
+          onOpenWaitingNotes={() => quickNotes.openDialog()}
           lastOpenedMapId={lastOpenedMapId}
           loading={mapsLoading}
           offline={mapsOffline}
@@ -2074,6 +2128,26 @@ export function App(): React.ReactElement {
             }
           }}
           onClose={() => setGlobalSearchOpen(false)}
+        />
+      )}
+
+      {quickNotes.dialogOpen && (
+        <QuickNotesDialog
+          notes={quickNotes.notes}
+          onWrite={quickNotes.write}
+          onRemove={quickNotes.remove}
+          onAdd={quickNotes.addEmpty}
+          onClose={() => {
+            const written = quickNotes.notes.filter((note) => note.text.trim());
+            quickNotes.closeDialog();
+            if (written.length > 0) {
+              showToast(
+                written.every((note) => note.stored)
+                  ? 'Notiz gesichert. Wird übertragen, sobald der Server erreichbar ist.'
+                  : 'Nicht gesichert. Speicher voll. Lass die App offen.',
+              );
+            }
+          }}
         />
       )}
 

@@ -1,9 +1,12 @@
 import type { MindmapDocument, NodeColorId } from '@mindmap/core';
+import type { QuickNote } from './quickNotes';
 import { computeTotalTaskProgress, extractFirstBranchColors } from '../utils/format';
 
 const PENDING_PREFIX = 'mindmap:pending:';
 /** Kept apart from the pending entry because it changes without the document changing. */
 const SENT_PREFIX = 'mindmap:sent:';
+/** One key per note, so that two tabs do not overwrite each other's notes. */
+const NOTE_PREFIX = 'mindmap:note:';
 const CACHE_PREFIX = 'mindmap:cache:';
 /** Ids of the cached maps, last opened at the end. */
 const KEY_CACHE_ORDER = 'mm.cacheOrder';
@@ -149,6 +152,30 @@ export function clearPending(mapId: string): void {
 
 export function listPendingEntries(): PendingSaveEntry[] {
   return listKeys(PENDING_PREFIX).flatMap((mapId) => loadPending(mapId) ?? []);
+}
+
+/** Returns false if the note could not be stored on this device. */
+export function saveQuickNote({ id, text, createdAt }: QuickNote): boolean {
+  return setMakingRoom(`${NOTE_PREFIX}${id}`, JSON.stringify({ id, text, createdAt }));
+}
+
+export function removeQuickNote(id: string): void {
+  safeRemove(`${NOTE_PREFIX}${id}`);
+}
+
+/** The newest first. */
+export function listQuickNotes(): QuickNote[] {
+  return listKeys(NOTE_PREFIX)
+    .flatMap((id): QuickNote[] => {
+      try {
+        const note = JSON.parse(safeGet(`${NOTE_PREFIX}${id}`) ?? '') as Partial<QuickNote>;
+        if (note.id !== id || typeof note.text !== 'string') return [];
+        return [{ id, text: note.text, createdAt: note.createdAt ?? new Date().toISOString() }];
+      } catch {
+        return [];
+      }
+    })
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
 export function saveOfflineCache(doc: MindmapDocument): void {

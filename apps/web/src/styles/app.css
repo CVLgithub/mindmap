@@ -574,6 +574,20 @@ textarea:focus-visible {
   color: var(--mm-text-on-glass);
 }
 
+/* Two texts for one place, the wider one sets the size */
+.mm-swap {
+  display: inline-grid;
+  justify-items: center;
+}
+
+.mm-swap > span {
+  grid-area: 1 / 1;
+}
+
+.mm-swap > .is-hidden {
+  visibility: hidden;
+}
+
 /* Has the focus while the next text field is on its way, see utils/keyboard.ts */
 .mm-keyboard-holder {
   position: fixed;
@@ -2508,19 +2522,20 @@ textarea:focus-visible {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: max(16px, var(--mm-safe-top)) max(16px, var(--mm-safe-right)) max(16px, var(--mm-safe-bottom))
-    max(16px, var(--mm-safe-left));
+  /* The on-screen keyboard covers the page, so what is centered here must stay above it */
+  padding: max(16px, var(--mm-safe-top)) max(16px, var(--mm-safe-right))
+    max(16px, var(--mm-safe-bottom), calc(var(--mm-keyboard, 0px) + 12px)) max(16px, var(--mm-safe-left));
 }
 
 .mm-scrim--sheet {
   align-items: flex-end;
-  padding: 0;
+  padding: 0 0 var(--mm-keyboard, 0px);
 }
 
 .mm-sheet {
   width: 100%;
   max-width: 540px;
-  max-height: 86vh;
+  max-height: min(86vh, 100%);
   overflow-y: auto;
   border-radius: var(--mm-radius-sheet) var(--mm-radius-sheet) 0 0;
   padding: 10px calc(var(--mm-safe-right) + 16px) calc(var(--mm-safe-bottom) + 16px)
@@ -2641,6 +2656,42 @@ textarea:focus-visible {
 .mm-dialog-actions-right {
   display: flex;
   gap: 8px;
+}
+
+.mm-quick-notes {
+  max-width: 460px;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.mm-quick-notes-list {
+  margin: -4px;
+  /* Room for the focus ring */
+  padding: 4px;
+  list-style: none;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mm-quick-notes-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mm-quick-notes-row .mm-icon-btn {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+}
+
+.mm-quick-notes-field {
+  height: auto;
+  padding: 10px var(--mm-space-3);
+  resize: none;
 }
 
 .mm-dialog--decision {

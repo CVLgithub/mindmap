@@ -815,6 +815,12 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
   /** Sends what is left of a map. Returns false if something could not be saved. */
   const flushMap = useCallback((mapId: string) => saver.flush(mapId), [saver]);
 
+  /** True if the newest version of the map is here: it is open or has unsent changes. */
+  const isLocal = useCallback(
+    (mapId: string) => latestDocRef.current?.id === mapId || saver.unsent(mapId) !== null,
+    [saver],
+  );
+
   /** For files, which need the map on the server. Waits if it is just being created there. */
   const ensureOnServer = useCallback(
     async (mapId: string): Promise<void> => {
@@ -933,7 +939,9 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     resolveConflictKeepServer,
     flushMap,
     forgetMap,
+    isLocal,
     ensureOnServer,
+    refreshOpenMap,
     needingDecision,
     waitingMaps,
     saveOpenMapAsNew,

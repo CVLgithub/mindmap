@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import type { MapSummary } from '../api/client';
 import type { MapMetaCache } from '../state/storage';
+import { isQuickNotesMap } from '../state/mapList';
 import { getBranchDotVar } from '../utils/format';
 import {
   IconDownload,
@@ -53,21 +54,8 @@ export function Sidebar({
     return maps.filter((m) => m.title.toLowerCase().includes(q));
   }, [maps, query]);
 
-  const pinned = useMemo(
-    () =>
-      filtered.filter(
-        (m) => m.id === 'schnellnotizen' || m.title.toLowerCase() === 'schnellnotizen',
-      ),
-    [filtered],
-  );
-
-  const rest = useMemo(
-    () =>
-      filtered.filter(
-        (m) => m.id !== 'schnellnotizen' && m.title.toLowerCase() !== 'schnellnotizen',
-      ),
-    [filtered],
-  );
+  const pinned = useMemo(() => filtered.filter(isQuickNotesMap), [filtered]);
+  const rest = useMemo(() => filtered.filter((m) => !isQuickNotesMap(m)), [filtered]);
 
   const renderRow = (m: MapSummary) => {
     const meta = metaById[m.id];

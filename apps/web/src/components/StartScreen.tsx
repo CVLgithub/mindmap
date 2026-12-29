@@ -17,6 +17,7 @@ import {
   IconSearch,
   IconTrash,
 } from './Icons';
+import { isQuickNotesMap } from '../state/mapList';
 import { Menu, MenuItem } from './Menu';
 
 export interface StartScreenProps {
@@ -25,6 +26,11 @@ export interface StartScreenProps {
   /** Maps with changes that could not be sent yet. */
   stuckMapIds: ReadonlySet<string>;
   trashCount: number;
+  /** Notes written without connection that are not in the map „Schnellnotizen“ yet. */
+  waitingNotes: number;
+  onOpenWaitingNotes: () => void;
+  /** The map for a quick note is being loaded. */
+  quickNoteOpening: boolean;
   lastOpenedMapId: string | null;
   loading: boolean;
   offline: boolean;
@@ -46,6 +52,9 @@ export function StartScreen({
   metaById,
   stuckMapIds,
   trashCount,
+  waitingNotes,
+  onOpenWaitingNotes,
+  quickNoteOpening,
   lastOpenedMapId,
   loading,
   offline,
@@ -72,13 +81,7 @@ export function StartScreen({
     return maps.filter((m) => m.title.toLowerCase().includes(q));
   }, [maps, query]);
 
-  const quickNotesMap = useMemo(
-    () =>
-      filtered.find(
-        (m) => m.id === 'schnellnotizen' || m.title.toLowerCase() === 'schnellnotizen',
-      ) ?? null,
-    [filtered],
-  );
+  const quickNotesMap = useMemo(() => filtered.find(isQuickNotesMap) ?? null, [filtered]);
 
   const regularMaps = useMemo(
     () => filtered.filter((m) => !quickNotesMap || m.id !== quickNotesMap.id),
@@ -180,6 +183,14 @@ export function StartScreen({
     );
   };
 
+  // Both texts share one place, so the button keeps its size
+  const quickNoteLabel = (
+    <span className="mm-swap" role="status">
+      <span className={quickNoteOpening ? 'is-hidden' : ''}>Schnellnotiz</span>
+      <span className={quickNoteOpening ? '' : 'is-hidden'}>Öffnet…</span>
+    </span>
+  );
+
   return (
     <div className="mm-chrome-page">
       <div className="mm-chrome-fade" aria-hidden="true" />
@@ -193,7 +204,7 @@ export function StartScreen({
               onClick={onQuickNote}
             >
               <IconQuickNote size={16} />
-              <span>Schnellnotiz</span>
+              {quickNoteLabel}
             </button>
             <button
               type="button"
@@ -299,11 +310,24 @@ export function StartScreen({
           </section>
         )}
 
-        {quickNotesMap && (
+        {(quickNotesMap || waitingNotes > 0) && (
           <section className="mm-list-section" aria-label="Schnellnotizen">
             <h2 className="mm-section-heading">Schnellnotizen</h2>
             <div className="mm-list-group">
-              {renderMapRow('notes', quickNotesMap, true)}
+              {quickNotesMap && renderMapRow('notes', quickNotesMap, waitingNotes === 0)}
+              {waitingNotes > 0 && (
+                <button type="button" className="mm-trash-link-row" onClick={onOpenWaitingNotes}>
+                  <span className="mm-trash-link-left">
+                    <IconQuickNote size={18} />
+                    <span>
+                      {waitingNotes === 1
+                        ? '1 Notiz wartet auf Übertragung'
+                        : `${waitingNotes} Notizen warten auf Übertragung`}
+                    </span>
+                  </span>
+                  <IconChevronRight size={18} />
+                </button>
+              )}
             </div>
           </section>
         )}
@@ -369,7 +393,7 @@ export function StartScreen({
           onClick={onQuickNote}
         >
           <IconQuickNote size={18} />
-          <span>Schnellnotiz</span>
+          {quickNoteLabel}
         </button>
       </div>
     </div>

@@ -67,8 +67,11 @@ export function watchVisibleArea(onChange: () => void): () => void {
 }
 
 if (mobile) {
-  const update = () =>
-    document.documentElement.style.setProperty('--vv-bottom', `${visibleBottom()}px`);
+  const update = () => {
+    const { style } = document.documentElement;
+    style.setProperty('--vv-bottom', `${visibleBottom()}px`);
+    style.setProperty('--mm-keyboard', isKeyboardOpen() ? `${window.innerHeight - visibleBottom()}px` : '0px');
+  };
   watchVisibleArea(update);
   update();
 }
