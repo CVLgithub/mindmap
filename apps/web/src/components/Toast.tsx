@@ -37,8 +37,9 @@ export function Toast({
       className={`mm-toast mm-glass${aboveActionBar ? ' mm-toast--above-bar' : ''}`}
       role="status"
       aria-live="polite"
-      onMouseEnter={() => setPaused(true)}
-      onMouseLeave={() => setPaused(false)}
+      // A finger does not leave again, the message would stay
+      onPointerEnter={(e) => e.pointerType === 'mouse' && setPaused(true)}
+      onPointerLeave={(e) => e.pointerType === 'mouse' && setPaused(false)}
       onFocus={() => setPaused(true)}
       onBlur={() => setPaused(false)}
     >

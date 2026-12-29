@@ -38,6 +38,27 @@ button {
   touch-action: manipulation;
 }
 
+/* A long press marks no text and opens no iOS menu */
+button,
+.mm-mobile .mm-list-row,
+.mm-mobile .mm-outline-row,
+.mm-mobile-topbar,
+.mm-mobile-actionbar,
+.mm-mobile-editor-stack,
+.mm-home-bottom-bar,
+.mm-node-thumb img {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* Inherited by fields in older Safari versions, which could then not be edited */
+input,
+textarea {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
 button:disabled,
 button[aria-disabled='true'] {
   opacity: 0.38;
@@ -395,6 +416,39 @@ textarea:focus-visible {
   padding: 12px 8px 12px 14px;
   text-align: left;
   border-radius: var(--mm-radius-md);
+}
+
+/* The button behind it is uncovered by swiping, see SwipeRow */
+.mm-swipe-row {
+  overflow: hidden;
+}
+
+.mm-mobile .mm-list-group {
+  overflow: hidden;
+}
+
+.mm-swipe-content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  background: var(--mm-surface);
+  touch-action: pan-y;
+  transition: transform 180ms var(--mm-ease-out);
+}
+
+.mm-swipe-content.is-following {
+  transition: none;
+}
+
+.mm-swipe-action {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 88px;
+  background: var(--mm-danger);
+  color: var(--mm-text-on-accent);
+  font-size: var(--mm-text-callout);
+  font-weight: 600;
 }
 
 .mm-list-row-main:hover {
@@ -1431,6 +1485,7 @@ button.mm-node-note-icon::after {
 }
 
 .mm-mobile-status-btn {
+  position: relative;
   width: 34px;
   height: 44px;
   display: inline-flex;
@@ -1839,7 +1894,8 @@ button.mm-node-note-icon::after {
 }
 
 .mm-actionbar-icon-only {
-  width: 44px;
+  width: 40px;
+  flex-shrink: 0;
   height: 48px;
   border-radius: 16px;
   display: inline-flex;
@@ -1859,6 +1915,21 @@ button.mm-node-note-icon::after {
   margin: 0 3px;
   background: var(--mm-glass-divider);
   flex-shrink: 0;
+}
+
+/* iPhone SE of the first generation */
+@media (max-width: 349.98px) {
+  .mm-mobile-actionbar {
+    padding: 6px 4px;
+    gap: 0;
+  }
+  .mm-actionbar-divider {
+    margin: 0 1px;
+  }
+  .mm-actionbar-actions .mm-actionbar-btn {
+    min-width: 36px;
+    padding: 2px 0;
+  }
 }
 
 .mm-actionbar-actions {
@@ -2594,7 +2665,13 @@ button.mm-node-note-icon::after {
 }
 
 .mm-sheet-head .mm-dialog-title {
+  /* Wide enough for a line of its own below the handle */
+  flex: 1 1 60%;
+  min-width: 0;
   margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .mm-sheet-done {
@@ -2646,18 +2723,12 @@ button.mm-node-note-icon::after {
 }
 
 .mm-color-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  gap: 2px;
+  display: grid;
+  grid-template-columns: repeat(9, minmax(0, 1fr));
 }
 
 .mm-color-swatch-hit {
-  min-width: 40px;
   height: 44px;
-  flex: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2668,6 +2739,13 @@ button.mm-node-note-icon::after {
   width: 28px;
   height: 28px;
   border-radius: var(--mm-radius-pill);
+}
+
+@media (max-width: 349.98px) {
+  .mm-color-swatch {
+    width: 24px;
+    height: 24px;
+  }
 }
 
 .mm-color-swatch-hit.is-selected .mm-color-swatch {
@@ -3827,6 +3905,7 @@ button.mm-node-note-icon::after {
 }
 
 .mm-outline-chevron {
+  position: relative;
   width: 24px;
   height: 32px;
   display: inline-flex;
@@ -3838,6 +3917,23 @@ button.mm-node-note-icon::after {
 
 .mm-outline-chevron.is-empty {
   visibility: hidden;
+}
+
+@media (pointer: coarse) {
+  .mm-mobile-status-btn::after,
+  .mm-outline-chevron::after {
+    content: '';
+    position: absolute;
+    inset: 0 -4px 0 -6px;
+  }
+  .mm-outline-chevron::after {
+    inset: -6px -8px -6px -12px;
+  }
+}
+
+/* In the middle of the first line of the text */
+.mm-outline-row .mm-node-checkbox {
+  margin-top: 7px;
 }
 
 .mm-outline-dot {
@@ -4024,6 +4120,16 @@ button.mm-node-note-icon::after {
 .mm-io-textarea {
   font-family: var(--mm-font-mono);
   font-size: 13px;
+}
+
+/* Below 16 px iOS zooms into a field, also on the iPad with the desktop layout */
+@media (pointer: coarse) {
+  .mm-sidebar-search-input,
+  .mm-inspector-textarea,
+  .mm-io-textarea {
+    font-size: 16px;
+    line-height: 22px;
+  }
 }
 
 /* History Modal */

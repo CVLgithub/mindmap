@@ -9,7 +9,7 @@ import {
   toggleNodeTask,
   type MindmapDocument,
 } from '@mindmap/core';
-import { applyNodeText, type OpenEdit } from '../nodeText';
+import { applyNodeText, retitle, type OpenEdit } from '../nodeText';
 
 const start = () => {
   let doc = createMindmap({ id: 'test', title: 'Kinematik' });
@@ -34,6 +34,20 @@ const existing = (h: HistoryStack<MindmapDocument>, nodeId = 'a'): OpenEdit => (
 });
 
 const text = (h: HistoryStack<MindmapDocument>, id = 'a') => h.present.nodes[id]?.text;
+
+describe('retitle', () => {
+  it('renames the central node with the map, unless it has a text of its own', () => {
+    const doc = createMindmap({ id: 'test', title: 'Kinematik' });
+    const both = retitle(doc, ' Dynamik ');
+    expect([both.title, both.nodes[both.rootId]!.text]).toEqual(['Dynamik', 'Dynamik']);
+
+    const own = { ...doc, title: 'Mechanik' };
+    const only = retitle(own, 'Dynamik');
+    expect([only.title, only.nodes[only.rootId]!.text]).toEqual(['Dynamik', 'Kinematik']);
+    expect(retitle(doc, '  ')).toBe(doc);
+    expect(retitle(doc, 'Kinematik')).toBe(doc);
+  });
+});
 
 describe('applyNodeText: new node', () => {
   it('creating and typing is one undo step', () => {

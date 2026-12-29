@@ -520,7 +520,7 @@ d  = "M P0 C P1 P2 P3"
 
 Viewport: `<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-visual">`. Alle Ränder rechnen die Safe Area ein (`--mm-safe-top/-right/-bottom/-left`), auch seitlich. Rand zu schwebenden Flächen: 8 px seitlich, 8 px oben/unten über der Safe Area.
 
-**Wann diese Oberfläche gilt:** Fenster schmaler als 768 px, oder Touch-Gerät mit weniger als 500 px Höhe (iPhone im Querformat). Die Bedingung steht nur in `utils/screen.ts`. Sie setzt `mm-mobile` oder `mm-desktop` an `<html>`, daran hängt auch das CSS. Keine eigene Media Query für die Breite. Beim Drehen bleiben Auswahl und Bildmitte.
+**Wann diese Oberfläche gilt:** Fenster schmaler als 768 px, oder Touch-Gerät mit weniger als 500 px Höhe (iPhone im Querformat). Die Bedingung steht nur in `utils/screen.ts`. Sie setzt `mm-mobile` oder `mm-desktop` an `<html>`, daran hängt auch das CSS. Keine eigene Media Query für die Breite (Ausnahme: engere Abstände unter 350 px). Beim Drehen bleiben Auswahl und Bildmitte.
 
 ### 5.1 Startbildschirm (Map-Übersicht)
 
@@ -549,7 +549,8 @@ Viewport: `<meta name="viewport" content="width=device-width, initial-scale=1, v
 - **„Neue Mindmap“** (gefüllt, `--mm-accent`, Text Weiß 17/600): legt eine Map auf dem Gerät an, öffnet den Canvas, Zentralknoten steht im Bearbeiten-Modus mit Tastatur. **1 Tap bis zum Tippen**, ohne auf den Server zu warten und auch ohne Netz. Die Map geht im Hintergrund an den Server.
 - **„Schnellnotiz“** (Tönung `--mm-glass-btn`, Text `--mm-text-on-glass`): hängt einen neuen Hauptast an die Map „Schnellnotizen“ und öffnet direkt den Editor. **1 Tap bis zum Tippen.** Dauert das Laden, steht auf dem Knopf „Öffnet…“ (gleiche Größe), und was schon getippt wird, landet im Knoten. Ist der Server nicht erreichbar oder antwortet er 4 s nicht, öffnet sich stattdessen der Dialog „Schnellnotiz“: ein Textfeld je Notiz, jeder Buchstabe wird sofort auf dem Gerät gesichert, „Weitere Notiz“, „Fertig“. Unter SCHNELLNOTIZEN steht dann „2 Notizen warten auf Übertragung“, antippbar und bearbeitbar. Sie werden von selbst als Hauptäste angehängt, nie doppelt.
 - Kaltstart: iOS beendet Apps im Hintergrund. Die installierte App öffnet auf dem iPhone wieder die Map, in der sie verlassen wurde, wenn das keine 30 Minuten her ist. „Zurück“ führt dann zum Startbildschirm. Wer zuletzt auf dem Startbildschirm war, landet dort. Im Browser gilt das nicht.
-- Zeile antippen öffnet die Map. Wischen nach links: „Papierkorb“ (rot, 88 px breit). Langes Drücken: Kontextmenü (Umbenennen, Duplizieren, In den Papierkorb).
+- Zeile antippen öffnet die Map. Wischen nach links: „Papierkorb“ (rot, 88 px breit). Tippen auf die Zeile oder daneben deckt ihn wieder zu. „⋯“ und langes Drücken (500 ms) öffnen ein Sheet mit dem Titel der Map: Umbenennen, Duplizieren, In den Papierkorb. Am Desktop dieselben Einträge als Menü.
+- Oben steht unter WEITERARBEITEN die zuletzt geöffnete Map. Jede Map steht nur einmal in der Liste.
 - Änderungen, die noch nicht beim Server sind: Meta beginnt mit „Noch nicht übertragen“ statt der Zeit; in der Seitenleiste steht dafür ein Punkt `--mm-warn`. Eine neue Map, die der Server noch gar nicht kennt, erklärt bei Bild, Skizze, Duplizieren und Löschen: „Geht erst mit Verbindung. Diese Mindmap ist noch nicht übertragen.“
 - Ohne Verbindung zeigt die Seite sofort die zuletzt bekannte Liste. Maps, die nie auf diesem Gerät offen waren, sind abgeblendet, Meta „Nur mit Verbindung“. Wurde noch nie eine Liste geladen: „Keine Verbindung“ statt „Noch keine Mindmap“.
 - Leerer Zustand: zentriert „Noch keine Mindmap“ (Headline) + „Tippe unten auf Neue Mindmap.“ (Body, secondary). Keine Illustration.
@@ -576,7 +577,7 @@ Mit gewähltem Knoten:
 | Knopf | Icon | Beschriftung | Aktion |
 |---|---|---|---|
 | Rückgängig | Pfeil gegen Uhr | – (nur Icon, 40 breit) | Undo |
-| Wiederholen | Pfeil mit Uhr | – | Redo |
+| Wiederholen | Pfeil mit Uhr | – (40 breit) | Redo |
 | Kind | Knoten + Ast nach rechts | „Kind“ | neues Kind, sofort im Editor |
 | Daneben | zwei Knoten übereinander | „Daneben“ | neues Geschwister darunter, sofort im Editor |
 | Text | Stift | „Text“ | Knoten bearbeiten |
@@ -585,13 +586,15 @@ Mit gewähltem Knoten:
 
 Trennlinie zwischen Undo/Redo und Knotenaktionen: 1 px × 28 px, `--mm-glass-divider`, 4 px Rand. Breite gesamt: 6 + 40 + 2 + 40 + 9 + 5 × 44 + 4 × 2 + 6 = 331 px → mittig in 359 px.
 
-Sheet „Knoten“ (aus „Mehr“): oben die 8 Farbtupfer in einer Reihe (je 32 px, Trefferfläche 44, Auswahl = 2 px Ring mit 2 px Abstand) plus „Keine“; darunter Zeilen 52 px: **Einklappen / Ausklappen**, **Verbindung**, **Checkbox entfernen**, **Notiz**, **Duplizieren**, **Löschen** (rot, unten, abgesetzt). Farbe ist damit 2 Taps entfernt; die zuletzt benutzte Farbe sitzt zusätzlich als Long-Press auf „Mehr“.
+Sheet „Knoten“ (aus „Mehr“): oben die 8 Farbtupfer plus „Keine“ in 9 gleichen Spalten (je 28 px, unter 350 px Breite 24, Trefferfläche ganze Spalte × 44, Auswahl = 2 px Ring mit 2 px Abstand); darunter Zeilen 52 px: **Einklappen / Ausklappen**, **Verbindung**, **Checkbox entfernen**, **Notiz**, **Duplizieren**, **Löschen** (rot, unten, abgesetzt). Farbe ist damit 2 Taps entfernt; die zuletzt benutzte Farbe sitzt zusätzlich als Long-Press auf „Mehr“.
 
 **Sheets:** Glas `sheet`, Radius 28 oben, höchstens 86 % der Höhe. Der Kopf bleibt beim Scrollen stehen: Griff 36 × 5 px, darunter Titel (17/600) und rechts „Fertig“ (44 px hoch). Am ganzen Kopf lässt sich das Sheet herunterziehen. Es folgt dem Finger, schließt ab 80 px oder bei schnellem Wisch (über 0,5 px/ms) und federt sonst in 180 ms zurück.
 
 **Zurück (Randgeste oder Taste):** schließt zuerst das oberste Sheet, Menü oder Fenster, je Geste genau eines, erst danach die Mindmap. Es wirkt wie Esc: Notizen werden gespeichert, eine Skizze mit neuen Strichen fragt nach. Der Zurück-Knopf der Topbar geht denselben Weg im Verlauf zurück und legt keinen neuen Eintrag an.
 
 **Notiz:** „Notiz“ im Sheet und das Notizsymbol am Knoten öffnen ein Sheet mit Knotentext, Textfeld (16 px) und „Fertig“. Leer hat das Feld sofort den Fokus, sonst nicht, damit man die Notiz erst lesen kann. Schließen speichert, als ein Rückgängig-Schritt.
+
+**Eingabefelder** haben auf Touch-Geräten mindestens 16 px Schrift, auch auf dem iPad. Darunter zoomt iOS beim Fokus. Knöpfe, Leisten, Zeilen und Vorschaubilder lassen sich nicht markieren.
 
 **Tastatur:** Sheets und Dialoge stehen immer ganz über der Tastatur. Fenster mit Suchfeld sitzen auf dem iPhone oben, das Feld bewegt sich beim Öffnen der Tastatur nicht. Suchtreffer in der Mindmap gelten nur als sichtbar, wenn sie zwischen Suchfeld und Tastatur liegen.
 
@@ -830,7 +833,7 @@ Glas `sheet`, Scrim `--mm-scrim`. Desktop: 760 × max. 640 px, Radius 24, Paddin
 
 ### 8.4 Toasts
 
-Glas `bar`, Kapsel 36 hoch (iPhone 44), Padding 0 / 16 px, Text 13/500 `--mm-text-on-glass`, Aktion als Textknopf 13/600 in `--mm-text-on-glass` mit Unterstreichung 1 px. iPhone: 8 px über der Aktionsleiste. Desktop: mittig 10 px über der Kontextleiste, auch wenn sie ausgegraut ist; ohne Leiste (Startseite, Gliederung) 16 px über dem Rand (Mac: über der Werkzeugleiste). Höchstens zwei Zeilen. Erscheinen: 94 → 100 %, 14 px Weg, 140 ms Blende. Dauer 4 s, mit Aktion 5 s, bei Hover/Fokus angehalten. „Rückgängig“ im Toast gilt nur für die gemeldete Änderung: Bei der nächsten Änderung schließt er. Hinweise nach § 8.1 bleiben stehen.
+Glas `bar`, Kapsel 36 hoch (iPhone 44), Padding 0 / 16 px, Text 13/500 `--mm-text-on-glass`, Aktion als Textknopf 13/600 in `--mm-text-on-glass` mit Unterstreichung 1 px. iPhone: 8 px über der Leiste unten, in jeder Ansicht. Desktop: mittig 10 px über der Kontextleiste, auch wenn sie ausgegraut ist; ohne Leiste (Startseite, Gliederung) 16 px über dem Rand (Mac: über der Werkzeugleiste). Höchstens zwei Zeilen. Erscheinen: 94 → 100 %, 14 px Weg, 140 ms Blende. Dauer 4 s, mit Aktion 5 s, bei Hover mit der Maus und bei Fokus angehalten. „Rückgängig“ im Toast gilt nur für die gemeldete Änderung: Bei der nächsten Änderung schließt er. Hinweise nach § 8.1 bleiben stehen.
 
 ### 8.5 Verhalten von Dialogen und Menüs (Web)
 

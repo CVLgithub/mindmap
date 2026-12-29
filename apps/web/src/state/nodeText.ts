@@ -1,6 +1,7 @@
 import {
   deleteNode,
   renameNode,
+  setMapTitle,
   toggleCollapse,
   type HistoryStack,
   type MindmapDocument,
@@ -13,6 +14,16 @@ export interface OpenEdit {
   base: MindmapDocument;
   /** The node was created for this session and disappears again if it stays empty. */
   created: boolean;
+}
+
+/** Renames a map. The central node keeps following the title until it gets a text of its own. */
+export function retitle(doc: MindmapDocument, title: string): MindmapDocument {
+  const trimmed = title.trim();
+  if (!trimmed || doc.title === trimmed) return doc;
+  const next = setMapTitle(doc, trimmed);
+  return next.nodes[next.rootId]?.text === doc.title
+    ? renameNode(next, next.rootId, trimmed, { syncRootTitle: true })
+    : next;
 }
 
 /** True if a node without text still holds something worth keeping. */

@@ -11,7 +11,6 @@ import {
   moveNode,
   removeCrossLink,
   renameNode,
-  setMapTitle,
   setNodeColor,
   setNodeNote,
   setNodeSize,
@@ -44,7 +43,7 @@ import {
 } from './storage';
 import { MapSaver, type ConflictState, type SaveState, type SaveStatus } from './mapSaver';
 import { newMapId, summaryOf, type WaitingMap } from './mapList';
-import { applyNodeText, type OpenEdit } from './nodeText';
+import { applyNodeText, retitle, type OpenEdit } from './nodeText';
 import { removeAttachment } from './attachments';
 import { expandAncestors, nodeAfterDelete } from './treeSelection';
 import { formatDayMonth, pickNextBranchColor } from '../utils/format';
@@ -553,17 +552,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
 
   const renameMapTitle = useCallback(
     (title: string) => {
-      const trimmed = title.trim();
-      if (!trimmed) return;
-      commitChange((current) => {
-        if (current.title === trimmed) return current;
-        let next = setMapTitle(current, trimmed);
-        const root = next.nodes[next.rootId];
-        if (root && root.text === current.title) {
-          next = renameNode(next, next.rootId, trimmed, { syncRootTitle: true });
-        }
-        return next;
-      });
+      commitChange((current) => retitle(current, title));
     },
     [commitChange],
   );

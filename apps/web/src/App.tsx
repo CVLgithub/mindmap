@@ -63,6 +63,7 @@ import {
   summaryOf,
   withWaitingMaps,
 } from './state/mapList';
+import { retitle } from './state/nodeText';
 import { useQuickNotes } from './state/useQuickNotes';
 import { addAttachment, replaceAttachment } from './state/attachments';
 import { useImageUploads } from './state/useImageUploads';
@@ -110,6 +111,7 @@ import { HistoryModal } from './components/HistoryModal';
 import {
   CanvasSearchBar,
   CrossLinkDialog,
+  RenameDialog,
   ShortcutsDialog,
 } from './components/Dialogs';
 import { Toast, type ToastItem } from './components/Toast';
@@ -821,6 +823,23 @@ export function App(): React.ReactElement {
     },
     [isOnlyHere, session, showToast, updateMapSummaryFromDoc],
   );
+
+  /** The map that gets a new title from the list. */
+  const [renamedMap, setRenamedMap] = useState<MapSummary | null>(null);
+  const openRename = (map: MapSummary) => {
+    const keyboard = holdKeyboard();
+    setRenamedMap(map);
+    window.setTimeout(keyboard.release, KEYBOARD_HANDOVER_MS);
+  };
+  const handleRenameMap = async (map: MapSummary, title: string) => {
+    setRenamedMap(null);
+    if (title === map.title) return;
+    try {
+      await session.changeMap(map.id, (current) => retitle(current, title));
+    } catch {
+      showToast('Umbenennen geht nur mit Verbindung.');
+    }
+  };
 
   const handleRestoreTrashItem = useCallback(
     async (item: TrashItem) => {
@@ -1628,6 +1647,7 @@ export function App(): React.ReactElement {
           onQuickNote={() => void handleQuickNote()}
           onDeleteMap={(m) => void handleDeleteMapFromList(m)}
           onDuplicateMap={(m) => void handleDuplicateMap(m)}
+          onRenameMap={openRename}
           onOpenTrash={handleOpenTrash}
           onOpenShortcuts={() => setShortcutsOpen(true)}
           onOpenGlobalSearch={(q) => {
@@ -1635,6 +1655,14 @@ export function App(): React.ReactElement {
             setGlobalSearchOpen(true);
           }}
           onOpenImportExport={() => setImportExportOpen(true)}
+        />
+      )}
+
+      {renamedMap && (
+        <RenameDialog
+          title={renamedMap.title}
+          onSave={(title) => void handleRenameMap(renamedMap, title)}
+          onClose={() => setRenamedMap(null)}
         />
       )}
 
@@ -2287,7 +2315,7 @@ export function App(): React.ReactElement {
       <Toast
         toast={toast ?? (saveProblemOpen || session.conflictDialogOpen ? null : saveNotice)}
         onDismiss={dismissToast}
-        aboveActionBar={isMobile && (view === 'map' || view === 'home')}
+        aboveActionBar={isMobile}
       />
     </div>
   );

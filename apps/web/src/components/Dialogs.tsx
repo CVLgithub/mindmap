@@ -256,6 +256,59 @@ export function CrossLinkDialog({
   );
 }
 
+/* ================= Rename a map from the list ================= */
+interface RenameDialogProps {
+  title: string;
+  onSave: (title: string) => void;
+  onClose: () => void;
+}
+
+export function RenameDialog({ title, onSave, onClose }: RenameDialogProps): React.ReactElement {
+  const [value, setValue] = useState(title);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => inputRef.current?.select(), []);
+
+  return (
+    <DialogShell
+      className="mm-dialog"
+      labelledBy="mm-rename-title"
+      initialFocus={inputRef}
+      onClose={onClose}
+    >
+      <h2 id="mm-rename-title" className="mm-dialog-title">
+        Mindmap umbenennen
+      </h2>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (value.trim()) onSave(value.trim());
+        }}
+      >
+        <input
+          ref={inputRef}
+          type="text"
+          className="mm-input"
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          aria-label="Titel"
+        />
+        <div className="mm-dialog-actions">
+          <button type="button" className="mm-btn mm-btn--tonal" onClick={onClose}>
+            Abbrechen
+          </button>
+          <button
+            type="submit"
+            className="mm-btn mm-btn--primary"
+            aria-disabled={value.trim() === '' || undefined}
+          >
+            Umbenennen
+          </button>
+        </div>
+      </form>
+    </DialogShell>
+  );
+}
+
 /* ================= Canvas Search Overlay (⌘F) ================= */
 interface CanvasSearchBarProps {
   open: boolean;
