@@ -1589,6 +1589,13 @@ button.mm-node-note-icon::after {
   font-weight: 600;
 }
 
+.mm-topbar-title-input--desktop {
+  flex: 0 1 auto;
+  height: 32px;
+  padding: 0 7px;
+  font-size: var(--mm-text-body);
+}
+
 /* ================= DESKTOP TOPBAR (DESIGN.md §6.2) ================= */
 .mm-desktop-topbar {
   position: fixed;
@@ -1620,13 +1627,18 @@ button.mm-node-note-icon::after {
 
 .mm-topbar-capsule--left {
   min-width: 0;
-  max-width: calc(100% - 372px);
+  flex: 0 1 auto;
   padding-right: 6px;
+  overflow: hidden;
+}
+
+.mm-topbar-capsule--right {
+  flex-shrink: 0;
 }
 
 .mm-topbar-title-btn {
   min-width: 80px;
-  max-width: 220px;
+  max-width: 240px;
   height: 32px;
   padding: 0 8px;
   border-radius: var(--mm-radius-pill);
@@ -1652,6 +1664,7 @@ button.mm-node-note-icon::after {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  width: 138px;
   height: 28px;
   padding: 0 8px;
   border-radius: var(--mm-radius-pill);
@@ -1660,6 +1673,18 @@ button.mm-node-note-icon::after {
   font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
+  overflow: hidden;
+}
+
+.mm-topbar-status.is-compact {
+  width: 28px;
+  padding: 0;
+  justify-content: center;
+}
+
+.mm-topbar-status-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .mm-topbar-status:hover {
@@ -3923,6 +3948,14 @@ button.mm-node-note-icon::after {
   font-size: var(--mm-text-meta);
   font-weight: 500;
   color: var(--mm-text-on-glass-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mm-topbar-mode-btn.is-icon-only {
+  width: 28px;
+  padding: 0;
 }
 
 .mm-topbar-mode-btn.is-active {

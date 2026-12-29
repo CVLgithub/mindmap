@@ -136,12 +136,29 @@ export function Topbar({
   onStatusTap,
 }: TopbarProps): React.ReactElement {
   const [editingTitle, setEditingTitle] = useState(false);
+  const [titleEditWidth, setTitleEditWidth] = useState<number | null>(null);
   const [draftTitle, setDraftTitle] = useState(title);
   const [zoomMenuOpen, setZoomMenuOpen] = useState(false);
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const [desktopMoreOpen, setDesktopMoreOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [windowWidth, setWindowWidth] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1280,
+  );
   const titleInputRef = useRef<HTMLInputElement | null>(null);
+  const titleBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    const onResize = () => setWindowWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const beginTitleEdit = () => {
+    const w = titleBtnRef.current?.getBoundingClientRect().width;
+    setTitleEditWidth(w && w > 0 ? Math.round(w) : null);
+    setEditingTitle(true);
+  };
 
   useEffect(() => {
     setDraftTitle(title);
@@ -404,9 +421,12 @@ export function Topbar({
     );
   }
 
+  const sidebarOverlays = windowWidth < 1100;
+  const isCompact = sidebarOpen && !sidebarOverlays ? windowWidth < 1280 : windowWidth < 1100;
+
   return (
     <header
-      className={`mm-desktop-topbar${sidebarOpen ? ' has-sidebar' : ''}`}
+      className={`mm-desktop-topbar${sidebarOpen && !sidebarOverlays ? ' has-sidebar' : ''}${isCompact ? ' is-compact' : ''}`}
       onMouseDown={(e) => {
         // Keep focus in the canvas when clicking toolbar buttons so rapid typing continues (S7-02)
         if (e.target instanceof Element && e.target.closest('button')) e.preventDefault();
@@ -428,7 +448,8 @@ export function Topbar({
           <input
             ref={titleInputRef}
             type="text"
-            className="mm-topbar-title-input"
+            className="mm-topbar-title-input mm-topbar-title-input--desktop"
+            style={titleEditWidth ? { width: `${titleEditWidth}px` } : undefined}
             value={draftTitle}
             onChange={(e) => setDraftTitle(e.target.value)}
             onBlur={commitTitle}
@@ -442,10 +463,11 @@ export function Topbar({
           />
         ) : (
           <button
+            ref={titleBtnRef}
             type="button"
             className="mm-topbar-title-btn"
-            onClick={() => setEditingTitle(true)}
-            title="Titel umbenennen"
+            onClick={beginTitleEdit}
+            title={`${title} – klicken zum Umbenennen`}
           >
             <h1 className="mm-topbar-title-text">{title}</h1>
           </button>
@@ -455,13 +477,13 @@ export function Topbar({
 
         <button
           type="button"
-          className={`mm-topbar-status${statusNeedsDecision ? ' mm-topbar-status--conflict' : ''}`}
+          className={`mm-topbar-status${statusNeedsDecision ? ' mm-topbar-status--conflict' : ''}${isCompact ? ' is-compact' : ''}`}
           onClick={handleStatusClick}
           title={statusTooltip}
           aria-label={`Speicherstatus: ${statusLabel}`}
         >
           <StatusGlyph status={saveStatus} />
-          <span className="mm-topbar-status-text">{statusLabel}</span>
+          {!isCompact && <span className="mm-topbar-status-text">{statusLabel}</span>}
         </button>
 
         <span className="mm-topbar-divider" aria-hidden="true" />
@@ -471,19 +493,23 @@ export function Topbar({
             type="button"
             role="tab"
             aria-selected={viewMode === 'mindmap'}
-            className={`mm-topbar-mode-btn${viewMode === 'mindmap' ? ' is-active' : ''}`}
+            aria-label="Mindmap"
+            title="Mindmap"
+            className={`mm-topbar-mode-btn${viewMode === 'mindmap' ? ' is-active' : ''}${isCompact ? ' is-icon-only' : ''}`}
             onClick={() => onChangeViewMode('mindmap')}
           >
-            Mindmap
+            {isCompact ? <IconMindmap size={15} /> : 'Mindmap'}
           </button>
           <button
             type="button"
             role="tab"
             aria-selected={viewMode === 'outline'}
-            className={`mm-topbar-mode-btn${viewMode === 'outline' ? ' is-active' : ''}`}
+            aria-label="Gliederung"
+            title="Gliederung"
+            className={`mm-topbar-mode-btn${viewMode === 'outline' ? ' is-active' : ''}${isCompact ? ' is-icon-only' : ''}`}
             onClick={() => onChangeViewMode('outline')}
           >
-            Gliederung
+            {isCompact ? <IconOutline size={15} /> : 'Gliederung'}
           </button>
         </div>
       </div>
@@ -574,43 +600,47 @@ export function Topbar({
 
         <span className="mm-topbar-divider" aria-hidden="true" />
 
-        <div className="mm-popover-anchor">
-          <button
-            type="button"
-            className="mm-glass-btn mm-glass-btn--circle"
-            onClick={(e) => {
-              e.stopPropagation();
-              setThemeMenuOpen((v) => !v);
-            }}
-            aria-label="Erscheinungsbild wählen"
-            aria-expanded={themeMenuOpen}
-            title="Erscheinungsbild"
-          >
-            <IconTheme size={17} />
-          </button>
-          {themeMenuOpen && (
-            <Menu className="mm-popover mm-theme-menu" onClose={() => setThemeMenuOpen(false)}>
-              {(['system', 'light', 'dark'] as const).map((pref) => (
-                <MenuItem
-                  key={pref}
-                  label={pref === 'system' ? 'System' : pref === 'light' ? 'Hell' : 'Dunkel'}
-                  active={theme === pref}
-                  onSelect={() => onSetTheme(pref)}
-                />
-              ))}
-            </Menu>
-          )}
-        </div>
+        {!isCompact && (
+          <>
+            <div className="mm-popover-anchor">
+              <button
+                type="button"
+                className="mm-glass-btn mm-glass-btn--circle"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setThemeMenuOpen((v) => !v);
+                }}
+                aria-label="Erscheinungsbild wählen"
+                aria-expanded={themeMenuOpen}
+                title="Erscheinungsbild"
+              >
+                <IconTheme size={17} />
+              </button>
+              {themeMenuOpen && (
+                <Menu className="mm-popover mm-theme-menu" onClose={() => setThemeMenuOpen(false)}>
+                  {(['system', 'light', 'dark'] as const).map((pref) => (
+                    <MenuItem
+                      key={pref}
+                      label={pref === 'system' ? 'System' : pref === 'light' ? 'Hell' : 'Dunkel'}
+                      active={theme === pref}
+                      onSelect={() => onSetTheme(pref)}
+                    />
+                  ))}
+                </Menu>
+              )}
+            </div>
 
-        <button
-          type="button"
-          className="mm-glass-btn mm-glass-btn--circle"
-          onClick={onOpenShortcuts}
-          aria-label="Tastenkürzel anzeigen"
-          title="Tastenkürzel (?)"
-        >
-          <IconHelp size={17} />
-        </button>
+            <button
+              type="button"
+              className="mm-glass-btn mm-glass-btn--circle"
+              onClick={onOpenShortcuts}
+              aria-label="Tastenkürzel anzeigen"
+              title="Tastenkürzel (?)"
+            >
+              <IconHelp size={17} />
+            </button>
+          </>
+        )}
 
         <div className="mm-popover-anchor">
           <button
@@ -630,7 +660,7 @@ export function Topbar({
             <Menu className="mm-popover mm-desktop-more-menu" onClose={() => setDesktopMoreOpen(false)}>
               <MenuItem
                 icon={<IconSearch size={15} />}
-                label="Alle durchsuchen"
+                label="In allen Mindmaps suchen"
                 shortcut={kuerzel('mod+K')}
                 onSelect={onOpenGlobalSearch}
               />
@@ -640,6 +670,24 @@ export function Topbar({
                 label="Import & Export"
                 onSelect={onOpenImportExport}
               />
+              {isCompact && (
+                <>
+                  <div className="mm-menu-divider" />
+                  <MenuItem
+                    icon={<IconTheme size={15} />}
+                    label={`Erscheinungsbild: ${theme === 'system' ? 'System' : theme === 'light' ? 'Hell' : 'Dunkel'}`}
+                    onSelect={() =>
+                      onSetTheme(theme === 'system' ? 'light' : theme === 'light' ? 'dark' : 'system')
+                    }
+                  />
+                  <MenuItem
+                    icon={<IconHelp size={15} />}
+                    label="Tastenkürzel"
+                    shortcut="?"
+                    onSelect={onOpenShortcuts}
+                  />
+                </>
+              )}
             </Menu>
           )}
         </div>

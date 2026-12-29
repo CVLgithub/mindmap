@@ -1891,7 +1891,10 @@ export function App(): React.ReactElement {
                   stuckMapIds={stuckMapIds}
                   activeMapId={session.openingMapId ?? activeDoc.id}
                   trashCount={trashItems.length}
-                  onSelectMap={(id) => void handleOpenMap(id)}
+                  onSelectMap={(id) => {
+                    if (window.innerWidth < 1100) setSidebarOpen(false);
+                    void handleOpenMap(id);
+                  }}
                   onCreateMap={() => handleCreateMap()}
                   onQuickNote={() => void handleQuickNote()}
                   mapHandlers={mapHandlers}
