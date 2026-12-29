@@ -1364,6 +1364,84 @@ final class AppState {
         return nil
     }
 
+    func saveNow() {
+        if isDemoMode {
+            postToast(message: "Im Demo-Modus wird nichts gespeichert.", actionTitle: nil, action: nil)
+            return
+        }
+        guard let session = session, isMapOpen else { return }
+        let mapId = currentDocument.id
+        let before = session.saver.state(mapId: mapId)
+        if before.status == .saved && session.saver.unsent(mapId: mapId) == nil {
+            refreshSaveStatus()
+            postToast(message: "Alle Änderungen sind gespeichert", actionTitle: nil, action: nil)
+            return
+        }
+        session.saver.flush(mapId: mapId) { [weak self] ok in
+            DispatchQueue.main.async {
+                self?.refreshSaveStatus()
+                if ok {
+                    self?.postToast(message: "Gespeichert", actionTitle: nil, action: nil)
+                }
+            }
+        }
+    }
+
+    /// Preloads all image/sketch attachments for export or printing (S6-11).
+    /// Reports how many attachments could not be loaded.
+    func preloadAttachments(for document: MindmapDocument, completion: @escaping (_ missingCount: Int) -> Void) {
+        let mapId = document.id
+        var pending: [NodeAttachment] = []
+        var seen: Set<String> = []
+        for node in document.nodes.values {
+            for att in node.attachments {
+                guard !seen.contains(att.filename) else { continue }
+                seen.insert(att.filename)
+                let key = assetCacheKey(mapId: mapId, filename: att.filename)
+                if assetImageCache[key] != nil { continue }
+                if let data = assetDataCache[key] ?? demoStore.loadAssetData(mapId: mapId, filename: att.filename),
+                   let img = decodeImage(data: data, attachment: att) {
+                    assetImageCache[key] = img
+                    continue
+                }
+                pending.append(att)
+            }
+        }
+        guard !pending.isEmpty else {
+            completion(0)
+            return
+        }
+        if isDemoMode {
+            completion(pending.count)
+            return
+        }
+        guard let client = apiClient else {
+            completion(pending.count)
+            return
+        }
+        var remaining = pending.count
+        var missing = 0
+        for att in pending {
+            let key = assetCacheKey(mapId: mapId, filename: att.filename)
+            client.fetchAssetData(mapId: mapId, filename: att.filename) { [weak self] result in
+                DispatchQueue.main.async {
+                    guard let self = self else { return }
+                    if case .success(let data) = result,
+                       let img = self.decodeImage(data: data, attachment: att) {
+                        self.assetDataCache[key] = data
+                        self.assetImageCache[key] = img
+                    } else {
+                        missing += 1
+                    }
+                    remaining -= 1
+                    if remaining == 0 {
+                        completion(missing)
+                    }
+                }
+            }
+        }
+    }
+
     func loadSketchSVG(mapId: String, attachment: NodeAttachment, completion: @escaping (String?) -> Void) {
         let key = assetCacheKey(mapId: mapId, filename: attachment.filename)
         if let data = assetDataCache[key] ?? demoStore.loadAssetData(mapId: mapId, filename: attachment.filename),

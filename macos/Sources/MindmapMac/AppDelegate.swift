@@ -95,6 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let fileMenu = NSMenu(title: "Ablage")
         addItem(to: fileMenu, title: "Neue Mindmap", action: #selector(menuNewMap), key: "n")
         addItem(to: fileMenu, title: "Neue Schnellnotiz", action: #selector(menuQuickNote), key: "N", modifiers: [.command, .shift])
+        addItem(to: fileMenu, title: "Jetzt sichern", action: #selector(menuSaveNow), key: "s")
         fileMenu.addItem(.separator())
 
         let importItem = NSMenuItem(title: "Importieren", action: nil, keyEquivalent: "")
@@ -117,6 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         fileMenu.addItem(exportItem)
 
         fileMenu.addItem(.separator())
+        addItem(to: fileMenu, title: "Drucken…", action: #selector(menuPrint), key: "p")
         addItem(to: fileMenu, title: "Ältere Stände…", action: #selector(menuShowHistory), key: "")
         fileMenu.addItem(.separator())
         fileMenu.addItem(withTitle: "Fenster schließen", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
@@ -175,6 +177,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         addItem(to: viewMenu, title: "Verkleinern", action: #selector(menuZoomOut), key: "-")
         addItem(to: viewMenu, title: "Originalgröße (100 %)", action: #selector(menuZoomReset), key: "0")
         addItem(to: viewMenu, title: "Einpassen (⇧1)", action: #selector(menuFit), key: "0", modifiers: [.command, .option])
+        viewMenu.addItem(.separator())
+        let fullScreenItem = NSMenuItem(title: "Vollbild ein-/ausschalten", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+        fullScreenItem.keyEquivalentModifierMask = [.command, .control]
+        viewMenu.addItem(fullScreenItem)
         viewItem.submenu = viewMenu
         mainMenu.addItem(viewItem)
 
@@ -226,6 +232,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     ]
 
     private static let requiresMapActions: Set<Selector> = [
+        #selector(AppDelegate.menuSaveNow), #selector(AppDelegate.menuPrint),
         #selector(AppDelegate.menuExportMarkdown), #selector(AppDelegate.menuExportFreeplane),
         #selector(AppDelegate.menuExportPNG), #selector(AppDelegate.menuExportPDF),
         #selector(AppDelegate.menuShowHistory), #selector(AppDelegate.menuPasteImage),
@@ -308,6 +315,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc private func menuOpenSettings() { mainWindowController?.openServerSettings() }
     @objc private func menuNewMap() { mainWindowController?.createNewMap() }
     @objc private func menuQuickNote() { mainWindowController?.createQuickNote() }
+    @objc private func menuSaveNow() { mainWindowController?.saveNow() }
+    @objc private func menuPrint() { mainWindowController?.printCurrentMap() }
     @objc private func menuImportMarkdown() { mainWindowController?.importMarkdownFile() }
     @objc private func menuImportFreeplane() { mainWindowController?.importFreeplaneFile() }
     @objc private func menuExportMarkdown() { mainWindowController?.exportMarkdownFile() }

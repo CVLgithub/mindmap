@@ -11,9 +11,15 @@ final class MainWindowController: NSWindowController,
                                   InspectorViewDelegate,
                                   FloatingToolbarDelegate {
 
-    enum DisplayMode {
+    enum DisplayMode: String {
         case mindmap
         case outline
+    }
+
+    private enum WindowKeys {
+        static let displayMode = "de.cvl.mindmap-mac.displayMode"
+        static let inspectorVisible = "de.cvl.mindmap-mac.inspectorVisible"
+        static let frameAutosaveName = "MainWindow"
     }
 
     let state: AppState
@@ -94,6 +100,15 @@ final class MainWindowController: NSWindowController,
         helpButton = CustomButton(icon: .help, tooltip: "Tastenkürzel (?)", style: .glassSubtle, cornerRadius: 13)
         inspectorToggleButton = CustomButton(icon: .inspector, tooltip: "Inspektor ein-/ausblenden (⌥⌘I)", style: .glassSubtle, cornerRadius: 13)
 
+        let isScreenshotRun = CommandLine.arguments.contains("--render-demo-screenshots")
+        if !isScreenshotRun {
+            if let rawMode = UserDefaults.standard.string(forKey: WindowKeys.displayMode),
+               let savedMode = DisplayMode(rawValue: rawMode) {
+                self.displayMode = savedMode
+            }
+            self.isInspectorVisible = UserDefaults.standard.bool(forKey: WindowKeys.inspectorVisible)
+        }
+
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -105,7 +120,15 @@ final class MainWindowController: NSWindowController,
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.hideSystemButtons(true)
-        window.center()
+        if !isScreenshotRun {
+            let hadSavedFrame = UserDefaults.standard.string(forKey: "NSWindow Frame \(WindowKeys.frameAutosaveName)") != nil
+            window.setFrameAutosaveName(WindowKeys.frameAutosaveName)
+            if !hadSavedFrame {
+                window.center()
+            }
+        } else {
+            window.center()
+        }
 
         super.init(window: window)
         window.delegate = self
@@ -125,8 +148,9 @@ final class MainWindowController: NSWindowController,
         syncAllViews()
 
         DispatchQueue.main.async { [weak self] in
-            self?.fitCanvasToVisibleArea()
-            self?.updateTopbarBackdropCapsules()
+            guard let self = self else { return }
+            self.canvasView.applyInitialView(insets: self.visibleCanvasInsets())
+            self.updateTopbarBackdropCapsules()
         }
     }
 
@@ -553,6 +577,7 @@ final class MainWindowController: NSWindowController,
         outlineView.isHidden = displayMode != .outline || !isMapOpen
         bottomToolbar.isHidden = displayMode != .mindmap || !isMapOpen
         inspectorView.isHidden = !isInspectorVisible || !isMapOpen
+        inspectorToggleButton.isActive = isInspectorVisible && isMapOpen
         saveStatusView.isHidden = !isMapOpen
         mapTitleField.isEditable = isMapOpen
         for button in [modeMindmapButton, modeOutlineButton, historyButton, inspectorToggleButton] {
@@ -774,6 +799,7 @@ final class MainWindowController: NSWindowController,
         guard mode != displayMode else { return }
         commitPendingEdits()
         displayMode = mode
+        UserDefaults.standard.set(mode.rawValue, forKey: WindowKeys.displayMode)
         syncAllViews()
         // Otherwise the hidden canvas could keep the keyboard and delete nodes with Backspace.
         window?.makeFirstResponder(mode == .mindmap ? canvasView : outlineView)
@@ -1084,6 +1110,7 @@ final class MainWindowController: NSWindowController,
 
     @objc func toggleInspector() {
         isInspectorVisible.toggle()
+        UserDefaults.standard.set(isInspectorVisible, forKey: WindowKeys.inspectorVisible)
         inspectorView.isHidden = !isInspectorVisible
         inspectorToggleButton.isActive = isInspectorVisible
         updateOutlineIfVisible()
@@ -1314,19 +1341,66 @@ final class MainWindowController: NSWindowController,
         }
     }
 
+    @objc func saveNow() {
+        commitPendingEdits()
+        state.saveNow()
+    }
+
+    @objc func printCurrentMap() {
+        commitPendingEdits()
+        guard let win = window, state.isMapOpen else { return }
+        let doc = state.currentDocument
+        state.preloadAttachments(for: doc) { [weak self] missing in
+            guard let self = self, let win = self.window else { return }
+            if missing > 0 {
+                let suffix = missing == 1 ? "1 Bild fehlt" : "\(missing) Bilder fehlen"
+                self.toastView.show(message: "Druckvorschau vorbereitet (\(suffix))")
+            }
+            let exportView = self.canvasView.makeExportCanvasView()
+            let printInfo = (NSPrintInfo.shared.copy() as? NSPrintInfo) ?? NSPrintInfo()
+            printInfo.orientation = .landscape
+            printInfo.horizontalPagination = .fit
+            printInfo.verticalPagination = .fit
+            printInfo.isHorizontallyCentered = true
+            printInfo.isVerticallyCentered = true
+            printInfo.topMargin = 24
+            printInfo.bottomMargin = 24
+            printInfo.leftMargin = 24
+            printInfo.rightMargin = 24
+
+            let op = NSPrintOperation(view: exportView, printInfo: printInfo)
+            op.showsPrintPanel = true
+            op.showsProgressPanel = true
+            op.runModal(for: win, delegate: nil, didRun: nil, contextInfo: nil)
+        }
+    }
+
+    private func showExportToast(_ base: String, url: URL, missingImages: Int = 0) {
+        let msg: String
+        if missingImages > 0 {
+            let suffix = missingImages == 1 ? "1 Bild fehlt" : "\(missingImages) Bilder fehlen"
+            msg = "\(base) (\(suffix))"
+        } else {
+            msg = base
+        }
+        toastView.show(message: msg, actionTitle: "Im Finder zeigen") {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
+    }
+
     @objc func exportMarkdownFile() {
         commitPendingEdits()
         guard let win = window else { return }
         let panel = NSSavePanel()
-        panel.title = "Als Markdown exportieren"
+        panel.message = "Als Markdown exportieren"
         panel.allowedFileTypes = ["md"]
-        panel.nameFieldStringValue = "\(state.currentDocument.id).md"
+        panel.nameFieldStringValue = ImportExport.fileName(for: state.currentDocument.title, extension: "md")
         panel.beginSheetModal(for: win) { [weak self] response in
             guard let self = self, response == .OK, let url = panel.url else { return }
             let md = MindmapOperations.generateMarkdown(self.state.currentDocument)
             do {
                 try md.write(to: url, atomically: true, encoding: .utf8)
-                self.toastView.show(message: "Markdown exportiert")
+                self.showExportToast("Markdown exportiert", url: url)
             } catch {
                 self.toastView.show(message: "Export fehlgeschlagen: \(error.localizedDescription)")
             }
@@ -1337,15 +1411,15 @@ final class MainWindowController: NSWindowController,
         commitPendingEdits()
         guard let win = window else { return }
         let panel = NSSavePanel()
-        panel.title = "Als Freeplane (.mm) exportieren"
+        panel.message = "Als Freeplane (.mm) exportieren"
         panel.allowedFileTypes = ["mm"]
-        panel.nameFieldStringValue = "\(state.currentDocument.id).mm"
+        panel.nameFieldStringValue = ImportExport.fileName(for: state.currentDocument.title, extension: "mm")
         panel.beginSheetModal(for: win) { [weak self] response in
             guard let self = self, response == .OK, let url = panel.url else { return }
             let xml = ImportExport.exportToFreeplaneXml(self.state.currentDocument)
             do {
                 try xml.write(to: url, atomically: true, encoding: .utf8)
-                self.toastView.show(message: "Freeplane-Datei exportiert")
+                self.showExportToast("Freeplane-Datei exportiert", url: url)
             } catch {
                 self.toastView.show(message: "Export fehlgeschlagen: \(error.localizedDescription)")
             }
@@ -1355,21 +1429,25 @@ final class MainWindowController: NSWindowController,
     @objc func exportPNGFile() {
         commitPendingEdits()
         guard let win = window else { return }
+        let doc = state.currentDocument
         let panel = NSSavePanel()
-        panel.title = "Als Bild (PNG 2×) exportieren"
+        panel.message = "Als Bild (PNG 2×) exportieren"
         panel.allowedFileTypes = ["png"]
-        panel.nameFieldStringValue = "\(state.currentDocument.id).png"
+        panel.nameFieldStringValue = ImportExport.fileName(for: doc.title, extension: "png")
         panel.beginSheetModal(for: win) { [weak self] response in
             guard let self = self, response == .OK, let url = panel.url else { return }
-            guard let data = self.canvasView.renderExportPNGData(scale: 2.0) else {
-                self.toastView.show(message: "PNG-Export fehlgeschlagen")
-                return
-            }
-            do {
-                try data.write(to: url, options: .atomic)
-                self.toastView.show(message: "PNG-Bild exportiert")
-            } catch {
-                self.toastView.show(message: "Export fehlgeschlagen: \(error.localizedDescription)")
+            self.state.preloadAttachments(for: doc) { [weak self] missing in
+                guard let self = self else { return }
+                guard let data = self.canvasView.renderExportPNGData(scale: 2.0) else {
+                    self.toastView.show(message: "PNG-Export fehlgeschlagen")
+                    return
+                }
+                do {
+                    try data.write(to: url, options: .atomic)
+                    self.showExportToast("PNG-Bild exportiert", url: url, missingImages: missing)
+                } catch {
+                    self.toastView.show(message: "Export fehlgeschlagen: \(error.localizedDescription)")
+                }
             }
         }
     }
@@ -1377,29 +1455,37 @@ final class MainWindowController: NSWindowController,
     @objc func exportPDFFile() {
         commitPendingEdits()
         guard let win = window else { return }
+        let doc = state.currentDocument
         let panel = NSSavePanel()
-        panel.title = "Als PDF exportieren"
+        panel.message = "Als PDF exportieren"
         panel.allowedFileTypes = ["pdf"]
-        panel.nameFieldStringValue = "\(state.currentDocument.id).pdf"
+        panel.nameFieldStringValue = ImportExport.fileName(for: doc.title, extension: "pdf")
         panel.beginSheetModal(for: win) { [weak self] response in
             guard let self = self, response == .OK, let url = panel.url else { return }
-            let pdfData = self.canvasView.renderExportPDFData()
-            do {
-                try pdfData.write(to: url, options: .atomic)
-                self.toastView.show(message: "PDF exportiert")
-            } catch {
-                self.toastView.show(message: "Export fehlgeschlagen: \(error.localizedDescription)")
+            self.state.preloadAttachments(for: doc) { [weak self] missing in
+                guard let self = self else { return }
+                let pdfData = self.canvasView.renderExportPDFData()
+                do {
+                    try pdfData.write(to: url, options: .atomic)
+                    self.showExportToast("PDF exportiert", url: url, missingImages: missing)
+                } catch {
+                    self.toastView.show(message: "Export fehlgeschlagen: \(error.localizedDescription)")
+                }
             }
         }
     }
 
     @objc func exportAllMapsZip() {
         commitPendingEdits()
+        guard !state.isDemoMode else {
+            toastView.show(message: "Die ZIP-Sicherung ist nur im Server-Modus verfügbar.")
+            return
+        }
         guard let win = window else { return }
         let panel = NSSavePanel()
-        panel.title = "Alle Mindmaps als ZIP sichern"
+        panel.message = "Alle Mindmaps als ZIP sichern"
         panel.allowedFileTypes = ["zip"]
-        panel.nameFieldStringValue = "mindmaps-backup.zip"
+        panel.nameFieldStringValue = ImportExport.backupZipFileName()
         panel.beginSheetModal(for: win) { [weak self] response in
             guard let self = self, response == .OK, let url = panel.url else { return }
             self.state.downloadAllMapsZip { result in
@@ -1407,7 +1493,7 @@ final class MainWindowController: NSWindowController,
                 case .success(let data):
                     do {
                         try data.write(to: url, options: .atomic)
-                        self.toastView.show(message: "ZIP-Backup gespeichert")
+                        self.showExportToast("ZIP-Backup gespeichert", url: url)
                     } catch {
                         self.toastView.show(message: "Speichern fehlgeschlagen: \(error.localizedDescription)")
                     }

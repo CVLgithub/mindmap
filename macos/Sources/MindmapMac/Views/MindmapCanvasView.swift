@@ -47,6 +47,8 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     private(set) var zoomScale: CGFloat = 1.0
     private var canvasOrigin: CGPoint = .zero
     private var hasInitializedOrigin = false
+    /// Export / print rendering: always light, no dot grid, all branches expanded (S6-11).
+    private var isExportMode = false
 
     // Cross-link creation state
     private(set) var linkingFromNodeId: String?
@@ -358,8 +360,10 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         ctx.setFillColor(palette.canvas.cgColor)
         ctx.fill(dirtyRect)
 
-        // 2. 24 pt dot grid (DESIGN.md §4.1) in view coordinates
-        drawDotGrid(in: ctx, dirtyRect: dirtyRect, palette: palette)
+        // 2. 24 pt dot grid (DESIGN.md §4.1) in view coordinates (omitted in export/print, S6-11)
+        if !isExportMode {
+            drawDotGrid(in: ctx, dirtyRect: dirtyRect, palette: palette)
+        }
 
         let visible = MindmapOperations.visibleNodeIds(in: document)
         nodeViewRects.removeAll(keepingCapacity: true)
@@ -1803,6 +1807,8 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             return nil
         }
         rep.size = offscreen.bounds.size
+        let prevAppearance = NSAppearance.current
+        NSAppearance.current = offscreen.appearance
         NSGraphicsContext.saveGraphicsState()
         if let ctx = NSGraphicsContext(bitmapImageRep: rep) {
             // The canvas is flipped, a bitmap context is not: without this the image is upside down.
@@ -1814,24 +1820,42 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             ctx.flushGraphics()
         }
         NSGraphicsContext.restoreGraphicsState()
+        NSAppearance.current = prevAppearance
         return rep.representation(using: .png, properties: [:])
     }
 
     func renderExportPDFData() -> Data {
         let offscreen = makeExportCanvasView()
-        return offscreen.dataWithPDF(inside: offscreen.bounds)
+        let prevAppearance = NSAppearance.current
+        NSAppearance.current = offscreen.appearance
+        let data = offscreen.dataWithPDF(inside: offscreen.bounds)
+        NSAppearance.current = prevAppearance
+        return data
     }
 
-    private func makeExportCanvasView() -> MindmapCanvasView {
-        let box = LayoutEngine.boundingBox(of: document)
+    /// Always light, without dot grid, with all collapsed branches expanded (S6-11).
+    func makeExportCanvasView() -> MindmapCanvasView {
+        var expanded = document
+        var didExpand = false
+        for (id, var node) in expanded.nodes where node.collapsed {
+            node.collapsed = false
+            expanded.nodes[id] = node
+            didExpand = true
+        }
+        if didExpand {
+            expanded = LayoutEngine.computeLayout(expanded)
+        }
+
+        let box = LayoutEngine.boundingBox(of: expanded)
         let pad: CGFloat = 64
         let width = max(640, ceil(CGFloat(box.width)) + pad * 2)
         let height = max(420, ceil(CGFloat(box.height)) + pad * 2)
 
         let exportView = MindmapCanvasView(frame: NSRect(x: 0, y: 0, width: width, height: height))
-        exportView.appearance = effectiveAppearance
+        exportView.appearance = NSAppearance(named: .aqua)
+        exportView.isExportMode = true
         exportView.assetImageProvider = assetImageProvider
-        exportView.document = document
+        exportView.document = expanded
         exportView.selectedNodeId = nil
         exportView.zoomScale = 1.0
         exportView.canvasOrigin = CGPoint(x: width / 2 - CGFloat(box.midX), y: height / 2 - CGFloat(box.midY))
