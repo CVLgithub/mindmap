@@ -44,7 +44,13 @@ import {
 import { computeEffectiveColors } from './utils/format';
 import { useTheme } from './state/useTheme';
 import { useMindmapSession, type HistoryStep, type SaveStatus } from './state/useMindmapSession';
-import { findNodes, nodeAfterHistoryStep } from './state/treeSelection';
+import {
+  findNodes,
+  indentTarget,
+  nodeAfterHistoryStep,
+  outdentTarget,
+  outlineArrowKey,
+} from './state/treeSelection';
 import { JUMP_MIN_ZOOM } from './utils/camera';
 import { StartScreen } from './components/StartScreen';
 import { TrashView } from './components/TrashView';
@@ -1046,7 +1052,8 @@ export function App(): React.ReactElement {
 
   // ---------- Global Keyboard Shortcuts (DESIGN.md §6.4) ----------
   useEffect(() => {
-    if (view !== 'map' || !activeDoc || viewMode !== 'mindmap') return;
+    if (view !== 'map' || !activeDoc) return;
+    const inOutline = viewMode === 'outline';
 
     const spaceTap = spaceTapRef.current;
     const cancelSpaceTap = () => spaceTap.cancel();
@@ -1136,6 +1143,9 @@ export function App(): React.ReactElement {
         return;
       }
 
+      // A button of the outline reached with the keyboard keeps its own keys
+      if (inOutline && target?.closest('button') && (e.key === 'Enter' || e.key === ' ')) return;
+
       // Undo / Redo
       if (mod && e.key.toLowerCase() === 'z') {
         e.preventDefault();
@@ -1149,23 +1159,23 @@ export function App(): React.ReactElement {
         return;
       }
 
-      // Zoom / Fit
-      if (mod && (e.key === '+' || e.key === '=')) {
+      // Zoom / Fit, in the outline these keys belong to the browser
+      if (!inOutline && mod && (e.key === '+' || e.key === '=')) {
         e.preventDefault();
         canvasRef.current?.zoomIn();
         return;
       }
-      if (mod && e.key === '-') {
+      if (!inOutline && mod && e.key === '-') {
         e.preventDefault();
         canvasRef.current?.zoomOut();
         return;
       }
-      if (mod && e.key === '0') {
+      if (!inOutline && mod && e.key === '0') {
         e.preventDefault();
         canvasRef.current?.setZoom(1);
         return;
       }
-      if (e.shiftKey && (e.key === '!' || e.code === 'Digit1')) {
+      if (!inOutline && e.shiftKey && (e.key === '!' || e.code === 'Digit1')) {
         e.preventDefault();
         canvasRef.current?.fitView(true);
         return;
@@ -1182,6 +1192,12 @@ export function App(): React.ReactElement {
 
       if (e.key === 'Tab') {
         e.preventDefault();
+        if (inOutline) {
+          // Same as in the editor of a row
+          const target = (e.shiftKey ? outdentTarget : indentTarget)(activeDoc, selectedNodeId);
+          if (target) session.moveNodeTo(selectedNodeId, target.parentId, target.index);
+          if (target || e.shiftKey) return;
+        }
         handleAddChild(selectedNodeId);
         return;
       }
@@ -1228,7 +1244,7 @@ export function App(): React.ReactElement {
         return;
       }
 
-      if (mod && e.key.toLowerCase() === 'l') {
+      if (!inOutline && mod && e.key.toLowerCase() === 'l') {
         e.preventDefault();
         handleStartConnect(selectedNodeId);
         return;
@@ -1242,6 +1258,12 @@ export function App(): React.ReactElement {
         e.key === 'ArrowRight'
       ) {
         e.preventDefault();
+        if (inOutline) {
+          const result = outlineArrowKey(activeDoc, selectedNodeId, e.key);
+          if (result && 'select' in result) setSelectedNodeId(result.select);
+          else if (result) session.toggleCollapseNode(selectedNodeId, result.collapse);
+          return;
+        }
         const dir =
           e.key === 'ArrowUp'
             ? 'up'
@@ -1518,6 +1540,7 @@ export function App(): React.ReactElement {
                   doc={activeDoc}
                   selectedNodeId={selectedNodeId}
                   editingNodeId={editingNodeId}
+                  editingInitialText={editingInitialText}
                   sidebarOpen={!isMobile && sidebarOpen}
                   inspectorOpen={!isMobile && inspectorOpen}
                   isMobile={isMobile}

@@ -3503,6 +3503,8 @@ textarea:focus-visible {
 
 .mm-outline-row {
   position: relative;
+  /* Keeps the row clear of the topbar, the search bar and a toast when it is scrolled into view */
+  scroll-margin: calc(env(safe-area-inset-top) + 112px) 0 72px;
   padding: 6px 10px;
   transition: background-color 120ms var(--mm-ease-out);
 }

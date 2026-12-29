@@ -9,6 +9,7 @@ import {
   computeEffectiveColors,
   getBranchDotVar,
 } from '../utils/format';
+import { indentTarget, outdentTarget } from '../state/treeSelection';
 import { isWindowBlur } from '../utils/editorBlur';
 import {
   applyFormulaSnippet,
@@ -39,6 +40,8 @@ export interface OutlineViewProps {
   doc: MindmapDocument;
   selectedNodeId: string | null;
   editingNodeId: string | null;
+  /** Text the editor starts with, null: the text of the node, selected. */
+  editingInitialText: string | null;
   sidebarOpen: boolean;
   inspectorOpen: boolean;
   isMobile: boolean;
@@ -61,6 +64,7 @@ export function OutlineView({
   doc,
   selectedNodeId,
   editingNodeId,
+  editingInitialText,
   sidebarOpen,
   inspectorOpen,
   isMobile,
@@ -123,7 +127,7 @@ export function OutlineView({
       setShowFormulaTools(false);
       return;
     }
-    const startText = doc.nodes[editingNodeId]?.text ?? '';
+    const startText = editingInitialText ?? doc.nodes[editingNodeId]?.text ?? '';
     committedRef.current = false;
     updateDraft(startText);
     setShowFormulaTools(hasUnescapedDollar(startText));
@@ -133,7 +137,7 @@ export function OutlineView({
     // Set the value directly: the state update above only reaches the field after the selection is made
     ta.value = startText;
     ta.focus();
-    ta.select();
+    if (editingInitialText === null) ta.select();
     ta.style.height = 'auto';
     ta.style.height = `${ta.scrollHeight}px`;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -148,32 +152,21 @@ export function OutlineView({
     [onCommitEdit],
   );
 
-  const handleIndent = useCallback(
-    (node: MindmapNode) => {
-      if (!node.parentId) return;
-      const parent = doc.nodes[node.parentId];
-      if (!parent) return;
-      const idx = parent.childIds.indexOf(node.id);
-      if (idx <= 0) return;
-      const prevSiblingId = parent.childIds[idx - 1];
-      if (!prevSiblingId) return;
-      onMoveNode(node.id, prevSiblingId);
-    },
-    [doc.nodes, onMoveNode],
-  );
+  const handleIndent = (node: MindmapNode) => {
+    const target = indentTarget(doc, node.id);
+    if (target) onMoveNode(node.id, target.parentId, target.index);
+  };
 
-  const handleOutdent = useCallback(
-    (node: MindmapNode) => {
-      if (!node.parentId) return;
-      const parent = doc.nodes[node.parentId];
-      if (!parent || !parent.parentId) return;
-      const grandParent = doc.nodes[parent.parentId];
-      if (!grandParent) return;
-      const parentIdx = grandParent.childIds.indexOf(parent.id);
-      onMoveNode(node.id, grandParent.id, parentIdx + 1);
-    },
-    [doc.nodes, onMoveNode],
-  );
+  const handleOutdent = (node: MindmapNode) => {
+    const target = outdentTarget(doc, node.id);
+    if (target) onMoveNode(node.id, target.parentId, target.index);
+  };
+
+  // Keep the selected row visible for arrow keys and search hits
+  const pageRef = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    pageRef.current?.querySelector('.is-selected')?.scrollIntoView({ block: 'nearest' });
+  }, [selectedNodeId]);
 
   const handleInsertSnippet = useCallback((snippet: FormulaSnippet) => {
     const ta = textareaRef.current;
@@ -206,7 +199,17 @@ export function OutlineView({
     .join(' ');
 
   return (
-    <div className={containerClasses} role="tree" aria-label={`Gliederung: ${doc.title}`}>
+    <div
+      ref={pageRef}
+      className={containerClasses}
+      role="tree"
+      aria-label={`Gliederung: ${doc.title}`}
+      onMouseDown={(e) => {
+        // Buttons in a row do not take the focus, so the keyboard keeps working on the selected row
+        const onButton = e.target instanceof Element && e.target.closest('button');
+        if (onButton && !editingNodeId) e.preventDefault();
+      }}
+    >
       <div className="mm-outline-inner">
         {rows.map(({ node, depth }) => {
           const isRoot = node.id === doc.rootId;
@@ -218,9 +221,8 @@ export function OutlineView({
           const allDone = progress.total > 0 && progress.done === progress.total;
           const indentPx = Math.min(depth, 6) * (isMobile ? 16 : 24);
 
-          const parent = node.parentId ? doc.nodes[node.parentId] : null;
-          const canIndent = Boolean(parent && parent.childIds.indexOf(node.id) > 0);
-          const canOutdent = Boolean(parent && parent.parentId !== null);
+          const canIndent = indentTarget(doc, node.id) !== null;
+          const canOutdent = outdentTarget(doc, node.id) !== null;
 
           return (
             <div

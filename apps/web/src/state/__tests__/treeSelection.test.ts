@@ -13,8 +13,11 @@ import {
 import {
   expandAncestors,
   findNodes,
+  indentTarget,
   nodeAfterDelete,
   nodeAfterHistoryStep,
+  outdentTarget,
+  outlineArrowKey,
   visibleNode,
 } from '../treeSelection';
 
@@ -46,6 +49,39 @@ describe('nodeAfterDelete', () => {
     }
     expect(nodeAfterDelete(doc, 'r1')).toBe('r2');
     expect(nodeAfterDelete(doc, 'l1')).toBe(doc.rootId);
+  });
+});
+
+describe('keyboard in the outline', () => {
+  const doc = map();
+  const press = (id: string, key: 'Up' | 'Down' | 'Left' | 'Right', d = doc) =>
+    outlineArrowKey(d, id, `Arrow${key}`);
+
+  it('walks along the visible rows', () => {
+    expect(press('a3', 'Down')).toEqual({ select: 'b' });
+    expect(press('b', 'Up')).toEqual({ select: 'a3' });
+    expect(press('b', 'Up', toggleCollapse(doc, 'a', true))).toEqual({ select: 'a' });
+    expect(press(doc.rootId, 'Up')).toBeNull();
+    expect(press('b1', 'Down')).toBeNull();
+  });
+
+  it('folds first, then walks the levels', () => {
+    const folded = toggleCollapse(doc, 'a', true);
+    expect(press('a', 'Left')).toEqual({ collapse: true });
+    expect(press('a', 'Left', folded)).toEqual({ select: doc.rootId });
+    expect(press('a', 'Right', folded)).toEqual({ collapse: false });
+    expect(press('a', 'Right')).toEqual({ select: 'a1' });
+    expect(press('a1', 'Right')).toBeNull();
+    expect(press('a1', 'Left')).toEqual({ select: 'a' });
+  });
+
+  it('indents below the sibling above and outdents after the parent', () => {
+    expect(indentTarget(doc, 'a2')).toEqual({ parentId: 'a1' });
+    expect(indentTarget(doc, 'a1')).toBeNull();
+    expect(indentTarget(doc, doc.rootId)).toBeNull();
+    expect(outdentTarget(doc, 'a2')).toEqual({ parentId: doc.rootId, index: 1 });
+    expect(outdentTarget(doc, 'a')).toBeNull();
+    expect(outdentTarget(doc, doc.rootId)).toBeNull();
   });
 });
 

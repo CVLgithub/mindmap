@@ -658,7 +658,8 @@ Glaszahl Desktop: Seitenleiste + Topbar (beide Kapseln = 1 Gruppe) + Kontextleis
 - Ein gerade angelegter Knoten, der leer bleibt, verschwindet beim Beenden spurlos (kein Undo-Schritt), die vorige Auswahl kommt zurück. Er bleibt, wenn er schon Kinder, eine Notiz, einen Anhang oder eine Verbindung hat. Bestehende Knoten, die jemand leert, bleiben immer.
 - Anlegen und erster Text sind ein Undo-Schritt.
 - Tab, „Kind“ und „Daneben“ tun nichts, solange der neue Knoten noch leer ist: Der Editor bleibt offen.
-- Gliederung: ↵ übernimmt und legt die nächste Zeile an. Tab / ⇧Tab rückt ein / aus, der Editor bleibt dabei offen; beim ersten Kind legt Tab ein Kind an.
+- Gliederung ohne offenen Editor: Alle Kürzel gelten auch hier, außer Zoom, Einpassen und Verbindung. ↑ / ↓ gehen die sichtbaren Zeilen entlang. ← klappt ein und geht dann zum Elternknoten, → klappt aus und geht dann zum ersten Kind. Tab / ⇧Tab rückt die gewählte Zeile ein / aus, bei einem ersten Kind legt Tab ein Kind an. Die gewählte Zeile bleibt sichtbar.
+- Gliederung im Editor: ↵ übernimmt und legt die nächste Zeile an. Tab / ⇧Tab rückt ein / aus, der Editor bleibt dabei offen; beim ersten Kind legt Tab ein Kind an.
 
 **Suche und Sprünge:** ⌘F durchsucht alle Knoten in Baumreihenfolge, auch in eingeklappten Ästen. Beim Anspringen (⌘F, ⌘K, Öffnen mit Ziel) klappen die Äste darüber auf; das ist kein Undo-Schritt. Der Knoten wird gewählt und ins Bild geholt. Ein Zoom unter 75 % steigt dabei auf 75 %, sonst bleibt er. Beim Tippen in der Suche springt die Karte erst nach 250 ms Pause.
 

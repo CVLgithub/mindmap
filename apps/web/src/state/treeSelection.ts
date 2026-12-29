@@ -1,6 +1,7 @@
 import {
   computeLayout,
   getSubtreeIds,
+  getVisibleNodeIds,
   type MindmapDocument,
   type MindmapNode,
 } from '@mindmap/core';
@@ -14,6 +15,53 @@ export function nodeAfterDelete(doc: MindmapDocument, nodeId: string): string {
   const siblings = parent.childIds.filter((id) => doc.nodes[id]?.side === node.side);
   const index = siblings.indexOf(nodeId);
   return siblings[index + 1] ?? siblings[index - 1] ?? parent.id;
+}
+
+export interface MoveTarget {
+  parentId: string;
+  /** undefined: at the end */
+  index?: number;
+}
+
+/** Indenting makes a node the last child of the sibling above. Null for a first child. */
+export function indentTarget(doc: MindmapDocument, nodeId: string): MoveTarget | null {
+  const parentId = doc.nodes[nodeId]?.parentId;
+  const siblings = parentId ? doc.nodes[parentId]?.childIds ?? [] : [];
+  const above = siblings[siblings.indexOf(nodeId) - 1];
+  return above ? { parentId: above } : null;
+}
+
+/** Outdenting puts a node right after its parent. Null for the root and main branches. */
+export function outdentTarget(doc: MindmapDocument, nodeId: string): MoveTarget | null {
+  const parentId = doc.nodes[nodeId]?.parentId;
+  const grandParentId = parentId ? doc.nodes[parentId]?.parentId : null;
+  const grandParent = grandParentId ? doc.nodes[grandParentId] : undefined;
+  if (!parentId || !grandParent) return null;
+  return { parentId: grandParent.id, index: grandParent.childIds.indexOf(parentId) + 1 };
+}
+
+export type OutlineKeyResult = { select: string } | { collapse: boolean } | null;
+
+/** Arrow keys in the outline: up and down along the visible rows, left and right fold and walk the levels. */
+export function outlineArrowKey(
+  doc: MindmapDocument,
+  nodeId: string,
+  key: 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight',
+): OutlineKeyResult {
+  const node = doc.nodes[nodeId];
+  if (!node) return null;
+  const open = node.childIds.length > 0 && !node.collapsed;
+  if (key === 'ArrowLeft') {
+    if (open) return { collapse: true };
+    return node.parentId ? { select: node.parentId } : null;
+  }
+  if (key === 'ArrowRight') {
+    if (open) return { select: node.childIds[0]! };
+    return node.childIds.length > 0 ? { collapse: false } : null;
+  }
+  const rows = getVisibleNodeIds(doc);
+  const next = rows[rows.indexOf(nodeId) + (key === 'ArrowUp' ? -1 : 1)];
+  return next ? { select: next } : null;
 }
 
 /** The node itself, or the closest ancestor that is not hidden in a collapsed branch. */
