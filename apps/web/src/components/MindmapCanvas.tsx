@@ -9,8 +9,10 @@ import React, {
   useState,
 } from 'react';
 import {
+  formatNodeAccessibleLabel,
   getAllTaskProgress,
   getHiddenDescendantCount,
+  getNodeSiblingPosition,
   getVisibleNodeIds,
   isDescendant,
   type CrossLink,
@@ -243,6 +245,9 @@ interface NodeCardProps {
   effectiveColor: NodeColorId | null;
   progress: TaskProgress;
   hiddenCount: number;
+  ariaLabel: string;
+  posInSet: number;
+  setSize: number;
   isSelected: boolean;
   isEditing: boolean;
   editingInitialText: string | null;
@@ -301,6 +306,9 @@ const NodeCard = React.memo(function NodeCard({
   effectiveColor,
   progress,
   hiddenCount,
+  ariaLabel,
+  posInSet,
+  setSize,
   isSelected,
   isEditing,
   editingInitialText,
@@ -443,9 +451,13 @@ const NodeCard = React.memo(function NodeCard({
   return (
     <div
       ref={(el) => registerNodeElement(node.id, el)}
+      id={`mm-node-${node.id}`}
       data-node-id={node.id}
       role="treeitem"
+      aria-label={ariaLabel}
       aria-level={depth + 1}
+      aria-posinset={posInSet}
+      aria-setsize={setSize}
       aria-selected={isSelected}
       aria-expanded={node.childIds.length > 0 ? !node.collapsed : undefined}
       aria-checked={node.task ? node.task.checked : undefined}
@@ -1810,6 +1822,11 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
         role="tree"
         tabIndex={0}
         aria-label={doc.title}
+        aria-activedescendant={
+          selectedNodeId && visibleIds.includes(selectedNodeId)
+            ? `mm-node-${selectedNodeId}`
+            : undefined
+        }
         onPointerDownCapture={(e) => {
           userInteractedForMapRef.current = true;
           if (!editingNodeId && !(e.target instanceof Element && e.target.closest('input, textarea'))) {
@@ -1960,6 +1977,8 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
             const hiddenCount = node.collapsed
               ? getHiddenDescendantCount(doc, id)
               : 0;
+            const ariaLabel = formatNodeAccessibleLabel(doc, id, { progress, hiddenCount });
+            const { posInSet, setSize } = getNodeSiblingPosition(doc, id);
 
             return (
               <NodeCard
@@ -1971,6 +1990,9 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
                 effectiveColor={effectiveColor}
                 progress={progress}
                 hiddenCount={hiddenCount}
+                ariaLabel={ariaLabel}
+                posInSet={posInSet}
+                setSize={setSize}
                 isSelected={selectedNodeId === id}
                 isEditing={editingNodeId === id}
                 editingInitialText={editingNodeId === id ? editingInitialText : null}

@@ -35,8 +35,6 @@ export function Toast({
   return (
     <div
       className={`mm-toast mm-glass${aboveActionBar ? ' mm-toast--above-bar' : ''}`}
-      role="status"
-      aria-live="polite"
       // A finger does not leave again, the message would stay
       onPointerEnter={(e) => e.pointerType === 'mouse' && setPaused(true)}
       onPointerLeave={(e) => e.pointerType === 'mouse' && setPaused(false)}

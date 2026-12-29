@@ -93,3 +93,9 @@ export {
 export { parseMarkdownToMindmap, type ImportOptions } from './importMarkdown.js';
 export { summarizeDocument, type DocumentSummary } from './summary.js';
 export { parseTextLines, type TextLine } from './textLines.js';
+export {
+  formatNodeAccessibleLabel,
+  getNodeSiblingPosition,
+  readableNodeText,
+  type NodeAccessibleOptions,
+} from './accessibility.js';

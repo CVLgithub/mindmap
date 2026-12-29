@@ -8,7 +8,9 @@ import React, {
   useState,
 } from 'react';
 import {
+  formatNodeAccessibleLabel,
   getAllTaskProgress,
+  getNodeSiblingPosition,
   type MindmapDocument,
   type MindmapNode,
   type NodeAttachment,
@@ -300,6 +302,11 @@ export const OutlineView = forwardRef<OutlineViewHandle, OutlineViewProps>(funct
       role="tree"
       tabIndex={0}
       aria-label={`Gliederung: ${doc.title}`}
+      aria-activedescendant={
+        selectedNodeId && rows.some((r) => r.node.id === selectedNodeId)
+          ? `mm-outline-node-${selectedNodeId}`
+          : undefined
+      }
       onMouseDown={(e) => {
         // Buttons in a row do not take the focus, so the keyboard keeps working on the selected row
         const onButton = e.target instanceof Element && e.target.closest('button');
@@ -322,16 +329,23 @@ export const OutlineView = forwardRef<OutlineViewHandle, OutlineViewProps>(funct
 
           const canIndent = indentTarget(doc, node.id) !== null;
           const canOutdent = outdentTarget(doc, node.id) !== null;
+          const ariaLabel = formatNodeAccessibleLabel(doc, node.id, { progress });
+          const { posInSet, setSize } = getNodeSiblingPosition(doc, node.id);
 
           return (
             <div
               key={node.id}
+              id={`mm-outline-node-${node.id}`}
               className={`mm-outline-row${isSelected ? ' is-selected' : ''}${isEditing ? ' is-editing' : ''}${isRoot ? ' mm-outline-row--root' : ''}${node.task?.checked ? ' is-done' : ''}`}
               style={{ paddingLeft: `${indentPx + 10}px` }}
               role="treeitem"
+              aria-label={ariaLabel}
               aria-level={depth + 1}
+              aria-posinset={posInSet}
+              aria-setsize={setSize}
               aria-selected={isSelected}
               aria-expanded={hasChildren ? !node.collapsed : undefined}
+              aria-checked={node.task ? node.task.checked : undefined}
               onClick={() => onSelectNode(node.id)}
             >
               <div className="mm-outline-row-main">

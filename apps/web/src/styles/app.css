@@ -1663,12 +1663,19 @@ button.mm-node-note-icon::after {
   flex-direction: column;
   padding: 10px;
   transform: translate3d(calc(-100% - 24px), 0, 0);
-  transition: transform var(--mm-dur-slow) var(--mm-ease-out);
+  visibility: hidden;
+  transition:
+    transform var(--mm-dur-slow) var(--mm-ease-out),
+    visibility 0s linear var(--mm-dur-slow);
   pointer-events: none;
 }
 
 .mm-sidebar.is-open {
   transform: translate3d(0, 0, 0);
+  visibility: visible;
+  transition:
+    transform var(--mm-dur-slow) var(--mm-ease-out),
+    visibility 0s linear 0s;
   pointer-events: auto;
 }
 
@@ -2492,13 +2499,32 @@ button.mm-node-note-icon::after {
   flex-direction: column;
   padding: 14px;
   transform: translate3d(calc(100% + 24px), 0, 0);
-  transition: transform var(--mm-dur-slow) var(--mm-ease-out);
+  visibility: hidden;
+  transition:
+    transform var(--mm-dur-slow) var(--mm-ease-out),
+    visibility 0s linear var(--mm-dur-slow);
   pointer-events: none;
 }
 
 .mm-inspector.is-open {
   transform: translate3d(0, 0, 0);
+  visibility: visible;
+  transition:
+    transform var(--mm-dur-slow) var(--mm-ease-out),
+    visibility 0s linear 0s;
   pointer-events: auto;
+}
+
+.mm-sr-only {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .mm-inspector-head {

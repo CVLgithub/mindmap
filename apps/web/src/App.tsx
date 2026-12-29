@@ -230,6 +230,8 @@ export function App(): React.ReactElement {
 
   // Toast state
   const [toast, setToast] = useState<ToastItem | null>(null);
+  const [liveAnnouncement, setLiveAnnouncement] = useState<string>('');
+  const prevSaveStatusRef = useRef<SaveStatus>('saved');
   const toastIdRef = useRef<number>(1);
   const editDraftRef = useRef<string>('');
   // Same as editingNodeId, but current within one event: "commit, then add a node" runs before React
@@ -298,6 +300,9 @@ export function App(): React.ReactElement {
         onAction: options?.onAction,
         persistent: options?.persistent,
       });
+      // Reset and re-apply so repeated identical messages are still read by VoiceOver
+      setLiveAnnouncement('');
+      window.requestAnimationFrame(() => setLiveAnnouncement(message));
     },
     [],
   );
@@ -1270,6 +1275,29 @@ export function App(): React.ReactElement {
     uploadImage,
     view,
   ]);
+
+  // Announce only meaningful save-status changes to screen readers (never routine "Gespeichert", S7-03)
+  useEffect(() => {
+    const prev = prevSaveStatusRef.current;
+    const next = session.saveStatus;
+    prevSaveStatusRef.current = next;
+    if (prev === next) return;
+    let announcement = '';
+    if (next === 'offline') {
+      announcement = 'Offline gespeichert';
+    } else if (next === 'conflict') {
+      announcement = 'Konflikt';
+    } else if (
+      next === 'saved' &&
+      (prev === 'offline' || prev === 'disconnected' || prev === 'retrying')
+    ) {
+      announcement = 'Wieder verbunden';
+    }
+    if (announcement) {
+      setLiveAnnouncement('');
+      window.requestAnimationFrame(() => setLiveAnnouncement(announcement));
+    }
+  }, [session.saveStatus]);
 
   // Global Cmd/Ctrl+K shortcut for global search from any view
   useEffect(() => {
@@ -2368,6 +2396,11 @@ export function App(): React.ReactElement {
         open={shortcutsOpen}
         onClose={() => setShortcutsOpen(false)}
       />
+
+      {/* Always-mounted live region for VoiceOver / screen readers (S7-03) */}
+      <div className="mm-sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {liveAnnouncement}
+      </div>
 
       {/* Floating Glass Toast */}
       <Toast
