@@ -15,10 +15,13 @@ enum PerformanceBenchmarkRunner {
         var results: [BenchmarkMeasurement] = []
 
         fputs("[benchmarks] Generating synthetic maps: 100, 1000, 5000 nodes...\n", stderr)
+        fflush(stderr)
         fputs("[benchmarks] Running MindmapCore benchmarks...\n", stderr)
+        fflush(stderr)
         results.append(contentsOf: PerformanceBenchmarks.runCoreBenchmarks(bundles: bundles))
 
         fputs("[benchmarks] Running AppKit / UI benchmarks...\n", stderr)
+        fflush(stderr)
         results.append(contentsOf: runAppKitBenchmarks(bundles: bundles))
 
         let report = BenchmarkReport(
@@ -56,32 +59,62 @@ enum PerformanceBenchmarkRunner {
         defer { NSApp.appearance = prevAppAppearance }
 
         // 1. Window / MainWindowController initialization + initial Demo-Map
-        results.append(measureWindowInit())
+        logProgress("ui.windowInitDemoMap")
+        let winInit = measureWindowInit()
+        logDone(winInit)
+        results.append(winInit)
 
         // 2. MindmapCanvasView offscreen render (1x, 2x, 10x pan, 10x zoom, 200 hit-tests)
         for bundle in bundles {
-            results.append(contentsOf: measureCanvas(bundle: bundle))
+            logProgress("canvas (\(bundle.nodeCount) nodes)")
+            let m = measureCanvas(bundle: bundle)
+            for item in m { logDone(item) }
+            results.append(contentsOf: m)
         }
 
         // 3. OutlineView initial reload & single-node update
         for bundle in bundles {
-            results.append(contentsOf: measureOutline(bundle: bundle))
+            logProgress("outline (\(bundle.nodeCount) nodes)")
+            let m = measureOutline(bundle: bundle)
+            for item in m { logDone(item) }
+            results.append(contentsOf: m)
         }
 
         // 4. AppState main-thread node edit cost (incl. DraftCache save, Layout, Notifications, Canvas update)
         for bundle in bundles where bundle.nodeCount >= 1000 {
-            results.append(contentsOf: measureAppStateNodeEdit(bundle: bundle))
+            logProgress("appState.nodeEdit (\(bundle.nodeCount) nodes)")
+            let m = measureAppStateNodeEdit(bundle: bundle)
+            for item in m { logDone(item) }
+            results.append(contentsOf: m)
         }
 
         // 5. In-Map Search (⌘F path) for 1,000 and 5,000 nodes
         for bundle in bundles where bundle.nodeCount >= 1000 {
-            results.append(contentsOf: measureInMapSearch(bundle: bundle))
+            logProgress("search.inMap (\(bundle.nodeCount) nodes)")
+            let m = measureInMapSearch(bundle: bundle)
+            for item in m { logDone(item) }
+            results.append(contentsOf: m)
         }
 
         // 6. GlassSurface redraw (Glass ON vs. Glass OFF)
-        results.append(contentsOf: measureGlassSurfaces())
+        logProgress("glass")
+        let glass = measureGlassSurfaces()
+        for item in glass { logDone(item) }
+        results.append(contentsOf: glass)
 
         return results
+    }
+
+    private static func logProgress(_ label: String) {
+        fputs("[benchmarks] -> \(label)...\n", stderr)
+        fflush(stderr)
+    }
+
+    private static func logDone(_ m: BenchmarkMeasurement) {
+        let nStr = m.nodeCount > 0 ? " (\(m.nodeCount))" : ""
+        fputs(String(format: "[benchmarks]    done %@%@: median=%.2f ms, p95=%.2f ms (n=%d)\n",
+                     m.name, nStr, m.medianMs, m.p95Ms, m.iterations), stderr)
+        fflush(stderr)
     }
 
     // MARK: - 1. Window / Controller Initialization
@@ -124,7 +157,8 @@ enum PerformanceBenchmarkRunner {
         let n = bundle.nodeCount
         let isHeavy = n >= 3000
         let drawWarmup = isHeavy ? 1 : 2
-        let drawIters = isHeavy ? 5 : (n >= 1000 ? 7 : 9)
+        let drawIters = isHeavy ? 3 : (n >= 1000 ? 5 : 9)
+        let animWarmup = isHeavy ? 0 : 1
         let animIters = isHeavy ? 3 : (n >= 1000 ? 5 : 7)
 
         let canvas = MindmapCanvasView(frame: NSRect(x: 0, y: 0, width: viewportWidth, height: viewportHeight))
@@ -177,7 +211,7 @@ enum PerformanceBenchmarkRunner {
             name: "canvas.pan10Frames2x",
             nodeCount: n,
             detail: "1440x900 @2x, 10 pan frames",
-            warmup: 1,
+            warmup: animWarmup,
             iterations: animIters,
             beforeEach: {
                 canvas.applyInitialView(insets: defaultInsets)
@@ -200,7 +234,7 @@ enum PerformanceBenchmarkRunner {
             name: "canvas.zoom10Frames2x",
             nodeCount: n,
             detail: "1440x900 @2x, 10 zoom frames",
-            warmup: 1,
+            warmup: animWarmup,
             iterations: animIters,
             beforeEach: {
                 canvas.applyInitialView(insets: defaultInsets)
@@ -253,7 +287,7 @@ enum PerformanceBenchmarkRunner {
         var out: [BenchmarkMeasurement] = []
         let n = bundle.nodeCount
         let isHeavy = n >= 3000
-        let warm = isHeavy ? 1 : 2
+        let warm = isHeavy ? 0 : (n >= 1000 ? 1 : 2)
         let iters = isHeavy ? 3 : (n >= 1000 ? 5 : 7)
 
         let window = NSWindow(
@@ -395,7 +429,7 @@ enum PerformanceBenchmarkRunner {
             name: "appState.nodeEditWithCanvasDraw",
             nodeCount: n,
             detail: "nodeEditMainThread + 1440x900 @2x draw",
-            warmup: 1,
+            warmup: isHeavy ? 0 : 1,
             iterations: isHeavy ? 3 : 5,
             afterEach: { drainMainQueue() }
         ) {
@@ -500,6 +534,7 @@ enum PerformanceBenchmarkRunner {
             defer: false
         )
         window.appearance = NSAppearance(named: .aqua)
+        window.orderFrontRegardless()
         guard let root = window.contentView else { return out }
         root.wantsLayer = true
         root.layer?.backgroundColor = MindmapPalette.light.canvas.cgColor
@@ -531,6 +566,7 @@ enum PerformanceBenchmarkRunner {
         }
 
         defer {
+            window.orderOut(nil)
             window.close()
             drainMainQueue()
         }

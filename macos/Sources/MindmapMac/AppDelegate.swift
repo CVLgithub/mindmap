@@ -19,8 +19,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // Headless CI benchmark mode: `MindmapMac --run-benchmarks /path/to/output.json`
         if let outputPath = argumentValue(after: "--run-benchmarks") {
             let outputURL = URL(fileURLWithPath: outputPath)
-            let success = PerformanceBenchmarkRunner.runAndWrite(to: outputURL)
-            exit(success ? 0 : 1)
+            DispatchQueue.main.async {
+                let success = PerformanceBenchmarkRunner.runAndWrite(to: outputURL)
+                exit(success ? 0 : 1)
+            }
+            return
         }
 
         let controller = MainWindowController(state: state)
