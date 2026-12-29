@@ -36,6 +36,7 @@ import {
   loadPending,
   saveOfflineCache,
   savePending,
+  saveSentHashes,
 } from './storage';
 import { MapSaver, type ConflictState, type SaveState, type SaveStatus } from './mapSaver';
 import { applyNodeText, type OpenEdit } from './nodeText';
@@ -128,6 +129,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
         store: {
           save: savePending,
           load: loadPending,
+          saveSent: saveSentHashes,
           clear: clearPending,
           list: listPendingEntries,
         },

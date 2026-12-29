@@ -1,5 +1,6 @@
 import type { MindmapDocument } from '@mindmap/core';
 import { ApiConflictError } from '../api/client';
+import { contentHash } from '../utils/contentHash';
 import type { PendingSaveEntry } from './storage';
 
 export type SaveStatus = 'saved' | 'saving' | 'offline' | 'conflict';
@@ -22,6 +23,7 @@ export interface SaveState {
 export interface PendingStore {
   save(entry: PendingSaveEntry): void;
   load(mapId: string): PendingSaveEntry | null;
+  saveSent(mapId: string, hashes: string[]): void;
   clear(mapId: string): void;
   list(): PendingSaveEntry[];
 }
@@ -47,6 +49,8 @@ interface Entry {
   /** Counts local changes; the map is dirty while it is ahead of `syncedVersion`. */
   version: number;
   syncedVersion: number;
+  /** Fingerprints of versions the server may have although no answer came back. */
+  sent: string[];
   /** Marks our own local copy, see PendingSaveEntry.stamp. */
   stamp: string | null;
   sending: Promise<void> | null;
@@ -64,6 +68,7 @@ const SEND_DELAY_MS = 450;
 const MAX_SEND_DELAY_MS = 2000;
 /** Fast saves should not make the status flicker (DESIGN.md §8.1). */
 const SLOW_AFTER_MS = 850;
+const MAX_SENT_HASHES = 30;
 const RETRY_DELAYS_MS = [2000, 5000, 15_000, 60_000];
 
 /**
@@ -174,6 +179,7 @@ export class MapSaver {
       revision,
       version: 0,
       syncedVersion: 0,
+      sent: [],
       stamp: null,
       sending: null,
       failed: false,
@@ -196,6 +202,7 @@ export class MapSaver {
     entry.doc = stored.doc;
     entry.version = 1;
     entry.stamp = stored.stamp ?? null;
+    entry.sent = stored.sent ?? [];
     entry.slow = true;
     this.entries.set(mapId, entry);
     return entry;
@@ -222,6 +229,7 @@ export class MapSaver {
       expectedRevision: entry.revision,
       savedLocallyAt: new Date().toISOString(),
       stamp: entry.stamp,
+      sent: entry.sent,
     });
   }
 
@@ -246,12 +254,31 @@ export class MapSaver {
       if (entry.sendTimer !== null) clearTimeout(entry.sendTimer);
       entry.sendTimer = null;
       const { doc, version } = entry;
+      const hash = contentHash(doc);
+      if (!entry.sent.includes(hash)) {
+        entry.sent = [...entry.sent, hash].slice(-MAX_SENT_HASHES);
+        this.options.store.saveSent(entry.mapId, entry.sent);
+      }
       try {
         const saved = await this.options.save(entry.mapId, doc, entry.revision, { keepalive });
         if (this.entries.get(entry.mapId) !== entry) return;
         this.confirm(entry, version, saved);
       } catch (error) {
         if (this.entries.get(entry.mapId) !== entry) return;
+        if (error instanceof ApiConflictError) {
+          // The answer to an earlier attempt may have been lost: then the server has our own version
+          const serverHash = contentHash(error.serverMap);
+          if (serverHash === hash) {
+            this.confirm(entry, version, error.serverMap);
+            continue;
+          }
+          if (entry.sent.includes(serverHash)) {
+            entry.revision = error.serverRevision;
+            entry.sent = [];
+            this.persist(entry);
+            continue;
+          }
+        }
         this.fail(entry, error);
         return;
       }
@@ -261,6 +288,7 @@ export class MapSaver {
   private confirm(entry: Entry, version: number, saved: MindmapDocument): void {
     entry.revision = saved.revision;
     entry.syncedVersion = version;
+    entry.sent = [];
     entry.failed = false;
     entry.attempts = 0;
     if (isDirty(entry)) {

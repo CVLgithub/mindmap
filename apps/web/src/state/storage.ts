@@ -2,6 +2,8 @@ import type { MindmapDocument, NodeColorId } from '@mindmap/core';
 import { computeTotalTaskProgress, extractFirstBranchColors } from '../utils/format';
 
 const PENDING_PREFIX = 'mindmap:pending:';
+/** Kept apart from the pending entry because it changes without the document changing. */
+const SENT_PREFIX = 'mindmap:sent:';
 const CACHE_PREFIX = 'mindmap:cache:';
 const META_PREFIX = 'mindmap:meta:';
 const KEY_THEME = 'mm.theme';
@@ -18,6 +20,8 @@ export interface PendingSaveEntry {
   savedLocallyAt: string;
   /** Changes with every write, so one tab never removes what another tab stored. */
   stamp?: string;
+  /** Fingerprints of versions that were sent since the last confirmed save, see contentHash. */
+  sent?: string[];
 }
 
 export interface MapMetaCache {
@@ -52,8 +56,25 @@ function safeRemove(key: string): void {
 }
 
 export function savePending(entry: PendingSaveEntry): void {
-  safeSet(`${PENDING_PREFIX}${entry.mapId}`, JSON.stringify(entry));
+  const { sent, ...rest } = entry;
+  safeSet(`${PENDING_PREFIX}${entry.mapId}`, JSON.stringify(rest));
+  saveSentHashes(entry.mapId, sent ?? []);
   saveMapMetaFromDoc(entry.doc);
+}
+
+export function saveSentHashes(mapId: string, hashes: string[]): void {
+  const key = `${SENT_PREFIX}${mapId}`;
+  if (hashes.length > 0) safeSet(key, JSON.stringify(hashes));
+  else safeRemove(key);
+}
+
+function loadSentHashes(mapId: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(safeGet(`${SENT_PREFIX}${mapId}`) ?? '[]');
+    return Array.isArray(parsed) ? parsed.filter((h): h is string => typeof h === 'string') : [];
+  } catch {
+    return [];
+  }
 }
 
 export function loadPending(mapId: string): PendingSaveEntry | null {
@@ -67,7 +88,7 @@ export function loadPending(mapId: string): PendingSaveEntry | null {
       typeof parsed.expectedRevision === 'number' &&
       typeof parsed.mapId === 'string'
     ) {
-      return parsed as PendingSaveEntry;
+      return { ...(parsed as PendingSaveEntry), sent: loadSentHashes(mapId) };
     }
     return null;
   } catch {
@@ -77,6 +98,7 @@ export function loadPending(mapId: string): PendingSaveEntry | null {
 
 export function clearPending(mapId: string): void {
   safeRemove(`${PENDING_PREFIX}${mapId}`);
+  safeRemove(`${SENT_PREFIX}${mapId}`);
 }
 
 export function listPendingEntries(): PendingSaveEntry[] {

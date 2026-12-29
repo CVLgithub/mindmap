@@ -69,6 +69,10 @@ class MemoryStore implements PendingStore {
     const raw = this.entries.get(mapId);
     return raw ? (JSON.parse(raw) as PendingSaveEntry) : null;
   }
+  saveSent(mapId: string, sent: string[]): void {
+    const entry = this.load(mapId);
+    if (entry) this.save({ ...entry, sent });
+  }
   clear(mapId: string): void {
     this.entries.delete(mapId);
   }
@@ -259,6 +263,57 @@ describe('MapSaver: failures', () => {
     server.release();
     await settle();
     expect(text(store.load('m')!.doc)).toBe('Anderer Tab');
+  });
+});
+
+describe('MapSaver: answers that got lost (S4-03)', () => {
+  it('recognises its own save instead of reporting a conflict', async () => {
+    server.loseNextAnswer = true;
+    saver.change(write(base, 'A'));
+    await settle(500);
+    expect(saver.state('m').status).toBe('offline');
+    await settle(2000);
+    expect(saver.state('m').status).toBe('saved');
+    expect(server.maps.get('m')!.revision).toBe(base.revision + 1);
+    expect(store.load('m')).toBeNull();
+  });
+
+  it('sends newer changes on top of its own save', async () => {
+    server.loseNextAnswer = true;
+    saver.change(write(base, 'A'));
+    await settle(500);
+    saver.change(write(base, 'A+B'));
+    await settle(500);
+    expect(server.text()).toBe('A+B');
+    expect(saver.state('m').status).toBe('saved');
+  });
+
+  it('also after several lost attempts and a restart', async () => {
+    server.loseNextAnswer = true;
+    saver.change(write(base, 'A'));
+    await settle(500);
+    server.offline = true; // these attempts never arrive
+    saver.change(write(base, 'A+B'));
+    await settle(500);
+    saver.change(write(base, 'A+B+C'));
+    await settle(500);
+    server.offline = false;
+    saver = start();
+    saver.resume();
+    await settle();
+    expect(server.text()).toBe('A+B+C');
+    expect(saver.state('m').status).toBe('saved');
+  });
+
+  it('is still a conflict if another device saved after the lost answer', async () => {
+    server.loseNextAnswer = true;
+    saver.change(write(base, 'A'));
+    await settle(500);
+    const current = server.maps.get('m')!;
+    await server.save('m', write(current, 'Vom iPhone'), current.revision);
+    await settle(2000);
+    expect(saver.state('m').status).toBe('conflict');
+    expect(server.text()).toBe('Vom iPhone');
   });
 });
 
