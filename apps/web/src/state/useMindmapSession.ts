@@ -22,6 +22,7 @@ import {
   type NodeColorId,
   type PaperlessLink,
   type Size,
+  type TextLine,
 } from '@mindmap/core';
 import {
   ApiError,
@@ -50,7 +51,7 @@ import { expandAncestors, nodeAfterDelete } from './treeSelection';
 import { contentHash } from '../utils/contentHash';
 import { errorText, UserError } from '../utils/errorText';
 import { formatDayMonth, pickNextBranchColor } from '../utils/format';
-import { insertPastedLines, type PastedLine } from '../utils/pasteText';
+import { insertPastedLines } from '../utils/pasteText';
 
 export type { ConflictState, SaveStatus } from './mapSaver';
 
@@ -589,7 +590,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
 
   /** Adds pasted text as nodes, in one undo step. */
   const addPastedNodes = useCallback(
-    (parentId: string, lines: PastedLine[]) => {
+    (parentId: string, lines: TextLine[]) => {
       commitChange((current) => insertPastedLines(current, parentId, lines, pickNextBranchColor));
     },
     [commitChange],

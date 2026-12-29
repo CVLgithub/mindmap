@@ -89,6 +89,6 @@ export {
 export {
   exportToFreeplaneXml,
   importFromFreeplaneXml,
-  parseMarkdownToMindmap,
-  type ImportOptions,
 } from './importExport.js';
+export { parseMarkdownToMindmap, type ImportOptions } from './importMarkdown.js';
+export { parseTextLines, type TextLine } from './textLines.js';

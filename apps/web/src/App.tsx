@@ -9,6 +9,7 @@ import {
   NODE_COLOR_IDS,
   findNextNodeByDirection,
   getVisibleNodeIds,
+  parseTextLines,
   type CrossLink,
   type MindmapDocument,
   type NodeAttachment,
@@ -76,7 +77,7 @@ import { holdKeyboard, type HeldKeyboard } from './utils/keyboard';
 import { ignoreSecondTap } from './utils/doubleTap';
 import { useIsMobile } from './utils/screen';
 import { pageOf, parseHashRoute, type AppView } from './utils/routes';
-import { MAX_PASTE_LINES, parsePastedText } from './utils/pasteText';
+import { MAX_PASTE_LINES } from './utils/pasteText';
 import { DOCK_BAR_HEIGHT, placeDock } from './utils/dock';
 import { StartScreen } from './components/StartScreen';
 import { TrashView } from './components/TrashView';
@@ -1230,7 +1231,7 @@ export function App(): React.ReactElement {
 
   const handlePasteText = useCallback(
     (nodeId: string, text: string) => {
-      const lines = parsePastedText(text);
+      const lines = parseTextLines(text);
       if (lines.length === 0) return;
       if (lines.length > MAX_PASTE_LINES) {
         showToast(`Zu viele Zeilen, höchstens ${MAX_PASTE_LINES}. Nutze „Import & Export“.`);
@@ -2347,7 +2348,7 @@ export function App(): React.ReactElement {
         activeDoc={view === 'map' ? activeDoc : null}
         onImportedMap={(created) => {
           updateMapSummaryFromDoc(created);
-          showToast('Mindmap importiert');
+          showToast(`${Object.keys(created.nodes).length} Knoten importiert`);
           void handleOpenMap(created.id, { preloaded: created });
         }}
         onToast={(msg) => showToast(msg)}

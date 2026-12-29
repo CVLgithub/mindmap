@@ -224,6 +224,12 @@ Bei `PUT /api/maps/:id` übermittelt der Client `{ map, expectedRevision }`. Sti
 ### Import/Export, globaler Suchindex, ZIP-Backup & Versionsvorschau
 
 - **Markdown & Freeplane (`.mm`)**: Verlustarmer Roundtrip über `parseMarkdownToMindmap`, `exportToFreeplaneXml` und `importFromFreeplaneXml` in `@mindmap/core` sowie die Server-Endpunkte `POST /api/import/markdown`, `POST /api/import/freeplane`, `GET /api/maps/:id/export/markdown` und `GET /api/maps/:id/export/freeplane`.
+- **Regeln beim Markdown- und Text-Import** (`importMarkdown.ts`): Jedes Wort der Eingabe steht danach in der Map, außer Frontmatter und Trennlinien.
+  - Die erste `#`-Überschrift am Anfang wird Zentralknoten. Alle weiteren Überschriften bilden Ebenen, Listen hängen an der letzten Überschrift.
+  - Listenzeichen sind `-`, `*`, `+`, `1.`, `1)`, `•` und `–`, Aufgaben `[ ]` und `[x]`.
+  - Fließtext und Codeblöcke werden Notiz des Knotens darüber.
+  - Ohne Überschrift und Liste wird jede Zeile ein Knoten, die Einrückung ergibt die Ebene.
+  - Querverbindungen, deren Knoten fehlen, bleiben als Text im Ast „Querverbindungen“.
 - **Globaler In-Memory-Suchindex** (keine Datenbank): `GET /api/search?q=...` durchsucht Titel, Knotentexte, Notizen, Querverbindungen und Paperless-Verknüpfungen über alle aktiven Mindmaps; `POST /api/search/rebuild` baut den Index jederzeit aus `daten/*/map.json` neu auf.
 - **ZIP-Gesamtexport**: `GET /api/export/zip` liefert alle aktiven Mindmaps (`<id>/map.json`, `<id>/map.md`, `<id>/assets/*`) als `mindmaps-backup.zip`.
 - **Versionsvorschau**: `GET /api/maps/:id/history/:versionId` liefert den vollständigen historischen `MindmapDocument`-Stand zur Vorschau vor einem `restore`.

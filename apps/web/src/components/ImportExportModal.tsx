@@ -48,15 +48,14 @@ export function ImportExportModal({
   if (!open) return null;
 
   const handleImportMarkdownSubmit = async (markdown: string, fallbackTitle?: string) => {
-    const trimmed = markdown.trim();
-    if (!trimmed) {
-      setError('Bitte Markdown-Text eingeben oder eine .md-Datei wählen.');
+    if (!markdown.trim()) {
+      setError('In der Datei steht kein Text.');
       return;
     }
     setBusy('import-md');
     setError(null);
     try {
-      const created = await importMarkdown(trimmed, fallbackTitle);
+      const created = await importMarkdown(markdown, fallbackTitle);
       setMdText('');
       onImportedMap(created);
       onClose();
@@ -256,7 +255,7 @@ export function ImportExportModal({
                 onClick={() => mdFileRef.current?.click()}
               >
                 <IconUpload size={16} />
-                <span>Markdown (.md)</span>
+                <span>Markdown oder Text</span>
               </button>
               <button
                 type="button"
@@ -272,7 +271,7 @@ export function ImportExportModal({
 
           <section className="mm-io-section">
             <label htmlFor="mm-md-import-textarea" className="mm-sheet-label">
-              Oder Markdown-Liste einfügen
+              Oder Text einfügen
             </label>
             <textarea
               id="mm-md-import-textarea"
