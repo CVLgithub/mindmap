@@ -1856,6 +1856,32 @@ textarea:focus-visible {
   background: var(--mm-glass-btn-active);
 }
 
+/* iPhone held sideways: above the keyboard there is only room for one row, and none for the topbar */
+@media (max-height: 499.98px) {
+  .mm-mobile .is-editing .mm-mobile-topbar {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .mm-mobile .is-editing .mm-mobile-topbar > * {
+    pointer-events: none;
+  }
+
+  .mm-mobile .mm-mobile-editor-stack {
+    flex-flow: row wrap;
+  }
+
+  .mm-mobile-editor-stack > .mm-formula-preview {
+    flex: 1 0 100%;
+  }
+
+  .mm-mobile-editor-stack > .mm-editorbar-slot {
+    flex: 1 1 0;
+    min-width: 0;
+    height: var(--mm-editorbar-height);
+  }
+}
+
 /* ================= MOBILE EDITOR BAR ABOVE KEYBOARD (DESIGN.md §5.3) ================= */
 .mm-mobile-editor-stack {
   position: fixed;

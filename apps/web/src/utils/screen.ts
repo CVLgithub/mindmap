@@ -40,3 +40,35 @@ export function safeArea(): SafeArea {
   const read = (side: string) => parseFloat(style.getPropertyValue(`--mm-safe-${side}`)) || 0;
   return { top: read('top'), right: read('right'), bottom: read('bottom'), left: read('left') };
 }
+
+/** An iPhone held sideways. Same limit as in app.css. */
+export const isLowScreen = (): boolean => window.innerHeight < 500;
+
+/** Lower edge of what can be seen: the top of the on-screen keyboard while it is open. */
+export function visibleBottom(): number {
+  const vv = window.visualViewport;
+  return vv ? vv.offsetTop + vv.height : window.innerHeight;
+}
+
+/** Everything smaller is a browser bar, not a keyboard. */
+export const isKeyboardOpen = (): boolean => window.innerHeight - visibleBottom() > 80;
+
+/** Calls back when the keyboard opens, closes or changes its height. Returns a function to stop. */
+export function watchVisibleArea(onChange: () => void): () => void {
+  const vv = window.visualViewport;
+  vv?.addEventListener('resize', onChange);
+  vv?.addEventListener('scroll', onChange);
+  window.addEventListener('resize', onChange);
+  return () => {
+    vv?.removeEventListener('resize', onChange);
+    vv?.removeEventListener('scroll', onChange);
+    window.removeEventListener('resize', onChange);
+  };
+}
+
+if (mobile) {
+  const update = () =>
+    document.documentElement.style.setProperty('--vv-bottom', `${visibleBottom()}px`);
+  watchVisibleArea(update);
+  update();
+}

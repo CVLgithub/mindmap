@@ -1,6 +1,7 @@
 import React from 'react';
 import type { FormulaSnippet } from '../utils/math';
 import { hasUnescapedDollar } from '../utils/math';
+import { softDisabled } from '../utils/softDisabled';
 import { FormulaToolbar } from './FormulaToolbar';
 import { FormulaLivePreview } from './RichNodeText';
 import {
@@ -11,6 +12,9 @@ import {
 
 interface MobileEditorBarProps {
   visible: boolean;
+  stackRef: React.RefObject<HTMLDivElement>;
+  /** False while a new node is still empty: adding another one would do nothing. */
+  canAdd: boolean;
   hasTask: boolean;
   editingDraft: string;
   onInsertSnippet: (snippet: FormulaSnippet) => void;
@@ -22,6 +26,8 @@ interface MobileEditorBarProps {
 
 export function MobileEditorBar({
   visible,
+  stackRef,
+  canAdd,
   hasTask,
   editingDraft,
   onInsertSnippet,
@@ -39,7 +45,7 @@ export function MobileEditorBar({
   const showPreview = hasUnescapedDollar(editingDraft);
 
   return (
-    <div className="mm-mobile-editor-stack">
+    <div ref={stackRef} className="mm-mobile-editor-stack">
       {/* Live formula preview directly above the formula toolbar when typing $ */}
       {showPreview && <FormulaLivePreview draft={editingDraft} compact />}
 
@@ -62,7 +68,7 @@ export function MobileEditorBar({
             className="mm-editorbar-btn"
             onMouseDown={preventBlur}
             onPointerDown={preventBlur}
-            onClick={onAddChild}
+            {...softDisabled(!canAdd, onAddChild)}
             aria-label="Kind anlegen"
           >
             <IconAddChild size={19} />
@@ -73,7 +79,7 @@ export function MobileEditorBar({
             className="mm-editorbar-btn"
             onMouseDown={preventBlur}
             onPointerDown={preventBlur}
-            onClick={onAddSibling}
+            {...softDisabled(!canAdd, onAddSibling)}
             aria-label="Daneben anlegen"
           >
             <IconAddSibling size={19} />

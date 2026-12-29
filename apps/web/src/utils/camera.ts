@@ -137,3 +137,42 @@ export function waitForNodeFonts({ maxWaitMs, onReady }: WaitForNodeFontsOptions
     clearTimeout(timer);
   };
 }
+
+export interface NodeBox {
+  position: { x: number; y: number };
+  size: { width: number; height: number };
+}
+
+export interface ScreenArea {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** Distance that brings from..to into min..max. What does not fit shows its start, or its end. */
+function shiftInto(from: number, to: number, min: number, max: number, showEnd = false): number {
+  if (to - from > max - min) return showEnd ? max - to : min - from;
+  return from < min ? min - from : to > max ? max - to : 0;
+}
+
+/**
+ * Moves the camera as little as possible so that a node is inside an area of the screen. A zoom below
+ * `minZoom` is raised around the node. Returns the same object if there is nothing to do.
+ */
+export function revealNode(
+  camera: CameraState,
+  node: NodeBox,
+  area: ScreenArea,
+  { minZoom = 0, showEnd = false }: { minZoom?: number; showEnd?: boolean } = {},
+): CameraState {
+  const zoom = clampZoom(Math.max(camera.zoom, minZoom));
+  const x = node.position.x * camera.zoom + camera.tx;
+  const y = node.position.y * camera.zoom + camera.ty;
+  const halfW = (node.size.width * zoom) / 2;
+  const halfH = (node.size.height * zoom) / 2;
+  const dx = shiftInto(x - halfW, x + halfW, area.left, area.right);
+  const dy = shiftInto(y - halfH, y + halfH, area.top, area.bottom, showEnd);
+  if (zoom === camera.zoom && dx === 0 && dy === 0) return camera;
+  return { zoom, tx: x + dx - node.position.x * zoom, ty: y + dy - node.position.y * zoom };
+}

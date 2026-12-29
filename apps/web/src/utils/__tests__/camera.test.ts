@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addChild, createMindmap, getVisibleNodeIds, type MindmapDocument } from '@mindmap/core';
 import {
   computeFitCamera,
+  revealNode,
   waitForNodeFonts,
   wheelPixels,
   wheelZoomFactor,
@@ -155,5 +156,36 @@ describe('waitForNodeFonts', () => {
     settleFont.resolve();
     await vi.advanceTimersByTimeAsync(1000);
     expect(onReady).not.toHaveBeenCalled();
+  });
+});
+
+describe('revealNode', () => {
+  const area = { left: 20, top: 76, right: 355, bottom: 360 };
+  const node = (x: number, y: number, width = 100, height = 40) => ({
+    position: { x, y },
+    size: { width, height },
+  });
+  const camera: CameraState = { tx: 180, ty: 200, zoom: 1 };
+
+  it('does nothing if the node is already visible', () => {
+    expect(revealNode(camera, node(0, 0), area)).toBe(camera);
+  });
+
+  it('moves only the axis that is needed, and only as far as needed', () => {
+    expect(revealNode(camera, node(0, 300), area)).toEqual({ tx: 180, ty: 40, zoom: 1 });
+    expect(revealNode(camera, node(-200, 0), area)).toEqual({ tx: 270, ty: 200, zoom: 1 });
+  });
+
+  it('raises a small zoom around the node', () => {
+    const small: CameraState = { tx: 180, ty: 200, zoom: 0.5 };
+    const next = revealNode(small, node(40, 20), area, { minZoom: 1 });
+    expect(next).toEqual({ tx: 160, ty: 190, zoom: 1 });
+    expect(40 * next.zoom + next.tx).toBe(40 * small.zoom + small.tx);
+  });
+
+  it('shows the start of a node that does not fit, or its end while typing there', () => {
+    const tall = node(0, 0, 100, 400);
+    expect(revealNode(camera, tall, area).ty).toBe(276);
+    expect(revealNode(camera, tall, area, { showEnd: true }).ty).toBe(160);
   });
 });

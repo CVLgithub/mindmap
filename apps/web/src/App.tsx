@@ -233,6 +233,16 @@ export function App(): React.ReactElement {
     [beginEdit],
   );
 
+  const canvasRef = useRef<MindmapCanvasHandle | null>(null);
+  const editorStackRef = useRef<HTMLDivElement>(null);
+  /** On the iPhone the canvas moves only once, when the keyboard is there. */
+  const showNewNode = useCallback(
+    (nodeId: string) => {
+      if (!isMobile) window.setTimeout(() => canvasRef.current?.panToNode(nodeId), 40);
+    },
+    [isMobile],
+  );
+
   const endEdit = useCallback(() => {
     editingNodeIdRef.current = null;
     newNodeRef.current = null;
@@ -241,7 +251,6 @@ export function App(): React.ReactElement {
     setEditingDraft('');
     setDesktopFormulaBarOpen(false);
   }, []);
-  const canvasRef = useRef<MindmapCanvasHandle | null>(null);
 
   const showToast = useCallback(
     (
@@ -579,9 +588,7 @@ export function App(): React.ReactElement {
       const newNodeId = session.addChildNode(targetDoc.rootId, '');
       if (newNodeId) {
         beginNewNode(newNodeId, isMobile ? null : targetDoc.rootId);
-        window.setTimeout(() => {
-          canvasRef.current?.panToNode(newNodeId);
-        }, 60);
+        showNewNode(newNodeId);
       }
     } catch {
       showToast('Schnellnotiz konnte nicht geöffnet werden.');
@@ -592,6 +599,7 @@ export function App(): React.ReactElement {
     leavePage,
     maps,
     session,
+    showNewNode,
     showToast,
     updateMapSummaryFromDoc,
   ]);
@@ -828,10 +836,10 @@ export function App(): React.ReactElement {
       const newId = session.addChildNode(targetParent, '');
       if (newId) {
         beginNewNode(newId, selectedNodeId);
-        window.setTimeout(() => canvasRef.current?.panToNode(newId), 40);
+        showNewNode(newId);
       }
     },
-    [activeDoc, beginNewNode, commitBeforeAdding, selectedNodeId, session],
+    [activeDoc, beginNewNode, commitBeforeAdding, selectedNodeId, session, showNewNode],
   );
 
   const handleAddSibling = useCallback(
@@ -841,10 +849,10 @@ export function App(): React.ReactElement {
       const newId = session.addSiblingNode(baseId, position, '');
       if (newId) {
         beginNewNode(newId, selectedNodeId);
-        window.setTimeout(() => canvasRef.current?.panToNode(newId), 40);
+        showNewNode(newId);
       }
     },
-    [activeDoc, beginNewNode, commitBeforeAdding, selectedNodeId, session],
+    [activeDoc, beginNewNode, commitBeforeAdding, selectedNodeId, session, showNewNode],
   );
 
   /** Reports a deletion that was just made and offers to undo exactly that. */
@@ -1416,6 +1424,10 @@ export function App(): React.ReactElement {
     };
   }, [dockVisible]);
 
+  // A new node that is still empty stays open instead of getting another one
+  const canAdd =
+    editingNodeId === null || newNodeRef.current === null || editingDraft.trim() !== '';
+
   // Another map is loading, the previous one stays on screen without taking input
   const openingTitle =
     view === 'map' && session.openingMapId && activeDoc
@@ -1427,7 +1439,7 @@ export function App(): React.ReactElement {
 
   return (
     <div
-      className={`mm-app${dockVisible ? ' has-dock' : ''}${dock.inspectorAbove ? ' is-dock-below-inspector' : ''}${openingTitle !== null ? ' is-opening-map' : ''}`}
+      className={`mm-app${dockVisible ? ' has-dock' : ''}${editingNodeId !== null ? ' is-editing' : ''}${dock.inspectorAbove ? ' is-dock-below-inspector' : ''}${openingTitle !== null ? ' is-opening-map' : ''}`}
       style={
         {
           '--mm-dock-x': `${dock.centerX}px`,
@@ -1570,6 +1582,7 @@ export function App(): React.ReactElement {
                   onMeasuredSizes={session.applyMeasuredSizes}
                   onZoomChange={setZoom}
                   getDockHeight={getDockHeight}
+                  editorStackRef={editorStackRef}
                 />
               ) : (
                 <OutlineView
@@ -1724,9 +1737,7 @@ export function App(): React.ReactElement {
                     node={selectedNode}
                     effectiveColor={selectedEffectiveColor}
                     isRoot={isRootSelected}
-                    canAdd={
-                      editingNodeId === null || newNodeRef.current === null || editingDraft.trim() !== ''
-                    }
+                    canAdd={canAdd}
                     editing={editingNodeId !== null}
                     formulaOpen={desktopFormulaBarOpen}
                     onAddChild={() => handleAddChild()}
@@ -1882,6 +1893,8 @@ export function App(): React.ReactElement {
               {isMobile && viewMode === 'mindmap' && (
                 <MobileEditorBar
                   visible={editingNodeId !== null}
+                  stackRef={editorStackRef}
+                  canAdd={canAdd}
                   hasTask={Boolean(
                     editingNodeId && activeDoc.nodes[editingNodeId]?.task !== null,
                   )}

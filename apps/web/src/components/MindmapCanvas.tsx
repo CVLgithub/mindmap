@@ -32,6 +32,7 @@ import {
   MIN_ZOOM,
   clampZoom,
   computeFitCamera,
+  revealNode,
   waitForNodeFonts,
   type CameraState,
   wheelPixels,
@@ -42,10 +43,15 @@ import {
   applyFormulaSnippet,
   hasDisplayMath,
   hasMathSegments,
-  hasUnescapedDollar,
   type FormulaSnippet,
 } from '../utils/math';
-import { safeArea } from '../utils/screen';
+import {
+  isKeyboardOpen,
+  isLowScreen,
+  safeArea,
+  visibleBottom,
+  watchVisibleArea,
+} from '../utils/screen';
 import type { ImageUpload } from '../state/useImageUploads';
 import { UploadTiles } from './UploadTiles';
 import { RichNodeText } from './RichNodeText';
@@ -56,7 +62,7 @@ export interface MindmapCanvasHandle {
   zoomIn: () => void;
   zoomOut: () => void;
   setZoom: (nextZoom: number) => void;
-  panToNode: (nodeId: string, options?: { minZoom?: number; targetBottomY?: number }) => void;
+  panToNode: (nodeId: string, options?: { minZoom?: number }) => void;
   insertFormulaSnippet: (snippet: FormulaSnippet) => void;
   /** `source`: pass the newest document when calling while rendering, before the canvas has it. */
   getNodeScreenRect: (nodeId: string, source?: MindmapDocument) => {
@@ -107,6 +113,8 @@ export interface MindmapCanvasProps {
   onInteractingChange?: (interacting: boolean) => void;
   /** Height of the bar docked at the bottom on desktop. */
   getDockHeight: () => number;
+  /** iPhone: bars above the keyboard, only there while a node is edited. */
+  editorStackRef: React.RefObject<HTMLDivElement>;
   onCameraChange?: (camera: CameraState) => void;
 }
 
@@ -114,6 +122,10 @@ const ZOOM_STEPS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3];
 
 /** Upper limit for keeping a just opened map hidden while fonts load. */
 const OPEN_MAX_WAIT_MS = 400;
+/** The keyboard comes within this time, or there is a real one. */
+const KEYBOARD_WAIT_MS = 350;
+/** Between the bars and the keyboard, see .mm-mobile-editor-stack. */
+const EDITOR_STACK_GAP = 8;
 
 function getCrossLinkGeometry(
   from: MindmapNode,
@@ -618,6 +630,7 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
       onZoomChange,
       onInteractingChange,
       getDockHeight,
+      editorStackRef,
       onCameraChange,
     },
     ref,
@@ -635,7 +648,6 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
     const [connectCursor, setConnectCursor] = useState<{ x: number; y: number } | null>(null);
     const [spaceHeld, setSpaceHeld] = useState(false);
 
-    const preEditZoomRef = useRef<number | null>(null);
     const [measuredMapId, setMeasuredMapId] = useState<string | null>(null);
     const [settledMapId, setSettledMapId] = useState<string | null>(null);
     const userInteractedForMapRef = useRef<boolean>(false);
@@ -757,7 +769,7 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
     const panToNode = useCallback(
       (
         nodeId: string,
-        options?: { minZoom?: number; targetBottomY?: number },
+        options?: { minZoom?: number },
       ) => {
         const el = containerRef.current;
         const node = docRef.current.nodes[nodeId];
@@ -780,32 +792,18 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
         const projectedY = node.position.y * nextZoom + prev.ty;
         const halfH = (node.size.height * nextZoom) / 2;
 
-        if (options?.targetBottomY !== undefined) {
-          // Position node cleanly above editor bar & keyboard (DESIGN.md §5.3)
-          const topLimit = insets.top + 12;
-          const desiredBottom = options.targetBottomY;
-          const nodeHeightPx = node.size.height * nextZoom;
-          let desiredCenterY = desiredBottom - nodeHeightPx / 2;
-          if (desiredCenterY - nodeHeightPx / 2 < topLimit) {
-            desiredCenterY = topLimit + nodeHeightPx / 2;
-          }
+        const margin = 60;
+        const outX =
+          projectedX < insets.left + margin || projectedX > rect.width - insets.right - margin;
+        const outY =
+          projectedY - halfH < insets.top + 20 ||
+          projectedY + halfH > rect.height - insets.bottom - 20;
+        if (outX || nextZoom !== prev.zoom) {
           targetTx = centerX - node.position.x * nextZoom;
-          targetTy = desiredCenterY - node.position.y * nextZoom;
-        } else {
-          const margin = 60;
-          const outX =
-            projectedX < insets.left + margin ||
-            projectedX > rect.width - insets.right - margin;
-          const outY =
-            projectedY - halfH < insets.top + 20 ||
-            projectedY + halfH > rect.height - insets.bottom - 20;
-          if (outX || nextZoom !== prev.zoom) {
-            targetTx = centerX - node.position.x * nextZoom;
-          }
-          if (outY || nextZoom !== prev.zoom) {
-            const availH = Math.max(120, rect.height - insets.top - insets.bottom);
-            targetTy = insets.top + availH / 2 - node.position.y * nextZoom;
-          }
+        }
+        if (outY || nextZoom !== prev.zoom) {
+          const availH = Math.max(120, rect.height - insets.top - insets.bottom);
+          targetTy = insets.top + availH / 2 - node.position.y * nextZoom;
         }
 
         commitCamera({ tx: targetTx, ty: targetTy, zoom: nextZoom }, true);
@@ -924,96 +922,115 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
       setSettledMapId(doc.id);
     }, [doc.id, measuredMapId]);
 
-    // Included in the effect below so the node keeps clear of the editor bar and the screen edges while
-    // its text grows
-    const editingNode = editingNodeId ? doc.nodes[editingNodeId] : undefined;
-    const editingNodeHeight = editingNode?.size.height;
-    const editingNodeCutOff =
-      isMobile &&
-      editingNode !== undefined &&
-      Math.abs(editingNode.position.x * camera.zoom + camera.tx - window.innerWidth / 2) +
-        (editingNode.size.width * camera.zoom) / 2 >
-        window.innerWidth / 2 - 12;
+    // ---------- Camera while a node is edited (DESIGN.md §5.3) ----------
+    // One drive when the keyboard is there, small corrections only if the node would be covered, and one
+    // drive back. `own` is what was set here last: anything else means that the user moved the map.
+    const editCameraRef = useRef<{ before: CameraState; own: CameraState } | null>(null);
+    const editWaitRef = useRef<number | null>(null);
 
-    // visualViewport keyboard tracking & auto-pan for editing node (DESIGN.md §5.3)
+    const keepEditedNodeVisible = useCallback((firstDrive: boolean) => {
+      const edit = editCameraRef.current;
+      const node = editingNodeId ? docRef.current.nodes[editingNodeId] : undefined;
+      if (!edit || !node || (!isMobile && !isKeyboardOpen())) return;
+      const insets = getCanvasInsets();
+      const { width } = containerRef.current!.getBoundingClientRect();
+      const stack = editorStackRef.current;
+      const bottom = visibleBottom() - (stack ? stack.offsetHeight + EDITOR_STACK_GAP : 0) - 16;
+      const el = nodeElementsRef.current.get(node.id);
+      const field = el?.querySelector('textarea');
+      // Nodes grow away from the center while typing. With room for that the map stays still
+      const box = { position: { ...node.position }, size: { ...node.size } };
+      const maxWidth = firstDrive && el ? parseFloat(getComputedStyle(el).maxWidth) : NaN;
+      if (maxWidth > box.size.width) {
+        const growth = maxWidth - box.size.width;
+        const direction = node.parentId === null ? 0 : node.side === 'left' ? -1 : 1;
+        box.position.x += (direction * growth) / 2;
+        box.size.width = maxWidth;
+      }
+      const area = {
+        left: insets.left,
+        right: width - insets.right,
+        // Held sideways there is only room without the topbar, see app.css
+        top: isMobile && isLowScreen() ? safeArea().top + 8 : insets.top,
+        bottom,
+      };
+      const options = {
+        minZoom: isMobile ? 1 : 0,
+        showEnd: field?.selectionEnd === field?.value.length,
+      };
+      // While typing it waits until the node comes close to the edge, not for every pixel
+      const loose = { left: area.left - 10, top: area.top - 10, right: area.right + 10, bottom: bottom + 10 };
+      if (!firstDrive && revealNode(cameraRef.current, box, loose, options) === cameraRef.current) return;
+      const next = revealNode(cameraRef.current, box, area, options);
+      if (next === cameraRef.current) return;
+      if (edit.own === cameraRef.current) edit.own = next;
+      commitCamera(next, true);
+    }, [commitCamera, editingNodeId, editorStackRef, getCanvasInsets, isMobile]);
+    const keepEditedNodeVisibleRef = useRef(keepEditedNodeVisible);
+    keepEditedNodeVisibleRef.current = keepEditedNodeVisible;
+
+    const driveSoon = useCallback((ms: number) => {
+      if (editWaitRef.current !== null) window.clearTimeout(editWaitRef.current);
+      editWaitRef.current = window.setTimeout(() => {
+        editWaitRef.current = null;
+        keepEditedNodeVisibleRef.current(true);
+      }, ms);
+    }, []);
+
     useEffect(() => {
-      const updateViewportVar = () => {
-        const vv = window.visualViewport;
-        const bottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
-        document.documentElement.style.setProperty('--vv-bottom', `${bottom}px`);
-        return bottom;
+      if (!editingNodeId) return;
+      editCameraRef.current ??= { before: cameraRef.current, own: cameraRef.current };
+      // The first drive waits for the keyboard, otherwise there would be a second one right after it.
+      // With an open keyboard it only waits until the new node is measured.
+      driveSoon(isKeyboardOpen() ? 50 : KEYBOARD_WAIT_MS);
+      const stopWatching = watchVisibleArea(() => driveSoon(40));
+      const observer = new ResizeObserver(() => {
+        if (editWaitRef.current === null) keepEditedNodeVisibleRef.current(false);
+      });
+      if (editorStackRef.current) observer.observe(editorStackRef.current);
+      return () => {
+        stopWatching();
+        observer.disconnect();
+        if (editWaitRef.current !== null) window.clearTimeout(editWaitRef.current);
+        editWaitRef.current = null;
       };
+    }, [driveSoon, editingNodeId, editorStackRef]);
 
-      const bottomNow = updateViewportVar();
-
-      const adjustForEditing = () => {
-        const bottom = updateViewportVar();
-        if (!editingNodeId) return;
-        const vv = window.visualViewport;
-        const kbInset = vv ? Math.max(0, window.innerHeight - bottom) : 0;
-        if (isMobile || kbInset > 80) {
-          // Account for EditorBar (48px + 8px gap) + stacked FormulaToolbar (44px + 8px gap) + optional preview
-          const editingNode = docRef.current.nodes[editingNodeId];
-          const extraPreview =
-            editingNode && hasUnescapedDollar(editingNode.text) ? 68 : 0;
-          const stackedChromeHeight = 48 + 8 + 44 + 8 + extraPreview;
-          const targetBottom = bottom - stackedChromeHeight - 16;
-          panToNode(editingNodeId, {
-            minZoom: 1.0,
-            targetBottomY: targetBottom,
-          });
-        }
-      };
-
-      if (editingNodeId) {
-        if (cameraRef.current.zoom < 1.0 && isMobile) {
-          preEditZoomRef.current = cameraRef.current.zoom;
-        }
-        const t = window.setTimeout(adjustForEditing, 50);
-        const vv = window.visualViewport;
-        if (vv) {
-          vv.addEventListener('resize', adjustForEditing);
-          vv.addEventListener('scroll', adjustForEditing);
-        }
-        window.addEventListener('resize', adjustForEditing);
-        return () => {
-          window.clearTimeout(t);
-          if (vv) {
-            vv.removeEventListener('resize', adjustForEditing);
-            vv.removeEventListener('scroll', adjustForEditing);
-          }
-          window.removeEventListener('resize', adjustForEditing);
-        };
-      } else if (preEditZoomRef.current !== null) {
-        // Restore zoom if it was raised for editing
-        const restoreZoom = preEditZoomRef.current;
-        preEditZoomRef.current = null;
-        const el = containerRef.current;
-        if (el) {
-          const rect = el.getBoundingClientRect();
-          zoomAroundScreenPoint(restoreZoom, rect.width / 2, rect.height / 2, true);
-        }
-      }
-
-      const vv = window.visualViewport;
-      if (vv) {
-        vv.addEventListener('resize', updateViewportVar);
-        vv.addEventListener('scroll', updateViewportVar);
-        return () => {
-          vv.removeEventListener('resize', updateViewportVar);
-          vv.removeEventListener('scroll', updateViewportVar);
-        };
-      }
-      void bottomNow;
-      return undefined;
+    // The node grows while typing, and may move with it
+    const editingNode = editingNodeId ? doc.nodes[editingNodeId] : undefined;
+    useEffect(() => {
+      if (editingNodeId && editWaitRef.current === null) keepEditedNodeVisibleRef.current(false);
     }, [
-      editingNodeCutOff,
-      editingNodeHeight,
       editingNodeId,
-      isMobile,
-      panToNode,
-      zoomAroundScreenPoint,
+      editingNode?.size.width,
+      editingNode?.size.height,
+      editingNode?.position.x,
+      editingNode?.position.y,
     ]);
+
+    // Afterwards back to what was visible before, unless the edited node would be outside of it
+    const lastEditedIdRef = useRef<string | null>(null);
+    useEffect(() => {
+      if (editingNodeId) {
+        lastEditedIdRef.current = editingNodeId;
+        return;
+      }
+      const edit = editCameraRef.current;
+      editCameraRef.current = null;
+      if (!edit || edit.own !== cameraRef.current || (!isMobile && edit.own === edit.before)) return;
+      const node = docRef.current.nodes[lastEditedIdRef.current ?? ''];
+      const insets = getCanvasInsets();
+      const { width, height } = containerRef.current!.getBoundingClientRect();
+      const back = node
+        ? revealNode(edit.before, node, {
+            left: insets.left,
+            top: insets.top,
+            right: width - insets.right,
+            bottom: height - insets.bottom,
+          })
+        : edit.before;
+      if (back !== cameraRef.current) commitCamera(back, true);
+    }, [commitCamera, editingNodeId, getCanvasInsets, isMobile]);
 
     // Spacebar hold for pan mode on desktop
     useEffect(() => {
