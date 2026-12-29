@@ -875,7 +875,7 @@ Alle Dialoge und Sheets nutzen `DialogShell`, alle Menüs `Menu`. Keine eigenen 
 
 - Es gewinnt immer der letzte Klick. Eine späte Antwort öffnet nichts mehr.
 - Zeile und Titel wechseln sofort. Bis die neue Map da ist, nimmt die alte keine Eingaben an. Dauert es länger als 200 ms, wird sie auf 35 % abgeblendet und „Lade Mindmap…“ erscheint.
-- Kennt das Gerät den Stand, den der Server zuletzt hatte, steht die Map sofort da und wird im Hintergrund geprüft. Eine neuere Fassung ersetzt sie nur, solange nichts geändert ist und kein Editor offen ist („Neuere Fassung geladen“). Sonst gilt der Konflikt-Dialog (§ 8.2). Ungesicherte Änderungen gehen immer vor.
+- Kennt das Gerät den Stand, den der Server zuletzt hatte, steht die Map sofort da und wird im Hintergrund geprüft. Eine neuere Fassung ersetzt sie nur, solange nichts geändert ist und kein Editor offen ist („Vom anderen Gerät aktualisiert“). Sonst gilt der Konflikt-Dialog (§ 8.2). Ungesicherte Änderungen gehen immer vor.
 - Jede Map öffnet auf diesem Gerät so, wie sie verlassen wurde: Ausschnitt, Auswahl und Ansicht (Mindmap oder Gliederung). Der Ausschnitt hängt am Knoten, der der Bildmitte am nächsten war (`ViewAnchor` in `utils/camera.ts`). Fehlt der Knoten, gilt der erste Blick. Ein Suchtreffer oder Link geht vor.
 - Erster Blick: am Desktop die ganze Map. Auf dem iPhone steht der Zentralknoten links bei 20 px, daneben die rechten Hauptäste in voller Breite, bei wenigen auch in voller Höhe, Zoom 60 bis 100 %.
 - Lässt sich eine Map nicht laden, erscheint die Fehlerseite statt der alten Map.
