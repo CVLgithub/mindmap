@@ -181,18 +181,6 @@ public final class DemoStore {
         historyByMap[mapId]?.first(where: { $0.info.versionId == versionId })?.document
     }
 
-    public func restoreHistoryVersion(mapId: String, versionId: String) -> MindmapDocument? {
-        guard let target = getHistoryVersion(mapId: mapId, versionId: versionId) else { return nil }
-        if let current = maps[mapId] {
-            recordHistorySnapshot(current)
-        }
-        var restored = target
-        restored.revision = (maps[mapId]?.revision ?? restored.revision) + 1
-        restored.updatedAt = MindmapIdentifiers.isoTimestamp()
-        maps[mapId] = restored
-        return restored
-    }
-
     private func recordHistorySnapshot(_ doc: MindmapDocument) {
         let versionId = "rev-\(String(format: "%06d", doc.revision))-\(Int(Date().timeIntervalSince1970))"
         let info = HistoryVersionInfo(

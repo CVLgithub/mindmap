@@ -874,3 +874,33 @@ final class MapCacheTests: XCTestCase {
         XCTAssertNil(cache.load(mapId: "a"))
     }
 }
+
+// MARK: - Texts about versions
+
+final class VersionTextTests: XCTestCase {
+    func testDifferencesNameNoOlderVersion() {
+        let base = MindmapOperations.createMindmap(id: "a", title: "Mechanik")
+        XCTAssertEqual(MindmapOperations.diffDocuments(local: base, server: base).summaryText, "Beide haben denselben Inhalt.")
+
+        let here = MindmapOperations.addChild(in: base, parentId: base.rootId, text: "Kraft")!.document
+        let there = MindmapOperations.addChild(in: base, parentId: base.rootId, text: "Energie")!.document
+        let diff = MindmapOperations.diffDocuments(local: here, server: MindmapOperations.renameMap(in: there, title: "Mechanik I"))
+        XCTAssertEqual(diff.addedIds.count, 1)
+        XCTAssertEqual(diff.removedIds.count, 1)
+        XCTAssertTrue(diff.summaryText.hasPrefix("nur hier: 1 Knoten · nur dort: 1 Knoten · verschieden: "), diff.summaryText)
+        XCTAssertTrue(diff.summaryText.hasSuffix("Titel"), diff.summaryText)
+    }
+
+    func testMoments() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 29, hour: 18))!
+        func iso(_ day: Int) -> String {
+            let date = calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: 14, minute: 32))!
+            return MindmapIdentifiers.isoTimestamp(from: date)
+        }
+        XCTAssertEqual(MindmapIdentifiers.formatGermanMoment(iso(29), now: now, calendar: calendar), "heute, 14:32")
+        XCTAssertEqual(MindmapIdentifiers.formatGermanMoment(iso(28), now: now, calendar: calendar), "gestern, 14:32")
+        XCTAssertEqual(MindmapIdentifiers.formatGermanMoment(iso(27), now: now, calendar: calendar), "27.12.2026, 14:32")
+    }
+}

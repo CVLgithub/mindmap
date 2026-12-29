@@ -13,12 +13,18 @@ public struct DocumentDiff: Equatable {
         self.previewTitles = previewTitles
     }
 
+    /// Title or cross links differ too.
+    public var otherDifferences: [String] = []
+
+    /// Neither version counts as the older one, so nothing is called new or removed (DESIGN.md §8.2).
     public var summaryText: String {
+        var different = changedIds.isEmpty ? [] : ["\(changedIds.count) Knoten"]
+        different += otherDifferences
         var parts: [String] = []
-        if !addedIds.isEmpty { parts.append("+\(addedIds.count) neu") }
-        if !changedIds.isEmpty { parts.append("\(changedIds.count) geändert") }
-        if !removedIds.isEmpty { parts.append("\(removedIds.count) entfernt") }
-        return parts.isEmpty ? "Keine inhaltlichen Unterschiede" : parts.joined(separator: " · ")
+        if !addedIds.isEmpty { parts.append("nur hier: \(addedIds.count) Knoten") }
+        if !removedIds.isEmpty { parts.append("nur dort: \(removedIds.count) Knoten") }
+        if !different.isEmpty { parts.append("verschieden: \(different.joined(separator: ", "))") }
+        return parts.isEmpty ? "Beide haben denselben Inhalt." : parts.joined(separator: " · ")
     }
 }
 
@@ -856,7 +862,10 @@ public enum MindmapOperations {
         for key in localKeys.intersection(serverKeys) {
             if let l = local.nodes[key], let s = server.nodes[key] {
                 if l.text != s.text || l.task != s.task || l.color != s.color
-                    || l.parentId != s.parentId || l.note != s.note {
+                    || l.parentId != s.parentId || (l.note ?? "") != (s.note ?? "")
+                    || l.childIds != s.childIds && Set(l.childIds) == Set(s.childIds)
+                    || l.attachments.map({ $0.filename }) != s.attachments.map({ $0.filename })
+                    || l.paperlessLinks.map({ $0.documentId }) != s.paperlessLinks.map({ $0.documentId }) {
                     changed.insert(key)
                 }
             }
@@ -864,21 +873,24 @@ public enum MindmapOperations {
 
         var previews: [String] = []
         for id in added.sorted().prefix(3) {
-            if let t = local.nodes[id]?.text { previews.append("+ \(t)") }
+            if let t = local.nodes[id]?.text { previews.append(t) }
         }
         for id in changed.sorted().prefix(3) {
-            if let t = local.nodes[id]?.text { previews.append("• \(t)") }
+            if let t = local.nodes[id]?.text { previews.append(t) }
         }
         for id in removed.sorted().prefix(2) {
-            if let t = server.nodes[id]?.text { previews.append("− \(t)") }
+            if let t = server.nodes[id]?.text { previews.append(t) }
         }
 
-        return DocumentDiff(
+        var diff = DocumentDiff(
             addedIds: added,
             changedIds: changed,
             removedIds: removed,
             previewTitles: Array(previews.prefix(5))
         )
+        if local.title != server.title { diff.otherDifferences.append("Titel") }
+        if local.crossLinks != server.crossLinks { diff.otherDifferences.append("Querverbindungen") }
+        return diff
     }
 
     // MARK: - Internal size recalculation

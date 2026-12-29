@@ -610,6 +610,17 @@ public enum MindmapIdentifiers {
         return df.string(from: date)
     }
 
+    /// "heute, 14:32", "gestern, 14:32" or "27.12.2026, 14:32", as `formatDateTime` in the web app.
+    public static func formatGermanMoment(_ isoString: String, now: Date = Date(), calendar: Calendar = .current) -> String {
+        guard let date = parseISOTimestamp(isoString) else { return "" }
+        let time = formatGermanTime(date)
+        if calendar.isDate(date, inSameDayAs: now) { return "heute, \(time)" }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
+            return "gestern, \(time)"
+        }
+        return formatGermanDateTime(isoString)
+    }
+
     public static func formatGermanShortDate(_ date: Date = Date()) -> String {
         let df = DateFormatter()
         df.locale = Locale(identifier: "de_DE")

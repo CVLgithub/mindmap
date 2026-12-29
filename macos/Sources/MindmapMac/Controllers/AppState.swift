@@ -1212,35 +1212,24 @@ final class AppState {
         ask(completion) { $0.fetchHistoryVersion(mapId: mapId, versionId: versionId, completion: $1) }
     }
 
-    func restoreHistoryVersion(versionId: String, completion: @escaping (Bool) -> Void) {
+    /// Brings back an older version as a normal change, so that undo works. What is unsent goes out first:
+    /// the server then has the present state as a version too.
+    func restoreVersion(_ version: MindmapDocument, completion: @escaping (_ problem: String?) -> Void) {
         let mapId = currentDocument.id
-        if isDemoMode {
-            guard let restored = demoStore.restoreHistoryVersion(mapId: mapId, versionId: versionId) else {
-                completion(false)
-                return
-            }
-            setCurrentDocument(restored, resetHistory: true)
-            mapSummaries = demoStore.listMaps()
-            postToast(message: "Stand wiederhergestellt (Revision \(restored.revision))", actionTitle: nil, action: nil)
-            notifyChange()
-            completion(true)
-            return
+        let apply = { [weak self] in
+            guard let self = self, self.currentDocument.id == mapId else { return completion(nil) }
+            var restored = version
+            restored.id = mapId
+            restored.revision = self.currentDocument.revision
+            restored.createdAt = self.currentDocument.createdAt
+            restored.updatedAt = MindmapIdentifiers.isoTimestamp()
+            self.applyDocumentEdit(restored)
+            self.postUndoToast(message: "Stand von \(MindmapIdentifiers.formatGermanMoment(version.updatedAt)) wiederhergestellt")
+            completion(nil)
         }
-        apiClient?.restoreHistoryVersion(mapId: mapId, versionId: versionId) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                switch result {
-                case .success(let restored):
-                    if self.currentDocument.id == mapId { self.showFromServer(restored) }
-                    self.loadLists()
-                    self.postToast(message: "Stand wiederhergestellt (Revision \(restored.revision))", actionTitle: nil, action: nil)
-                    self.notifyChange()
-                    completion(true)
-                case .failure(let err):
-                    self.postToast(message: err.localizedDescriptionGerman, actionTitle: nil, action: nil)
-                    completion(false)
-                }
-            }
+        guard let saver = session?.saver else { return apply() }
+        saver.flush(mapId: mapId) { done in
+            if done { apply() } else { completion("Erst möglich, wenn alles übertragen ist.") }
         }
     }
 
@@ -1453,27 +1442,101 @@ final class AppState {
         case useServer
     }
 
-    func resolveConflict(_ resolution: ConflictResolution, conflict: MapConflict) {
-        guard let session = session else { return }
-        switch resolution {
-        case .keepBoth:
-            // Save the other version as a copy ("Titel (andere Fassung, 29.12.)"), then keep this one.
-            let other = conflict.details.serverMap
-            let title = "\(other.title) (andere Fassung, \(MindmapIdentifiers.formatGermanShortDate()))"
-            session.client.createMap(title: title, id: MindmapIdentifiers.generateId(prefix: "map"), map: other) { result in
-                DispatchQueue.main.async {
-                    if case .success = result { session.saver.keepLocal(mapId: conflict.mapId) { _ in } }
+    private static let otherChanged = "Die andere Fassung wurde gerade noch geändert. Bitte noch einmal wählen."
+
+    /// Loads the other version again. `changed` is true if the dialog has to show something else now.
+    func refreshConflict(completion: @escaping (Result<Bool, MindmapAPIError>) -> Void) {
+        guard let saver = session?.saver else { return completion(.success(false)) }
+        saver.refreshConflict(mapId: currentDocument.id, completion: completion)
+    }
+
+    /// Nothing is ever decided about a version the user has not seen, and nothing is given up before it
+    /// is safe. `completion` gets nil if there is nothing left to decide, otherwise the problem.
+    func resolveConflict(_ resolution: ConflictResolution, completion: @escaping (_ problem: String?) -> Void) {
+        refreshConflict { [weak self] result in
+            guard let self = self else { return }
+            guard let conflict = self.currentConflict else { return completion(nil) }
+            switch result {
+            case .failure(let error): completion(error.userText("Das hat nicht geklappt."))
+            case .success(true): completion(Self.otherChanged)
+            case .success(false):
+                switch resolution {
+                case .keepBoth: self.keepBoth(conflict, completion: completion)
+                case .keepMine: self.keepMine(conflict, completion: completion)
+                case .useServer: self.useServer(conflict, completion: completion)
                 }
             }
+        }
+    }
 
-        case .keepMine:
-            session.saver.keepLocal(mapId: conflict.mapId) { _ in }
+    /// This version stays open, the other one becomes a new map.
+    private func keepBoth(_ conflict: MapConflict, completion: @escaping (_ problem: String?) -> Void) {
+        let other = conflict.details.serverMap
+        createCopy(of: other, title: "\(other.title) (andere Fassung, \(MindmapIdentifiers.formatGermanShortDate()))") { [weak self] result in
+            guard let self = self else { return }
+            switch result {
+            case .failure(let error):
+                completion(error.userText("Die Kopie konnte nicht gespeichert werden."))
+            case .success(let copy):
+                self.keepLocal(conflict, completion: completion) { _ in
+                    self.postToast(message: "Beide Fassungen gespeichert", actionTitle: "Kopie öffnen") { [weak self] in
+                        self?.openMap(id: copy.id)
+                    }
+                }
+            }
+        }
+    }
 
-        case .useServer:
-            session.saver.discard(mapId: conflict.mapId)
-            if currentDocument.id == conflict.mapId {
-                showFromServer(conflict.details.serverMap)
-                notifyChange()
+    private func keepMine(_ conflict: MapConflict, completion: @escaping (_ problem: String?) -> Void) {
+        keepLocal(conflict, completion: completion) { [weak self] hasArrived in
+            self?.postToast(
+                message: hasArrived
+                    ? "Deine Fassung übernommen"
+                    : "Deine Fassung wird übertragen, sobald der Server erreichbar ist",
+                actionTitle: nil,
+                action: nil
+            )
+        }
+    }
+
+    private func keepLocal(
+        _ conflict: MapConflict,
+        completion: @escaping (_ problem: String?) -> Void,
+        report: @escaping (_ hasArrived: Bool) -> Void
+    ) {
+        guard let saver = session?.saver else { return completion(nil) }
+        saver.keepLocal(mapId: conflict.mapId) { [weak self] hasArrived in
+            guard saver.state(mapId: conflict.mapId).conflict == nil else { return completion(Self.otherChanged) }
+            report(hasArrived)
+            self?.loadLists()
+            completion(nil)
+        }
+    }
+
+    /// The version on this Mac goes to the trash first. If that fails, nothing is given up.
+    private func useServer(_ conflict: MapConflict, completion: @escaping (_ problem: String?) -> Void) {
+        let local = conflict.localDocument
+        createCopy(of: local, title: "\(local.title) (verworfen, \(MindmapIdentifiers.formatGermanShortDate()))") { [weak self] result in
+            guard let self = self, let session = self.session else { return }
+            let failed: (MindmapAPIError) -> Void = {
+                completion($0.userText("Deine Fassung konnte nicht in den Papierkorb gelegt werden."))
+            }
+            switch result {
+            case .failure(let error): failed(error)
+            case .success(let backup):
+                session.client.deleteMap(id: backup.id) { result in
+                    DispatchQueue.main.async {
+                        if case .failure(let error) = result { return failed(error) }
+                        session.saver.discard(mapId: conflict.mapId)
+                        if self.currentDocument.id == conflict.mapId {
+                            self.showFromServer(conflict.details.serverMap)
+                            self.notifyChange()
+                        }
+                        self.loadLists()
+                        self.postToast(message: "Andere Fassung übernommen. Deine liegt im Papierkorb.", actionTitle: nil, action: nil)
+                        completion(nil)
+                    }
+                }
             }
         }
     }

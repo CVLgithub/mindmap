@@ -373,7 +373,10 @@ final class HistorySheetController: NSWindowController {
 
     private var versions: [HistoryVersionInfo] = []
     private var selectedVersionId: String?
+    /// The version in the preview. Nothing else can be restored.
+    private var selectedDocument: MindmapDocument?
     private var rowViews: [SheetListRow] = []
+    private let retryButton = CustomButton(title: "Erneut versuchen", style: .pillNeutral, cornerRadius: 13)
 
     init(state: AppState, onDismiss: @escaping () -> Void) {
         self.state = state
@@ -436,7 +439,10 @@ final class HistorySheetController: NSWindowController {
         restoreButton.translatesAutoresizingMaskIntoConstraints = false
         restoreButton.onClick = { [weak self] in self?.handleRestore() }
 
-        for view in [title, statusLabel, scrollView, previewContainer, closeBtn, restoreButton] {
+        retryButton.isHidden = true
+        retryButton.translatesAutoresizingMaskIntoConstraints = false
+
+        for view in [title, statusLabel, retryButton, scrollView, previewContainer, closeBtn, restoreButton] {
             content.addSubview(view)
         }
 
@@ -447,6 +453,10 @@ final class HistorySheetController: NSWindowController {
             statusLabel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
             statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -24),
             statusLabel.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 6),
+
+            retryButton.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            retryButton.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+            retryButton.heightAnchor.constraint(equalToConstant: 26),
 
             scrollView.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
             scrollView.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 12),
@@ -469,16 +479,29 @@ final class HistorySheetController: NSWindowController {
     }
 
     private func loadVersions() {
-        state.listHistory { [weak self] list in
+        statusLabel.stringValue = "Ältere Stände werden geladen…"
+        retryButton.isHidden = true
+        state.listHistory { [weak self] result in
             guard let self = self else { return }
-            self.versions = list
-            self.rebuildRows()
-            if let first = list.first {
-                self.selectVersion(first.versionId)
-            } else {
-                self.statusLabel.stringValue = "Für diese Mindmap sind noch keine älteren Stände gespeichert."
+            switch result {
+            case .failure(let error):
+                self.showProblem(error.userText("Der Verlauf konnte nicht geladen werden.")) { $0.loadVersions() }
+            case .success(let list):
+                self.versions = list
+                self.rebuildRows()
+                if let first = list.first {
+                    self.selectVersion(first.versionId)
+                } else {
+                    self.statusLabel.stringValue = "Für diese Mindmap sind noch keine älteren Stände gespeichert."
+                }
             }
         }
+    }
+
+    private func showProblem(_ text: String, retry: @escaping (HistorySheetController) -> Void) {
+        statusLabel.stringValue = text
+        retryButton.isHidden = false
+        retryButton.onClick = { [weak self] in self.map(retry) }
     }
 
     private func rebuildRows() {
@@ -505,12 +528,23 @@ final class HistorySheetController: NSWindowController {
 
     private func selectVersion(_ versionId: String) {
         selectedVersionId = versionId
-        restoreButton.isEnabled = true
+        selectedDocument = nil
+        restoreButton.isEnabled = false
+        retryButton.isHidden = true
+        previewView?.removeFromSuperview()
         rebuildRows()
 
-        state.fetchHistoryVersion(versionId: versionId) { [weak self] doc in
-            guard let self = self, let doc = doc, self.selectedVersionId == versionId else { return }
-            self.previewView?.removeFromSuperview()
+        state.fetchHistoryVersion(versionId: versionId) { [weak self] result in
+            guard let self = self, self.selectedVersionId == versionId else { return }
+            let doc: MindmapDocument
+            switch result {
+            case .success(let version): doc = version
+            case .failure(let error):
+                self.showProblem(error.userText("Dieser Stand konnte nicht geladen werden.")) { $0.selectVersion(versionId) }
+                return
+            }
+            self.selectedDocument = doc
+            self.restoreButton.isEnabled = true
             let preview = MindmapMiniPreviewView(document: doc, added: [], changed: [])
             preview.translatesAutoresizingMaskIntoConstraints = false
             self.previewContainer.addSubview(preview)
@@ -525,15 +559,13 @@ final class HistorySheetController: NSWindowController {
     }
 
     private func handleRestore() {
-        guard let vid = selectedVersionId else { return }
+        guard let version = selectedDocument else { return }
         restoreButton.isEnabled = false
-        state.restoreHistoryVersion(versionId: vid) { [weak self] success in
-            if success {
-                self?.closeSheet()
-            } else {
-                self?.statusLabel.stringValue = "Wiederherstellen fehlgeschlagen."
-                self?.restoreButton.isEnabled = true
-            }
+        state.restoreVersion(version) { [weak self] problem in
+            guard let self = self else { return }
+            guard let problem = problem else { return self.closeSheet() }
+            self.statusLabel.stringValue = problem
+            self.restoreButton.isEnabled = true
         }
     }
 

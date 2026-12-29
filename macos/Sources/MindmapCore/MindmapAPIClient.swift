@@ -455,22 +455,6 @@ public final class MindmapAPIClient {
         }
     }
 
-    public func restoreHistoryVersion(
-        mapId: String,
-        versionId: String,
-        completion: @escaping (Result<MindmapDocument, MindmapAPIError>) -> Void
-    ) {
-        guard let encodedMap = encodePathComponent(mapId),
-              let encodedVer = encodeAssetFilename(versionId) else {
-            completion(.failure(.invalidURL("\(mapId)/\(versionId)")))
-            return
-        }
-        struct MapEnvelope: Decodable { let map: MindmapDocument }
-        performRequest(method: "POST", path: "/api/maps/\(encodedMap)/history/\(encodedVer)/restore", bodyData: nil) { (result: Result<MapEnvelope, MindmapAPIError>) in
-            completion(result.map { $0.map })
-        }
-    }
-
     public func downloadAllMapsZip(completion: @escaping (Result<Data, MindmapAPIError>) -> Void) {
         performRawRequest(method: "GET", path: "/api/export/zip", completion: completion)
     }

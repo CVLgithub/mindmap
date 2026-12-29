@@ -99,25 +99,28 @@ final class MindmapMiniPreviewView: NSView {
 // MARK: - Conflict Dialog Sheet (CustomDialogPanel + CustomButton pills, ZERO Aqua!)
 
 final class ConflictSheetController: NSWindowController {
-    private let localDoc: MindmapDocument
-    private let details: ConflictDetails
-    private let onResolve: (AppState.ConflictResolution?) -> Void
+    private static let size = NSSize(width: 740, height: 486)
 
-    init(
-        localDoc: MindmapDocument,
-        details: ConflictDetails,
-        onResolve: @escaping (AppState.ConflictResolution?) -> Void
-    ) {
-        self.localDoc = localDoc
-        self.details = details
-        self.onResolve = onResolve
+    private let state: AppState
+    private let onClose: () -> Void
 
-        let panel = CustomDialogPanel(size: NSSize(width: 740, height: 486), title: "Zwei Fassungen")
+    private let messageLabel = NSTextField(wrappingLabelWithString: "Diese Mindmap wurde auf einem anderen Gerät geändert, während du hier gearbeitet hast. Wähle, was gelten soll.")
+    private let summaryLabel = NSTextField(labelWithString: "")
+    private let columns = NSStackView()
+    private var buttons: [CustomButton] = []
+    private var shownConflict: MapConflict?
+
+    init(state: AppState, conflict: MapConflict, onClose: @escaping () -> Void) {
+        self.state = state
+        self.onClose = onClose
+
+        let panel = CustomDialogPanel(size: Self.size, title: "Zwei Fassungen")
         super.init(window: panel)
 
-        panel.onConfirm = { [weak self] in self?.finish(.keepBoth) }
-        panel.onCancel = { [weak self] in self?.finish(nil) }
+        panel.onConfirm = { [weak self] in self?.choose(.keepBoth) }
+        panel.onCancel = { [weak self] in self?.later() }
         buildUI(in: panel)
+        show(conflict)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
@@ -125,10 +128,15 @@ final class ConflictSheetController: NSWindowController {
     func present(from host: NSWindow) {
         guard let panel = window as? CustomDialogPanel else { return }
         panel.beginAsSheet(of: host, completion: nil)
+        // The other device may have gone on since the conflict was reported. A failure does not matter
+        // here, it is checked again before every action.
+        state.refreshConflict { [weak self] result in
+            if case .success(true) = result { self?.showNewest(message: "Die andere Fassung wurde inzwischen noch geändert.") }
+        }
     }
 
     private func buildUI(in panel: CustomDialogPanel) {
-        let surface = CustomDialogSurface(frame: NSRect(x: 0, y: 0, width: 740, height: 486))
+        let surface = CustomDialogSurface(frame: NSRect(origin: .zero, size: Self.size))
         panel.contentView = surface
         let content = surface.contentView
         let palette = MindmapTheme.palette(for: content.effectiveAppearance)
@@ -139,87 +147,62 @@ final class ConflictSheetController: NSWindowController {
         title.isSelectable = false
         title.translatesAutoresizingMaskIntoConstraints = false
 
-        let subtitle = NSTextField(wrappingLabelWithString: "Diese Mindmap wurde auf einem anderen Gerät geändert, während du hier gearbeitet hast. Wähle, was gelten soll.")
-        subtitle.font = NSFont.systemFont(ofSize: 13)
-        subtitle.textColor = palette.textOnGlassSecondary.nsColor
-        subtitle.isSelectable = false
-        subtitle.translatesAutoresizingMaskIntoConstraints = false
+        messageLabel.font = NSFont.systemFont(ofSize: 13)
+        messageLabel.textColor = palette.textOnGlassSecondary.nsColor
+        messageLabel.isSelectable = false
+        messageLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        let diff = MindmapOperations.diffDocuments(local: localDoc, server: details.serverMap)
-
-        let localCard = makeVersionCard(
-            heading: "Dieses Gerät",
-            doc: localDoc,
-            added: diff.addedIds,
-            changed: diff.changedIds,
-            palette: palette
-        )
-        let serverCard = makeVersionCard(
-            heading: "Server-Fassung (Revision \(details.serverRevision))",
-            doc: details.serverMap,
-            added: diff.removedIds,
-            changed: diff.changedIds,
-            palette: palette
-        )
-
-        let columns = NSStackView(views: [localCard, serverCard])
         columns.orientation = .horizontal
         columns.distribution = .fillEqually
         columns.spacing = 12
         columns.translatesAutoresizingMaskIntoConstraints = false
 
-        let diffText = diff.previewTitles.isEmpty
-            ? diff.summaryText
-            : "\(diff.summaryText) — \(diff.previewTitles.joined(separator: " · "))"
-        let summary = NSTextField(labelWithString: diffText)
-        summary.font = NSFont.systemFont(ofSize: 12, weight: .medium)
-        summary.textColor = palette.textOnGlassSecondary.nsColor
-        summary.lineBreakMode = .byTruncatingTail
-        summary.yieldToLayout()
-        summary.isSelectable = false
-        summary.translatesAutoresizingMaskIntoConstraints = false
+        summaryLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        summaryLabel.textColor = palette.textOnGlassSecondary.nsColor
+        summaryLabel.lineBreakMode = .byTruncatingTail
+        summaryLabel.yieldToLayout()
+        summaryLabel.isSelectable = false
+        summaryLabel.translatesAutoresizingMaskIntoConstraints = false
 
         let laterBtn = CustomButton(title: "Später", style: .glassSubtle, cornerRadius: 17) { [weak self] in
-            self?.finish(nil)
+            self?.later()
         }
-        let useServerBtn = CustomButton(title: "Server übernehmen", style: .pillNeutral, cornerRadius: 17) { [weak self] in
-            self?.finish(.useServer)
+        let useServerBtn = CustomButton(title: "Andere übernehmen", style: .pillNeutral, cornerRadius: 17) { [weak self] in
+            self?.choose(.useServer)
         }
-        let keepMineBtn = CustomButton(title: "Meine übernehmen", style: .pillNeutral, cornerRadius: 17) { [weak self] in
-            self?.finish(.keepMine)
+        let keepMineBtn = CustomButton(title: "Diese behalten", style: .pillNeutral, cornerRadius: 17) { [weak self] in
+            self?.choose(.keepMine)
         }
         let keepBothBtn = CustomButton(title: "Beide behalten", style: .pillPrimary, cornerRadius: 17) { [weak self] in
-            self?.finish(.keepBoth)
+            self?.choose(.keepBoth)
         }
+        buttons = [laterBtn, useServerBtn, keepMineBtn, keepBothBtn]
 
-        for btn in [laterBtn, useServerBtn, keepMineBtn, keepBothBtn] {
+        for btn in buttons {
             btn.horizontalPadding = 14
             btn.translatesAutoresizingMaskIntoConstraints = false
             btn.heightAnchor.constraint(equalToConstant: 34).isActive = true
         }
-
-        for view in [title, subtitle, columns, summary, laterBtn, useServerBtn, keepMineBtn, keepBothBtn] {
-            content.addSubview(view)
-        }
+        for view in [title, messageLabel, columns, summaryLabel] { content.addSubview(view) }
+        for button in buttons { content.addSubview(button) }
 
         NSLayoutConstraint.activate([
             title.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
             title.topAnchor.constraint(equalTo: content.topAnchor, constant: 22),
 
-            subtitle.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
-            subtitle.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
-            subtitle.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 6),
+            messageLabel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+            messageLabel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            messageLabel.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 6),
 
             columns.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
             columns.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
-            columns.topAnchor.constraint(equalTo: subtitle.bottomAnchor, constant: 16),
+            // Room for two lines of text, so that nothing moves when a problem takes its place.
+            columns.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 54),
             columns.heightAnchor.constraint(equalToConstant: 268),
-            localCard.heightAnchor.constraint(equalTo: columns.heightAnchor),
-            serverCard.heightAnchor.constraint(equalTo: columns.heightAnchor),
 
-            summary.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
-            summary.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
-            summary.topAnchor.constraint(equalTo: columns.bottomAnchor, constant: 12),
+            summaryLabel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+            summaryLabel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            summaryLabel.topAnchor.constraint(equalTo: columns.bottomAnchor, constant: 12),
 
             laterBtn.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
             laterBtn.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20),
@@ -233,6 +216,60 @@ final class ConflictSheetController: NSWindowController {
             useServerBtn.trailingAnchor.constraint(equalTo: keepMineBtn.leadingAnchor, constant: -8),
             useServerBtn.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20)
         ])
+    }
+
+    private func show(_ conflict: MapConflict) {
+        guard conflict != shownConflict else { return }
+        shownConflict = conflict
+        let local = conflict.localDocument
+        let other = conflict.details.serverMap
+        let diff = MindmapOperations.diffDocuments(local: local, server: other)
+        let palette = MindmapTheme.palette(for: columns.effectiveAppearance)
+
+        for card in columns.arrangedSubviews { card.removeFromSuperview() }
+        for card in [
+            makeVersionCard(heading: "Dieses Gerät", doc: local, added: diff.addedIds, changed: diff.changedIds, palette: palette),
+            makeVersionCard(heading: "Andere Fassung", doc: other, added: diff.removedIds, changed: diff.changedIds, palette: palette)
+        ] {
+            columns.addArrangedSubview(card)
+            card.heightAnchor.constraint(equalTo: columns.heightAnchor).isActive = true
+        }
+        summaryLabel.stringValue = diff.previewTitles.isEmpty
+            ? diff.summaryText
+            : "\(diff.summaryText) — \(diff.previewTitles.joined(separator: " · "))"
+    }
+
+    private func showNewest(message: String) {
+        // Without a conflict there is nothing to decide any more, e.g. because the map was deleted.
+        guard let conflict = state.currentConflict else { return close() }
+        show(conflict)
+        messageLabel.stringValue = message
+        messageLabel.textColor = MindmapTheme.palette(for: messageLabel.effectiveAppearance).textOnGlass.nsColor
+    }
+
+    private var isBusy: Bool { !(buttons.first?.isEnabled ?? true) }
+
+    private func later() {
+        if !isBusy { close() }
+    }
+
+    private func choose(_ resolution: AppState.ConflictResolution) {
+        guard !isBusy else { return }
+        buttons.forEach { $0.isEnabled = false }
+        state.resolveConflict(resolution) { [weak self] problem in
+            guard let self = self else { return }
+            self.buttons.forEach { $0.isEnabled = true }
+            if let problem = problem { self.showNewest(message: problem) } else { self.close() }
+        }
+    }
+
+    override func close() {
+        if let win = window, let parent = win.sheetParent {
+            parent.endSheet(win)
+        } else {
+            window?.close()
+        }
+        onClose()
     }
 
     private func makeVersionCard(
@@ -257,7 +294,7 @@ final class ConflictSheetController: NSWindowController {
         title.isSelectable = false
         title.translatesAutoresizingMaskIntoConstraints = false
 
-        let meta = NSTextField(labelWithString: "Geändert \(MindmapIdentifiers.formatGermanDateTime(doc.updatedAt)) · \(doc.nodes.count) Knoten")
+        let meta = NSTextField(labelWithString: "Geändert \(MindmapIdentifiers.formatGermanMoment(doc.updatedAt)) · \(doc.nodes.count) Knoten")
         meta.font = NSFont.systemFont(ofSize: 11.5)
         meta.textColor = palette.textSecondary.nsColor
         meta.isSelectable = false
@@ -281,15 +318,6 @@ final class ConflictSheetController: NSWindowController {
             preview.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12)
         ])
         return card
-    }
-
-    private func finish(_ resolution: AppState.ConflictResolution?) {
-        if let win = window, let parent = win.sheetParent {
-            parent.endSheet(win)
-        } else {
-            window?.close()
-        }
-        onResolve(resolution)
     }
 }
 

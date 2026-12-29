@@ -1282,11 +1282,8 @@ final class MainWindowController: NSWindowController,
     private func presentConflictSheet() {
         commitPendingEdits()
         guard let win = window, activeConflictSheet == nil, let conflict = state.currentConflict else { return }
-        let sheet = ConflictSheetController(localDoc: conflict.localDocument, details: conflict.details) { [weak self] choice in
+        let sheet = ConflictSheetController(state: state, conflict: conflict) { [weak self] in
             self?.activeConflictSheet = nil
-            if let resolution = choice {
-                self?.state.resolveConflict(resolution, conflict: conflict)
-            }
         }
         activeConflictSheet = sheet
         sheet.present(from: win)
