@@ -22,6 +22,19 @@ export function clampZoom(z: number): number {
   return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z));
 }
 
+type WheelLike = Pick<WheelEvent, 'deltaX' | 'deltaY' | 'deltaMode'>;
+
+/** Wheel movement in pixels. Some browsers and mice report lines or pages. */
+export function wheelPixels(e: WheelLike, pageHeight: number): { x: number; y: number } {
+  const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? pageHeight : 1;
+  return { x: e.deltaX * unit, y: e.deltaY * unit };
+}
+
+/** Zoom factor for Ctrl + wheel. One notch of a mouse is a small step, pinching stays continuous. */
+export function wheelZoomFactor(deltaY: number): number {
+  return Math.exp(-Math.max(-25, Math.min(25, deltaY)) * 0.008);
+}
+
 export interface FitCameraOptions {
   doc: MindmapDocument;
   visibleIds: string[];

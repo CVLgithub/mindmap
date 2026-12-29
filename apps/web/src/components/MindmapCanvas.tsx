@@ -34,6 +34,8 @@ import {
   computeFitCamera,
   waitForNodeFonts,
   type CameraState,
+  wheelPixels,
+  wheelZoomFactor,
 } from '../utils/camera';
 import { isWindowBlur } from '../utils/editorBlur';
 import {
@@ -1110,17 +1112,17 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
         const rect = el.getBoundingClientRect();
         const sx = e.clientX - rect.left;
         const sy = e.clientY - rect.top;
+        const delta = wheelPixels(e, rect.height);
 
         if (e.ctrlKey || e.metaKey) {
-          const factor = Math.exp(-e.deltaY * 0.008);
-          zoomAroundScreenPoint(cameraRef.current.zoom * factor, sx, sy, false);
+          zoomAroundScreenPoint(cameraRef.current.zoom * wheelZoomFactor(delta.y), sx, sy, false);
         } else {
           const prev = cameraRef.current;
           commitCamera(
             {
               zoom: prev.zoom,
-              tx: prev.tx - e.deltaX,
-              ty: prev.ty - e.deltaY,
+              tx: prev.tx - delta.x,
+              ty: prev.ty - delta.y,
             },
             false,
           );

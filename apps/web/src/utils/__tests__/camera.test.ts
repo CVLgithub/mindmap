@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addChild, createMindmap, getVisibleNodeIds, type MindmapDocument } from '@mindmap/core';
-import { computeFitCamera, waitForNodeFonts, type CameraState } from '../camera';
+import {
+  computeFitCamera,
+  waitForNodeFonts,
+  wheelPixels,
+  wheelZoomFactor,
+  type CameraState,
+} from '../camera';
 
 const DESKTOP = {
   viewport: { width: 1280, height: 800 },
@@ -76,6 +82,20 @@ describe('computeFitCamera', () => {
     expect(
       computeFitCamera({ ...base, visibleIds: withoutTarget, focusNodeId: 'b7l5' }),
     ).toEqual(computeFitCamera({ ...base, visibleIds: withoutTarget }));
+  });
+});
+
+describe('mouse wheel', () => {
+  it('converts lines and pages to pixels', () => {
+    expect(wheelPixels({ deltaX: 0, deltaY: 100, deltaMode: 0 }, 800)).toEqual({ x: 0, y: 100 });
+    expect(wheelPixels({ deltaX: 1, deltaY: -3, deltaMode: 1 }, 800)).toEqual({ x: 16, y: -48 });
+    expect(wheelPixels({ deltaX: 0, deltaY: 1, deltaMode: 2 }, 800)).toEqual({ x: 0, y: 800 });
+  });
+
+  it('zooms about a fifth per notch, and back to where it was', () => {
+    expect(wheelZoomFactor(-120)).toBeCloseTo(1.22, 2);
+    expect(wheelZoomFactor(-120) * wheelZoomFactor(120)).toBeCloseTo(1);
+    expect(wheelZoomFactor(-2)).toBeCloseTo(1.016, 3); // pinch on a trackpad
   });
 });
 

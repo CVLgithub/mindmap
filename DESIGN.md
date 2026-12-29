@@ -691,6 +691,8 @@ Glaszahl Desktop: Seitenleiste + Topbar (beide Kapseln = 1 Gruppe) + Kontextleis
 
 **Suche und Sprünge:** ⌘F durchsucht alle Knoten in Baumreihenfolge, auch in eingeklappten Ästen. Beim Anspringen (⌘F, ⌘K, Öffnen mit Ziel) klappen die Äste darüber auf; das ist kein Undo-Schritt. Der Knoten wird gewählt und ins Bild geholt. Ein Zoom unter 75 % steigt dabei auf 75 %, sonst bleibt er. Beim Tippen in der Suche springt die Karte erst nach 250 ms Pause.
 
+**Strg + Mausrad:** Eine Raste zoomt um etwa ein Fünftel, nie mehr. Zwei-Finger-Zoom am Trackpad bleibt stufenlos.
+
 **Auswahl nach Änderungen:** Löschen wählt den nächsten Knoten an derselben Stelle, sonst den vorigen, sonst den Elternknoten. Rückgängig und Wiederholen wählen den betroffenen Knoten und holen ihn ins Bild.
 
 Unter Windows/Linux: ⌘ → Strg, ⌥ → Alt. **Tastenkürzel-Hilfe:** Glas-`sheet`-Dialog 600 px breit, Radius 24, Titel „Tastenkürzel“ (17/600), zwei Spalten, Tasten als `<kbd>`: Höhe 22, Padding 0 / 6 px, Radius 6, Grund `--mm-surface`, 1 px `--mm-border-medium`, Unterkante 2 px `--mm-border-medium`, 12/600.
