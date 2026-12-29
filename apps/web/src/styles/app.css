@@ -265,7 +265,8 @@ textarea:focus-visible {
   z-index: 5;
   max-width: 720px;
   margin: 0 auto;
-  padding: calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 96px);
+  padding: calc(var(--mm-safe-top) + 16px) calc(var(--mm-safe-right) + 16px)
+    calc(var(--mm-safe-bottom) + 96px) calc(var(--mm-safe-left) + 16px);
 }
 
 .mm-home-header {
@@ -533,9 +534,9 @@ textarea:focus-visible {
 /* Home floating bottom glass bar (iPhone 375px) */
 .mm-home-bottom-bar {
   position: fixed;
-  left: 8px;
-  right: 8px;
-  bottom: calc(env(safe-area-inset-bottom) + 8px);
+  left: calc(var(--mm-safe-left) + 8px);
+  right: calc(var(--mm-safe-right) + 8px);
+  bottom: calc(var(--mm-safe-bottom) + 8px);
   z-index: 20;
   height: 64px;
   padding: 8px;
@@ -1349,9 +1350,9 @@ textarea:focus-visible {
 /* ================= MOBILE TOPBAR (DESIGN.md §5.2) ================= */
 .mm-mobile-topbar {
   position: fixed;
-  top: calc(env(safe-area-inset-top) + 8px);
-  left: 8px;
-  right: 8px;
+  top: calc(var(--mm-safe-top) + 8px);
+  left: calc(var(--mm-safe-left) + 8px);
+  right: calc(var(--mm-safe-right) + 8px);
   z-index: 20;
   display: flex;
   align-items: center;
@@ -1368,6 +1369,7 @@ textarea:focus-visible {
   flex: 1;
   min-width: 0;
   max-width: 240px;
+  margin-right: auto;
   height: var(--mm-topbar-height-touch);
   padding: 0 6px 0 14px;
   border-radius: var(--mm-radius-pill);
@@ -1765,9 +1767,9 @@ textarea:focus-visible {
 /* ================= MOBILE BOTTOM ACTION BAR (DESIGN.md §5.2) ================= */
 .mm-mobile-actionbar {
   position: fixed;
-  left: 8px;
-  right: 8px;
-  bottom: calc(env(safe-area-inset-bottom) + 8px);
+  left: calc(var(--mm-safe-left) + 8px);
+  right: calc(var(--mm-safe-right) + 8px);
+  bottom: calc(var(--mm-safe-bottom) + 8px);
   z-index: 20;
   height: var(--mm-actionbar-height);
   padding: 6px;
@@ -1858,8 +1860,8 @@ textarea:focus-visible {
 .mm-mobile-editor-stack {
   position: fixed;
   top: 0;
-  left: 8px;
-  right: 8px;
+  left: calc(var(--mm-safe-left) + 8px);
+  right: calc(var(--mm-safe-right) + 8px);
   z-index: 30;
   display: flex;
   flex-direction: column;
@@ -2466,7 +2468,8 @@ textarea:focus-visible {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 16px;
+  padding: max(16px, var(--mm-safe-top)) max(16px, var(--mm-safe-right)) max(16px, var(--mm-safe-bottom))
+    max(16px, var(--mm-safe-left));
 }
 
 .mm-scrim--sheet {
@@ -2480,7 +2483,8 @@ textarea:focus-visible {
   max-height: 86vh;
   overflow-y: auto;
   border-radius: var(--mm-radius-sheet) var(--mm-radius-sheet) 0 0;
-  padding: 10px 16px calc(env(safe-area-inset-bottom) + 16px);
+  padding: 10px calc(var(--mm-safe-right) + 16px) calc(var(--mm-safe-bottom) + 16px)
+    calc(var(--mm-safe-left) + 16px);
 }
 
 .mm-sheet-handle {
@@ -2864,7 +2868,7 @@ textarea:focus-visible {
 /* ================= CANVAS SEARCH BAR ================= */
 .mm-canvas-search {
   position: fixed;
-  top: calc(env(safe-area-inset-top) + 60px);
+  top: calc(var(--mm-safe-top) + 60px);
   left: 50%;
   transform: translateX(-50%);
   z-index: 25;
@@ -2906,7 +2910,7 @@ textarea:focus-visible {
 .mm-toast {
   position: fixed;
   left: 50%;
-  bottom: calc(env(safe-area-inset-bottom) + 16px);
+  bottom: calc(var(--mm-safe-bottom) + 16px);
   transform: translateX(-50%);
   z-index: 70;
   min-height: 40px;
@@ -2924,7 +2928,7 @@ textarea:focus-visible {
 }
 
 .mm-toast--above-bar {
-  bottom: calc(env(safe-area-inset-bottom) + 78px);
+  bottom: calc(var(--mm-safe-bottom) + 78px);
 }
 
 @keyframes mm-toast-in {
@@ -2955,90 +2959,88 @@ textarea:focus-visible {
   flex-shrink: 0;
 }
 
-/* ================= RESPONSIVE DESKTOP (>= 768px) ================= */
-@media (min-width: 768px) {
-  .mm-chrome-container {
-    padding: 40px 24px 56px;
-  }
+/* ================= DESKTOP (class set by utils/screen.ts) ================= */
+:where(.mm-desktop) .mm-chrome-container {
+  padding: 40px 24px 56px;
+}
 
-  .mm-home-desktop-btn {
-    display: inline-flex;
-  }
+:where(.mm-desktop) .mm-home-desktop-btn {
+  display: inline-flex;
+}
 
-  .mm-home-bottom-bar {
-    display: none;
-  }
+:where(.mm-desktop) .mm-home-bottom-bar {
+  display: none;
+}
 
-  .mm-trash-empty-desktop {
-    display: inline-flex;
-  }
+:where(.mm-desktop) .mm-trash-empty-desktop {
+  display: inline-flex;
+}
 
-  .mm-trash-row {
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-  }
+:where(.mm-desktop) .mm-trash-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
 
-  .mm-shortcuts-grid {
-    grid-template-columns: 1fr 1fr;
-    gap: 24px;
-  }
+:where(.mm-desktop) .mm-shortcuts-grid {
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+}
 
-  .mm-conflict-dialog {
-    padding: 24px;
-  }
+:where(.mm-desktop) .mm-conflict-dialog {
+  padding: 24px;
+}
 
-  .mm-conflict-title {
-    font-size: var(--mm-text-headline);
-    line-height: 22px;
-  }
+:where(.mm-desktop) .mm-conflict-title {
+  font-size: var(--mm-text-headline);
+  line-height: 22px;
+}
 
-  .mm-conflict-segmented {
-    display: none;
-  }
+:where(.mm-desktop) .mm-conflict-segmented {
+  display: none;
+}
 
-  .mm-conflict-columns {
-    grid-template-columns: 1fr 1fr;
-    gap: 16px;
-  }
+:where(.mm-desktop) .mm-conflict-columns {
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
 
-  .mm-conflict-card--mobile-hidden {
-    display: flex;
-  }
+:where(.mm-desktop) .mm-conflict-card--mobile-hidden {
+  display: flex;
+}
 
-  .mm-conflict-preview {
-    height: 220px;
-  }
+:where(.mm-desktop) .mm-conflict-preview {
+  height: 220px;
+}
 
-  .mm-conflict-footer {
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-  }
+:where(.mm-desktop) .mm-conflict-footer {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
 
-  .mm-conflict-actions {
-    flex-direction: row;
-  }
+:where(.mm-desktop) .mm-conflict-actions {
+  flex-direction: row;
+}
 
-  .mm-conflict-actions .mm-btn {
-    width: auto;
-    height: 40px;
-    padding: 0 16px;
-  }
+:where(.mm-desktop) .mm-conflict-actions .mm-btn {
+  width: auto;
+  height: 40px;
+  padding: 0 16px;
+}
 
-  .mm-toast {
-    min-height: 36px;
-    bottom: 16px;
-  }
+:where(.mm-desktop) .mm-toast {
+  min-height: 36px;
+  bottom: 16px;
+}
 
-  .has-dock .mm-toast {
-    left: var(--mm-dock-x);
-    bottom: calc(var(--mm-shell-gap) + var(--mm-dock-height, 36px) + 10px);
-  }
+:where(.mm-desktop) .has-dock .mm-toast {
+  left: var(--mm-dock-x);
+  bottom: calc(var(--mm-shell-gap) + var(--mm-dock-height, 36px) + 10px);
+}
 
-  .is-dock-below-inspector .mm-inspector {
-    bottom: calc(var(--mm-shell-gap) * 2 + var(--mm-ctxbar-height));
-  }
+:where(.mm-desktop) .is-dock-below-inspector .mm-inspector {
+  bottom: calc(var(--mm-shell-gap) * 2 + var(--mm-ctxbar-height));
 }
 
 /* ================= REDUCED MOTION (DESIGN.md §9) ================= */
@@ -3586,7 +3588,8 @@ textarea:focus-visible {
   overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
   background: var(--mm-chrome-bg);
-  padding: calc(env(safe-area-inset-top) + 68px) 12px calc(env(safe-area-inset-bottom) + 40px);
+  padding: calc(var(--mm-safe-top) + 68px) calc(var(--mm-safe-right) + 12px)
+    calc(var(--mm-safe-bottom) + 40px) calc(var(--mm-safe-left) + 12px);
 }
 
 .mm-outline-page.has-sidebar {
@@ -3609,7 +3612,7 @@ textarea:focus-visible {
 .mm-outline-row {
   position: relative;
   /* Keeps the row clear of the topbar, the search bar and a toast when it is scrolled into view */
-  scroll-margin: calc(env(safe-area-inset-top) + 112px) 0 72px;
+  scroll-margin: calc(var(--mm-safe-top) + 112px) 0 72px;
   padding: 6px 10px;
   transition: background-color 120ms var(--mm-ease-out);
 }
@@ -3731,15 +3734,13 @@ textarea:focus-visible {
   font-weight: 500;
 }
 
-@media (min-width: 768px) {
-  .mm-outline-actions {
-    display: flex;
-    gap: 2px;
-  }
+:where(.mm-desktop) .mm-outline-actions {
+  display: flex;
+  gap: 2px;
+}
 
-  .mm-outline-actions--mobile {
-    display: none;
-  }
+:where(.mm-desktop) .mm-outline-actions--mobile {
+  display: none;
 }
 
 .mm-outline-act-btn {
@@ -3959,12 +3960,10 @@ textarea:focus-visible {
   color: var(--mm-text-secondary);
 }
 
-@media (min-width: 768px) {
-  .mm-history-layout {
-    grid-template-columns: 240px 1fr;
-  }
+:where(.mm-desktop) .mm-history-layout {
+  grid-template-columns: 240px 1fr;
+}
 
-  .mm-history-list {
-    max-height: none;
-  }
+:where(.mm-desktop) .mm-history-list {
+  max-height: none;
 }

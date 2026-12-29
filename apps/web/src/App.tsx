@@ -52,6 +52,7 @@ import {
 import { addAttachment, replaceAttachment } from './state/attachments';
 import { useImageUploads } from './state/useImageUploads';
 import { JUMP_MIN_ZOOM } from './utils/camera';
+import { useIsMobile } from './utils/screen';
 import { MAX_PASTE_LINES, parsePastedText } from './utils/pasteText';
 import { DOCK_BAR_HEIGHT, placeDock } from './utils/dock';
 import { StartScreen } from './components/StartScreen';
@@ -127,7 +128,7 @@ export function App(): React.ReactElement {
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
     typeof window !== 'undefined' ? window.innerWidth : 1280,
   );
-  const isMobile = viewportWidth < 768;
+  const isMobile = useIsMobile();
 
   const [view, setView] = useState<AppView>(() => parseHashRoute().view);
   const [maps, setMaps] = useState<MapSummary[]>([]);
@@ -467,13 +468,12 @@ export function App(): React.ReactElement {
           }
         } else {
           // On mobile, leave unselected on initial open so bottom bar shows "+ Ast / Einpassen / Suchen"
-          const isNarrow = window.innerWidth < 768;
-          setSelectedNodeId(isNarrow ? null : loaded.rootId);
+          setSelectedNodeId(isMobile ? null : loaded.rootId);
           endEdit();
         }
       }
     },
-    [beginEdit, endEdit, leavePage, maps, revealNode, session],
+    [beginEdit, endEdit, isMobile, leavePage, maps, revealNode, session],
   );
 
   // Initial load + URL hash restore

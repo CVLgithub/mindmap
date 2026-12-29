@@ -518,7 +518,9 @@ d  = "M P0 C P1 P2 P3"
 
 ## 5. iPhone-Layout (Basis 375 × 812 px)
 
-Viewport: `<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-visual">`. Alle Ränder rechnen `env(safe-area-inset-*)` ein. Rand zu schwebenden Flächen: 8 px seitlich, 8 px oben/unten über der Safe Area.
+Viewport: `<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-visual">`. Alle Ränder rechnen die Safe Area ein (`--mm-safe-top/-right/-bottom/-left`), auch seitlich. Rand zu schwebenden Flächen: 8 px seitlich, 8 px oben/unten über der Safe Area.
+
+**Wann diese Oberfläche gilt:** Fenster schmaler als 768 px, oder Touch-Gerät mit weniger als 500 px Höhe (iPhone im Querformat). Die Bedingung steht nur in `utils/screen.ts`. Sie setzt `mm-mobile` oder `mm-desktop` an `<html>`, daran hängt auch das CSS. Keine eigene Media Query für die Breite. Beim Drehen bleiben Auswahl und Bildmitte.
 
 ### 5.1 Startbildschirm (Map-Übersicht)
 

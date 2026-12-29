@@ -17,6 +17,12 @@
 :root {
   color-scheme: light dark;
 
+  /* ---------- Safe Area ---------- */
+  --mm-safe-top: env(safe-area-inset-top, 0px);
+  --mm-safe-right: env(safe-area-inset-right, 0px);
+  --mm-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --mm-safe-left: env(safe-area-inset-left, 0px);
+
   /* ---------- Typografie ---------- */
   --mm-font-sans: system-ui, 'Inter', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --mm-font-node: 'Inter', system-ui, sans-serif;

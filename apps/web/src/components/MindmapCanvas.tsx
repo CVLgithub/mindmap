@@ -45,6 +45,7 @@ import {
   hasUnescapedDollar,
   type FormulaSnippet,
 } from '../utils/math';
+import { safeArea } from '../utils/screen';
 import type { ImageUpload } from '../state/useImageUploads';
 import { UploadTiles } from './UploadTiles';
 import { RichNodeText } from './RichNodeText';
@@ -696,7 +697,13 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
     // Compute visible safe insets accounting for sidebar, inspector, topbar & actionbar
     const getCanvasInsets = useCallback(() => {
       if (isMobile) {
-        return { left: 20, right: 20, top: 76, bottom: 96 };
+        const safe = safeArea();
+        return {
+          left: safe.left + 20,
+          right: safe.right + 20,
+          top: safe.top + 76,
+          bottom: safe.bottom + 96,
+        };
       }
       return {
         left: sidebarOpen ? 240 + 24 + 48 : 48,
@@ -866,6 +873,23 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
       }),
       [fitView, getNodeScreenRect, panToNode, zoomAroundScreenPoint],
     );
+
+    // Turning the phone keeps the middle of the map in the middle
+    useEffect(() => {
+      const el = containerRef.current;
+      if (!el || !isMobile) return;
+      let { width, height } = el.getBoundingClientRect();
+      const observer = new ResizeObserver(() => {
+        const rect = el.getBoundingClientRect();
+        const [dx, dy] = [(rect.width - width) / 2, (rect.height - height) / 2];
+        ({ width, height } = rect);
+        if (dx === 0 && dy === 0) return;
+        const { tx, ty, zoom } = cameraRef.current;
+        commitCamera({ tx: tx + dx, ty: ty + dy, zoom });
+      });
+      observer.observe(el);
+      return () => observer.disconnect();
+    }, [commitCamera, isMobile]);
 
     // Opening a map: keep it hidden until fonts are loaded and nodes are measured, then place the camera
     // exactly once. Must depend on doc.id only, a re-render in between would cancel the placement.
@@ -1700,6 +1724,15 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
         onPointerUp={handlePointerUpOrCancel}
         onPointerCancel={handlePointerUpOrCancel}
         onContextMenu={(e) => e.preventDefault()}
+        onScroll={(e) => {
+          // Browsers scroll even this to show a focused node. The camera takes over, nothing moves
+          const el = e.currentTarget;
+          const { scrollLeft, scrollTop } = el;
+          if (e.target !== el || (scrollLeft === 0 && scrollTop === 0)) return;
+          el.scrollTo(0, 0);
+          const { tx, ty, zoom } = cameraRef.current;
+          commitCamera({ tx: tx - scrollLeft, ty: ty - scrollTop, zoom });
+        }}
       >
         {/* 24px calm dot grid layer (DESIGN.md §4.1) */}
         <div
