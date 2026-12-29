@@ -34,13 +34,12 @@ final class DecisionSheetController: NSWindowController {
         let surface = CustomDialogSurface(frame: NSRect(origin: .zero, size: Self.size))
         panel.contentView = surface
         let content = surface.contentView
-        let palette = MindmapTheme.palette(for: content.effectiveAppearance)
 
         let titleLabel = NSTextField(labelWithString: title)
         titleLabel.font = NSFont.systemFont(ofSize: 17, weight: .bold)
-        titleLabel.textColor = palette.textOnGlass.nsColor
+        titleLabel.textColor = MindmapTheme.textOnGlass
         messageLabel.font = NSFont.systemFont(ofSize: 13)
-        messageLabel.textColor = palette.textOnGlassSecondary.nsColor
+        messageLabel.textColor = MindmapTheme.textOnGlassSecondary
         for label in [titleLabel, messageLabel] {
             label.isSelectable = false
             label.translatesAutoresizingMaskIntoConstraints = false
@@ -84,6 +83,10 @@ final class DecisionSheetController: NSWindowController {
             later.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24)
         ])
 
+        for idx in buttons.indices {
+            buttons[idx].nextKeyView = buttons[(idx + 1) % buttons.count]
+        }
+
         panel.onConfirm = { [weak self] in self?.press(self?.buttons.last) }
         panel.onCancel = { [weak self] in self?.press(self?.buttons.first) }
     }
@@ -104,7 +107,7 @@ final class DecisionSheetController: NSWindowController {
         buttons.forEach { $0.isEnabled = !busy }
         if let problem = problem {
             messageLabel.stringValue = problem
-            messageLabel.textColor = MindmapTheme.palette(for: messageLabel.effectiveAppearance).textOnGlass.nsColor
+            messageLabel.textColor = MindmapTheme.textOnGlass
         }
     }
 

@@ -70,6 +70,19 @@ final class SidebarView: NSView {
             self?.searchQuery = query
             self?.rebuildList()
         }
+        searchBox.onReturn = { [weak self] in
+            self?.openFirstSearchHit()
+        }
+        searchBox.onEscape = { [weak self] in
+            guard let self = self else { return }
+            if !self.searchQuery.isEmpty {
+                self.searchQuery = ""
+                self.searchBox.stringValue = ""
+                self.rebuildList()
+            } else {
+                self.window?.makeFirstResponder(nil)
+            }
+        }
 
         glass.translatesAutoresizingMaskIntoConstraints = false
         addSubview(glass)
@@ -307,6 +320,16 @@ final class SidebarView: NSView {
 
     func showTrash() {
         if !showingTrash { handleToggleTrash() }
+    }
+
+    private func openFirstSearchHit() {
+        guard !showingTrash else { return }
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return }
+        let hits = MapList.mapsByTitle(maps, query: q)
+        if let first = hits.first {
+            delegate?.sidebarDidSelectMap(id: first.id)
+        }
     }
 
     private func handleToggleTrash() {

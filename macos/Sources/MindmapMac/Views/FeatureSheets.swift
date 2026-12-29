@@ -1,7 +1,109 @@
 import AppKit
 import MindmapCore
 
-// MARK: - Etappe 4: Paperless-ngx Read-Only Search Sheet (CustomDialogPanel)
+// MARK: - Shared Keyboard-Navigable Search Result List (S6-05)
+
+final class SearchResultsListView: NSView {
+    struct Entry {
+        let title: String
+        let subtitle: String
+        let onActivate: () -> Void
+    }
+
+    private let scrollView = OverlayScrollView()
+    private let docView = FlippedDocumentView()
+    private var rowViews: [SheetListRow] = []
+    private var entries: [Entry] = []
+    private var retryButton: CustomButton?
+    private(set) var activeIndex: Int = 0
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        docView.autoresizingMask = [.width]
+        scrollView.hasVerticalScroller = true
+        scrollView.documentView = docView
+        scrollView.onResize = { [weak self] in self?.layoutRows() }
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(scrollView)
+        NSLayoutConstraint.activate([
+            scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scrollView.topAnchor.constraint(equalTo: topAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
+
+    func setEntries(_ newEntries: [Entry]) {
+        clear()
+        entries = newEntries
+        activeIndex = 0
+        for (idx, item) in entries.enumerated() {
+            let row = SheetListRow(title: item.title, subtitle: item.subtitle, isSelected: idx == 0) {
+                item.onActivate()
+            }
+            docView.addSubview(row)
+            rowViews.append(row)
+        }
+        layoutRows()
+        if let first = rowViews.first {
+            docView.scrollToVisible(first.frame)
+        }
+    }
+
+    func showErrorRetry(title: String = "Erneut versuchen", onRetry: @escaping () -> Void) {
+        clear()
+        let btn = CustomButton(title: title, style: .pillNeutral, cornerRadius: 16, onClick: onRetry)
+        btn.horizontalPadding = 14
+        docView.addSubview(btn)
+        retryButton = btn
+        layoutRows()
+    }
+
+    func clear() {
+        for r in rowViews { r.removeFromSuperview() }
+        rowViews.removeAll(keepingCapacity: true)
+        entries.removeAll(keepingCapacity: true)
+        retryButton?.removeFromSuperview()
+        retryButton = nil
+        activeIndex = 0
+        layoutRows()
+    }
+
+    func moveSelection(delta: Int) {
+        guard !rowViews.isEmpty else { return }
+        let next = max(0, min(rowViews.count - 1, activeIndex + delta))
+        guard next != activeIndex else { return }
+        rowViews[activeIndex].setSelected(false)
+        activeIndex = next
+        rowViews[activeIndex].setSelected(true)
+        docView.scrollToVisible(rowViews[activeIndex].frame.insetBy(dx: 0, dy: -6))
+    }
+
+    @discardableResult
+    func activateSelected() -> Bool {
+        guard activeIndex >= 0 && activeIndex < entries.count else { return false }
+        entries[activeIndex].onActivate()
+        return true
+    }
+
+    private func layoutRows() {
+        let width = max(200, scrollView.contentView.bounds.width)
+        var y: CGFloat = 2
+        for row in rowViews {
+            row.frame = NSRect(x: 4, y: y, width: width - 8, height: 50)
+            y += 55
+        }
+        if let button = retryButton {
+            button.frame = NSRect(x: 4, y: y + 4, width: button.intrinsicContentSize.width, height: 32)
+            y += 40
+        }
+        docView.frame = NSRect(x: 0, y: 0, width: width, height: max(scrollView.contentView.bounds.height, y + 6))
+    }
+}
+
+// MARK: - Etappe 4: Paperless-ngx Read-Only Search Sheet (CustomDialogPanel, S6-05)
 
 final class PaperlessSearchSheetController: NSWindowController {
     private let state: AppState
@@ -9,15 +111,15 @@ final class PaperlessSearchSheetController: NSWindowController {
 
     private let searchBox = PaddedTextFieldBox(placeholder: "In Paperless-ngx suchen (Titel, Fach, Typ)…", showSearchIcon: true, isOnGlass: false)
     private let statusLabel = NSTextField(wrappingLabelWithString: "Suche wird geladen…")
-    private let scrollView = OverlayScrollView()
-    private let docView = FlippedDocumentView()
-    private var rowViews: [NSView] = []
+    private let resultsList = SearchResultsListView()
+    private let closeBtn: CustomButton
     private var searchWorkItem: DispatchWorkItem?
     private var searchGeneration = 0
 
     init(state: AppState, onSelect: @escaping (PaperlessLink?) -> Void) {
         self.state = state
         self.onSelect = onSelect
+        self.closeBtn = CustomButton(title: "Schließen", style: .pillNeutral, cornerRadius: 17)
         let panel = CustomDialogPanel(size: NSSize(width: 560, height: 440), title: "Paperless-Dokument verknüpfen")
         super.init(window: panel)
         panel.onCancel = { [weak self] in self?.finish(nil) }
@@ -37,41 +139,40 @@ final class PaperlessSearchSheetController: NSWindowController {
         let surface = CustomDialogSurface(frame: NSRect(x: 0, y: 0, width: 560, height: 440))
         panel.contentView = surface
         let content = surface.contentView
-        let palette = MindmapTheme.palette(for: content.effectiveAppearance)
 
         let title = NSTextField(labelWithString: "Paperless-Dokument verknüpfen")
         title.font = NSFont.systemFont(ofSize: 17, weight: .bold)
-        title.textColor = palette.textOnGlass.nsColor
+        title.textColor = MindmapTheme.textOnGlass
         title.isSelectable = false
         title.translatesAutoresizingMaskIntoConstraints = false
 
         searchBox.translatesAutoresizingMaskIntoConstraints = false
-        searchBox.onChange = { [weak self] query in
-            self?.scheduleSearch(query: query)
-        }
+        searchBox.onChange = { [weak self] query in self?.scheduleSearch(query: query) }
+        searchBox.onMoveUp = { [weak self] in self?.resultsList.moveSelection(delta: -1) }
+        searchBox.onMoveDown = { [weak self] in self?.resultsList.moveSelection(delta: 1) }
         searchBox.onReturn = { [weak self] in
-            self?.runSearch(query: self?.searchBox.stringValue ?? "")
+            guard let self = self else { return }
+            if !self.resultsList.activateSelected() {
+                self.runSearch(query: self.searchBox.stringValue)
+            }
         }
 
         statusLabel.font = NSFont.systemFont(ofSize: 12)
-        statusLabel.textColor = palette.textOnGlassSecondary.nsColor
+        statusLabel.textColor = MindmapTheme.textOnGlassSecondary
         statusLabel.yieldToLayout()
         statusLabel.isSelectable = false
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        docView.autoresizingMask = [.width]
-        scrollView.hasVerticalScroller = true
-        scrollView.documentView = docView
-        scrollView.onResize = { [weak self] in self?.layoutRows() }
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        resultsList.translatesAutoresizingMaskIntoConstraints = false
 
-        let closeBtn = CustomButton(title: "Schließen", style: .pillNeutral, cornerRadius: 17) { [weak self] in
-            self?.finish(nil)
-        }
+        closeBtn.onClick = { [weak self] in self?.finish(nil) }
         closeBtn.horizontalPadding = 16
         closeBtn.translatesAutoresizingMaskIntoConstraints = false
 
-        for view in [title, searchBox, statusLabel, scrollView, closeBtn] { content.addSubview(view) }
+        searchBox.textField.nextKeyView = closeBtn
+        closeBtn.nextKeyView = searchBox.textField
+
+        for view in [title, searchBox, statusLabel, resultsList, closeBtn] { content.addSubview(view) }
 
         NSLayoutConstraint.activate([
             title.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
@@ -86,10 +187,10 @@ final class PaperlessSearchSheetController: NSWindowController {
             statusLabel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
             statusLabel.topAnchor.constraint(equalTo: searchBox.bottomAnchor, constant: 8),
 
-            scrollView.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
-            scrollView.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
-            scrollView.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 8),
-            scrollView.bottomAnchor.constraint(equalTo: closeBtn.topAnchor, constant: -14),
+            resultsList.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
+            resultsList.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
+            resultsList.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 8),
+            resultsList.bottomAnchor.constraint(equalTo: closeBtn.topAnchor, constant: -14),
 
             closeBtn.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
             closeBtn.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -18),
@@ -112,35 +213,33 @@ final class PaperlessSearchSheetController: NSWindowController {
         searchGeneration += 1
         let generation = searchGeneration
         state.searchPaperless(query: query) { [weak self] response in
-            // Answers may overtake each other; only the latest search counts.
             guard let self = self, self.searchGeneration == generation else { return }
             self.renderResults(response)
         }
     }
 
     private func renderResults(_ response: PaperlessSearchResponse) {
-        for v in rowViews { v.removeFromSuperview() }
-        rowViews.removeAll(keepingCapacity: true)
-
         if !response.reachable {
             statusLabel.stringValue = response.error ?? "Paperless ist gerade nicht erreichbar – alle anderen Funktionen laufen normal weiter."
-            layoutRows()
+            resultsList.showErrorRetry { [weak self] in
+                self?.runSearch(query: self?.searchBox.stringValue ?? "")
+            }
             return
         }
 
         if response.results.isEmpty {
             statusLabel.stringValue = "Keine passenden Dokumente gefunden."
-            layoutRows()
+            resultsList.clear()
             return
         }
 
-        statusLabel.stringValue = "\(response.results.count) Dokument(e) gefunden · Klick zum Verknüpfen"
-        for item in response.results {
+        statusLabel.stringValue = "\(response.results.count) Dokument(e) gefunden · ↑/↓ wählen, ↵ verknüpfen"
+        let entries = response.results.map { item -> SearchResultsListView.Entry in
             var metaParts: [String] = []
             if let corr = item.correspondent, !corr.isEmpty { metaParts.append(corr) }
             if let dt = item.documentType, !dt.isEmpty { metaParts.append(dt) }
             if let created = item.created, !created.isEmpty { metaParts.append(String(created.prefix(10))) }
-            let row = SheetListRow(
+            return SearchResultsListView.Entry(
                 title: item.title,
                 subtitle: metaParts.isEmpty ? "Dokument #\(item.documentId)" : metaParts.joined(separator: " · ")
             ) { [weak self] in
@@ -152,20 +251,8 @@ final class PaperlessSearchSheetController: NSWindowController {
                 )
                 self?.finish(link)
             }
-            docView.addSubview(row)
-            rowViews.append(row)
         }
-        layoutRows()
-    }
-
-    private func layoutRows() {
-        let width = max(200, scrollView.contentView.bounds.width)
-        var y: CGFloat = 2
-        for row in rowViews {
-            row.frame = NSRect(x: 4, y: y, width: width - 8, height: 50)
-            y += 55
-        }
-        docView.frame = NSRect(x: 0, y: 0, width: width, height: max(scrollView.contentView.bounds.height, y + 6))
+        resultsList.setEntries(entries)
     }
 
     private func finish(_ link: PaperlessLink?) {
@@ -179,29 +266,28 @@ final class PaperlessSearchSheetController: NSWindowController {
     }
 }
 
-// MARK: - Etappe 5: Global Search Sheet (⌘K, CustomDialogPanel)
+// MARK: - Etappe 5: Global Search Sheet (⌘K, CustomDialogPanel, S6-05)
 
 final class GlobalSearchSheetController: NSWindowController {
     private let state: AppState
     private let onSelectResult: (SearchResultItem?) -> Void
 
     private let searchBox = PaddedTextFieldBox(placeholder: "Alle Mindmaps durchsuchen…", showSearchIcon: true, isOnGlass: false)
-    private let statusLabel = NSTextField(labelWithString: "Suchbegriff eingeben (Titel, Knoten, Notiz, Paperless)")
-    private let scrollView = OverlayScrollView()
-    private let docView = FlippedDocumentView()
-    private var rowViews: [NSView] = []
+    private let statusLabel = NSTextField(labelWithString: "")
+    private let resultsList = SearchResultsListView()
+    private let closeBtn: CustomButton
     private var searchWorkItem: DispatchWorkItem?
     private var searchGeneration = 0
-    /// Only after an error.
-    private var retryButton: CustomButton?
 
     init(state: AppState, onSelectResult: @escaping (SearchResultItem?) -> Void) {
         self.state = state
         self.onSelectResult = onSelectResult
-        let panel = CustomDialogPanel(size: NSSize(width: 600, height: 450), title: "Globale Suche")
+        self.closeBtn = CustomButton(title: "Schließen", style: .pillNeutral, cornerRadius: 17)
+        let panel = CustomDialogPanel(size: NSSize(width: 600, height: 450), title: "Alle Mindmaps durchsuchen")
         super.init(window: panel)
         panel.onCancel = { [weak self] in self?.finish(nil) }
         buildUI(in: panel)
+        showRecentMaps()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
@@ -216,38 +302,41 @@ final class GlobalSearchSheetController: NSWindowController {
         let surface = CustomDialogSurface(frame: NSRect(x: 0, y: 0, width: 600, height: 450))
         panel.contentView = surface
         let content = surface.contentView
-        let palette = MindmapTheme.palette(for: content.effectiveAppearance)
 
         let title = NSTextField(labelWithString: "Alle Mindmaps durchsuchen")
         title.font = NSFont.systemFont(ofSize: 17, weight: .bold)
-        title.textColor = palette.textOnGlass.nsColor
+        title.textColor = MindmapTheme.textOnGlass
         title.isSelectable = false
         title.translatesAutoresizingMaskIntoConstraints = false
 
         searchBox.translatesAutoresizingMaskIntoConstraints = false
         searchBox.onChange = { [weak self] q in self?.scheduleSearch(q) }
-        searchBox.onReturn = { [weak self] in self?.runSearch(self?.searchBox.stringValue ?? "") }
+        searchBox.onMoveUp = { [weak self] in self?.resultsList.moveSelection(delta: -1) }
+        searchBox.onMoveDown = { [weak self] in self?.resultsList.moveSelection(delta: 1) }
+        searchBox.onReturn = { [weak self] in
+            guard let self = self else { return }
+            if !self.resultsList.activateSelected() {
+                self.runSearch(self.searchBox.stringValue)
+            }
+        }
 
         statusLabel.font = NSFont.systemFont(ofSize: 12)
-        statusLabel.textColor = palette.textOnGlassSecondary.nsColor
+        statusLabel.textColor = MindmapTheme.textOnGlassSecondary
         statusLabel.lineBreakMode = .byTruncatingTail
         statusLabel.yieldToLayout()
         statusLabel.isSelectable = false
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        docView.autoresizingMask = [.width]
-        scrollView.hasVerticalScroller = true
-        scrollView.documentView = docView
-        scrollView.onResize = { [weak self] in self?.layoutRows() }
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        resultsList.translatesAutoresizingMaskIntoConstraints = false
 
-        let closeBtn = CustomButton(title: "Schließen", style: .pillNeutral, cornerRadius: 17) { [weak self] in
-            self?.finish(nil)
-        }
+        closeBtn.onClick = { [weak self] in self?.finish(nil) }
         closeBtn.horizontalPadding = 16
         closeBtn.translatesAutoresizingMaskIntoConstraints = false
 
-        for view in [title, searchBox, statusLabel, scrollView, closeBtn] { content.addSubview(view) }
+        searchBox.textField.nextKeyView = closeBtn
+        closeBtn.nextKeyView = searchBox.textField
+
+        for view in [title, searchBox, statusLabel, resultsList, closeBtn] { content.addSubview(view) }
 
         NSLayoutConstraint.activate([
             title.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
@@ -262,10 +351,10 @@ final class GlobalSearchSheetController: NSWindowController {
             statusLabel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
             statusLabel.topAnchor.constraint(equalTo: searchBox.bottomAnchor, constant: 8),
 
-            scrollView.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
-            scrollView.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
-            scrollView.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 8),
-            scrollView.bottomAnchor.constraint(equalTo: closeBtn.topAnchor, constant: -14),
+            resultsList.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
+            resultsList.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
+            resultsList.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 8),
+            resultsList.bottomAnchor.constraint(equalTo: closeBtn.topAnchor, constant: -14),
 
             closeBtn.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
             closeBtn.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -18),
@@ -280,71 +369,94 @@ final class GlobalSearchSheetController: NSWindowController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
     }
 
+    /// Empty query shows recently changed maps for instant ⌘K switching (S6-05 point 2).
+    private func showRecentMaps() {
+        let recent = Array(state.mapSummaries.prefix(12))
+        if recent.isEmpty {
+            statusLabel.stringValue = "Suchbegriff eingeben (Titel, Knoten, Notiz, Paperless)"
+            resultsList.clear()
+            return
+        }
+        statusLabel.stringValue = "Zuletzt geändert · ↑/↓ wählen, ↵ öffnen"
+        let entries = recent.map { map in
+            SearchResultsListView.Entry(
+                title: map.title,
+                subtitle: "Geändert \(MindmapIdentifiers.formatGermanMoment(map.updatedAt)) · \(map.nodeCount) Knoten"
+            ) { [weak self] in
+                self?.finish(SearchResultItem(
+                    mapId: map.id,
+                    mapTitle: map.title,
+                    nodeId: "root",
+                    nodeText: map.title,
+                    matchType: "title",
+                    breadcrumb: [map.title],
+                    snippet: map.title
+                ))
+            }
+        }
+        resultsList.setEntries(entries)
+    }
+
     private func runSearch(_ query: String) {
         searchWorkItem?.cancel()
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         searchGeneration += 1
         let generation = searchGeneration
         if trimmed.isEmpty {
-            render(results: [], emptyHint: "Suchbegriff eingeben (Titel, Knoten, Notiz, Paperless)")
+            showRecentMaps()
             return
         }
         statusLabel.stringValue = "Suche läuft…"
         state.searchAllMaps(query: trimmed) { [weak self] result in
             guard let self = self, self.searchGeneration == generation else { return }
             switch result {
-            case .success(let hits): self.render(results: hits, emptyHint: "Keine Treffer für „\(trimmed)“.")
-            case .failure(let error): self.showProblem(error.userText("Die Suche hat nicht geklappt."))
+            case .success(let hits):
+                self.render(results: hits, query: trimmed)
+            case .failure(let error):
+                self.statusLabel.stringValue = error.userText("Die Suche hat nicht geklappt.")
+                self.resultsList.showErrorRetry { [weak self] in
+                    self?.runSearch(self?.searchBox.stringValue ?? "")
+                }
             }
         }
     }
 
-    /// Never looks like "Keine Treffer".
-    private func showProblem(_ text: String) {
-        render(results: [], emptyHint: text)
-        let button = CustomButton(title: "Erneut versuchen", style: .pillNeutral, cornerRadius: 16) { [weak self] in
-            self?.runSearch(self?.searchBox.stringValue ?? "")
-        }
-        docView.addSubview(button)
-        retryButton = button
-        layoutRows()
-    }
-
-    private func render(results: [SearchResultItem], emptyHint: String) {
-        for v in rowViews { v.removeFromSuperview() }
-        rowViews.removeAll(keepingCapacity: true)
-        retryButton?.removeFromSuperview()
-        retryButton = nil
-
+    private func render(results: [SearchResultItem], query: String) {
         if results.isEmpty {
-            statusLabel.stringValue = emptyHint
-            layoutRows()
+            statusLabel.stringValue = "Keine Treffer für „\(query)“."
+            resultsList.clear()
             return
         }
 
-        statusLabel.stringValue = "\(results.count) Treffer"
-        for item in results {
-            let pathText = item.breadcrumb.isEmpty ? item.mapTitle : item.breadcrumb.joined(separator: " › ")
-            let row = SheetListRow(title: "\(item.mapTitle) — \(item.nodeText)", subtitle: pathText) { [weak self] in
-                self?.finish(item)
-            }
-            docView.addSubview(row)
-            rowViews.append(row)
+        // Title matches before node matches; node text first, map name small below (S6-05 point 2).
+        let sorted = results.sorted { a, b in
+            let aTitle = (a.matchType == "title")
+            let bTitle = (b.matchType == "title")
+            if aTitle != bTitle { return aTitle }
+            return false
         }
-        layoutRows()
-    }
 
-    private func layoutRows() {
-        let width = max(200, scrollView.contentView.bounds.width)
-        var y: CGFloat = 2
-        for row in rowViews {
-            row.frame = NSRect(x: 4, y: y, width: width - 8, height: 50)
-            y += 55
+        if sorted.count >= 50 {
+            statusLabel.stringValue = "Erste 50 Treffer. Suche genauer eingrenzen."
+        } else {
+            statusLabel.stringValue = "\(sorted.count) Treffer · ↑/↓ wählen, ↵ öffnen"
         }
-        if let button = retryButton {
-            button.frame = NSRect(x: 4, y: y, width: button.intrinsicContentSize.width, height: 32)
+
+        let entries = sorted.map { item -> SearchResultsListView.Entry in
+            if item.matchType == "title" {
+                return SearchResultsListView.Entry(
+                    title: item.mapTitle,
+                    subtitle: "Mindmap"
+                ) { [weak self] in self?.finish(item) }
+            }
+            let crumb = item.breadcrumb.dropFirst().joined(separator: " › ")
+            let subtitle = crumb.isEmpty ? item.mapTitle : "\(item.mapTitle) · \(crumb)"
+            return SearchResultsListView.Entry(
+                title: item.nodeText,
+                subtitle: subtitle
+            ) { [weak self] in self?.finish(item) }
         }
-        docView.frame = NSRect(x: 0, y: 0, width: width, height: max(scrollView.contentView.bounds.height, y + 6))
+        resultsList.setEntries(entries)
     }
 
     private func finish(_ item: SearchResultItem?) {
@@ -662,6 +774,12 @@ private final class SheetListRow: NSView {
     override func mouseUp(with event: NSEvent) {
         let pt = convert(event.locationInWindow, from: nil)
         if bounds.contains(pt) { onClick() }
+    }
+
+    func setSelected(_ selected: Bool) {
+        guard selected != isSelected else { return }
+        isSelected = selected
+        applyColors()
     }
 
     override func viewDidChangeEffectiveAppearance() {

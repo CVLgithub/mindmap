@@ -662,14 +662,13 @@ final class ShortcutsHelpSheetController: NSWindowController {
     }
 
     private func buildUI(in panel: CustomDialogPanel) {
-        let surface = CustomDialogSurface(frame: NSRect(x: 0, y: 0, width: 580, height: 400))
+        let surface = CustomDialogSurface(frame: NSRect(x: 0, y: 0, width: 580, height: 420))
         panel.contentView = surface
         let content = surface.contentView
-        let palette = MindmapTheme.palette(for: content.effectiveAppearance)
 
         let title = NSTextField(labelWithString: "Tastenkürzel")
         title.font = NSFont.systemFont(ofSize: 17, weight: .bold)
-        title.textColor = palette.textOnGlass.nsColor
+        title.textColor = MindmapTheme.textOnGlass
         title.isSelectable = false
         title.translatesAutoresizingMaskIntoConstraints = false
 
@@ -681,22 +680,24 @@ final class ShortcutsHelpSheetController: NSWindowController {
             ("Navigieren", "← → ↑ ↓"),
             ("Erledigt umschalten", "⌘↵"),
             ("Einklappen / Ausklappen", "⌘← / ⌘→"),
-            ("Astfarbe setzen", "1–8, 0 = keine")
+            ("Astfarbe setzen", "1–8, 0 = keine"),
+            ("Kopieren / Duplizieren", "⌘C / ⌘D")
         ]
 
         let rightPairs: [(String, String)] = [
+            ("In dieser Mindmap suchen", "⌘F"),
+            ("Alle Mindmaps durchsuchen", "⌘K"),
             ("Querverbindung ziehen", "⌘L"),
             ("Knoten löschen", "⌫"),
             ("Rückgängig / Wiederholen", "⌘Z / ⇧⌘Z"),
             ("Zoom + / − / 100 %", "⌘+ / ⌘− / ⌘0"),
             ("Einpassen", "⇧1"),
             ("Neue Mindmap / Schnellnotiz", "⌘N / ⇧⌘N"),
-            ("Seitenleiste / Inspektor", "⌥⌘S / ⌥⌘I"),
-            ("Glas ein-/ausschalten", "⌥⌘G")
+            ("Seitenleiste / Inspektor", "⌥⌘S / ⌥⌘I")
         ]
 
-        let col1 = makeColumn(pairs: leftPairs, palette: palette)
-        let col2 = makeColumn(pairs: rightPairs, palette: palette)
+        let col1 = makeColumn(pairs: leftPairs)
+        let col2 = makeColumn(pairs: rightPairs)
 
         let columns = NSStackView(views: [col1, col2])
         columns.orientation = .horizontal
@@ -727,7 +728,7 @@ final class ShortcutsHelpSheetController: NSWindowController {
         ])
     }
 
-    private func makeColumn(pairs: [(String, String)], palette: MindmapPalette) -> NSStackView {
+    private func makeColumn(pairs: [(String, String)]) -> NSStackView {
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -740,13 +741,13 @@ final class ShortcutsHelpSheetController: NSWindowController {
 
             let left = NSTextField(labelWithString: action)
             left.font = NSFont.systemFont(ofSize: 12.5)
-            left.textColor = palette.textOnGlass.nsColor
+            left.textColor = MindmapTheme.textOnGlass
             left.isSelectable = false
             left.translatesAutoresizingMaskIntoConstraints = false
 
             let badge = NSTextField(labelWithString: key)
             badge.font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
-            badge.textColor = palette.textOnGlassSecondary.nsColor
+            badge.textColor = MindmapTheme.textOnGlassSecondary
             badge.isSelectable = false
             badge.translatesAutoresizingMaskIntoConstraints = false
 
@@ -779,6 +780,8 @@ final class ShortcutsHelpSheetController: NSWindowController {
 
 final class ConfirmDialogController: NSWindowController {
     private let onDecision: (Bool) -> Void
+    private let cancelBtn: CustomButton
+    private let confirmBtn: CustomButton
 
     init(
         title: String,
@@ -789,6 +792,8 @@ final class ConfirmDialogController: NSWindowController {
         onDecision: @escaping (Bool) -> Void
     ) {
         self.onDecision = onDecision
+        self.cancelBtn = CustomButton(title: cancelTitle, style: .pillNeutral, cornerRadius: 17)
+        self.confirmBtn = CustomButton(title: confirmTitle, style: isDestructive ? .pillDanger : .pillPrimary, cornerRadius: 17)
         let panel = CustomDialogPanel(size: NSSize(width: 410, height: 186), title: title)
         super.init(window: panel)
 
@@ -799,36 +804,29 @@ final class ConfirmDialogController: NSWindowController {
         let surface = CustomDialogSurface(frame: NSRect(x: 0, y: 0, width: 410, height: 186))
         panel.contentView = surface
         let content = surface.contentView
-        let palette = MindmapTheme.palette(for: content.effectiveAppearance)
 
         let titleField = NSTextField(labelWithString: title)
         titleField.font = NSFont.systemFont(ofSize: 17, weight: .bold)
-        titleField.textColor = palette.textOnGlass.nsColor
+        titleField.textColor = MindmapTheme.textOnGlass
         titleField.isSelectable = false
         titleField.translatesAutoresizingMaskIntoConstraints = false
 
         let msgField = NSTextField(wrappingLabelWithString: message)
         msgField.font = NSFont.systemFont(ofSize: 13)
-        msgField.textColor = palette.textOnGlassSecondary.nsColor
+        msgField.textColor = MindmapTheme.textOnGlassSecondary
         msgField.isSelectable = false
         msgField.translatesAutoresizingMaskIntoConstraints = false
 
-        let cancelBtn = CustomButton(title: cancelTitle, style: .pillNeutral, cornerRadius: 17) { [weak self] in
-            self?.finish(false)
-        }
-        let confirmBtn = CustomButton(
-            title: confirmTitle,
-            style: isDestructive ? .pillDanger : .pillPrimary,
-            cornerRadius: 17
-        ) { [weak self] in
-            self?.finish(true)
-        }
+        cancelBtn.onClick = { [weak self] in self?.finish(false) }
+        confirmBtn.onClick = { [weak self] in self?.finish(true) }
 
         for btn in [cancelBtn, confirmBtn] {
             btn.horizontalPadding = 16
             btn.translatesAutoresizingMaskIntoConstraints = false
             btn.heightAnchor.constraint(equalToConstant: 34).isActive = true
         }
+        cancelBtn.nextKeyView = confirmBtn
+        confirmBtn.nextKeyView = cancelBtn
 
         for view in [titleField, msgField, cancelBtn, confirmBtn] {
             content.addSubview(view)
@@ -856,6 +854,9 @@ final class ConfirmDialogController: NSWindowController {
     func present(from host: NSWindow) {
         guard let panel = window as? CustomDialogPanel else { return }
         panel.beginAsSheet(of: host, completion: nil)
+        if NSApp.isFullKeyboardAccessEnabled {
+            panel.makeFirstResponder(cancelBtn)
+        }
     }
 
     private func finish(_ confirmed: Bool) {

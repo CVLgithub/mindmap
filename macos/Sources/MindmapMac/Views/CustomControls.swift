@@ -100,6 +100,7 @@ final class CustomButton: NSView {
     private var iconSize: CGFloat = 15
     private var isHovered = false
     private var isPressed = false
+    private var isKeyboardFocused = false
     private var trackingArea: NSTrackingArea?
 
     init(
@@ -153,6 +154,28 @@ final class CustomButton: NSView {
 
     override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var acceptsFirstResponder: Bool { isEnabled && NSApp.isFullKeyboardAccessEnabled }
+    override var canBecomeKeyView: Bool { isEnabled && NSApp.isFullKeyboardAccessEnabled }
+
+    override func becomeFirstResponder() -> Bool {
+        isKeyboardFocused = true
+        applyColors()
+        return true
+    }
+
+    override func resignFirstResponder() -> Bool {
+        isKeyboardFocused = false
+        applyColors()
+        return true
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if isEnabled && event.keyCode == 49 { // Space activates focused button (S6-05)
+            triggerAction()
+            return
+        }
+        super.keyDown(with: event)
+    }
 
     /// Labels and icons are plain subviews; without this they would swallow the clicks.
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -408,7 +431,10 @@ final class CustomButton: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer?.backgroundColor = bg.cgColor
-        if let border = border {
+        if isKeyboardFocused {
+            layer?.borderWidth = 2
+            layer?.borderColor = palette.accentText.cgColor
+        } else if let border = border {
             layer?.borderWidth = 1
             layer?.borderColor = border.cgColor
         } else {
@@ -443,6 +469,7 @@ final class CustomToggleSwitch: NSView {
     private let trackLayer = CALayer()
     private let knobLayer = CALayer()
     private let labelField = NSTextField(labelWithString: "")
+    private var isKeyboardFocused = false
 
     private static let trackWidth: CGFloat = 38
     private static let trackHeight: CGFloat = 22
@@ -484,6 +511,28 @@ final class CustomToggleSwitch: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
 
     override var mouseDownCanMoveWindow: Bool { false }
+    override var acceptsFirstResponder: Bool { isEnabled && NSApp.isFullKeyboardAccessEnabled }
+    override var canBecomeKeyView: Bool { isEnabled && NSApp.isFullKeyboardAccessEnabled }
+
+    override func becomeFirstResponder() -> Bool {
+        isKeyboardFocused = true
+        updateAppearance(animated: false)
+        return true
+    }
+
+    override func resignFirstResponder() -> Bool {
+        isKeyboardFocused = false
+        updateAppearance(animated: false)
+        return true
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if isEnabled && event.keyCode == 49 { // Space toggles switch (S6-05)
+            toggle()
+            return
+        }
+        super.keyDown(with: event)
+    }
 
     /// Labels and icons are plain subviews; without this they would swallow the clicks.
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -558,6 +607,8 @@ final class CustomToggleSwitch: NSView {
         CATransaction.setDisableActions(!animated || GlassEnvironment.isMotionReduced)
         CATransaction.setAnimationDuration(0.16)
         trackLayer.backgroundColor = bg.cgColor
+        trackLayer.borderWidth = isKeyboardFocused ? 2.0 : 0
+        trackLayer.borderColor = isKeyboardFocused ? palette.accentText.cgColor : nil
         positionKnob()
         CATransaction.commit()
     }
@@ -909,6 +960,28 @@ private final class TrafficLightDot: NSView {
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var acceptsFirstResponder: Bool { isEnabled && NSApp.isFullKeyboardAccessEnabled }
+    override var canBecomeKeyView: Bool { isEnabled && NSApp.isFullKeyboardAccessEnabled }
+
+    override func becomeFirstResponder() -> Bool {
+        isKeyboardFocused = true
+        applyColors()
+        return true
+    }
+
+    override func resignFirstResponder() -> Bool {
+        isKeyboardFocused = false
+        applyColors()
+        return true
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if isEnabled && event.keyCode == 49 { // Space activates focused button (S6-05)
+            triggerAction()
+            return
+        }
+        super.keyDown(with: event)
+    }
 
     override func mouseDown(with event: NSEvent) {
         isPressed = true
