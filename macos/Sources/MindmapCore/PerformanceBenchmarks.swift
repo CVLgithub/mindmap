@@ -544,6 +544,7 @@ public struct BenchmarkReport: Codable, Equatable {
 public enum PerformanceBenchmarks {
 
     /// Measures `block` over `warmup` + `iterations` runs using monotonic nanosecond timing.
+    /// When `maxTotalSeconds` is set, stops after at least 1 measured iteration once the wall-clock budget is reached.
     public static func measure(
         category: String,
         name: String,
@@ -551,6 +552,7 @@ public enum PerformanceBenchmarks {
         detail: String? = nil,
         warmup: Int,
         iterations: Int,
+        maxTotalSeconds: Double? = nil,
         beforeEach: (() -> Void)? = nil,
         afterEach: (() -> Void)? = nil,
         block: () -> Void
@@ -566,7 +568,8 @@ public enum PerformanceBenchmarks {
 
         var samples: [Double] = []
         samples.reserveCapacity(safeIterations)
-        for _ in 0..<safeIterations {
+        let measureStart = DispatchTime.now().uptimeNanoseconds
+        for idx in 0..<safeIterations {
             beforeEach?()
             let t0 = DispatchTime.now().uptimeNanoseconds
             block()
@@ -574,6 +577,10 @@ public enum PerformanceBenchmarks {
             let ms = Double(t1 &- t0) / 1_000_000.0
             samples.append(round4(ms))
             afterEach?()
+            if let budget = maxTotalSeconds, idx + 1 < safeIterations {
+                let elapsedSec = Double(DispatchTime.now().uptimeNanoseconds &- measureStart) / 1_000_000_000.0
+                if elapsedSec >= budget { break }
+            }
         }
 
         let sorted = samples.sorted()
@@ -597,7 +604,7 @@ public enum PerformanceBenchmarks {
             unit: "ms",
             detail: detail,
             warmup: safeWarmup,
-            iterations: safeIterations,
+            iterations: n,
             minMs: round4(minVal),
             medianMs: round4(medianVal),
             p95Ms: round4(p95Val),

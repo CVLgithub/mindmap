@@ -67,40 +67,30 @@ enum PerformanceBenchmarkRunner {
         // 2. MindmapCanvasView offscreen render (1x, 2x, 10x pan, 10x zoom, 200 hit-tests)
         for bundle in bundles {
             logProgress("canvas (\(bundle.nodeCount) nodes)")
-            let m = measureCanvas(bundle: bundle)
-            for item in m { logDone(item) }
-            results.append(contentsOf: m)
+            results.append(contentsOf: measureCanvas(bundle: bundle))
         }
 
         // 3. OutlineView initial reload & single-node update
         for bundle in bundles {
             logProgress("outline (\(bundle.nodeCount) nodes)")
-            let m = measureOutline(bundle: bundle)
-            for item in m { logDone(item) }
-            results.append(contentsOf: m)
+            results.append(contentsOf: measureOutline(bundle: bundle))
         }
 
         // 4. AppState main-thread node edit cost (incl. DraftCache save, Layout, Notifications, Canvas update)
         for bundle in bundles where bundle.nodeCount >= 1000 {
             logProgress("appState.nodeEdit (\(bundle.nodeCount) nodes)")
-            let m = measureAppStateNodeEdit(bundle: bundle)
-            for item in m { logDone(item) }
-            results.append(contentsOf: m)
+            results.append(contentsOf: measureAppStateNodeEdit(bundle: bundle))
         }
 
         // 5. In-Map Search (⌘F path) for 1,000 and 5,000 nodes
         for bundle in bundles where bundle.nodeCount >= 1000 {
             logProgress("search.inMap (\(bundle.nodeCount) nodes)")
-            let m = measureInMapSearch(bundle: bundle)
-            for item in m { logDone(item) }
-            results.append(contentsOf: m)
+            results.append(contentsOf: measureInMapSearch(bundle: bundle))
         }
 
         // 6. GlassSurface redraw (Glass ON vs. Glass OFF)
         logProgress("glass")
-        let glass = measureGlassSurfaces()
-        for item in glass { logDone(item) }
-        results.append(contentsOf: glass)
+        results.append(contentsOf: measureGlassSurfaces())
 
         return results
     }
@@ -150,16 +140,22 @@ enum PerformanceBenchmarkRunner {
         return measurement
     }
 
+    private static func record(_ measurement: BenchmarkMeasurement, into out: inout [BenchmarkMeasurement]) {
+        logDone(measurement)
+        out.append(measurement)
+    }
+
     // MARK: - 2. MindmapCanvasView Offscreen Render & Hit-Test
 
     private static func measureCanvas(bundle: SyntheticMapBundle) -> [BenchmarkMeasurement] {
         var out: [BenchmarkMeasurement] = []
         let n = bundle.nodeCount
         let isHeavy = n >= 3000
-        let drawWarmup = isHeavy ? 1 : 2
-        let drawIters = isHeavy ? 3 : (n >= 1000 ? 5 : 9)
-        let animWarmup = isHeavy ? 0 : 1
-        let animIters = isHeavy ? 3 : (n >= 1000 ? 5 : 7)
+        let drawWarmup = isHeavy ? 0 : (n >= 1000 ? 1 : 2)
+        let drawIters = isHeavy ? 3 : (n >= 1000 ? 3 : 9)
+        let animWarmup = (n >= 1000) ? 0 : 1
+        let animIters = isHeavy ? 3 : (n >= 1000 ? 3 : 7)
+        let heavyBudget: Double? = n >= 1000 ? 60.0 : nil
 
         let canvas = MindmapCanvasView(frame: NSRect(x: 0, y: 0, width: viewportWidth, height: viewportHeight))
         canvas.appearance = NSAppearance(named: .aqua)
@@ -172,47 +168,50 @@ enum PerformanceBenchmarkRunner {
         }
 
         // Full Draw @1x (1440x900)
-        out.append(PerformanceBenchmarks.measure(
+        record(PerformanceBenchmarks.measure(
             category: "appkit",
             name: "canvas.fullDraw1x",
             nodeCount: n,
             detail: "1440x900 @1x",
             warmup: drawWarmup,
             iterations: drawIters,
+            maxTotalSeconds: heavyBudget,
             afterEach: { drainMainQueue() }
         ) {
             autoreleasepool {
                 drawCanvas(canvas, into: ctx1x, scale: 1.0)
             }
-        })
+        }, into: &out)
 
         // Full Draw @2x (2880x1800 px / 1440x900 pt)
-        out.append(PerformanceBenchmarks.measure(
+        record(PerformanceBenchmarks.measure(
             category: "appkit",
             name: "canvas.fullDraw2x",
             nodeCount: n,
             detail: "1440x900 @2x",
             warmup: drawWarmup,
             iterations: drawIters,
+            maxTotalSeconds: heavyBudget,
             afterEach: { drainMainQueue() }
         ) {
             autoreleasepool {
                 drawCanvas(canvas, into: ctx2x, scale: 2.0)
             }
-        })
+        }, into: &out)
 
         // 10x Pan Frames @2x
         let panDeltas: [(CGFloat, CGFloat)] = [
             (36, 18), (36, 14), (36, -10), (36, -18), (36, 8),
             (-36, -12), (-36, -18), (-36, 14), (-36, 18), (-36, -8)
         ]
-        out.append(PerformanceBenchmarks.measure(
+        record(PerformanceBenchmarks.measure(
             category: "appkit",
             name: "canvas.pan10Frames2x",
             nodeCount: n,
             detail: "1440x900 @2x, 10 pan frames",
             warmup: animWarmup,
             iterations: animIters,
+            maxTotalSeconds: heavyBudget,
             beforeEach: {
                 canvas.applyInitialView(insets: defaultInsets)
             },
@@ -224,18 +223,19 @@ enum PerformanceBenchmarkRunner {
                     drawCanvas(canvas, into: ctx2x, scale: 2.0)
                 }
             }
-        })
+        }, into: &out)
 
         // 10x Zoom Frames @2x
         let zoomSteps: [CGFloat] = [0.30, 0.45, 0.60, 0.75, 0.90, 1.00, 1.25, 1.50, 1.00, 0.60]
         let anchor = CGPoint(x: viewportWidth * 0.55, y: viewportHeight * 0.50)
-        out.append(PerformanceBenchmarks.measure(
+        record(PerformanceBenchmarks.measure(
             category: "appkit",
             name: "canvas.zoom10Frames2x",
             nodeCount: n,
             detail: "1440x900 @2x, 10 zoom frames",
             warmup: animWarmup,
             iterations: animIters,
+            maxTotalSeconds: heavyBudget,
             beforeEach: {
                 canvas.applyInitialView(insets: defaultInsets)
             },
@@ -247,7 +247,7 @@ enum PerformanceBenchmarkRunner {
                     drawCanvas(canvas, into: ctx2x, scale: 2.0)
                 }
             }
-        })
+        }, into: &out)
 
         // Hit-Test (200 deterministic viewport points after a full draw)
         canvas.applyInitialView(insets: defaultInsets)
@@ -262,7 +262,7 @@ enum PerformanceBenchmarkRunner {
             }
         }
         var hitSink = 0
-        out.append(PerformanceBenchmarks.measure(
+        record(PerformanceBenchmarks.measure(
             category: "appkit",
             name: "canvas.hitTest200Points",
             nodeCount: n,
@@ -275,7 +275,7 @@ enum PerformanceBenchmarkRunner {
                     hitSink &+= hit.count
                 }
             }
-        })
+        }, into: &out)
         if hitSink == Int.min { fputs("hit=\(hitSink)\n", stderr) }
 
         return out
@@ -289,6 +289,7 @@ enum PerformanceBenchmarkRunner {
         let isHeavy = n >= 3000
         let warm = isHeavy ? 0 : (n >= 1000 ? 1 : 2)
         let iters = isHeavy ? 3 : (n >= 1000 ? 5 : 7)
+        let budget: Double? = n >= 1000 ? 45.0 : nil
 
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: viewportWidth, height: viewportHeight),
@@ -309,13 +310,14 @@ enum PerformanceBenchmarkRunner {
         let emptyDoc = MindmapOperations.createMindmap(id: "bench-empty", title: "Leer")
 
         // Initial reload (from minimal 1-node doc to full synthetic map)
-        out.append(PerformanceBenchmarks.measure(
+        record(PerformanceBenchmarks.measure(
             category: "appkit",
             name: "outline.initialReload",
             nodeCount: n,
             detail: "\(bundle.visibleCount) visible rows",
             warmup: warm,
             iterations: iters,
+            maxTotalSeconds: budget,
             beforeEach: {
                 autoreleasepool {
                     outline.update(document: emptyDoc, selectedNodeId: emptyDoc.rootId, insets: defaultInsets)
@@ -328,7 +330,7 @@ enum PerformanceBenchmarkRunner {
                 outline.update(document: bundle.document, selectedNodeId: bundle.document.rootId, insets: defaultInsets)
                 outline.layoutSubtreeIfNeeded()
             }
-        })
+        }, into: &out)
 
         // Single-node update (pre-built modified doc to isolate OutlineView update cost)
         let docA = bundle.document
@@ -342,13 +344,14 @@ enum PerformanceBenchmarkRunner {
         drainMainQueue()
 
         var toggle = false
-        out.append(PerformanceBenchmarks.measure(
+        record(PerformanceBenchmarks.measure(
             category: "appkit",
             name: "outline.singleNodeUpdate",
             nodeCount: n,
             detail: "1 node text changed",
             warmup: warm,
             iterations: iters,
+            maxTotalSeconds: budget,
             afterEach: { drainMainQueue() }
         ) {
             autoreleasepool {
@@ -357,7 +360,7 @@ enum PerformanceBenchmarkRunner {
                 outline.update(document: nextDoc, selectedNodeId: bundle.visibleLeafId, insets: defaultInsets)
                 outline.layoutSubtreeIfNeeded()
             }
-        })
+        }, into: &out)
 
         return out
     }
@@ -369,6 +372,7 @@ enum PerformanceBenchmarkRunner {
         let n = bundle.nodeCount
         let isHeavy = n >= 3000
         let iters = isHeavy ? 5 : 7
+        let budget: Double? = 45.0
 
         let tempRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("mindmap-bench-appstate-\(n)-\(UUID().uuidString)", isDirectory: true)
@@ -408,29 +412,31 @@ enum PerformanceBenchmarkRunner {
 
         // 4a. Synchronous AppState edit (Layout + UndoHistory + DraftCache fsync + Notifications + syncAllViews)
         var editCounter = 0
-        out.append(PerformanceBenchmarks.measure(
+        record(PerformanceBenchmarks.measure(
             category: "appkit",
             name: "appState.nodeEditMainThread",
             nodeCount: n,
             detail: "rename + Layout + DraftCache fsync + syncAllViews",
             warmup: 1,
             iterations: iters,
+            maxTotalSeconds: budget,
             afterEach: { drainMainQueue() }
         ) {
             autoreleasepool {
                 editCounter += 1
                 state.renameNode(bundle.visibleLeafId, text: "Bearbeiteter Knoten \(editCounter)")
             }
-        })
+        }, into: &out)
 
         // 4b. Full main-thread edit + resulting 2x Canvas redraw
-        out.append(PerformanceBenchmarks.measure(
+        record(PerformanceBenchmarks.measure(
             category: "appkit",
             name: "appState.nodeEditWithCanvasDraw",
             nodeCount: n,
             detail: "nodeEditMainThread + 1440x900 @2x draw",
             warmup: isHeavy ? 0 : 1,
             iterations: isHeavy ? 3 : 5,
+            maxTotalSeconds: budget,
             afterEach: { drainMainQueue() }
         ) {
             autoreleasepool {
@@ -438,7 +444,7 @@ enum PerformanceBenchmarkRunner {
                 state.renameNode(bundle.visibleLeafId, text: "Bearbeiteter Knoten mit Zeichnen \(editCounter)")
                 drawCanvas(controller.benchmarkCanvasView, into: ctx2x, scale: 2.0)
             }
-        })
+        }, into: &out)
 
         return out
     }
@@ -480,7 +486,7 @@ enum PerformanceBenchmarkRunner {
 
         // 5a. Visible hits search + jump
         var matchSink = 0
-        out.append(PerformanceBenchmarks.measure(
+        record(PerformanceBenchmarks.measure(
             category: "appkit",
             name: "search.inMapSearchVisible",
             nodeCount: n,
@@ -492,12 +498,12 @@ enum PerformanceBenchmarkRunner {
             autoreleasepool {
                 matchSink &+= controller.benchmarkInMapSearch(query: bundle.visibleSearchQuery, jump: true)
             }
-        })
+        }, into: &out)
 
         // 5b. Collapsed hit search + expandAncestors + jump
         if let hiddenId = bundle.collapsedDescendantId,
            let collapsedParentId = bundle.document.nodes[hiddenId]?.parentId {
-            out.append(PerformanceBenchmarks.measure(
+            record(PerformanceBenchmarks.measure(
                 category: "appkit",
                 name: "search.inMapSearchCollapsed",
                 nodeCount: n,
@@ -513,7 +519,7 @@ enum PerformanceBenchmarkRunner {
                 autoreleasepool {
                     matchSink &+= controller.benchmarkInMapSearch(query: bundle.collapsedSearchQuery, jump: true)
                 }
-            })
+            }, into: &out)
         }
 
         if matchSink == Int.min { fputs("matches=\(matchSink)\n", stderr) }
@@ -577,7 +583,7 @@ enum PerformanceBenchmarkRunner {
             drainMainQueue()
 
             // 6a. Static redraw (5x cacheDisplay of all floating glass panels)
-            out.append(PerformanceBenchmarks.measure(
+            record(PerformanceBenchmarks.measure(
                 category: "appkit",
                 name: "glass.staticRedraw\(suffix)",
                 nodeCount: 0,
@@ -594,11 +600,11 @@ enum PerformanceBenchmarkRunner {
                         }
                     }
                 }
-            })
+            }, into: &out)
 
             // 6b. Resize + relayout + redraw (exercises GlassEdge update + GlassBackdropView mask regeneration)
             var toggleWidth = false
-            out.append(PerformanceBenchmarks.measure(
+            record(PerformanceBenchmarks.measure(
                 category: "appkit",
                 name: "glass.resizeRedraw\(suffix)",
                 nodeCount: 0,
@@ -615,7 +621,7 @@ enum PerformanceBenchmarkRunner {
                         root.cacheDisplay(in: bounds, to: rep)
                     }
                 }
-            })
+            }, into: &out)
         }
 
         return out
