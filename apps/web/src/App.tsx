@@ -59,6 +59,7 @@ import { MobileEditorBar } from './components/MobileEditorBar';
 import { FormulaToolbar } from './components/FormulaToolbar';
 import { FormulaLivePreview } from './components/RichNodeText';
 import { hasUnescapedDollar } from './utils/math';
+import { SpaceTap } from './utils/spaceTap';
 import {
   DesktopContextBar,
   NodeContextMenu,
@@ -190,6 +191,7 @@ export function App(): React.ReactElement {
   // Same as editingNodeId, but current within one event: "commit, then add a node" runs before React
   // renders again, and the state would still name the node that was just committed.
   const editingNodeIdRef = useRef<string | null>(null);
+  const spaceTapRef = useRef(new SpaceTap());
 
   const beginEdit = useCallback((nodeId: string, draft: string, keepDraft = false) => {
     editingNodeIdRef.current = nodeId;
@@ -910,7 +912,11 @@ export function App(): React.ReactElement {
   useEffect(() => {
     if (view !== 'map' || !activeDoc || viewMode !== 'mindmap') return;
 
+    const spaceTap = spaceTapRef.current;
+    const cancelSpaceTap = () => spaceTap.cancel();
+
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== ' ') cancelSpaceTap();
       const mod = e.metaKey || e.ctrlKey;
       const target = e.target as HTMLElement | null;
       const inInput =
@@ -1055,9 +1061,16 @@ export function App(): React.ReactElement {
         return;
       }
 
-      if (e.key === 'F2' || e.key === ' ') {
+      if (e.key === 'F2') {
         e.preventDefault();
         handleStartEditing(selectedNodeId);
+        return;
+      }
+
+      // Editing starts on key release: holding the space bar pans the canvas (DESIGN.md §4.1)
+      if (e.key === ' ') {
+        e.preventDefault();
+        spaceTap.press(selectedNodeId, e.repeat);
         return;
       }
 
@@ -1130,8 +1143,25 @@ export function App(): React.ReactElement {
       }
     };
 
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key !== ' ') return;
+      const nodeId = spaceTap.release();
+      if (nodeId) {
+        e.preventDefault();
+        handleStartEditing(nodeId);
+      }
+    };
+
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('pointerdown', cancelSpaceTap, true);
+    window.addEventListener('blur', cancelSpaceTap);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('pointerdown', cancelSpaceTap, true);
+      window.removeEventListener('blur', cancelSpaceTap);
+    };
   }, [
     activeDoc,
     connectFromId,

@@ -406,7 +406,7 @@ Herleitung (für spätere Farben gleich anwenden): Hell Fill = 9 % Farbe über W
 
 - Grund `--mm-canvas`, darauf ein Punktraster: Punkt Ø 1,2 px, Abstand 24 Canvas-px, als `radial-gradient` auf einem Hintergrund-Layer, der mit dem Zoom mitskaliert. Unter Zoom 0,5 Raster ausblenden (Deckkraft linear 0,5 → 0,35 auf 0). Jeder 5. Punkt (`--mm-canvas-dot-major`) erst ab Zoom ≥ 0,75.
 - Zoom 0,25 – 3,0. Stufen für Knöpfe: 25, 50, 75, 100, 125, 150, 200, 300 %. „Einpassen“ lässt 48 px Rand zu allen schwebenden Leisten.
-- Pan: ein Finger auf leerer Fläche / Leertaste + Ziehen / Trackpad-Scroll. Zoom: zwei Finger / ⌘ + Scroll / Pinch auf dem Trackpad. `touch-action: none` auf dem Canvas, der Rest der Seite scrollt nicht.
+- Pan: ein Finger auf leerer Fläche / Leertaste halten + Ziehen (auch über Knoten, der Editor bleibt zu) / Trackpad-Scroll. Zoom: zwei Finger / ⌘ + Scroll / Pinch auf dem Trackpad. `touch-action: none` auf dem Canvas, der Rest der Seite scrollt nicht.
 - Startlayout: Zentralknoten in der Mitte, Hauptäste abwechselnd rechts und links (rechts zuerst), Kinder rechts bzw. links des Elternknotens; vertikaler Abstand zwischen Geschwistern 12 px, horizontaler Abstand Eltern-Rand → Kind-Rand 56 px (Hauptäste 72 px).
 
 ### 4.2 Knoten-Geometrie
@@ -633,7 +633,7 @@ Glaszahl Desktop: Seitenleiste + Topbar (beide Kapseln = 1 Gruppe) + Kontextleis
 |---|---|
 | Kind anlegen | Tab |
 | Geschwister danach / davor | ↵ / ⇧↵ |
-| Bearbeiten | Leertaste oder F2 (Tippen eines Zeichens beginnt Bearbeiten und ersetzt den Text) |
+| Bearbeiten | Leertaste antippen (beginnt beim Loslassen) oder F2 (Tippen eines Zeichens beginnt Bearbeiten und ersetzt den Text) |
 | Bearbeiten beenden / Auswahl aufheben | Esc |
 | Zeilenumbruch im Knoten | ⇧↵ (im Editor) |
 | Navigieren | ← → ↑ ↓ |

@@ -126,6 +126,7 @@ export function ShortcutsDialog({
     { label: 'Bearbeiten (alt.)', keys: ['F2'] },
     { label: 'Beenden / Abwählen', keys: ['Esc'] },
     { label: 'Zeilenumbruch im Editor', keys: ['⇧', '↵'] },
+    { label: 'Ansicht verschieben', keys: ['Leertaste', 'Ziehen'] },
     { label: 'Navigieren', keys: ['←', '→', '↑', '↓'] },
     { label: 'Erledigt umschalten', keys: [mod, '↵'] },
     { label: 'Einklappen / Ausklappen', keys: [mod, '← / →'] },
