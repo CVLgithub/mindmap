@@ -19,8 +19,14 @@ import {
   NotFoundError,
   ValidationError,
 } from './errors.js';
+import {
+  countChanges,
+  parseVersionId,
+  versionIdFor,
+  versionsToDelete,
+  type VersionChanges,
+} from './history.js';
 
-export const HISTORY_LIMIT = 20;
 export const MAX_ASSET_BYTES = 15 * 1024 * 1024; // 15 MiB
 export const ASSET_TOO_LARGE_MESSAGE = 'Die Datei ist größer als 15 MB.';
 
@@ -74,6 +80,8 @@ export interface HistoryVersionInfo {
   savedAt: string;
   title: string;
   nodeCount: number;
+  /** What happened after this version, up to the next newer one in the list or the current map. */
+  changesAfter: VersionChanges;
 }
 
 export interface CreateMapInput {
@@ -389,37 +397,30 @@ export class FileSystemStorage {
     return `${prefix}-${stamp}-${rand}${ext}`;
   }
 
-  private async saveHistorySnapshot(mapDir: string, doc: MindmapDocument): Promise<string> {
+  /** Puts the current version into .history/ before `next` replaces it. */
+  private async saveHistorySnapshot(
+    mapDir: string,
+    current: MindmapDocument,
+    next: MindmapDocument,
+  ): Promise<void> {
     const historyDir = path.join(mapDir, HISTORY_DIR_NAME);
     await fs.mkdir(historyDir, { recursive: true });
 
     this.snapshotCounter = (this.snapshotCounter + 1) % 10000;
-    const revPart = String(doc.revision).padStart(6, '0');
-    const tsPart = String(Date.now()).padStart(13, '0');
-    const seqPart = String(this.snapshotCounter).padStart(4, '0');
-    const randPart = randomBytes(2).toString('hex');
-    const versionId = `rev-${revPart}-${tsPart}-${seqPart}-${randPart}`;
-
-    const snapshotPath = path.join(historyDir, `${versionId}.json`);
-    await writeFileAtomic(snapshotPath, formatJson(doc));
-
+    const rand = randomBytes(2).toString('hex');
+    const versionId = versionIdFor(current, next, this.snapshotCounter, rand);
+    await writeFileAtomic(path.join(historyDir, `${versionId}.json`), formatJson(current));
     await this.pruneHistory(historyDir);
-    return versionId;
   }
 
   private async pruneHistory(historyDir: string): Promise<void> {
-    const entries = await fs.readdir(historyDir);
-    const jsonFiles = entries
+    const versions = (await fs.readdir(historyDir))
       .filter((name) => name.endsWith('.json') && !name.startsWith('.'))
-      .sort();
-
-    if (jsonFiles.length <= HISTORY_LIMIT) {
-      return;
-    }
-
-    const toDelete = jsonFiles.slice(0, jsonFiles.length - HISTORY_LIMIT);
-    for (const file of toDelete) {
-      await fs.unlink(path.join(historyDir, file)).catch(() => {});
+      .sort()
+      .map((name) => parseVersionId(name.slice(0, -'.json'.length)))
+      .filter((version) => version !== null);
+    for (const id of versionsToDelete(versions, Date.now())) {
+      await fs.unlink(path.join(historyDir, `${id}.json`)).catch(() => {});
     }
   }
 
@@ -587,9 +588,6 @@ export class FileSystemStorage {
         throw new ConflictError(current, expectedRevision);
       }
 
-      // Preserve current version in .history/ before overwriting
-      await this.saveHistorySnapshot(mapDir, current);
-
       const nextDoc: MindmapDocument = {
         ...candidate,
         id,
@@ -597,6 +595,7 @@ export class FileSystemStorage {
         updatedAt: new Date().toISOString(),
       };
 
+      await this.saveHistorySnapshot(mapDir, current, nextDoc);
       await this.writeMapFiles(mapDir, nextDoc);
       return nextDoc;
     });
@@ -751,8 +750,7 @@ export class FileSystemStorage {
 
   async listHistory(id: string): Promise<HistoryVersionInfo[]> {
     const mapDir = this.resolveMapDir(id);
-    // Ensure map exists
-    await this.readMapJson(path.join(mapDir, MAP_JSON_FILE));
+    let newer = await this.readMapJson(path.join(mapDir, MAP_JSON_FILE));
 
     const historyDir = path.join(mapDir, HISTORY_DIR_NAME);
     if (!(await pathExists(historyDir))) {
@@ -778,7 +776,9 @@ export class FileSystemStorage {
           savedAt: doc.updatedAt,
           title: doc.title,
           nodeCount: Object.keys(doc.nodes).length,
+          changesAfter: countChanges(doc, newer),
         });
+        newer = doc;
       } catch {
         // Skip unreadable snapshots
       }
@@ -804,9 +804,6 @@ export class FileSystemStorage {
       const snapshotPath = this.resolveHistoryFile(mapDir, versionId);
       const snapshot = await this.readMapJson(snapshotPath);
 
-      // Save current state to history before restoring older snapshot
-      await this.saveHistorySnapshot(mapDir, current);
-
       const restored: MindmapDocument = {
         ...snapshot,
         id,
@@ -814,6 +811,7 @@ export class FileSystemStorage {
         updatedAt: new Date().toISOString(),
       };
 
+      await this.saveHistorySnapshot(mapDir, current, restored);
       await this.writeMapFiles(mapDir, restored);
       return restored;
     });

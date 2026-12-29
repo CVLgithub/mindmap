@@ -1,0 +1,142 @@
+import { describe, expect, it } from 'vitest';
+import { addChild, createMindmap, deleteNode, renameNode, toggleCollapse } from '@mindmap/core';
+import {
+  countChanges,
+  HISTORY_ALWAYS_KEPT,
+  parseVersionId,
+  versionIdFor,
+  versionsToDelete,
+  type StoredVersion,
+} from '../history.js';
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+const START = Date.UTC(2026, 0, 5, 8, 0, 0);
+
+const version = (at: number, beforeRemoval = false): StoredVersion => ({
+  id: `v${at}`,
+  at,
+  beforeRemoval,
+});
+
+/** Behaves like the server: every save adds the version it replaces and thins out the rest. */
+class Saves {
+  kept: StoredVersion[] = [];
+  readonly all: StoredVersion[] = [];
+  private current = version(START);
+
+  save(now: number, removes = false): void {
+    const replaced = { ...this.current, beforeRemoval: removes };
+    this.all.push(replaced);
+    this.kept.push(replaced);
+    const gone = versionsToDelete(this.kept, now);
+    this.kept = this.kept.filter((v) => !gone.includes(v.id));
+    this.current = version(now);
+  }
+
+  /** The version that was the current one at this time. */
+  at(time: number): StoredVersion {
+    return this.all.filter((v) => v.at <= time).pop()!;
+  }
+}
+
+describe('versionsToDelete', () => {
+  it('reaches back to yesterday after many quick saves', () => {
+    const saves = new Saves();
+    for (let i = 1; i <= 5; i++) saves.save(START + i * MINUTE);
+    const nextDay = START + DAY;
+    for (let i = 0; i < 200; i++) saves.save(nextDay + i * 5000);
+    expect(saves.kept).toContain(saves.at(START + HOUR));
+    expect(saves.kept.length).toBeLessThanOrEqual(HISTORY_ALWAYS_KEPT);
+  });
+
+  it('keeps the promised versions through weeks of work, and not more than about 80 files', () => {
+    const saves = new Saves();
+    let now = START;
+    let most = 0;
+    for (let day = 0; day < 40; day++) {
+      for (let i = 0; i < 120; i++) {
+        now = START + day * DAY + i * 4 * MINUTE;
+        saves.save(now);
+        most = Math.max(most, saves.kept.length);
+      }
+    }
+    for (let i = 0; i < 12; i++) {
+      const end = Math.floor(now / (10 * MINUTE)) * 10 * MINUTE - i * 10 * MINUTE;
+      expect(saves.kept).toContain(saves.at(end));
+    }
+    for (let i = 0; i < 24; i++) {
+      expect(saves.kept).toContain(saves.at(Math.floor(now / HOUR) * HOUR - i * HOUR));
+    }
+    for (let i = 0; i < 30; i++) {
+      expect(saves.kept).toContain(saves.at(Math.floor(now / DAY) * DAY - i * DAY));
+    }
+    expect(saves.kept.slice(-10)).toEqual(saves.all.slice(-10));
+    expect(most).toBeLessThanOrEqual(80);
+  });
+
+  it('keeps what a map was like before a long pause', () => {
+    const saves = new Saves();
+    saves.save(START + MINUTE);
+    const later = START + 90 * DAY;
+    for (let i = 0; i < 60; i++) saves.save(later + i * MINUTE);
+    expect(saves.kept).toContain(saves.at(START + DAY));
+  });
+
+  it('keeps versions from before a deletion for 30 days, at most 20 of them', () => {
+    const saves = new Saves();
+    const isKept = (at: number) => saves.kept.some((v) => v.at === at);
+    for (let i = 1; i <= 40; i++) saves.save(START + i * 7000, i === 20);
+    const before = saves.all.find((v) => v.beforeRemoval)!;
+    let now = START;
+    for (let day = 1; day <= 29; day++) {
+      for (let i = 0; i < 30; i++) saves.save((now = START + day * DAY + i * 9000));
+      expect(isKept(before.at)).toBe(true);
+    }
+    for (let i = 0; i < 40; i++) saves.save((now = START + 31 * DAY + i * 9000));
+    expect(isKept(before.at)).toBe(false);
+
+    for (let i = 0; i < 60; i++) saves.save((now += 1000), true);
+    expect(saves.kept.length).toBeLessThanOrEqual(HISTORY_ALWAYS_KEPT + 70);
+    expect(saves.kept.filter((v) => v.beforeRemoval)).toHaveLength(20);
+  });
+
+  it('takes no more than one file from the 20 that were kept until now', () => {
+    const old = Array.from({ length: 20 }, (_, i) => version(START + i * 1000));
+    expect(versionsToDelete(old, START + HOUR)).toEqual([]);
+    expect(versionsToDelete([...old, version(START + HOUR)], START + HOUR)).toHaveLength(1);
+  });
+});
+
+describe('version ids', () => {
+  const doc = { ...createMindmap({ id: 'm', title: 'M' }), updatedAt: '2026-01-05T08:00:00.000Z' };
+
+  it('contain the time the version was saved, and whether nodes were deleted after it', () => {
+    let full = doc;
+    for (const text of ['a', 'b', 'c']) full = addChild(full, full.rootId, text, { id: text }).doc;
+    full = { ...full, updatedAt: doc.updatedAt };
+    expect(versionIdFor(full, doc, 7, 'ab12')).toBe('rev-000001-1767600000000-0007-ab12-del');
+    expect(parseVersionId('rev-000001-1767600000000-0007-ab12-del')).toEqual({
+      id: 'rev-000001-1767600000000-0007-ab12-del',
+      at: START,
+      beforeRemoval: true,
+    });
+    const id = versionIdFor(full, deleteNode(full, 'a'), 7, 'ab12');
+    expect(parseVersionId(id)?.beforeRemoval).toBe(false);
+  });
+
+  it('leaves files with other names alone', () => {
+    expect(parseVersionId('meine-sicherung')).toBeNull();
+  });
+});
+
+describe('countChanges', () => {
+  it('counts what the user did, not collapsing', () => {
+    const base = addChild(createMindmap({ id: 'm', title: 'M' }), 'root', 'a', { id: 'a' }).doc;
+    const other = addChild(renameNode(base, 'a', 'b'), 'a', 'neu', { id: 'n' }).doc;
+    expect(countChanges(base, other)).toEqual({ removed: 0, added: 1, changed: 1 });
+    expect(countChanges(other, base)).toEqual({ removed: 1, added: 0, changed: 1 });
+    expect(countChanges(other, toggleCollapse(other, 'a'))).toEqual({ removed: 0, added: 0, changed: 0 });
+  });
+});

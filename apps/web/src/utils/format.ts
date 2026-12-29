@@ -181,6 +181,19 @@ export function formatDateTime(iso: string): string {
   return `${formatShortDate(date)}, ${time}`;
 }
 
+/** Heading of a day in a list: „Heute“, „Gestern“, „Samstag, 27.12.2026“. */
+export function formatDay(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const day = formatShortDate(date);
+  const now = new Date();
+  if (day === formatShortDate(now)) return 'Heute';
+  if (day === formatShortDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1))) {
+    return 'Gestern';
+  }
+  return `${date.toLocaleDateString('de-DE', { weekday: 'long' })}, ${day}`;
+}
+
 export function formatTime(dateInput: Date | string): string {
   const date = typeof dateInput === 'string' ? new Date(dateInput) : dateInput;
   if (Number.isNaN(date.getTime())) return '';

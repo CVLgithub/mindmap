@@ -135,7 +135,7 @@ Da keine Datenbank verwendet wird, reicht eine einfache Dateisicherung des Daten
 - **Gesamten Bestand wiederherstellen:** Container stoppen (`docker compose stop`), `daten/` aus dem Backup zurückspielen und Container wieder starten (`docker compose start`).
 - **Einzelne Mindmap wiederherstellen:** Kopiere einfach den gewünschten Map-Ordner `daten/<id>/` aus dem Backup zurück in deinen `daten/`-Ordner. Da der Server direkt aus dem Dateisystem liest, erscheint die Map sofort wieder in der Übersicht.
 - **Eingebauter Schutz im Alltag:**
-  - **Versionsverlauf (`.history/`):** Vor jedem Speichern sichert der Server die vorherige `map.json` in `daten/<id>/.history/` (maximal die letzten 20 Stände). Ältere Stände lassen sich direkt über die API (`POST /api/maps/<id>/history/<versionId>/restore`) oder manuell durch Kopieren einer Datei aus `.history/` nach `map.json` wiederherstellen.
+  - **Versionsverlauf (`.history/`):** Vor jedem Speichern sichert der Server die vorherige `map.json` in `daten/<id>/.history/` (ausgedünnt über 30 Tage, siehe FORMAT.md § 5). Ältere Stände lassen sich direkt über die API (`POST /api/maps/<id>/history/<versionId>/restore`) oder manuell durch Kopieren einer Datei aus `.history/` nach `map.json` wiederherstellen.
   - **Papierkorb (`.trash/`):** Gelöschte Maps landen zuerst in `daten/.trash/` und können in der App wiederhergestellt werden. Erst beim endgültigen Löschen im Papierkorb werden die Dateien entfernt.
   - **Lesbarkeit ohne App:** In jedem Map-Ordner liegt eine automatisch aktualisierte `map.md`, die sich mit jedem Texteditor oder Markdown-Viewer öffnen lässt.
 

@@ -1,18 +1,15 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import type { MindmapDocument } from '@mindmap/core';
-import {
-  getHistoryVersion,
-  listMapHistory,
-  type HistoryVersionInfo,
-} from '../api/client';
-import { formatDateTime } from '../utils/format';
+import { getHistoryVersion, listMapHistory, type HistoryVersionInfo } from '../api/client';
+import { formatDateTime, formatDay, formatTime } from '../utils/format';
 import { DialogShell } from './DialogShell';
-import { IconClose, IconHistory, IconRestore } from './Icons';
+import { IconClose, IconRestore } from './Icons';
+import { TreePreview } from './TreePreview';
 
 interface HistoryModalProps {
-  open: boolean;
   mapId: string;
   mapTitle: string;
+  isMobile: boolean;
   /** Changes of this map cannot reach the server right now. */
   unsent: boolean;
   /** Returns false if something unsent could not be saved first. */
@@ -20,133 +17,121 @@ interface HistoryModalProps {
   onClose: () => void;
 }
 
-function TreePreview({ doc }: { doc: MindmapDocument }): React.ReactElement {
-  const items = useMemo(() => {
-    const out: Array<{ id: string; text: string; depth: number; checked?: boolean }> = [];
-    const visited = new Set<string>();
-    const walk = (id: string, depth: number) => {
-      if (visited.has(id) || out.length >= 60) return;
-      visited.add(id);
-      const node = doc.nodes[id];
-      if (!node) return;
-      out.push({
-        id,
-        text: node.text || 'Leerer Knoten',
-        depth,
-        checked: node.task ? node.task.checked : undefined,
-      });
-      for (const cid of node.childIds) {
-        walk(cid, depth + 1);
-      }
-    };
-    walk(doc.rootId, 0);
-    return out;
-  }, [doc]);
-
-  const totalNodes = Object.keys(doc.nodes).length;
-
-  return (
-    <div className="mm-history-tree">
-      {items.map((item) => (
-        <div
-          key={item.id}
-          className={`mm-history-tree-row${item.depth === 0 ? ' is-root' : ''}`}
-          style={{ paddingLeft: `${Math.min(item.depth, 5) * 14}px` }}
-        >
-          <span className="mm-history-tree-bullet" aria-hidden="true">
-            {item.checked === true ? '✓' : item.checked === false ? '○' : '·'}
-          </span>
-          <span className="mm-history-tree-text">{item.text}</span>
-        </div>
-      ))}
-      {totalNodes > items.length && (
-        <div className="mm-history-tree-more">
-          … und {totalNodes - items.length} weitere Knoten
-        </div>
-      )}
-    </div>
-  );
+function changesText({ removed, added, changed }: HistoryVersionInfo['changesAfter']): string | null {
+  const parts = [
+    { count: removed, what: 'entfernt' },
+    { count: added, what: 'hinzugefügt' },
+    { count: changed, what: 'geändert' },
+  ].filter((part) => part.count > 0);
+  if (parts.length === 0) return null;
+  return `danach ${parts.map(({ count, what }, i) => `${count} ${i === 0 ? 'Knoten ' : ''}${what}`).join(', ')}`;
 }
 
+function byDay(versions: HistoryVersionInfo[]): Array<{ day: string; versions: HistoryVersionInfo[] }> {
+  const days: Array<{ day: string; versions: HistoryVersionInfo[] }> = [];
+  for (const version of versions) {
+    const day = formatDay(version.savedAt);
+    if (days[days.length - 1]?.day !== day) days.push({ day, versions: [] });
+    days[days.length - 1]!.versions.push(version);
+  }
+  return days;
+}
+
+/** Older versions of a map (DESIGN.md §8.2a). Render it only while it is open. */
 export function HistoryModal({
-  open,
   mapId,
   mapTitle,
+  isMobile,
   unsent,
   onRestore,
   onClose,
-}: HistoryModalProps): React.ReactElement | null {
-  const [versions, setVersions] = useState<HistoryVersionInfo[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [previewDoc, setPreviewDoc] = useState<MindmapDocument | null>(null);
-  const [loadingList, setLoadingList] = useState(false);
-  const [loadingPreview, setLoadingPreview] = useState(false);
+}: HistoryModalProps): React.ReactElement {
+  /** Null while loading. */
+  const [versions, setVersions] = useState<HistoryVersionInfo[] | null>(null);
+  const [selected, setSelected] = useState<HistoryVersionInfo | null>(null);
+  const [preview, setPreview] = useState<{ versionId: string; doc: MindmapDocument } | null>(null);
+  const [failed, setFailed] = useState<'list' | 'preview' | null>(null);
   const [restoring, setRestoring] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    let cancelled = false;
-    setLoadingList(true);
-    setVersions([]);
-    setSelectedId(null);
-    setPreviewDoc(null);
-    setError(null);
-
-    void listMapHistory(mapId)
-      .then((list) => {
-        if (cancelled) return;
-        setVersions(list);
-        if (list.length > 0) {
-          setSelectedId(list[0]!.versionId);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setError('Verlauf konnte nicht geladen werden.');
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingList(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, mapId]);
-
-  useEffect(() => {
-    if (!open || !selectedId) {
-      setPreviewDoc(null);
-      return;
+  const loadList = useCallback(async () => {
+    setFailed(null);
+    try {
+      const list = await listMapHistory(mapId);
+      setVersions(list);
+      setSelected(list[0] ?? null);
+    } catch {
+      setFailed('list');
     }
+  }, [mapId]);
+
+  useEffect(() => {
+    void loadList();
+  }, [loadList]);
+
+  const versionId = selected?.versionId;
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!versionId) return;
     let cancelled = false;
-    setLoadingPreview(true);
-    void getHistoryVersion(mapId, selectedId)
-      .then((doc) => {
-        if (!cancelled) setPreviewDoc(doc);
-      })
-      .catch(() => {
-        if (!cancelled) setPreviewDoc(null);
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingPreview(false);
-      });
+    setFailed(null);
+    getHistoryVersion(mapId, versionId).then(
+      (doc) => !cancelled && setPreview({ versionId, doc }),
+      () => !cancelled && setFailed('preview'),
+    );
     return () => {
       cancelled = true;
     };
-  }, [open, mapId, selectedId]);
+  }, [attempt, mapId, versionId]);
 
-  if (!open) return null;
-
-  const selectedVersion = versions.find((v) => v.versionId === selectedId) ?? null;
+  const shownDoc = preview?.versionId === versionId ? preview?.doc ?? null : null;
 
   const handleRestore = async () => {
-    if (!previewDoc) return;
+    if (!shownDoc) return;
     setRestoring(true);
-    const restored = await onRestore(previewDoc);
+    const restored = await onRestore(shownDoc);
     setRestoring(false);
     if (restored) onClose();
   };
+
+  const failure = (text: string, retry: () => void) => (
+    <div className="mm-modal-empty" role="alert">
+      <p>{text}</p>
+      <button type="button" className="mm-btn mm-btn--tonal" onClick={retry}>
+        Erneut versuchen
+      </button>
+    </div>
+  );
+
+  const list = versions && versions.length > 0 && (
+    <div className="mm-history-list" role="listbox" aria-label="Gespeicherte Stände">
+      {byDay(versions).map((group) => (
+        <div key={group.day} role="group" aria-label={group.day} className="mm-history-day">
+          <div className="mm-history-day-title" aria-hidden="true">
+            {group.day}
+          </div>
+          {group.versions.map((ver) => {
+            const changes = changesText(ver.changesAfter);
+            return (
+              <button
+                key={ver.versionId}
+                type="button"
+                role="option"
+                aria-selected={ver === selected}
+                className={`mm-history-item${ver === selected ? ' is-active' : ''}`}
+                onClick={() => setSelected(ver)}
+              >
+                <span className="mm-history-item-top">
+                  <span className="mm-history-time">{formatTime(ver.savedAt)}</span>
+                  <span className="mm-history-meta">{ver.nodeCount} Knoten</span>
+                </span>
+                {changes && <span className="mm-history-meta">{changes}</span>}
+              </button>
+            );
+          })}
+        </div>
+      ))}
+    </div>
+  );
 
   return (
     <DialogShell
@@ -170,88 +155,65 @@ export function HistoryModal({
         </button>
       </div>
 
-      {error && (
-        <div className="mm-conflict-error" role="alert">
-          {error}
-        </div>
-      )}
-
-      {loadingList ? (
+      {failed === 'list' ? (
+        failure('Verlauf konnte nicht geladen werden.', () => void loadList())
+      ) : versions === null ? (
         <div className="mm-modal-empty">Lade Verlauf…</div>
-      ) : versions.length === 0 ? (
+      ) : !list ? (
         <div className="mm-modal-empty">
-          Noch keine älteren Stände vorhanden. Sobald du Änderungen speicherst, werden bis zu 20 Stände automatisch gesichert.
+          Noch keine älteren Stände. Der Server hebt sie beim Speichern von selbst auf: die neuesten
+          und aus den letzten 30 Tagen mindestens einen je Tag, an dem du gearbeitet hast.
         </div>
       ) : (
         <div className="mm-history-layout">
-          <div className="mm-history-list" role="listbox" aria-label="Gespeicherte Stände">
-            {versions.map((ver) => (
-              <button
-                key={ver.versionId}
-                type="button"
-                role="option"
-                aria-selected={selectedId === ver.versionId}
-                className={`mm-history-item${selectedId === ver.versionId ? ' is-active' : ''}`}
-                onClick={() => setSelectedId(ver.versionId)}
-              >
-                <div className="mm-history-item-top">
-                  <IconHistory size={14} />
-                  <span className="mm-history-rev">Stand #{ver.revision}</span>
-                </div>
-                <div className="mm-history-meta">
-                  {formatDateTime(ver.savedAt)} · {ver.nodeCount} Knoten
-                </div>
-              </button>
-            ))}
-          </div>
-
+          {list}
           <div className="mm-history-preview-pane">
             <div className="mm-history-preview-head">
               <span className="mm-sheet-label">
-                {selectedVersion
-                  ? `Vorschau · Stand #${selectedVersion.revision}`
-                  : 'Vorschau'}
+                {selected ? `Stand von ${formatDateTime(selected.savedAt)}` : ''}
               </span>
             </div>
-            {loadingPreview ? (
-              <div className="mm-modal-empty">Lade Vorschau…</div>
-            ) : previewDoc ? (
-              <TreePreview doc={previewDoc} />
+            {failed === 'preview' ? (
+              failure('Dieser Stand konnte nicht geladen werden.', () => setAttempt((n) => n + 1))
+            ) : shownDoc ? (
+              <TreePreview doc={shownDoc} />
             ) : (
-              <div className="mm-modal-empty">Wähle einen Stand aus.</div>
+              <div className="mm-modal-empty">Lade Vorschau…</div>
             )}
           </div>
         </div>
       )}
 
-      <div className="mm-dialog-actions mm-history-actions">
-        {unsent && versions.length > 0 && (
-          <span className="mm-history-hint" role="status">
-            Erst möglich, wenn alles übertragen ist.
-          </span>
-        )}
-        <button
-          type="button"
-          className="mm-btn mm-btn--tonal"
-          onClick={onClose}
-          disabled={restoring}
-        >
-          Schließen
-        </button>
-        {versions.length > 0 && (
-          <button
-            type="button"
-            className="mm-btn mm-btn--primary"
-            disabled={!previewDoc || loadingPreview || restoring || unsent}
-            onClick={() => void handleRestore()}
-          >
-            <IconRestore size={16} />
-            <span>
-              {restoring ? 'Stelle wieder her…' : 'Diesen Stand wiederherstellen'}
+      {(list || !isMobile) && (
+        <div className="mm-dialog-actions mm-history-actions">
+          {unsent && list && (
+            <span className="mm-history-hint" role="status">
+              Erst möglich, wenn alles übertragen ist.
             </span>
-          </button>
-        )}
-      </div>
+          )}
+          {!isMobile && (
+            <button
+              type="button"
+              className="mm-btn mm-btn--tonal"
+              onClick={onClose}
+              disabled={restoring}
+            >
+              Schließen
+            </button>
+          )}
+          {list && (
+            <button
+              type="button"
+              className="mm-btn mm-btn--primary"
+              disabled={!shownDoc || restoring || unsent}
+              onClick={() => void handleRestore()}
+            >
+              <IconRestore size={16} />
+              <span>{restoring ? 'Stelle wieder her…' : 'Diesen Stand wiederherstellen'}</span>
+            </button>
+          )}
+        </div>
+      )}
     </DialogShell>
   );
 }

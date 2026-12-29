@@ -15,7 +15,7 @@ Innerhalb des konfigurierten Datenverzeichnisses (`DATA_DIR`, Standard `./daten`
     map.json           # Kanonische Mindmap-Struktur (Formatversion 1)
     map.md             # Automatisch generierte, ohne App lesbare Markdown-Ansicht
     assets/            # Lokale Anhänge (Bilder, Skizzen) zu Knoten dieser Map
-    .history/          # Automatische Versionsstände (maximal die letzten 20 Stände)
+    .history/          # Automatische Versionsstände (ausgedünnt, siehe § 5)
       rev-000001-<timestamp>-<seq>-<rand>.json
   .trash/              # Papierkorb für gelöschte Mindmaps
     <trashId>/
@@ -175,9 +175,15 @@ Bei `PUT /api/maps/:id` übermittelt der Client `{ map, expectedRevision }`. Sti
 
 - Vor jedem Überschreiben von `map.json` (sowie vor dem Wiederherstellen eines älteren Standes) wird der bisherige Inhalt von `map.json` atomar im Ordner `<id>/.history/` gesichert.
 - Dateinamen folgen dem chronologisch sortierbaren Schema:
-  `rev-<6-stellige-Revision>-<epochMs>-<seq>-<rand>.json`
-- Nach jedem Snapshot wird `.history/` automatisch so gestutzt, dass **maximal die letzten 20 Stände** erhalten bleiben.
-- Über `GET /api/maps/:id/history` lassen sich die gespeicherten Stände abrufen und über `POST /api/maps/:id/history/:versionId/restore` wiederherstellen. Die Wiederherstellung erhöht die `revision` um `1` und aktualisiert `map.md` ebenfalls atomar.
+  `rev-<6-stellige-Revision>-<epochMs>-<seq>-<rand>.json`, bei Bedarf mit `-del` vor `.json`
+  - `<epochMs>` ist der Zeitpunkt, zu dem dieser Stand gespeichert wurde (`updatedAt`). In älteren Dateien ist es der Zeitpunkt, zu dem er ersetzt wurde.
+  - `-del` heißt: Das nächste Speichern hat mindestens 3 Knoten entfernt.
+- Bis zu 20 Stände bleiben immer alle erhalten. Darüber wird nach jedem Speichern **ausgedünnt**, der älteste überzählige Stand zuerst. Es bleiben:
+  - die neuesten 10,
+  - der Stand am Ende jedes 10-Minuten-Fensters der letzten 2 Stunden, jeder Stunde der letzten 24 Stunden und jedes Tages (UTC) der letzten 30 Tage; das ist der Stand, der zu diesem Zeitpunkt galt, auch wenn er viel älter ist,
+  - Stände mit `-del` 30 Tage lang, davon höchstens die neuesten 20.
+  Das sind selten mehr als 80 Dateien. Dateien mit anderem Namen rührt das Ausdünnen nicht an.
+- Über `GET /api/maps/:id/history` lassen sich die gespeicherten Stände abrufen (neueste zuerst; `changesAfter` zählt, was bis zum nächstneueren Stand entfernt, hinzugefügt und geändert wurde) und über `POST /api/maps/:id/history/:versionId/restore` wiederherstellen. Die Wiederherstellung erhöht die `revision` um `1` und aktualisiert `map.md` ebenfalls atomar.
 
 ---
 

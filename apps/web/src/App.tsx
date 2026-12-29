@@ -2180,14 +2180,17 @@ export function App(): React.ReactElement {
               )}
 
               {/* Etappe 5: History Versions Modal */}
-              <HistoryModal
-                open={historyOpen}
-                mapId={activeDoc.id}
-                mapTitle={activeDoc.title}
-                unsent={stuckMapIds.has(activeDoc.id)}
-                onRestore={handleRestoreVersion}
-                onClose={() => setHistoryOpen(false)}
-              />
+              {historyOpen && (
+                <HistoryModal
+                  key={activeDoc.id}
+                  mapId={activeDoc.id}
+                  mapTitle={activeDoc.title}
+                  isMobile={isMobile}
+                  unsent={stuckMapIds.has(activeDoc.id)}
+                  onRestore={handleRestoreVersion}
+                  onClose={() => setHistoryOpen(false)}
+                />
+              )}
 
               {/* CrossLink Edit Dialog */}
               {editingCrossLink && (

@@ -24,6 +24,8 @@ export interface HistoryVersionInfo {
   savedAt: string;
   title: string;
   nodeCount: number;
+  /** What happened up to the next newer version, or up to now. */
+  changesAfter: { removed: number; added: number; changed: number };
 }
 
 export interface RestoreTrashResult {

@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { addChild, renameNode, type MindmapDocument } from '@mindmap/core';
 import { buildApp } from '../app.js';
 import { InvalidIdError } from '../errors.js';
-import { FileSystemStorage, HISTORY_LIMIT, writeFileAtomic } from '../storage.js';
+import { HISTORY_ALWAYS_KEPT } from '../history.js';
+import { FileSystemStorage, writeFileAtomic } from '../storage.js';
 
 describe('@mindmap/server API & FileSystemStorage', () => {
   let tmpDir: string;
@@ -241,7 +242,7 @@ describe('@mindmap/server API & FileSystemStorage', () => {
     }
   });
 
-  it('keeps at most 20 history versions across 25 saves and restores older versions cleanly', async () => {
+  it('thins out history versions across 25 saves and restores older versions cleanly', async () => {
     const app = await buildApp({ dataDir: tmpDir });
     try {
       const created = await app.inject({
@@ -251,7 +252,7 @@ describe('@mindmap/server API & FileSystemStorage', () => {
       });
       let current = created.json().map as MindmapDocument;
 
-      // Perform 25 saves -> revisions 2..26, previous revisions 1..25 snapshotted -> pruned to 6..25 (20 files)
+      // Perform 25 saves -> revisions 2..26, previous revisions 1..25 snapshotted -> thinned out to 20 files
       for (let i = 2; i <= 26; i++) {
         const next = renameNode(current, current.rootId, `Stand ${i}`);
         const res = await app.inject({
@@ -267,7 +268,7 @@ describe('@mindmap/server API & FileSystemStorage', () => {
 
       const historyDir = path.join(tmpDir, 'versionen', '.history');
       const filesOnDisk = (await fs.readdir(historyDir)).filter((f) => f.endsWith('.json'));
-      expect(filesOnDisk).toHaveLength(HISTORY_LIMIT);
+      expect(filesOnDisk).toHaveLength(HISTORY_ALWAYS_KEPT);
 
       const histRes = await app.inject({
         method: 'GET',
@@ -278,28 +279,29 @@ describe('@mindmap/server API & FileSystemStorage', () => {
         versionId: string;
         revision: number;
         title: string;
+        changesAfter: { removed: number; added: number; changed: number };
       }>;
       expect(versions).toHaveLength(20);
-      // Sorted newest-first: rev 25 down to rev 6
-      expect(versions[0]!.revision).toBe(25);
-      expect(versions[versions.length - 1]!.revision).toBe(6);
+      // Sorted newest-first, the newest 10 are always there
+      expect(versions.slice(0, 10).map((v) => v.revision)).toEqual([25, 24, 23, 22, 21, 20, 19, 18, 17, 16]);
+      expect(versions[0]!.changesAfter).toEqual({ removed: 0, added: 0, changed: 1 });
 
-      // Restore revision 10
-      const rev10 = versions.find((v) => v.revision === 10)!;
-      expect(rev10).toBeDefined();
+      // Restore revision 16
+      const rev16 = versions.find((v) => v.revision === 16)!;
+      expect(rev16).toBeDefined();
 
       const restoreHist = await app.inject({
         method: 'POST',
-        url: `/api/maps/versionen/history/${rev10.versionId}/restore`,
+        url: `/api/maps/versionen/history/${rev16.versionId}/restore`,
       });
       expect(restoreHist.statusCode).toBe(200);
       const restored = restoreHist.json().map as MindmapDocument;
-      expect(restored.title).toBe('Stand 10');
+      expect(restored.title).toBe('Stand 16');
       expect(restored.revision).toBe(27);
 
       // map.md reflects restored title
       const md = await fs.readFile(path.join(tmpDir, 'versionen', 'map.md'), 'utf8');
-      expect(md).toContain('# Stand 10');
+      expect(md).toContain('# Stand 16');
     } finally {
       await app.close();
     }
