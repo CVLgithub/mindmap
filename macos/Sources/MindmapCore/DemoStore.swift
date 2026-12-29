@@ -78,10 +78,6 @@ public final class DemoStore {
         assetsByKey["\(mapId)/\(filename)"]
     }
 
-    public func deleteAssetData(mapId: String, filename: String) {
-        assetsByKey.removeValue(forKey: "\(mapId)/\(filename)")
-    }
-
     // MARK: - Demo Paperless Search (Etappe 4)
 
     public func searchDemoPaperless(query: String) -> PaperlessSearchResponse {

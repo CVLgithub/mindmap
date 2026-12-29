@@ -1130,17 +1130,11 @@ final class AppState {
     }
 
     func removeAttachment(from nodeId: String, attachment: NodeAttachment) {
-        let mapId = currentDocument.id
-        let key = assetCacheKey(mapId: mapId, filename: attachment.filename)
-        assetDataCache.removeValue(forKey: key)
-        assetImageCache.removeValue(forKey: key)
-        if isDemoMode {
-            demoStore.deleteAssetData(mapId: mapId, filename: attachment.filename)
-        } else {
-            apiClient?.deleteAsset(mapId: mapId, filename: attachment.filename) { _ in }
-        }
+        // The file stays: undo, older versions and other devices still need it.
         let next = MindmapOperations.removeAttachment(in: currentDocument, nodeId: nodeId, attachmentId: attachment.id)
+        guard next != currentDocument else { return }
         applyDocumentEdit(next)
+        postUndoToast(message: attachment.type == .sketch ? "Skizze gelöscht" : "Bild gelöscht")
     }
 
     // MARK: - Etappe 4: Paperless-ngx Links

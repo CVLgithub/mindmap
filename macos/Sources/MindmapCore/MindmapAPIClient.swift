@@ -345,26 +345,6 @@ public final class MindmapAPIClient {
         }
     }
 
-    public func updateSketchAsset(
-        mapId: String,
-        filename: String,
-        svg: String,
-        completion: @escaping (Result<AssetUploadResult, MindmapAPIError>) -> Void
-    ) {
-        guard let encodedMap = encodePathComponent(mapId),
-              let encodedFile = encodeAssetFilename(filename) else {
-            completion(.failure(.invalidURL("\(mapId)/\(filename)")))
-            return
-        }
-        struct UpdateBody: Encodable { let svg: String }
-        do {
-            let body = try encoder.encode(UpdateBody(svg: svg))
-            performRequest(method: "PUT", path: "/api/maps/\(encodedMap)/assets/\(encodedFile)", bodyData: body, completion: completion)
-        } catch {
-            completion(.failure(.decoding(error.localizedDescription)))
-        }
-    }
-
     public func fetchAssetData(
         mapId: String,
         filename: String,
@@ -376,22 +356,6 @@ public final class MindmapAPIClient {
             return
         }
         performRawRequest(method: "GET", path: "/api/maps/\(encodedMap)/assets/\(encodedFile)", completion: completion)
-    }
-
-    public func deleteAsset(
-        mapId: String,
-        filename: String,
-        completion: @escaping (Result<String, MindmapAPIError>) -> Void
-    ) {
-        guard let encodedMap = encodePathComponent(mapId),
-              let encodedFile = encodeAssetFilename(filename) else {
-            completion(.failure(.invalidURL("\(mapId)/\(filename)")))
-            return
-        }
-        struct DeletedEnvelope: Decodable { let deleted: String }
-        performRequest(method: "DELETE", path: "/api/maps/\(encodedMap)/assets/\(encodedFile)", bodyData: nil) { (result: Result<DeletedEnvelope, MindmapAPIError>) in
-            completion(result.map { $0.deleted })
-        }
     }
 
     // MARK: - Etappe 4: Paperless-ngx (strictly GET-only via backend proxy)
