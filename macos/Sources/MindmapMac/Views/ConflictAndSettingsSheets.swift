@@ -311,7 +311,7 @@ final class ServerSettingsSheetController: NSWindowController {
         self.onDismiss = onDismiss
         self.testButton = CustomButton(title: "Verbindung testen", style: .pillNeutral, cornerRadius: 16)
 
-        let panel = CustomDialogPanel(size: NSSize(width: 500, height: 300), title: "Server & Modus")
+        let panel = CustomDialogPanel(size: NSSize(width: 500, height: 350), title: "Server & Modus")
         super.init(window: panel)
 
         panel.onConfirm = { [weak self] in self?.handleSave() }
@@ -327,7 +327,7 @@ final class ServerSettingsSheetController: NSWindowController {
     }
 
     private func buildUI(in panel: CustomDialogPanel) {
-        let surface = CustomDialogSurface(frame: NSRect(x: 0, y: 0, width: 500, height: 300))
+        let surface = CustomDialogSurface(frame: NSRect(x: 0, y: 0, width: 500, height: 350))
         panel.contentView = surface
         let content = surface.contentView
         let palette = MindmapTheme.palette(for: content.effectiveAppearance)
@@ -357,7 +357,7 @@ final class ServerSettingsSheetController: NSWindowController {
 
         statusLabel.font = NSFont.systemFont(ofSize: 12)
         statusLabel.textColor = palette.textOnGlassSecondary.nsColor
-        statusLabel.stringValue = "HTTPS-Zertifikate werden strikt über den macOS-Schlüsselbund geprüft."
+        statusLabel.stringValue = state.certificateProblem ?? "HTTPS-Zertifikate werden strikt über den macOS-Schlüsselbund geprüft."
         statusLabel.isSelectable = false
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
 

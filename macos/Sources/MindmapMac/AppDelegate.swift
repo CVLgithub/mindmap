@@ -1,7 +1,7 @@
 import AppKit
 import MindmapCore
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let state = AppState()
     private var mainWindowController: MainWindowController?
 
@@ -208,6 +208,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // MARK: - Menu Dispatch
+
+    /// These have nothing to work on while no map is open.
+    private static let mapActions: Set<Selector> = [
+        #selector(AppDelegate.menuExportMarkdown), #selector(AppDelegate.menuExportFreeplane), #selector(AppDelegate.menuExportPNG),
+        #selector(AppDelegate.menuExportPDF), #selector(AppDelegate.menuShowHistory), #selector(AppDelegate.menuPasteImage),
+        #selector(AppDelegate.menuAddChild), #selector(AppDelegate.menuAddSibling), #selector(AppDelegate.menuEditNode), #selector(AppDelegate.menuToggleDone),
+        #selector(AppDelegate.menuToggleCollapse), #selector(AppDelegate.menuStartCrossLink), #selector(AppDelegate.menuAttachImage),
+        #selector(AppDelegate.menuDrawSketch), #selector(AppDelegate.menuLinkPaperless), #selector(AppDelegate.menuDeleteNode),
+        #selector(AppDelegate.menuToggleDisplayMode), #selector(AppDelegate.menuToggleInspector)
+    ]
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        guard let action = menuItem.action, Self.mapActions.contains(action) else { return true }
+        return state.isMapOpen
+    }
 
     @objc private func menuOpenSettings() { mainWindowController?.openServerSettings() }
     @objc private func menuNewMap() { mainWindowController?.createNewMap() }

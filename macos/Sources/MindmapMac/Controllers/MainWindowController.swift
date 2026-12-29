@@ -30,6 +30,7 @@ final class MainWindowController: NSWindowController,
     private let inspectorView = InspectorView()
     private let bottomToolbar = FloatingToolbarView()
     private let toastView = ToastView()
+    private let placeholderView = MapPlaceholderView()
 
     // Leading topbar controls
     private let sidebarToggleButton: CustomButton
@@ -53,6 +54,9 @@ final class MainWindowController: NSWindowController,
     private var mapTitleWidthConstraint: NSLayoutConstraint?
     private var isInspectorVisible = false
     private var seenProblem: SeenProblem?
+    /// Every map that comes on screen is fitted once.
+    private var fittedMapId: String?
+    private var checkTimer: Timer?
     private var isInFullScreen = false
     private var displayMode: DisplayMode = .mindmap
 
@@ -100,10 +104,16 @@ final class MainWindowController: NSWindowController,
 
         setupUI()
         observeState()
+        watchForChanges()
         state.willReplaceDocument = { [weak self] in
             guard let self = self, self.isEditingMapText else { return }
             self.commitPendingEdits()
         }
+        state.isBusyWithMap = { [weak self] in
+            guard let self = self else { return false }
+            return self.isEditingMapText || self.window?.attachedSheet != nil
+        }
+        state.openSettings = { [weak self] in self?.openServerSettings() }
         syncAllViews()
 
         DispatchQueue.main.async { [weak self] in
@@ -130,6 +140,7 @@ final class MainWindowController: NSWindowController,
         outlineView.isHidden = true
         outlineView.translatesAutoresizingMaskIntoConstraints = false
 
+        placeholderView.translatesAutoresizingMaskIntoConstraints = false
         topDragStrip.translatesAutoresizingMaskIntoConstraints = false
         windowButtons.translatesAutoresizingMaskIntoConstraints = false
         sidebarToggleCapsule.translatesAutoresizingMaskIntoConstraints = false
@@ -156,6 +167,7 @@ final class MainWindowController: NSWindowController,
         // Z-order: Canvas & Outline -> Top Drag Strip -> Topbar Backdrop -> Sidebar -> Fixed WindowButtons & Fixed SidebarToggle -> Topbar Capsules -> Bottom Toolbar -> Inspector -> Toast
         root.addSubview(canvasView)
         root.addSubview(outlineView)
+        root.addSubview(placeholderView)
         root.addSubview(topDragStrip)
         root.addSubview(topbarBackdrop)
         root.addSubview(sidebarView)
@@ -194,6 +206,11 @@ final class MainWindowController: NSWindowController,
             outlineView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             outlineView.topAnchor.constraint(equalTo: root.topAnchor),
             outlineView.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+
+            placeholderView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            placeholderView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            placeholderView.topAnchor.constraint(equalTo: root.topAnchor),
+            placeholderView.bottomAnchor.constraint(equalTo: root.bottomAnchor),
 
             topDragStrip.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             topDragStrip.trailingAnchor.constraint(equalTo: root.trailingAnchor),
@@ -384,6 +401,36 @@ final class MainWindowController: NSWindowController,
         )
     }
 
+    /// The server is asked when the user comes back to the app, after sleep and once a minute.
+    private func watchForChanges() {
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleReturn),
+            name: NSApplication.didBecomeActiveNotification,
+            object: nil
+        )
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(handleWake),
+            name: NSWorkspace.didWakeNotification,
+            object: nil
+        )
+        let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
+            // The saver repeats failed attempts itself.
+            if NSApp.isActive { self?.state.checkServer(resending: false) }
+        }
+        timer.tolerance = 10
+        RunLoop.main.add(timer, forMode: .common)
+        checkTimer = timer
+    }
+
+    @objc private func handleReturn() { state.checkServer() }
+
+    /// The network needs a moment after sleep.
+    @objc private func handleWake() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.state.checkServer() }
+    }
+
     // MARK: - Window Delegate
 
     func windowDidResize(_ notification: Notification) {
@@ -429,8 +476,11 @@ final class MainWindowController: NSWindowController,
         updateOutlineIfVisible()
         sidebarView.update(
             maps: state.mapSummaries,
+            mapsState: state.hasMapList ? .loaded : (state.listProblem == nil && state.hasValidAddress ? .loading : .failed),
+            unavailableIds: state.unavailableMapIds,
             trash: state.trashItems,
-            selectedMapId: doc.id,
+            trashState: state.trashProblem == nil ? .loaded : .failed,
+            selectedMapId: state.openingMapId ?? doc.id,
             modeLabel: state.modeDisplayLabel
         )
         inspectorView.update(document: doc, selectedNodeId: selId)
@@ -453,9 +503,19 @@ final class MainWindowController: NSWindowController,
 
         modeMindmapButton.isActive = (displayMode == .mindmap)
         modeOutlineButton.isActive = (displayMode == .outline)
-        canvasView.isHidden = (displayMode != .mindmap)
-        outlineView.isHidden = (displayMode != .outline)
-        bottomToolbar.isHidden = (displayMode != .mindmap)
+        let isMapOpen = state.isMapOpen
+        canvasView.isHidden = displayMode != .mindmap || !isMapOpen
+        outlineView.isHidden = displayMode != .outline || !isMapOpen
+        bottomToolbar.isHidden = displayMode != .mindmap || !isMapOpen
+        inspectorView.isHidden = !isInspectorVisible || !isMapOpen
+        saveStatusView.isHidden = !isMapOpen
+        mapTitleField.isEditable = isMapOpen
+        for button in [modeMindmapButton, modeOutlineButton, historyButton, inspectorToggleButton] {
+            button.isEnabled = isMapOpen
+        }
+        updatePlaceholder()
+        if isMapOpen, doc.id != fittedMapId { fitCanvasToVisibleArea() }
+        fittedMapId = isMapOpen ? doc.id : nil
 
         undoButton.isEnabled = state.history.canUndo
         redoButton.isEnabled = state.history.canRedo
@@ -472,6 +532,32 @@ final class MainWindowController: NSWindowController,
         DispatchQueue.main.async { [weak self] in
             self?.updateTopbarBackdropCapsules()
         }
+    }
+
+    private func updatePlaceholder() {
+        switch state.placeholder {
+        case nil:
+            placeholderView.hide()
+        case .loading?:
+            placeholderView.showLoadingText()
+        case .problem(let text)?:
+            placeholderView.show(
+                text: text,
+                buttonTitle: state.hasValidAddress ? "Erneut versuchen" : "Einstellungen",
+                action: { [weak self] in self?.state.retryLoading() }
+            )
+        case .gone?:
+            placeholderView.show(
+                text: "Diese Mindmap gibt es nicht mehr. Vielleicht liegt sie im Papierkorb.",
+                buttonTitle: "Papierkorb öffnen",
+                action: { [weak self] in self?.showTrash() }
+            )
+        }
+    }
+
+    private func showTrash() {
+        if !state.isSidebarVisible { toggleSidebar() }
+        sidebarView.showTrash()
     }
 
     /// Rebuilding all outline rows is expensive, so a hidden outline is only refreshed once it is shown.
@@ -883,13 +969,7 @@ final class MainWindowController: NSWindowController,
         let sheet = GlobalSearchSheetController(state: state) { [weak self] hit in
             self?.activeGlobalSearchSheet = nil
             guard let self = self, let hit = hit else { return }
-            if hit.mapId == self.state.currentDocument.id {
-                self.state.selectNode(hit.nodeId)
-            } else {
-                self.state.openMap(id: hit.mapId, selecting: hit.nodeId) { [weak self] in
-                    self?.fitCanvasToVisibleArea()
-                }
-            }
+            self.state.openMap(id: hit.mapId, selecting: hit.nodeId)
         }
         activeGlobalSearchSheet = sheet
         sheet.present(from: win)
@@ -1135,7 +1215,68 @@ final class MainWindowController: NSWindowController,
         guard let problem = openProblem else { return }
         seenProblem = problem
         updateNotice()
-        if problem.status == .conflict { presentConflictSheet() }
+        switch problem.status {
+        case .conflict: presentConflictSheet()
+        case .deleted: presentDeletedDialog()
+        default: presentNotSavedDialog(problem.status)
+        }
+    }
+
+    private func presentDeletedDialog() {
+        present(DecisionSheetController(
+            title: "Mindmap gelöscht",
+            message: "Diese Mindmap wurde gelöscht. Deine letzten Änderungen sind noch hier.",
+            choices: [
+                DecisionSheetController.Choice(title: "Verwerfen") { [weak self] sheet in
+                    sheet.close()
+                    self?.state.discardOpenMap()
+                },
+                DecisionSheetController.Choice(title: "Als neue Mindmap speichern", style: .pillPrimary) { [weak self] sheet in
+                    sheet.setBusy(true)
+                    self?.state.saveOpenMapAsNew { problem in
+                        sheet.setBusy(false, problem: problem)
+                        if problem == nil { sheet.close() }
+                    }
+                }
+            ],
+            onClose: { [weak self] in self?.activeDecisionSheet = nil }
+        ))
+    }
+
+    private func presentNotSavedDialog(_ status: MapSaveStatus) {
+        let message: String
+        if status == .unsecured {
+            message = "Der Speicher dieses Macs ist voll und der Server gerade nicht erreichbar. Lass die App offen, bis die Verbindung zurück ist, oder sichere die Mindmap als Datei."
+        } else if case .server(_, _, .server(413, _)?) = state.saveStatus {
+            message = "Die Mindmap ist zu groß für den Server. Verkleinere sie oder sichere sie als Datei."
+        } else {
+            message = "Der Server nimmt diese Fassung nicht an. Mach die letzte Änderung rückgängig oder sichere die Mindmap als Datei."
+        }
+        present(DecisionSheetController(
+            title: status == .unsecured ? "Nicht gesichert" : "Nicht gespeichert",
+            message: message,
+            choices: [
+                DecisionSheetController.Choice(title: "Erneut versuchen") { [weak self] sheet in
+                    sheet.setBusy(true)
+                    self?.state.retrySaving { problem in
+                        sheet.setBusy(false, problem: problem)
+                        if problem == nil { sheet.close() }
+                    }
+                },
+                DecisionSheetController.Choice(title: "Als Datei sichern…", style: .pillPrimary) { [weak self] sheet in
+                    sheet.close()
+                    self?.exportFreeplaneFile()
+                }
+            ],
+            onClose: { [weak self] in self?.activeDecisionSheet = nil }
+        ))
+    }
+
+    private func present(_ sheet: DecisionSheetController) {
+        commitPendingEdits()
+        guard let win = window, activeDecisionSheet == nil else { return }
+        activeDecisionSheet = sheet
+        sheet.present(from: win)
     }
 
     private func presentConflictSheet() {
@@ -1237,9 +1378,7 @@ final class MainWindowController: NSWindowController,
 
     func sidebarDidSelectMap(id: String) {
         commitPendingEdits()
-        state.openMap(id: id) { [weak self] in
-            self?.fitCanvasToVisibleArea()
-        }
+        state.openMap(id: id)
     }
     func sidebarDidRequestNewMap() { createNewMap() }
     func sidebarDidRequestDeleteMap(id: String) {
@@ -1262,6 +1401,7 @@ final class MainWindowController: NSWindowController,
     }
 
     func sidebarDidRequestSettings() { openServerSettings() }
+    func sidebarDidRequestRetry() { state.retryLoading() }
 
     // MARK: - InspectorViewDelegate
 

@@ -8,6 +8,7 @@ protocol SidebarViewDelegate: AnyObject {
     func sidebarDidRequestRestoreTrash(id: String)
     func sidebarDidRequestPermanentDeleteTrash(item: TrashItem)
     func sidebarDidRequestSettings()
+    func sidebarDidRequestRetry()
 }
 
 /// Floating glass sidebar (240 pt wide, 22 pt radius) with custom window buttons,
@@ -32,10 +33,20 @@ final class SidebarView: NSView {
 
     private var maps: [MapSummary] = []
     private var trashItems: [TrashItem] = []
+    private var unavailableIds: Set<String> = []
+    private var mapsState: ListState = .loaded
+    private var trashState: ListState = .loaded
     private var selectedMapId: String = ""
     private var showingTrash = false
     private var searchQuery = ""
     private var modeLabel = "Demo-Modus"
+
+    /// An error must never look like an empty list.
+    enum ListState: Equatable {
+        case loading
+        case failed
+        case loaded
+    }
 
     override init(frame frameRect: NSRect) {
         newButton = CustomButton(icon: .plus, iconSize: 14, tooltip: "Neue Mindmap (⌘N)", style: .glassSubtle, cornerRadius: 8)
@@ -88,12 +99,18 @@ final class SidebarView: NSView {
 
     func update(
         maps: [MapSummary],
+        mapsState: ListState,
+        unavailableIds: Set<String>,
         trash: [TrashItem],
+        trashState: ListState,
         selectedMapId: String,
         modeLabel: String
     ) {
         self.maps = maps
+        self.mapsState = mapsState
+        self.unavailableIds = unavailableIds
         self.trashItems = trash
+        self.trashState = trashState
         self.selectedMapId = selectedMapId
         self.modeLabel = modeLabel
 
@@ -192,9 +209,12 @@ final class SidebarView: NSView {
         if showingTrash {
             let filtered = trashItems.filter { q.isEmpty || $0.title.lowercased().contains(q) }
             if filtered.isEmpty {
-                let empty = makeEmptyLabel("Papierkorb ist leer", palette: palette)
-                listDocumentView.addSubview(empty)
-                rowViews.append(empty)
+                addEmptyRow(
+                    trashItems.isEmpty ? trashState : .loaded,
+                    empty: q.isEmpty ? "Papierkorb ist leer" : "Keine Treffer",
+                    failed: "Papierkorb konnte nicht geladen werden",
+                    palette: palette
+                )
             } else {
                 for item in filtered {
                     let row = SidebarTrashRowView(
@@ -212,9 +232,12 @@ final class SidebarView: NSView {
 
         let filtered = maps.filter { q.isEmpty || $0.title.lowercased().contains(q) }
         if filtered.isEmpty {
-            let empty = makeEmptyLabel(q.isEmpty ? "Noch keine Mindmap" : "Keine Treffer", palette: palette)
-            listDocumentView.addSubview(empty)
-            rowViews.append(empty)
+            addEmptyRow(
+                maps.isEmpty ? mapsState : .loaded,
+                empty: q.isEmpty ? "Noch keine Mindmap" : "Keine Treffer",
+                failed: "Mindmaps konnten nicht geladen werden",
+                palette: palette
+            )
         } else {
             for (index, map) in filtered.enumerated() {
                 let isSelected = map.id == selectedMapId
@@ -223,6 +246,7 @@ final class SidebarView: NSView {
                     summary: map,
                     dotColor: MindmapTheme.branchTokens(for: dotColorId, appearance: effectiveAppearance).line,
                     isSelected: isSelected,
+                    isAvailable: !unavailableIds.contains(map.id),
                     onSelect: { [weak self] in self?.delegate?.sidebarDidSelectMap(id: map.id) },
                     onDelete: { [weak self] in self?.delegate?.sidebarDidRequestDeleteMap(id: map.id) }
                 )
@@ -231,6 +255,20 @@ final class SidebarView: NSView {
             }
         }
         layoutListDocument()
+    }
+
+    private func addEmptyRow(_ state: ListState, empty: String, failed: String, palette: MindmapPalette) {
+        let row: NSView
+        switch state {
+        case .loaded: row = makeEmptyLabel(empty, palette: palette)
+        case .loading: row = makeEmptyLabel("Lädt…", palette: palette)
+        case .failed:
+            row = SidebarProblemView(text: failed, color: palette.textOnGlassSecondary.nsColor) { [weak self] in
+                self?.delegate?.sidebarDidRequestRetry()
+            }
+        }
+        listDocumentView.addSubview(row)
+        rowViews.append(row)
     }
 
     private func makeEmptyLabel(_ text: String, palette: MindmapPalette) -> NSTextField {
@@ -253,6 +291,8 @@ final class SidebarView: NSView {
                 rowH = 48
             } else if row is SidebarMapRowView {
                 rowH = 34
+            } else if row is SidebarProblemView {
+                rowH = SidebarProblemView.height
             } else {
                 rowH = 26
             }
@@ -265,10 +305,52 @@ final class SidebarView: NSView {
         listDocumentView.frame = NSRect(x: 0, y: 0, width: width, height: max(minHeight, y + 4))
     }
 
+    func showTrash() {
+        if !showingTrash { handleToggleTrash() }
+    }
+
     private func handleToggleTrash() {
         showingTrash.toggle()
         titleLabel.stringValue = showingTrash ? "Papierkorb" : "Mindmaps"
-        update(maps: maps, trash: trashItems, selectedMapId: selectedMapId, modeLabel: modeLabel)
+        update(
+            maps: maps,
+            mapsState: mapsState,
+            unavailableIds: unavailableIds,
+            trash: trashItems,
+            trashState: trashState,
+            selectedMapId: selectedMapId,
+            modeLabel: modeLabel
+        )
+    }
+}
+
+// MARK: - Sidebar Problem Row
+
+private final class SidebarProblemView: NSView {
+    static let height: CGFloat = 78
+
+    private let label: NSTextField
+    private let button: CustomButton
+
+    init(text: String, color: NSColor, onRetry: @escaping () -> Void) {
+        label = NSTextField(wrappingLabelWithString: text)
+        button = CustomButton(title: "Erneut versuchen", style: .glassSubtle, cornerRadius: 13, onClick: onRetry)
+        super.init(frame: .zero)
+        label.font = NSFont.systemFont(ofSize: 12)
+        label.textColor = color
+        label.isSelectable = false
+        addSubview(label)
+        addSubview(button)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
+
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+        super.layout()
+        label.frame = NSRect(x: 10, y: 4, width: max(20, bounds.width - 20), height: 34)
+        button.frame = NSRect(x: 4, y: 44, width: min(bounds.width, button.intrinsicContentSize.width), height: 26)
     }
 }
 
@@ -290,6 +372,7 @@ private final class SidebarMapRowView: NSView {
         summary: MapSummary,
         dotColor: RGBAColor,
         isSelected: Bool,
+        isAvailable: Bool,
         onSelect: @escaping () -> Void,
         onDelete: @escaping () -> Void
     ) {
@@ -325,6 +408,10 @@ private final class SidebarMapRowView: NSView {
         addSubview(countLabel)
         addSubview(deleteButton)
 
+        if !isAvailable {
+            toolTip = "Offline nicht verfügbar"
+            for view in [dotView, titleLabel, countLabel] { view.alphaValue = 0.45 }
+        }
         applyColors()
     }
 

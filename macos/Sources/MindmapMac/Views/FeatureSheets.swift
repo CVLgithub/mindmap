@@ -192,6 +192,8 @@ final class GlobalSearchSheetController: NSWindowController {
     private var rowViews: [NSView] = []
     private var searchWorkItem: DispatchWorkItem?
     private var searchGeneration = 0
+    /// Only after an error.
+    private var retryButton: CustomButton?
 
     init(state: AppState, onSelectResult: @escaping (SearchResultItem?) -> Void) {
         self.state = state
@@ -288,15 +290,31 @@ final class GlobalSearchSheetController: NSWindowController {
             return
         }
         statusLabel.stringValue = "Suche läuft…"
-        state.searchAllMaps(query: trimmed) { [weak self] results in
+        state.searchAllMaps(query: trimmed) { [weak self] result in
             guard let self = self, self.searchGeneration == generation else { return }
-            self.render(results: results, emptyHint: "Keine Treffer für „\(trimmed)“.")
+            switch result {
+            case .success(let hits): self.render(results: hits, emptyHint: "Keine Treffer für „\(trimmed)“.")
+            case .failure(let error): self.showProblem(error.userText("Die Suche hat nicht geklappt."))
+            }
         }
+    }
+
+    /// Never looks like "Keine Treffer".
+    private func showProblem(_ text: String) {
+        render(results: [], emptyHint: text)
+        let button = CustomButton(title: "Erneut versuchen", style: .pillNeutral, cornerRadius: 16) { [weak self] in
+            self?.runSearch(self?.searchBox.stringValue ?? "")
+        }
+        docView.addSubview(button)
+        retryButton = button
+        layoutRows()
     }
 
     private func render(results: [SearchResultItem], emptyHint: String) {
         for v in rowViews { v.removeFromSuperview() }
         rowViews.removeAll(keepingCapacity: true)
+        retryButton?.removeFromSuperview()
+        retryButton = nil
 
         if results.isEmpty {
             statusLabel.stringValue = emptyHint
@@ -322,6 +340,9 @@ final class GlobalSearchSheetController: NSWindowController {
         for row in rowViews {
             row.frame = NSRect(x: 4, y: y, width: width - 8, height: 50)
             y += 55
+        }
+        if let button = retryButton {
+            button.frame = NSRect(x: 4, y: y, width: button.intrinsicContentSize.width, height: 32)
         }
         docView.frame = NSRect(x: 0, y: 0, width: width, height: max(scrollView.contentView.bounds.height, y + 6))
     }

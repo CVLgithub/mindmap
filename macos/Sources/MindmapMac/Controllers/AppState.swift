@@ -8,6 +8,14 @@ enum SaveStatus: Equatable {
     case server(MapSaveStatus, savedAt: Date?, error: MindmapAPIError?)
 }
 
+/// What stands in the place of the map while none is open. Nothing can be edited then.
+enum MapPlaceholder: Equatable {
+    case loading
+    case problem(String)
+    /// The map was deleted elsewhere. Only the user decides what to open next.
+    case gone
+}
+
 /// Class box for the toast closure: a class instance survives `userInfo` (NSDictionary) and `as?`
 /// on Catalina's Swift 5.1 runtime, a bare closure in `Any` might not.
 final class ToastAction {
@@ -34,6 +42,7 @@ final class AppState {
         static let demoMode = "de.cvl.mindmap-mac.demoMode"
         static let appearance = "de.cvl.mindmap-mac.appearanceMode"
         static let sidebarVisible = "de.cvl.mindmap-mac.sidebarVisible"
+        static let lastMaps = "de.cvl.mindmap-mac.lastMaps"
     }
 
     private let demoStore = DemoStore()
@@ -58,18 +67,37 @@ final class AppState {
 
     /// What the sidebar shows, including maps that are only on this Mac so far.
     private(set) var mapSummaries: [MapSummary] = []
-    /// The last answer of the server.
+    /// The last answer of the server, or the copy of an earlier one.
     private var serverMaps: [MapSummary] = []
+    /// Why the lists could not be loaded. An error must never look like an empty list.
+    private(set) var listProblem: MindmapAPIError?
+    private(set) var trashProblem: MindmapAPIError?
+    /// False until there is a list at all, from the server or from an earlier session.
+    private(set) var hasMapList = false
     private(set) var trashItems: [TrashItem] = []
     private(set) var currentDocument: MindmapDocument
     private(set) var history: UndoHistory<MindmapDocument>
     private(set) var selectedNodeId: String?
     private(set) var saveStatus: SaveStatus = .demo
+    /// Nil while a map is open.
+    private(set) var placeholder: MapPlaceholder?
+    var isMapOpen: Bool { placeholder == nil }
+    /// Chosen, but not there yet.
+    private(set) var openingMapId: String?
+    /// The next attempt opens this one.
+    private var failedMapId: String?
 
     /// Late answers must not open or list anything any more: only the last request counts.
     private var openRequest = 0
     private var listRequest = 0
     private var savedAt: Date?
+    private var lastCheck = Date.distantPast
+    private var isCheckPlanned = false
+    private var hasReportedCertificate = false
+
+    /// True while text is being typed or a dialog works on the open map: then it must not be replaced.
+    var isBusyWithMap: (() -> Bool)?
+    var openSettings: (() -> Void)?
     /// Counts what happens to the document on screen.
     private var changeCount = 0
 
@@ -97,8 +125,9 @@ final class AppState {
 
         // Local copy: a closure must not capture `self` before all properties are initialized.
         let store = demoStore
-        let firstDoc = store.listMaps().first.flatMap { store.getMap(id: $0.id) }
-            ?? MindmapOperations.createMindmap(title: "Neue Mindmap")
+        let firstDemo = isDemoMode ? store.listMaps().first.flatMap { store.getMap(id: $0.id) } : nil
+        let firstDoc = firstDemo ?? Self.noDocument
+        self.placeholder = firstDemo == nil ? .loading : nil
         self.currentDocument = firstDoc
         self.history = UndoHistory(initial: firstDoc, capacity: 200)
         self.selectedNodeId = firstDoc.rootId
@@ -106,6 +135,9 @@ final class AppState {
         startSession()
         loadInitialData()
     }
+
+    /// Stands for "no map" (see `placeholder`), so that views always have a document to show.
+    private static let noDocument = MindmapOperations.createMindmap(id: "", title: "")
 
     var modeDisplayLabel: String {
         if isDemoMode {
@@ -140,14 +172,36 @@ final class AppState {
     }
 
     func updateConnectionSettings(serverURL: String, demoMode: Bool) {
-        sendOpenChanges()
         let trimmed = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        serverURLString = trimmed.isEmpty ? MindmapAPIClient.defaultBaseURLString : trimmed
+        let address = trimmed.isEmpty ? MindmapAPIClient.defaultBaseURLString : trimmed
+        guard address != serverURLString || demoMode != isDemoMode else {
+            hasReportedCertificate = false
+            checkServer()
+            return
+        }
+        sendOpenChanges()
+        reportWaiting(of: session)
+        serverURLString = address
         isDemoMode = demoMode
         UserDefaults.standard.set(serverURLString, forKey: Keys.serverURL)
         UserDefaults.standard.set(isDemoMode, forKey: Keys.demoMode)
         startSession()
         loadInitialData()
+    }
+
+    /// Changes only ever go to the server they were made for. Says so if some have to stay behind.
+    private func reportWaiting(of session: ServerSession?) {
+        guard let session = session else { return }
+        session.saver.flushAll { [weak self] _ in
+            let count = session.saver.waiting().count
+            guard count > 0, let host = URL(string: session.address)?.host else { return }
+            let what = count == 1 ? "Eine Mindmap wartet" : "\(count) Mindmaps warten"
+            self?.postToast(
+                message: "\(what) noch auf \(host). Die Änderungen bleiben auf diesem Mac, bis du zurückwechselst.",
+                actionTitle: nil,
+                action: nil
+            )
+        }
     }
 
     func testConnection(urlString: String, completion: @escaping (Result<HealthResponse, MindmapAPIError>) -> Void) {
@@ -167,8 +221,14 @@ final class AppState {
         session?.saver.close()
         session = isDemoMode ? nil : ServerSession(address: serverURLString)
         serverMaps = []
+        trashItems = []
+        hasMapList = false
+        listProblem = nil
+        trashProblem = nil
+        hasReportedCertificate = false
         openRequest += 1
         listRequest += 1
+        openingMapId = nil
         session?.saver.onChange = { [weak self] state, saved in
             self?.handleSaveState(state, saved: saved)
         }
@@ -180,6 +240,7 @@ final class AppState {
         if isDemoMode {
             mapSummaries = demoStore.listMaps()
             trashItems = demoStore.listTrash()
+            hasMapList = true
             if let existing = demoStore.getMap(id: currentDocument.id) {
                 setCurrentDocument(existing, resetHistory: true)
             } else if let first = mapSummaries.first, let doc = demoStore.getMap(id: first.id) {
@@ -189,15 +250,88 @@ final class AppState {
             return
         }
 
+        closeMap(showing: .loading)
+        mapSummaries = []
         guard let session = session else {
-            postToast(message: "Ungültige Server-Adresse.", actionTitle: nil, action: nil)
+            placeholder = .problem(MindmapAPIError.invalidURL(serverURLString).userText(""))
             notifyChange()
             return
         }
 
+        if let known = session.cache.loadList() {
+            serverMaps = known
+            hasMapList = true
+        }
         session.saver.resume()
         updateMapList()
+        if let id = startMapId, session.saver.unsent(mapId: id) != nil || session.cache.mapIds.contains(id) {
+            openMap(id: id)
+        }
+        notifyChange()
+        loadLists()
+    }
 
+    /// The map that was open last, if it still exists, otherwise the newest one.
+    private var startMapId: String? {
+        let last = session.flatMap { (UserDefaults.standard.dictionary(forKey: Keys.lastMaps) as? [String: String])?[$0.key] }
+        return mapSummaries.first { $0.id == failedMapId ?? last }?.id ?? mapSummaries.first?.id
+    }
+
+    private func rememberOpenMap() {
+        guard let session = session else { return }
+        var maps = UserDefaults.standard.dictionary(forKey: Keys.lastMaps) as? [String: String] ?? [:]
+        guard maps[session.key] != currentDocument.id else { return }
+        maps[session.key] = currentDocument.id
+        UserDefaults.standard.set(maps, forKey: Keys.lastMaps)
+    }
+
+    private func openStartMap() {
+        if let id = startMapId {
+            openMap(id: id)
+        } else {
+            createNewMap(title: "Meine erste Mindmap")
+        }
+    }
+
+    /// When the user comes back, when the Mac wakes up and now and then: sends what is still waiting and
+    /// asks for changes from other devices, at most every five seconds.
+    func checkServer(resending: Bool = true) {
+        guard session != nil else { return }
+        let pause = 5 - Date().timeIntervalSince(lastCheck)
+        guard pause <= 0 else {
+            guard !isCheckPlanned else { return }
+            isCheckPlanned = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + pause) { [weak self] in
+                self?.isCheckPlanned = false
+                self?.checkServer(resending: resending)
+            }
+            return
+        }
+        if resending { session?.saver.resume() }
+        loadLists()
+    }
+
+    /// For "Erneut versuchen".
+    func retryLoading() {
+        guard session != nil else {
+            openSettings?()
+            return
+        }
+        if case .problem? = placeholder {
+            placeholder = .loading
+            notifyChange()
+        }
+        loadLists()
+    }
+
+    private func loadLists() {
+        lastCheck = Date()
+        refreshMapList()
+        refreshTrash()
+    }
+
+    private func refreshMapList() {
+        guard let session = session else { return }
         listRequest += 1
         let request = listRequest
         session.client.listMaps { [weak self] result in
@@ -205,21 +339,27 @@ final class AppState {
                 guard let self = self, self.listRequest == request else { return }
                 switch result {
                 case .success(let maps):
+                    self.listProblem = nil
                     self.serverMaps = maps
+                    self.hasMapList = true
+                    session.cache.saveList(maps)
                     self.updateMapList()
-                    if let first = self.mapSummaries.first {
-                        self.openMap(id: first.id)
+                    self.notifyChange()
+                    if !self.isMapOpen {
+                        if self.openingMapId == nil, self.placeholder != .gone { self.openStartMap() }
                     } else {
-                        self.createNewMap(title: "Meine erste Mindmap")
+                        self.compareOpenMap(with: maps)
                     }
-                case .failure(let err):
-                    self.postToast(message: err.localizedDescriptionGerman, actionTitle: nil, action: nil)
+                case .failure(let error):
+                    self.listProblem = error
+                    if self.placeholder == .loading, self.openingMapId == nil {
+                        self.placeholder = .problem(error.userText("Die Mindmaps konnten nicht geladen werden."))
+                    }
+                    self.reportConnectionProblem(error)
                     self.notifyChange()
                 }
             }
         }
-
-        refreshTrash()
     }
 
     func refreshTrash() {
@@ -228,23 +368,112 @@ final class AppState {
             notifyChange()
             return
         }
-        apiClient?.listTrash { [weak self] result in
+        guard let session = session else { return }
+        session.client.listTrash { [weak self] result in
             DispatchQueue.main.async {
-                guard let self = self else { return }
-                if case .success(let items) = result {
+                guard let self = self, self.session === session else { return }
+                switch result {
+                case .success(let items):
+                    guard items != self.trashItems || self.trashProblem != nil else { return }
                     self.trashItems = items
+                    self.trashProblem = nil
+                case .failure(let error):
+                    self.trashProblem = error
+                }
+                self.notifyChange()
+            }
+        }
+    }
+
+    // MARK: - Changes From Other Devices
+
+    /// Only a map without unsent changes is ever replaced. Otherwise saving reports the conflict.
+    private func untouchedRevision(of mapId: String) -> Int? {
+        guard isMapOpen, currentDocument.id == mapId, let saver = session?.saver,
+              saver.isOnServer(mapId: mapId), saver.unsent(mapId: mapId) == nil else { return nil }
+        return saver.revision(mapId: mapId)
+    }
+
+    private func compareOpenMap(with maps: [MapSummary]) {
+        guard let known = untouchedRevision(of: currentDocument.id) else { return }
+        if maps.first(where: { $0.id == currentDocument.id })?.revision == known {
+            trackOpenMap(problem: nil)
+        } else {
+            loadNewerVersion()
+        }
+    }
+
+    private func loadNewerVersion() {
+        let mapId = currentDocument.id
+        guard let session = session, let known = untouchedRevision(of: mapId) else { return }
+        let request = openRequest
+        session.client.getMap(id: mapId) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self, self.openRequest == request, self.untouchedRevision(of: mapId) == known else { return }
+                switch result {
+                case .success(let document):
+                    self.trackOpenMap(problem: nil)
+                    // Next time, if the user is in the middle of something.
+                    guard document.revision != known, self.isBusyWithMap?() != true else { return }
+                    let selected = self.selectedNodeId
+                    self.showFromServer(document)
+                    self.selectIfPresent(selected)
+                    self.postToast(message: "Vom anderen Gerät aktualisiert", actionTitle: nil, action: nil)
                     self.notifyChange()
+                case .failure(.notFound):
+                    guard self.isBusyWithMap?() != true else { return }
+                    self.forgetMap(id: mapId)
+                    self.closeMap(showing: .gone)
+                    self.notifyChange()
+                case .failure(let error):
+                    self.reportConnectionProblem(error)
                 }
             }
         }
+    }
+
+    /// The status must not say "Gespeichert" while the server cannot be asked for anything newer.
+    private func trackOpenMap(problem error: MindmapAPIError?) {
+        let mapId = currentDocument.id
+        guard let session = session, let known = untouchedRevision(of: mapId) else { return }
+        let state = session.saver.state(mapId: mapId)
+        guard state.error != error || (error == nil && state.status != .saved) else { return }
+        session.saver.track(mapId: mapId, revision: known, problem: error.map(MapSaver.problem(of:)), error: error)
+        refreshSaveStatus()
+    }
+
+    var hasValidAddress: Bool { return isDemoMode || session != nil }
+
+    private func reportConnectionProblem(_ error: MindmapAPIError) {
+        trackOpenMap(problem: error)
+        // Waiting does not help here, the user has to do something. Once is enough.
+        guard case .tlsCertificate = error, !hasReportedCertificate else { return }
+        hasReportedCertificate = true
+        postToast(message: MindmapAPIError.untrustedCertificate, actionTitle: "Einstellungen") { [weak self] in
+            self?.openSettings?()
+        }
+    }
+
+    /// The long explanation, for the settings.
+    var certificateProblem: String? {
+        guard case .tlsCertificate(let text)? = listProblem else { return nil }
+        return text
     }
 
     // MARK: - Map Lifecycle
 
     /// `completion` runs once after the map has really been opened (server answers take their time).
     func openMap(id: String, selecting nodeId: String? = nil, completion: (() -> Void)? = nil) {
-        sendOpenChanges()
         openRequest += 1
+        openingMapId = nil
+        // The map on screen keeps its undo steps.
+        if isMapOpen, currentDocument.id == id {
+            selectIfPresent(nodeId)
+            notifyChange()
+            completion?()
+            return
+        }
+        sendOpenChanges()
 
         guard let session = session else {
             guard isDemoMode, let doc = demoStore.getMap(id: id) else { return }
@@ -255,48 +484,125 @@ final class AppState {
             return
         }
 
+        func shown() {
+            selectIfPresent(nodeId)
+            notifyChange()
+            completion?()
+        }
         // Unsent changes come first, also while they are being sent right now. If the map was changed
         // elsewhere in the meantime, sending them reports the conflict.
         func openUnsent() -> Bool {
             guard let unsent = session.saver.unsent(mapId: id) else { return false }
             setCurrentDocument(unsent, resetHistory: true)
-            selectIfPresent(nodeId)
-            notifyChange()
-            completion?()
+            shown()
             session.saver.flush(mapId: id)
             return true
         }
         if openUnsent() { return }
 
+        // The version the server had last can be shown at once. Whether there is a newer one shows soon.
+        if let copy = session.cache.load(mapId: id), serverMaps.first(where: { $0.id == id })?.revision == copy.revision {
+            showCopy(copy, problem: listProblem)
+            shown()
+            loadNewerVersion()
+            return
+        }
+
+        openingMapId = id
+        if !isMapOpen { placeholder = .loading }
+        notifyChange()
         let request = openRequest
         session.client.getMap(id: id) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self, self.openRequest == request else { return }
+                self.openingMapId = nil
+                if openUnsent() { return }
                 switch result {
                 case .success(let document):
-                    if openUnsent() { return }
                     self.showFromServer(document)
-                    self.selectIfPresent(nodeId)
-                    self.notifyChange()
-                    completion?()
-                case .failure(let err):
-                    self.postToast(message: err.localizedDescriptionGerman, actionTitle: nil, action: nil)
+                    shown()
+                case .failure(let error):
+                    if MapSaver.problem(of: error) != .deleted, let copy = session.cache.load(mapId: id) {
+                        self.showCopy(copy, problem: error)
+                        shown()
+                    } else {
+                        self.reportNotOpened(id: id, error: error, retry: { [weak self] in
+                            self?.openMap(id: id, selecting: nodeId, completion: completion)
+                        })
+                    }
                 }
             }
         }
     }
 
+    private func reportNotOpened(id: String, error: MindmapAPIError, retry: @escaping () -> Void) {
+        let title = mapSummaries.first { $0.id == id }.map { "„\($0.title)“" } ?? "Die Mindmap"
+        if case .notFound = error {
+            forgetMap(id: id)
+            if isMapOpen {
+                postToast(message: "\(title) gibt es nicht mehr. Vielleicht liegt sie im Papierkorb.", actionTitle: nil, action: nil)
+            } else {
+                placeholder = .gone
+            }
+        } else if isMapOpen {
+            postToast(message: "\(title) konnte nicht geladen werden", actionTitle: "Erneut versuchen", action: retry)
+        } else {
+            failedMapId = id
+            placeholder = .problem(error.userText("\(title) konnte nicht geladen werden."))
+        }
+        notifyChange()
+    }
+
+    /// Maps that cannot be opened right now: no connection and no copy on this Mac.
+    var unavailableMapIds: Set<String> {
+        guard listProblem != nil, let session = session else { return [] }
+        return Set(serverMaps.map { $0.id })
+            .subtracting(session.cache.mapIds)
+            .subtracting(session.saver.waiting().map { $0.document.id })
+    }
+
+    private func forgetMap(id: String) {
+        session?.saver.discard(mapId: id)
+        session?.cache.remove(mapId: id)
+        serverMaps.removeAll { $0.id == id }
+        updateMapList()
+    }
+
+    /// Nothing is lost by this, unsent changes stay with the saver.
+    private func closeMap(showing next: MapPlaceholder) {
+        setCurrentDocument(Self.noDocument, resetHistory: true)
+        placeholder = next
+        selectedNodeId = nil
+    }
+
+    private func showCopy(_ copy: MindmapDocument, problem: MindmapAPIError?) {
+        session?.saver.track(
+            mapId: copy.id,
+            revision: copy.revision,
+            problem: problem.map(MapSaver.problem(of:)),
+            error: problem
+        )
+        savedAt = MindmapIdentifiers.parseISOTimestamp(copy.updatedAt)
+        setCurrentDocument(copy, resetHistory: true)
+    }
+
     /// Shows a version the server has right now, as a map without unsent changes.
     private func showFromServer(_ document: MindmapDocument) {
-        session?.saver.track(mapId: document.id, revision: document.revision)
-        savedAt = MindmapIdentifiers.parseISOTimestamp(document.updatedAt)
-        setCurrentDocument(document, resetHistory: true)
+        session?.cache.save(document)
+        showCopy(document, problem: nil)
     }
 
     /// A new map is on screen at once and goes to the server in the background.
     func createNewMap(title: String = "Neue Mindmap", completion: ((MindmapDocument) -> Void)? = nil) {
         sendOpenChanges()
         openRequest += 1
+        openingMapId = nil
+        guard isDemoMode || session != nil else {
+            postToast(message: MindmapAPIError.invalidURL("").userText(""), actionTitle: "Einstellungen") { [weak self] in
+                self?.openSettings?()
+            }
+            return
+        }
         let doc: MindmapDocument
         if isDemoMode {
             doc = demoStore.createMap(title: title)
@@ -314,12 +620,6 @@ final class AppState {
     func createQuickNote(completion: ((String) -> Void)? = nil) {
         let quickTitle = "Schnellnotizen"
         if let existing = mapSummaries.first(where: { $0.title == quickTitle }) {
-            if currentDocument.id == existing.id {
-                if let added = addChild(to: currentDocument.rootId, text: "Neue Notiz") {
-                    completion?(added)
-                }
-                return
-            }
             openMap(id: existing.id) { [weak self] in
                 guard let self = self else { return }
                 if let added = self.addChild(to: self.currentDocument.rootId, text: "Neue Notiz") {
@@ -362,8 +662,10 @@ final class AppState {
         session.saver.flush(mapId: id) { [weak self] isComplete in
             guard let self = self else { return }
             guard isComplete else {
+                let state = session.saver.state(mapId: id)
+                let text = state.status.needsDecision ? nil : state.error?.userText("Das Löschen hat nicht geklappt.")
                 self.postToast(
-                    message: "Noch nicht übertragene Änderungen. Bitte öffne die Mindmap zuerst.",
+                    message: text ?? "Diese Mindmap braucht erst eine Entscheidung von dir. Bitte öffne sie.",
                     actionTitle: nil,
                     action: nil
                 )
@@ -379,17 +681,18 @@ final class AppState {
                 guard let self = self, self.session === session else { return }
                 switch result {
                 case .success(let trashed):
-                    session.saver.discard(mapId: id)
-                    self.refreshMapListOnly()
-                    self.refreshTrash()
+                    self.forgetMap(id: id)
                     if self.currentDocument.id == id {
-                        self.loadInitialData()
+                        self.closeMap(showing: .loading)
+                        self.openStartMap()
                     }
+                    self.loadLists()
+                    self.notifyChange()
                     self.postToast(message: "In den Papierkorb gelegt", actionTitle: "Rückgängig") { [weak self] in
                         self?.restoreTrashItem(id: trashed.id)
                     }
                 case .failure(let err):
-                    self.postToast(message: err.localizedDescriptionGerman, actionTitle: nil, action: nil)
+                    self.postToast(message: err.userText("Das Löschen hat nicht geklappt."), actionTitle: nil, action: nil)
                 }
             }
         }
@@ -408,6 +711,7 @@ final class AppState {
 
         sendOpenChanges()
         openRequest += 1
+        openingMapId = nil
         let request = openRequest
         apiClient?.restoreTrash(id: id) { [weak self] result in
             DispatchQueue.main.async {
@@ -415,12 +719,11 @@ final class AppState {
                 switch result {
                 case .success(let restored):
                     if self.openRequest == request { self.showFromServer(restored.map) }
-                    self.refreshMapListOnly()
-                    self.refreshTrash()
+                    self.loadLists()
                     self.postToast(message: "Mindmap wiederhergestellt", actionTitle: nil, action: nil)
                     self.notifyChange()
                 case .failure(let err):
-                    self.postToast(message: err.localizedDescriptionGerman, actionTitle: nil, action: nil)
+                    self.postToast(message: err.userText("Das Wiederherstellen hat nicht geklappt."), actionTitle: nil, action: nil)
                 }
             }
         }
@@ -440,22 +743,7 @@ final class AppState {
                 case .success:
                     self.refreshTrash()
                 case .failure(let err):
-                    self.postToast(message: err.localizedDescriptionGerman, actionTitle: nil, action: nil)
-                }
-            }
-        }
-    }
-
-    private func refreshMapListOnly() {
-        listRequest += 1
-        let request = listRequest
-        apiClient?.listMaps { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self, self.listRequest == request else { return }
-                if case .success(let maps) = result {
-                    self.serverMaps = maps
-                    self.updateMapList()
-                    self.notifyChange()
+                    self.postToast(message: err.userText("Das Löschen hat nicht geklappt."), actionTitle: nil, action: nil)
                 }
             }
         }
@@ -496,6 +784,11 @@ final class AppState {
         if doc.id != currentDocument.id { sendOpenChanges() }
         currentDocument = doc
         changeCount += 1
+        if doc.id != Self.noDocument.id {
+            placeholder = nil
+            failedMapId = nil
+            rememberOpenMap()
+        }
         saveStatus = currentSaveStatus()
         if resetHistory {
             history.reset(to: doc)
@@ -504,7 +797,7 @@ final class AppState {
     }
 
     func applyDocumentEdit(_ next: MindmapDocument, select newSelection: String? = nil) {
-        guard next != currentDocument else { return }
+        guard isMapOpen, next != currentDocument else { return }
         history.push(next)
         currentDocument = next
         changeCount += 1
@@ -519,7 +812,7 @@ final class AppState {
 
     @discardableResult
     func addChild(to parentId: String, text: String = "Neuer Knoten") -> String? {
-        guard let result = MindmapOperations.addChild(in: currentDocument, parentId: parentId, text: text) else {
+        guard isMapOpen, let result = MindmapOperations.addChild(in: currentDocument, parentId: parentId, text: text) else {
             return nil
         }
         applyDocumentEdit(result.document, select: result.newNodeId)
@@ -528,7 +821,7 @@ final class AppState {
 
     @discardableResult
     func addSibling(of nodeId: String, before: Bool = false, text: String = "Neuer Knoten") -> String? {
-        guard let result = MindmapOperations.addSibling(in: currentDocument, siblingId: nodeId, before: before, text: text) else {
+        guard isMapOpen, let result = MindmapOperations.addSibling(in: currentDocument, siblingId: nodeId, before: before, text: text) else {
             return nil
         }
         applyDocumentEdit(result.document, select: result.newNodeId)
@@ -875,7 +1168,7 @@ final class AppState {
                         reachable: false,
                         baseUrl: self.paperlessBaseURLString,
                         results: [],
-                        error: err.localizedDescriptionGerman
+                        error: err.userText("Die Dokumente konnten nicht geladen werden.")
                     ))
                 }
             }
@@ -890,54 +1183,33 @@ final class AppState {
 
     // MARK: - Etappe 5: Global Search, Import/Export, History & ZIP
 
-    func searchAllMaps(query: String, completion: @escaping ([SearchResultItem]) -> Void) {
-        if isDemoMode {
-            completion(demoStore.searchAllMaps(query: query))
-            return
-        }
-        apiClient?.searchAllMaps(query: query) { result in
-            DispatchQueue.main.async {
-                if case .success(let items) = result {
-                    completion(items)
-                } else {
-                    completion([])
-                }
-            }
-        }
+    /// Answers of the client arrive on the main queue. Without a valid address there is an answer too.
+    private func ask<Value>(
+        _ completion: @escaping (Result<Value, MindmapAPIError>) -> Void,
+        _ request: (MindmapAPIClient, @escaping (Result<Value, MindmapAPIError>) -> Void) -> Void
+    ) {
+        guard let client = apiClient else { return completion(.failure(.invalidURL(serverURLString))) }
+        request(client) { result in DispatchQueue.main.async { completion(result) } }
     }
 
-    func listHistory(completion: @escaping ([HistoryVersionInfo]) -> Void) {
-        let mapId = currentDocument.id
-        if isDemoMode {
-            completion(demoStore.listHistory(mapId: mapId))
-            return
-        }
-        apiClient?.listHistory(mapId: mapId) { result in
-            DispatchQueue.main.async {
-                if case .success(let versions) = result {
-                    completion(versions)
-                } else {
-                    completion([])
-                }
-            }
-        }
+    func searchAllMaps(query: String, completion: @escaping (Result<[SearchResultItem], MindmapAPIError>) -> Void) {
+        if isDemoMode { return completion(.success(demoStore.searchAllMaps(query: query))) }
+        ask(completion) { $0.searchAllMaps(query: query, completion: $1) }
     }
 
-    func fetchHistoryVersion(versionId: String, completion: @escaping (MindmapDocument?) -> Void) {
+    func listHistory(completion: @escaping (Result<[HistoryVersionInfo], MindmapAPIError>) -> Void) {
+        let mapId = currentDocument.id
+        if isDemoMode { return completion(.success(demoStore.listHistory(mapId: mapId))) }
+        ask(completion) { $0.listHistory(mapId: mapId, completion: $1) }
+    }
+
+    func fetchHistoryVersion(versionId: String, completion: @escaping (Result<MindmapDocument, MindmapAPIError>) -> Void) {
         let mapId = currentDocument.id
         if isDemoMode {
-            completion(demoStore.getHistoryVersion(mapId: mapId, versionId: versionId))
-            return
+            let version = demoStore.getHistoryVersion(mapId: mapId, versionId: versionId)
+            return completion(version.map { .success($0) } ?? .failure(.notFound(versionId)))
         }
-        apiClient?.fetchHistoryVersion(mapId: mapId, versionId: versionId) { result in
-            DispatchQueue.main.async {
-                if case .success(let doc) = result {
-                    completion(doc)
-                } else {
-                    completion(nil)
-                }
-            }
-        }
+        ask(completion) { $0.fetchHistoryVersion(mapId: mapId, versionId: versionId, completion: $1) }
     }
 
     func restoreHistoryVersion(versionId: String, completion: @escaping (Bool) -> Void) {
@@ -960,7 +1232,7 @@ final class AppState {
                 switch result {
                 case .success(let restored):
                     if self.currentDocument.id == mapId { self.showFromServer(restored) }
-                    self.refreshMapListOnly()
+                    self.loadLists()
                     self.postToast(message: "Stand wiederhergestellt (Revision \(restored.revision))", actionTitle: nil, action: nil)
                     self.notifyChange()
                     completion(true)
@@ -975,6 +1247,8 @@ final class AppState {
     func importDocument(_ doc: MindmapDocument, completion: ((MindmapDocument) -> Void)? = nil) {
         sendOpenChanges()
         openRequest += 1
+        openingMapId = nil
+        let request = openRequest
         if isDemoMode {
             let stored = demoStore.importMap(doc)
             mapSummaries = demoStore.listMaps()
@@ -984,21 +1258,19 @@ final class AppState {
             completion?(stored)
             return
         }
-        apiClient?.createMap(title: doc.title, id: doc.id, map: doc) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                switch result {
-                case .success(let created):
-                    self.showFromServer(created)
-                    self.refreshMapListOnly()
-                    self.postToast(message: "„\(created.title)“ importiert", actionTitle: nil, action: nil)
-                    self.notifyChange()
-                    completion?(created)
-                case .failure(let err):
-                    self.postToast(message: err.localizedDescriptionGerman, actionTitle: nil, action: nil)
-                }
+        ask({ [weak self] (result: Result<MindmapDocument, MindmapAPIError>) in
+            guard let self = self else { return }
+            switch result {
+            case .success(let created):
+                if self.openRequest == request { self.showFromServer(created) }
+                self.loadLists()
+                self.postToast(message: "„\(created.title)“ importiert", actionTitle: nil, action: nil)
+                self.notifyChange()
+                completion?(created)
+            case .failure(let error):
+                self.postToast(message: error.userText("Der Import hat nicht geklappt."), actionTitle: nil, action: nil)
             }
-        }
+        }) { $0.createMap(title: doc.title, id: doc.id, map: doc, completion: $1) }
     }
 
     func downloadAllMapsZip(completion: @escaping (Result<Data, MindmapAPIError>) -> Void) {
@@ -1037,6 +1309,68 @@ final class AppState {
         }
         saveCurrentDocument()
         notifyChange()
+    }
+
+    // MARK: - Changes the Server Does Not Take (DESIGN.md §8.1)
+
+    /// Copies keep their id over several attempts, so that a lost answer does not lead to a second copy.
+    private var copyIds: [String: String] = [:]
+
+    private func createCopy(
+        of version: MindmapDocument,
+        title: String,
+        completion: @escaping (Result<MindmapDocument, MindmapAPIError>) -> Void
+    ) {
+        guard let client = apiClient else { return completion(.failure(.invalidURL(serverURLString))) }
+        let key = "\(title) \(MapFingerprint.of(version))"
+        let id = copyIds[key] ?? MindmapIdentifiers.generateId(prefix: "map")
+        copyIds[key] = id
+        let finish: (Result<MindmapDocument, MindmapAPIError>) -> Void = { result in
+            DispatchQueue.main.async { completion(result) }
+        }
+        client.createMap(title: title, id: id, map: version) { result in
+            if case .failure(.alreadyExists) = result {
+                client.getMap(id: id, completion: finish)
+            } else {
+                finish(result)
+            }
+        }
+    }
+
+    /// The open map was deleted elsewhere: keeps the version on this Mac as a new map.
+    func saveOpenMapAsNew(completion: @escaping (_ problem: String?) -> Void) {
+        let local = currentDocument
+        createCopy(of: local, title: local.title) { [weak self] result in
+            guard let self = self else { return }
+            switch result {
+            case .success(let created):
+                self.forgetMap(id: local.id)
+                if self.currentDocument.id == local.id { self.showFromServer(created) }
+                self.loadLists()
+                self.notifyChange()
+                completion(nil)
+            case .failure(let error):
+                completion(error.userText("Das hat nicht geklappt."))
+            }
+        }
+    }
+
+    /// Drops the open map with everything unsent. Only for a decision of the user.
+    func discardOpenMap() {
+        forgetMap(id: currentDocument.id)
+        closeMap(showing: .loading)
+        openStartMap()
+        loadLists()
+        notifyChange()
+    }
+
+    /// `completion` gets nil if everything has arrived.
+    func retrySaving(completion: @escaping (_ problem: String?) -> Void) {
+        guard let saver = session?.saver else { return completion(nil) }
+        let mapId = currentDocument.id
+        saver.flush(mapId: mapId) { done in
+            completion(done ? nil : saver.state(mapId: mapId).error?.userText("Der Server nimmt diese Fassung nicht an.") ?? "Das hat nicht geklappt.")
+        }
     }
 
     // MARK: - Autosave & Conflict Resolution
@@ -1089,6 +1423,8 @@ final class AppState {
                 history.replaceCurrent(currentDocument)
             }
             serverMaps = MapList.updating(serverMaps, with: saved)
+            session?.cache.save(saved)
+            if listProblem != nil { checkServer(resending: false) }
         }
         let listed = mapSummaries
         updateMapList()
@@ -1096,7 +1432,10 @@ final class AppState {
         if saved != nil, !listed.elementsEqual(mapSummaries, by: { $0.id == $1.id && $0.title == $1.title && $0.nodeCount == $1.nodeCount }) {
             notifyChange()
         }
-        guard state.mapId == currentDocument.id else { return }
+        if state.mapId == currentDocument.id { refreshSaveStatus() }
+    }
+
+    private func refreshSaveStatus() {
         let before = saveStatus
         saveStatus = currentSaveStatus()
         guard saveStatus != before else { return }

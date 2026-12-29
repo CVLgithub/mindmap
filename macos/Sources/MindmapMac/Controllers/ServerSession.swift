@@ -7,12 +7,16 @@ final class ServerSession {
     let address: String
     let client: MindmapAPIClient
     let saver: MapSaver
+    let cache: MapCache
+    /// For settings that belong to this server.
+    var key: String { return LocalStorage.folderName(server: address) }
 
     /// Nil if the address is not a valid URL.
     init?(address: String) {
         guard let client = MindmapAPIClient(baseURLString: address) else { return nil }
         self.address = address
         self.client = client
+        cache = MapCache(server: address)
         let drafts = DraftCache(server: address)
         drafts.adoptDraftsWithoutServer()
         saver = MapSaver(transport: ClientTransport(client: client), store: drafts)
