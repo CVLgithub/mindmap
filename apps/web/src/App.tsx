@@ -44,7 +44,8 @@ import {
 } from './state/storage';
 import { computeEffectiveColors } from './utils/format';
 import { useTheme } from './state/useTheme';
-import { useMindmapSession, type SaveStatus } from './state/useMindmapSession';
+import { useMindmapSession, type HistoryStep, type SaveStatus } from './state/useMindmapSession';
+import { nodeAfterHistoryStep } from './state/treeSelection';
 import { StartScreen } from './components/StartScreen';
 import { TrashView } from './components/TrashView';
 import { Sidebar } from './components/Sidebar';
@@ -246,6 +247,8 @@ export function App(): React.ReactElement {
   );
 
   const dismissToast = useCallback(() => setToast(null), []);
+  // Offers to undo the last change, valid only until the next one
+  const undoToastIdRef = useRef<number | null>(null);
 
   const updateMapSummaryFromDoc = useCallback((saved: MindmapDocument) => {
     const meta = saveMapMetaFromDoc(saved);
@@ -275,6 +278,11 @@ export function App(): React.ReactElement {
     onMapCreated: updateMapSummaryFromDoc,
     onOnlineRecovered: () => {
       showToast('Verbindung wiederhergestellt · Gespeichert');
+    },
+    onDocumentChange: () => {
+      const undoToastId = undoToastIdRef.current;
+      undoToastIdRef.current = null;
+      if (undoToastId !== null) setToast((prev) => (prev?.id === undoToastId ? null : prev));
     },
     onHide: () => {
       // The editor stays open, the text must not depend on the page coming back
@@ -755,14 +763,25 @@ export function App(): React.ReactElement {
     return commitActiveEditIfAny();
   }, [commitActiveEditIfAny]);
 
+  /** Selects what an undo or redo changed and brings it into view. */
+  const showHistoryStep = useCallback(
+    (step: HistoryStep | null) => {
+      if (!step) return;
+      const nodeId = nodeAfterHistoryStep(step.before, step.after, selectedNodeId);
+      setSelectedNodeId(nodeId);
+      if (nodeId) window.setTimeout(() => canvasRef.current?.panToNode(nodeId), 40);
+    },
+    [selectedNodeId],
+  );
+
   const handleUndo = useCallback(() => {
     // An empty new node disappears with the commit, that already was the undo
-    if (commitActiveEditIfAny()) session.undo();
-  }, [commitActiveEditIfAny, session]);
+    if (commitActiveEditIfAny()) showHistoryStep(session.undo());
+  }, [commitActiveEditIfAny, session, showHistoryStep]);
 
   const handleRedo = useCallback(() => {
-    if (commitActiveEditIfAny()) session.redo();
-  }, [commitActiveEditIfAny, session]);
+    if (commitActiveEditIfAny()) showHistoryStep(session.redo());
+  }, [commitActiveEditIfAny, session, showHistoryStep]);
 
   const handleAddChild = useCallback(
     (parentId?: string) => {
@@ -804,13 +823,15 @@ export function App(): React.ReactElement {
           {
             actionLabel: 'Rückgängig',
             onAction: () => {
-              session.undo();
+              // Another change in the meantime has closed this offer
+              if (undoToastIdRef.current !== null) showHistoryStep(session.undo());
             },
           },
         );
+        undoToastIdRef.current = toastIdRef.current;
       }
     },
-    [activeDoc, endEdit, selectedNodeId, session, showToast],
+    [activeDoc, endEdit, selectedNodeId, session, showHistoryStep, showToast],
   );
 
   const handleDuplicateNode = useCallback(

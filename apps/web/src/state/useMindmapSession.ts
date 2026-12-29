@@ -42,6 +42,7 @@ import {
 } from './storage';
 import { MapSaver, type ConflictState, type SaveState, type SaveStatus } from './mapSaver';
 import { applyNodeText, type OpenEdit } from './nodeText';
+import { nodeAfterDelete } from './treeSelection';
 import { formatDayMonth, pickNextBranchColor } from '../utils/format';
 
 export type { ConflictState, SaveStatus } from './mapSaver';
@@ -50,6 +51,8 @@ export interface SessionCallbacks {
   onMapSaved?: (doc: MindmapDocument) => void;
   onMapCreated?: (doc: MindmapDocument) => void;
   onOnlineRecovered?: () => void;
+  /** The user changed the open document, or another one was opened. */
+  onDocumentChange?: () => void;
   /** The page is about to be hidden or closed: last chance to hand over an open draft. */
   onHide?: () => void;
 }
@@ -60,6 +63,12 @@ export interface MapNeedingDecision {
   title: string;
   status: SaveStatus;
   rejectedWith: number | null;
+}
+
+/** A step of undo or redo. */
+export interface HistoryStep {
+  before: MindmapDocument;
+  after: MindmapDocument;
 }
 
 export function useMindmapSession(callbacks: SessionCallbacks) {
@@ -195,6 +204,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
       saveOfflineCache(laidOut);
       showSaveState(saver.state(loaded.id));
       setLoading(false);
+      callbacksRef.current.onDocumentChange?.();
     },
     [saver, showSaveState, syncUndoFlags],
   );
@@ -272,44 +282,32 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
       setDoc(next);
       syncUndoFlags();
       saver.change(next);
+      callbacksRef.current.onDocumentChange?.();
       return next;
     },
     [saver, syncUndoFlags],
   );
 
-  const undo = useCallback((): MindmapDocument | null => {
-    const h = historyRef.current;
-    if (!h || !h.canUndo) return null;
-    const prev = h.undo();
-    if (!prev) return null;
-    const synced: MindmapDocument = {
-      ...prev,
-      revision: expectedRevisionRef.current,
-    };
-    h.replacePresent(synced);
-    latestDocRef.current = synced;
-    setDoc(synced);
-    syncUndoFlags();
-    saver.change(synced);
-    return synced;
-  }, [saver, syncUndoFlags]);
-
-  const redo = useCallback((): MindmapDocument | null => {
-    const h = historyRef.current;
-    if (!h || !h.canRedo) return null;
-    const next = h.redo();
-    if (!next) return null;
-    const synced: MindmapDocument = {
-      ...next,
-      revision: expectedRevisionRef.current,
-    };
-    h.replacePresent(synced);
-    latestDocRef.current = synced;
-    setDoc(synced);
-    syncUndoFlags();
-    saver.change(synced);
-    return synced;
-  }, [saver, syncUndoFlags]);
+  const stepHistory = useCallback(
+    (direction: 'undo' | 'redo'): HistoryStep | null => {
+      const history = historyRef.current;
+      if (!history) return null;
+      const before = history.present;
+      const target = direction === 'undo' ? history.undo() : history.redo();
+      if (!target) return null;
+      const after: MindmapDocument = { ...target, revision: expectedRevisionRef.current };
+      history.replacePresent(after);
+      latestDocRef.current = after;
+      setDoc(after);
+      syncUndoFlags();
+      saver.change(after);
+      callbacksRef.current.onDocumentChange?.();
+      return { before, after };
+    },
+    [saver, syncUndoFlags],
+  );
+  const undo = useCallback(() => stepHistory('undo'), [stepHistory]);
+  const redo = useCallback(() => stepHistory('redo'), [stepHistory]);
 
   // Measured size feedback from ResizeObserver: updates layout WITHOUT pushing history or dirtying save
   const applyMeasuredSizes = useCallback((updates: Array<{ id: string; size: Size }>) => {
@@ -394,6 +392,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
         latestDocRef.current = history.present;
         setDoc(history.present);
         saver.change(history.present);
+        callbacksRef.current.onDocumentChange?.();
       }
       syncUndoFlags();
       return kept;
@@ -449,12 +448,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
         const afterCount = Object.keys(next.nodes).length;
         removedChildrenCount = Math.max(0, beforeCount - afterCount - 1);
 
-        if (target.parentId && next.nodes[target.parentId]) {
-          const parent = next.nodes[target.parentId]!;
-          nextSelectId = parent.childIds[0] ?? parent.id;
-        } else {
-          nextSelectId = next.rootId;
-        }
+        nextSelectId = nodeAfterDelete(current, nodeId);
         return next;
       });
 
