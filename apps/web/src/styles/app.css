@@ -3057,6 +3057,35 @@ textarea:focus-visible {
   object-fit: contain;
 }
 
+/* Same size as the image that takes its place */
+.mm-upload-tile {
+  position: relative;
+  flex-direction: column;
+  gap: 4px;
+  background: var(--mm-surface-subtle);
+  color: var(--mm-text-secondary);
+  font-size: var(--mm-text-meta);
+}
+
+.mm-upload-tile:not(.is-failed) span {
+  animation: mm-pulse-saving 1.6s ease-in-out infinite;
+}
+
+.mm-upload-tile.is-failed {
+  border-color: var(--mm-danger);
+}
+
+.mm-upload-dismiss {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+}
+
 .mm-inspector-thumbs {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

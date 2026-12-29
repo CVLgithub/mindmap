@@ -52,6 +52,99 @@ describe('Etappe 3–5 Server Features (Assets, Paperless, Search, ZIP, History 
     await fs.rm(tmpDir, { recursive: true, force: true });
   });
 
+  describe('images belong to their map', () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><circle cx="5" cy="5" r="4"/></svg>';
+    let app: Awaited<ReturnType<typeof buildApp>>;
+
+    const post = async (url: string, payload: Record<string, unknown>) => {
+      const res = await app.inject({ method: 'POST', url, payload });
+      expect(res.statusCode).toBe(201);
+      return res.json();
+    };
+    const save = async (map: MindmapDocument): Promise<MindmapDocument> => {
+      const res = await app.inject({
+        method: 'PUT',
+        url: `/api/maps/${map.id}`,
+        payload: { map, expectedRevision: map.revision },
+      });
+      expect(res.statusCode).toBe(200);
+      return res.json().map;
+    };
+    const image = (mapId: string, filename: string) =>
+      app.inject({ method: 'GET', url: `/api/maps/${mapId}/assets/${filename}` });
+    const remove = (mapId: string, filename: string) =>
+      app.inject({ method: 'DELETE', url: `/api/maps/${mapId}/assets/${filename}` });
+
+    /** A map with one image on the root node, and a second file that no node shows. */
+    const mapWithImage = async (): Promise<MindmapDocument> => {
+      const { map } = await post('/api/maps', { id: 'physik', title: 'Physik' });
+      const { attachment } = await post('/api/maps/physik/assets', { svg, filename: 'pendel.svg' });
+      await post('/api/maps/physik/assets', { svg, filename: 'lose.svg' });
+      map.nodes[map.rootId].attachments = [attachment];
+      return save(map);
+    };
+
+    beforeEach(async () => {
+      app = await buildApp({ dataDir: tmpDir });
+    });
+    afterEach(() => app.close());
+
+    it('a copy of a map has its own copies of the images it shows', async () => {
+      const source = await mapWithImage();
+      const { map: copy } = await post('/api/maps', { title: 'Physik (Kopie)', map: source });
+      expect(copy.id).not.toBe('physik');
+      expect((await image(copy.id, 'pendel.svg')).body).toBe(svg);
+      expect((await image(copy.id, 'lose.svg')).statusCode).toBe(404);
+
+      // Independent: changing or deleting the original leaves the copy alone
+      await app.inject({
+        method: 'PUT',
+        url: '/api/maps/physik/assets/pendel.svg',
+        payload: { svg: '<svg></svg>' },
+      });
+      const { trashed } = (await app.inject({ method: 'DELETE', url: '/api/maps/physik' })).json();
+      await app.inject({ method: 'DELETE', url: `/api/trash/${trashed.id}` });
+      expect((await image(copy.id, 'pendel.svg')).body).toBe(svg);
+    });
+
+    it('a map saved again after it was deleted elsewhere gets its images from the trash', async () => {
+      const source = await mapWithImage();
+      await app.inject({ method: 'DELETE', url: '/api/maps/physik' });
+      const { map: copy } = await post('/api/maps', { title: 'Physik', map: source });
+      expect((await image(copy.id, 'pendel.svg')).body).toBe(svg);
+    });
+
+    it('a copy works although a file or the whole source is missing', async () => {
+      const source = await mapWithImage();
+      await fs.unlink(path.join(tmpDir, 'physik', 'assets', 'pendel.svg'));
+      const { map: copy } = await post('/api/maps', { title: 'Kopie', map: source });
+      expect((await image(copy.id, 'pendel.svg')).statusCode).toBe(404);
+      const { map: other } = await post('/api/maps', {
+        title: 'Fremd',
+        map: { ...source, id: 'nie-gesehen' },
+      });
+      expect(Object.keys(other.nodes)).toEqual(Object.keys(source.nodes));
+    });
+
+    it('keeps a file while the map or an older version shows it, for undo and history', async () => {
+      const map = await mapWithImage();
+      expect((await remove('physik', 'pendel.svg')).json()).toEqual({
+        deleted: 'pendel.svg',
+        kept: true,
+      });
+      map.nodes[map.rootId]!.attachments = [];
+      await save(map);
+      expect((await remove('physik', 'pendel.svg')).json().kept).toBe(true);
+      expect((await image('physik', 'pendel.svg')).body).toBe(svg);
+
+      expect((await remove('physik', 'lose.svg')).json()).toEqual({
+        deleted: 'lose.svg',
+        kept: false,
+      });
+      expect((await image('physik', 'lose.svg')).statusCode).toBe(404);
+    });
+  });
+
   it('uploads images via multipart, saves & updates SVG sketches, serves headers, blocks traversal, and deletes assets', async () => {
     const app = await buildApp({ dataDir: tmpDir });
     try {

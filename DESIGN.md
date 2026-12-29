@@ -828,6 +828,12 @@ Alle Dialoge und Sheets nutzen `DialogShell`, alle Menüs `Menu`. Keine eigenen 
 - **Skizze:** Ist etwas gezeichnet, schließt ein Klick daneben nie, und Esc, ✕ und „Abbrechen“ fragen „Skizze verwerfen?“ mit „Weiterzeichnen“ (Fokus) und „Verwerfen“. Lässt sich eine Skizze nicht laden, sind Zeichnen und Speichern gesperrt („Erneut versuchen“). Weiterbearbeiten legt eine neue Datei an, die alte bleibt für Rückgängig und Verlauf. Grafiken ohne eigene Strichdaten lassen sich nur ansehen.
 - **Menü:** Der erste Eintrag hat den Fokus, ↑/↓ laufen um, Pos1/Ende, ↵. Esc, Tab, ein Klick daneben oder ein zweiter Klick auf den Auslöser schließen. Es ist immer nur eines offen, und keine Taste erreicht die Karte.
 
+### 8.6 Bilder hochladen und löschen (Web)
+
+- Ein Bild gehört zu der Map und dem Knoten, bei denen es gewählt wurde, auch wenn inzwischen eine andere Map offen ist. Dann nennt der Toast den Titel: „Bild zu „Titel“ hinzugefügt“.
+- Während des Hochladens steht im Knoten eine Kachel in der Größe des Bilds (136 × 84 px), in der Gliederung ein Chip. Schlägt es fehl, bleibt sie mit „Nicht hochgeladen“ und „Erneut versuchen“ stehen, bis jemand sie verwirft.
+- „Bild gelöscht“ und „Skizze gelöscht“ bieten „Rückgängig“ an. Die Datei bleibt auf dem Server, weil Rückgängig und frühere Stände sie brauchen.
+
 ---
 
 ## 9. Bewegung und Barrierefreiheit (Web)

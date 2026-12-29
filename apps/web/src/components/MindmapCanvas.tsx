@@ -45,6 +45,8 @@ import {
   hasUnescapedDollar,
   type FormulaSnippet,
 } from '../utils/math';
+import type { ImageUpload } from '../state/useImageUploads';
+import { UploadTiles } from './UploadTiles';
 import { RichNodeText } from './RichNodeText';
 import { IconCheck, IconDocument, IconNote } from './Icons';
 
@@ -95,6 +97,8 @@ export interface MindmapCanvasProps {
   ) => void;
   onCompleteConnect: (targetNodeId: string) => void;
   onSelectLink: (link: CrossLink) => void;
+  /** Images on their way to the server, by node. */
+  uploads: ReadonlyMap<string, ImageUpload[]>;
   onOpenAttachment: (nodeId: string, attachment: NodeAttachment) => void;
   onNodeContextMenu: (nodeId: string, x: number, y: number) => void;
   onMeasuredSizes: (updates: Array<{ id: string; size: Size }>) => void;
@@ -210,6 +214,7 @@ const EMPTY_NODE_LABEL = 'Neuer Knoten';
 interface NodeCardProps {
   mapId: string;
   node: MindmapNode;
+  uploads: ImageUpload[] | undefined;
   depth: number;
   effectiveColor: NodeColorId | null;
   progress: TaskProgress;
@@ -241,6 +246,7 @@ interface NodeCardProps {
 const NodeCard = React.memo(function NodeCard({
   mapId,
   node,
+  uploads,
   depth,
   effectiveColor,
   progress,
@@ -502,7 +508,7 @@ const NodeCard = React.memo(function NodeCard({
       </div>
 
       {/* Etappe 3: Attachment Thumbnails (Images & SVG Sketches) */}
-      {node.attachments.length > 0 && (
+      {(node.attachments.length > 0 || uploads) && (
         <div
           className="mm-node-attachments"
           onPointerDown={(e) => e.stopPropagation()}
@@ -530,6 +536,7 @@ const NodeCard = React.memo(function NodeCard({
               </button>
             );
           })}
+          {uploads && <UploadTiles uploads={uploads} />}
         </div>
       )}
 
@@ -603,6 +610,7 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
       onMoveNode,
       onCompleteConnect,
       onSelectLink,
+      uploads,
       onOpenAttachment,
       onNodeContextMenu,
       onMeasuredSizes,
@@ -1828,6 +1836,7 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
                 key={id}
                 mapId={doc.id}
                 node={node}
+                uploads={uploads.get(id)}
                 depth={depth}
                 effectiveColor={effectiveColor}
                 progress={progress}

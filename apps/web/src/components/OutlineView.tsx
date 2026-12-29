@@ -9,6 +9,7 @@ import {
   computeEffectiveColors,
   getBranchDotVar,
 } from '../utils/format';
+import type { ImageUpload } from '../state/useImageUploads';
 import { indentTarget, outdentTarget } from '../state/treeSelection';
 import { isWindowBlur } from '../utils/editorBlur';
 import {
@@ -57,6 +58,7 @@ export interface OutlineViewProps {
   onToggleCollapse: (nodeId: string) => void;
   onMoveNode: (nodeId: string, newParentId: string, insertIndex?: number) => void;
   onDeleteNode: (nodeId: string) => void;
+  uploads: ReadonlyMap<string, ImageUpload[]>;
   onOpenAttachment: (nodeId: string, attachment: NodeAttachment) => void;
 }
 
@@ -79,6 +81,7 @@ export function OutlineView({
   onToggleCollapse,
   onMoveNode,
   onDeleteNode,
+  uploads,
   onOpenAttachment,
 }: OutlineViewProps): React.ReactElement {
   const [draft, setDraft] = useState('');
@@ -366,7 +369,9 @@ export function OutlineView({
 
                   {/* Attachments & Paperless chips visible in Outline */}
                   {!isEditing &&
-                    (node.attachments.length > 0 || node.paperlessLinks.length > 0) && (
+                    (node.attachments.length > 0 ||
+                      node.paperlessLinks.length > 0 ||
+                      uploads.has(node.id)) && (
                       <div className="mm-outline-chips">
                         {node.attachments.map((att) => (
                           <button
@@ -381,6 +386,23 @@ export function OutlineView({
                             <IconImage size={12} />
                             <span className="mm-node-chip-text">
                               {att.alt || (att.type === 'sketch' ? 'Skizze' : 'Bild')}
+                            </span>
+                          </button>
+                        ))}
+                        {uploads.get(node.id)?.map((upload) => (
+                          <button
+                            key={upload.id}
+                            type="button"
+                            className="mm-node-chip"
+                            aria-disabled={!upload.failed}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (upload.failed) upload.retry();
+                            }}
+                          >
+                            <IconImage size={12} />
+                            <span className="mm-node-chip-text">
+                              {upload.failed ? 'Nicht hochgeladen · Erneut versuchen' : 'Lädt hoch…'}
                             </span>
                           </button>
                         ))}

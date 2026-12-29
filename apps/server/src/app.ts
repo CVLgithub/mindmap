@@ -368,8 +368,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   app.delete<{ Params: { id: string; filename: string } }>(
     '/api/maps/:id/assets/:filename',
     async (request) => {
-      await storage.deleteAsset(request.params.id, request.params.filename);
-      return { deleted: request.params.filename };
+      const removed = await storage.deleteAsset(request.params.id, request.params.filename);
+      return { deleted: request.params.filename, kept: !removed };
     },
   );
 

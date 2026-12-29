@@ -378,15 +378,6 @@ export async function createSketchAsset(
   );
 }
 
-export async function deleteAsset(mapId: string, filename: string): Promise<void> {
-  await requestJson<{ deleted: string }>(
-    `/api/maps/${encodeURIComponent(mapId)}/assets/${encodeURIComponent(filename)}`,
-    {
-      method: 'DELETE',
-    },
-  );
-}
-
 // ---------- Paperless-ngx Read-Only Proxy (Etappe 4) ----------
 export async function getPaperlessStatus(): Promise<PaperlessStatusResponse> {
   return requestJson<PaperlessStatusResponse>('/api/paperless/status');

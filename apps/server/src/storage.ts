@@ -114,6 +114,13 @@ export interface UpdateAssetResult {
   url: string;
 }
 
+/** File names of all images and sketches a version of a map shows. */
+function referencedAssets(doc: MindmapDocument): Set<string> {
+  return new Set(
+    Object.values(doc.nodes).flatMap((node) => node.attachments.map((att) => att.filename)),
+  );
+}
+
 /**
  * Writes a file atomically: temp file in same directory -> fsync -> close -> rename.
  * Cleans up the temporary file if any step fails.
@@ -469,12 +476,14 @@ export class FileSystemStorage {
       }
 
       let doc: MindmapDocument;
+      let copiedFrom: string | null = null;
       if (input.map !== undefined) {
         const validation = validateDocument(input.map);
         if (!validation.valid) {
           throw new ValidationError('Invalid map payload.', validation.errors);
         }
         const supplied = input.map as MindmapDocument;
+        copiedFrom = supplied.id;
         const now = new Date().toISOString();
         doc = computeLayout({
           ...supplied,
@@ -491,9 +500,50 @@ export class FileSystemStorage {
         });
       }
 
-      await this.writeMapFiles(mapDir, doc);
+      try {
+        if (copiedFrom) await this.copyAssets(copiedFrom, mapDir, doc);
+        await this.writeMapFiles(mapDir, doc);
+      } catch (err) {
+        await fs.rm(mapDir, { recursive: true, force: true });
+        throw err;
+      }
       return doc;
     });
+  }
+
+  /**
+   * A map created from another one (duplicate, second version after a conflict) gets its own copies of
+   * the images it shows. If the other map was deleted, they come from the trash.
+   */
+  private async copyAssets(
+    sourceId: string,
+    targetDir: string,
+    doc: MindmapDocument,
+  ): Promise<void> {
+    const filenames = [...referencedAssets(doc)].filter((name) =>
+      SAFE_ASSET_FILENAME_PATTERN.test(name),
+    );
+    if (filenames.length === 0) return;
+
+    const trashed = (await this.listTrash()).filter((item) => item.originalId === sourceId);
+    const sourceDirs = [
+      this.resolveMapDir(sourceId),
+      ...trashed.map((item) => this.resolveTrashDir(item.id)),
+    ];
+    await fs.mkdir(path.join(targetDir, ASSETS_DIR_NAME), { recursive: true });
+    for (const filename of filenames) {
+      for (const sourceDir of sourceDirs) {
+        try {
+          await fs.copyFile(
+            this.resolveAssetFile(sourceDir, filename),
+            this.resolveAssetFile(targetDir, filename),
+          );
+          break;
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+        }
+      }
+    }
   }
 
   async getMap(id: string): Promise<MindmapDocument> {
@@ -904,17 +954,25 @@ export class FileSystemStorage {
     return { buffer, mimeType };
   }
 
-  async deleteAsset(mapId: string, filename: string): Promise<void> {
+  /**
+   * Returns false if the file stays: undo and older versions would show a broken image without it. Apps
+   * ask for this before they save the map without the image, so the current version counts as well.
+   */
+  async deleteAsset(mapId: string, filename: string): Promise<boolean> {
     assertValidEntityId(mapId, 'map id');
     assertValidAssetFilename(filename);
 
     return this.withLock(`asset:${mapId}`, async () => {
       const mapDir = this.resolveMapDir(mapId);
-      await this.readMapJson(path.join(mapDir, MAP_JSON_FILE));
+      const current = await this.readMapJson(path.join(mapDir, MAP_JSON_FILE));
 
       const targetPath = this.resolveAssetFile(mapDir, filename);
+      if (referencedAssets(current).has(filename) || (await this.historyUses(mapDir, filename))) {
+        return false;
+      }
       try {
         await fs.unlink(targetPath);
+        return true;
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
           throw new NotFoundError(`Asset "${filename}" not found.`);
@@ -922,6 +980,21 @@ export class FileSystemStorage {
         throw err;
       }
     });
+  }
+
+  private async historyUses(mapDir: string, filename: string): Promise<boolean> {
+    const historyDir = path.join(mapDir, HISTORY_DIR_NAME);
+    if (!(await pathExists(historyDir))) return false;
+    for (const name of await fs.readdir(historyDir)) {
+      if (!name.endsWith('.json') || name.startsWith('.')) continue;
+      try {
+        const doc = await this.readMapJson(path.join(historyDir, name));
+        if (referencedAssets(doc).has(filename)) return true;
+      } catch {
+        // An unreadable version cannot be restored either
+      }
+    }
+    return false;
   }
 
   /**

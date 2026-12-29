@@ -18,14 +18,12 @@ import {
   assetUrl,
   createMap,
   createSketchAsset,
-  deleteAsset,
   deleteMap,
   deleteTrashPermanently,
   getMap,
   listMaps,
   listTrash,
   restoreTrash,
-  uploadImageAsset,
   type MapSummary,
   type TrashItem,
 } from './api/client';
@@ -52,6 +50,7 @@ import {
   visibleNode,
 } from './state/treeSelection';
 import { addAttachment, replaceAttachment } from './state/attachments';
+import { useImageUploads } from './state/useImageUploads';
 import { JUMP_MIN_ZOOM } from './utils/camera';
 import { MAX_PASTE_LINES, parsePastedText } from './utils/pasteText';
 import { DOCK_BAR_HEIGHT, placeDock } from './utils/dock';
@@ -172,7 +171,8 @@ export function App(): React.ReactElement {
   const [importExportOpen, setImportExportOpen] = useState<boolean>(false);
   const [historyOpen, setHistoryOpen] = useState<boolean>(false);
 
-  const imageUploadNodeIdRef = useRef<string | null>(null);
+  /** Where the image goes that is being picked. */
+  const imageTargetRef = useRef<{ mapId: string; nodeId: string } | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -837,6 +837,21 @@ export function App(): React.ReactElement {
     [activeDoc, beginNewNode, commitBeforeAdding, selectedNodeId, session],
   );
 
+  /** Reports a deletion that was just made and offers to undo exactly that. */
+  const showUndoToast = useCallback(
+    (message: string) => {
+      showToast(message, {
+        actionLabel: 'Rückgängig',
+        onAction: () => {
+          // Another change in the meantime has closed this offer
+          if (undoToastIdRef.current !== null) showHistoryStep(session.undo());
+        },
+      });
+      undoToastIdRef.current = toastIdRef.current;
+    },
+    [session, showHistoryStep, showToast],
+  );
+
   const handleDeleteNode = useCallback(
     (nodeId?: string) => {
       if (!activeDoc) return;
@@ -846,20 +861,10 @@ export function App(): React.ReactElement {
       const { nextSelectId, removedChildrenCount } = session.deleteNodeById(targetId);
       setSelectedNodeId(nextSelectId);
       if (removedChildrenCount > 0) {
-        showToast(
-          `Knoten und ${removedChildrenCount} Unterknoten gelöscht`,
-          {
-            actionLabel: 'Rückgängig',
-            onAction: () => {
-              // Another change in the meantime has closed this offer
-              if (undoToastIdRef.current !== null) showHistoryStep(session.undo());
-            },
-          },
-        );
-        undoToastIdRef.current = toastIdRef.current;
+        showUndoToast(`Knoten und ${removedChildrenCount} Unterknoten gelöscht`);
       }
     },
-    [activeDoc, endEdit, selectedNodeId, session, showHistoryStep, showToast],
+    [activeDoc, endEdit, selectedNodeId, session, showUndoToast],
   );
 
   const handleDuplicateNode = useCallback(
@@ -939,21 +944,30 @@ export function App(): React.ReactElement {
   }, [activeSearchMatchId, revealNode, searchOpen]);
 
   // ---------- Etappe 3: Image Upload, Clipboard Paste & Sketch Handlers ----------
-  const handleUploadImageFile = useCallback(
-    async (nodeId: string, file: File | Blob, sourceLabel = 'Bild angehängt') => {
-      if (!activeDoc) return;
-      try {
-        const res = await uploadImageAsset(activeDoc.id, file);
-        await session.changeMap(activeDoc.id, (doc) => addAttachment(doc, nodeId, res.attachment));
-        showToast(sourceLabel);
-      } catch (err) {
-        showToast(
-          err instanceof Error ? err.message : 'Bild konnte nicht hochgeladen werden.',
-        );
-      }
+  const mapLabel = (mapId: string) =>
+    mapId === session.doc?.id
+      ? null
+      : `„${maps.find((m) => m.id === mapId)?.title ?? 'Andere Mindmap'}“`;
+
+  const { start: uploadImage, uploadsOf } = useImageUploads({
+    changeMap: session.changeMap,
+    onAdded: (mapId) => {
+      const label = mapLabel(mapId);
+      showToast(label ? `Bild zu ${label} hinzugefügt` : 'Bild hinzugefügt');
     },
-    [activeDoc, session, showToast],
-  );
+    onRejected: (mapId, message) => {
+      const label = mapLabel(mapId);
+      showToast(label ? `${label}: ${message}` : message);
+    },
+    onFailed: ({ mapId, retry }) => {
+      const label = mapLabel(mapId);
+      showToast(label ? `Bild für ${label} nicht hochgeladen` : 'Bild nicht hochgeladen', {
+        actionLabel: 'Erneut versuchen',
+        onAction: retry,
+      });
+    },
+  });
+  const uploads = uploadsOf(session.doc?.id ?? null);
 
   const openSketch = useCallback(
     (nodeId: string, existing: NodeAttachment | null = null) => {
@@ -980,30 +994,23 @@ export function App(): React.ReactElement {
     showToast('Skizze gespeichert');
   };
 
-  const triggerImagePicker = useCallback((nodeId: string, useCamera: boolean) => {
-    imageUploadNodeIdRef.current = nodeId;
-    if (useCamera) {
-      cameraInputRef.current?.click();
-    } else {
-      imageInputRef.current?.click();
-    }
-  }, []);
-
-  const handleDeleteAttachment = useCallback(
-    async (nodeId: string, attachment: NodeAttachment) => {
+  const triggerImagePicker = useCallback(
+    (nodeId: string, useCamera: boolean) => {
       if (!activeDoc) return;
-      session.removeNodeAttachment(nodeId, attachment.id);
-      setLightboxState((prev) =>
-        prev && prev.attachment.id === attachment.id ? null : prev,
-      );
-      try {
-        await deleteAsset(activeDoc.id, attachment.filename);
-      } catch {
-        /* non-fatal if already removed or offline */
-      }
-      showToast('Anhang entfernt');
+      imageTargetRef.current = { mapId: activeDoc.id, nodeId };
+      (useCamera ? cameraInputRef : imageInputRef).current?.click();
     },
-    [activeDoc, session, showToast],
+    [activeDoc],
+  );
+
+  /** The file stays on the server: undo and older versions need it. */
+  const handleDeleteAttachment = useCallback(
+    (nodeId: string, attachment: NodeAttachment) => {
+      session.removeNodeAttachment(nodeId, attachment.id);
+      setLightboxState(null);
+      showUndoToast(attachment.type === 'sketch' ? 'Skizze gelöscht' : 'Bild gelöscht');
+    },
+    [session, showUndoToast],
   );
 
   const handlePasteText = useCallback(
@@ -1042,11 +1049,7 @@ export function App(): React.ReactElement {
           const blob = item.getAsFile();
           if (blob) {
             e.preventDefault();
-            void handleUploadImageFile(
-              selectedNodeId,
-              blob,
-              'Bild aus Zwischenablage eingefügt',
-            );
+            uploadImage(activeDoc.id, selectedNodeId, blob);
             return;
           }
         }
@@ -1064,8 +1067,8 @@ export function App(): React.ReactElement {
     contextMenu,
     editingNodeId,
     handlePasteText,
-    handleUploadImageFile,
     selectedNodeId,
+    uploadImage,
     view,
   ]);
 
@@ -1484,10 +1487,8 @@ export function App(): React.ReactElement {
                 onChange={(e) => {
                   const file = e.target.files?.[0];
                   e.target.value = '';
-                  const targetNode = imageUploadNodeIdRef.current ?? selectedNodeId;
-                  if (file && targetNode) {
-                    void handleUploadImageFile(targetNode, file);
-                  }
+                  const target = imageTargetRef.current;
+                  if (file && target) uploadImage(target.mapId, target.nodeId, file);
                 }}
               />
               <input
@@ -1499,10 +1500,8 @@ export function App(): React.ReactElement {
                 onChange={(e) => {
                   const file = e.target.files?.[0];
                   e.target.value = '';
-                  const targetNode = imageUploadNodeIdRef.current ?? selectedNodeId;
-                  if (file && targetNode) {
-                    void handleUploadImageFile(targetNode, file, 'Foto angehängt');
-                  }
+                  const target = imageTargetRef.current;
+                  if (file && target) uploadImage(target.mapId, target.nodeId, file);
                 }}
               />
 
@@ -1537,6 +1536,7 @@ export function App(): React.ReactElement {
                   }
                   onCompleteConnect={handleCompleteConnect}
                   onSelectLink={(link) => setEditingCrossLink(link)}
+                  uploads={uploads}
                   onOpenAttachment={(nodeId, attachment) =>
                     setLightboxState({ nodeId, attachment })
                   }
@@ -1570,6 +1570,7 @@ export function App(): React.ReactElement {
                     session.moveNodeTo(nid, newParentId, idx)
                   }
                   onDeleteNode={(nid) => handleDeleteNode(nid)}
+                  uploads={uploads}
                   onOpenAttachment={(nodeId, attachment) =>
                     setLightboxState({ nodeId, attachment })
                   }
@@ -1793,9 +1794,7 @@ export function App(): React.ReactElement {
                       setLightboxState({ nodeId, attachment })
                     }
                     onEditSketch={openSketch}
-                    onDeleteAttachment={(nodeId, attachment) =>
-                      void handleDeleteAttachment(nodeId, attachment)
-                    }
+                    onDeleteAttachment={handleDeleteAttachment}
                     onOpenPaperless={(id) => setPaperlessNodeId(id)}
                     onRemovePaperlessLink={(nodeId, docId) => {
                       session.removeNodePaperlessLink(nodeId, docId);
@@ -1889,7 +1888,7 @@ export function App(): React.ReactElement {
                 }}
                 onDelete={(att) => {
                   if (!lightboxState) return;
-                  void handleDeleteAttachment(lightboxState.nodeId, att);
+                  handleDeleteAttachment(lightboxState.nodeId, att);
                 }}
               />
 
