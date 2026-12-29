@@ -968,3 +968,261 @@ final class ConfirmDialogController: NSWindowController {
         onDecision(confirmed)
     }
 }
+
+// MARK: - Rename Map Sheet (Sidebar Context Menu, S6-09)
+
+final class RenameMapSheetController: NSWindowController {
+    private let nameField: PaddedTextFieldBox
+    private let onSave: (String) -> Void
+    private let onDismiss: () -> Void
+
+    init(
+        currentTitle: String,
+        onSave: @escaping (String) -> Void,
+        onDismiss: @escaping () -> Void
+    ) {
+        self.onSave = onSave
+        self.onDismiss = onDismiss
+        self.nameField = PaddedTextFieldBox(placeholder: "Titel der Mindmap", isOnGlass: true)
+        let panel = CustomDialogPanel(size: NSSize(width: 400, height: 176), title: "Mindmap umbenennen")
+        super.init(window: panel)
+
+        panel.onCancel = { [weak self] in self?.closeSheet() }
+        panel.onConfirm = { [weak self] in self?.submit() }
+
+        let surface = CustomDialogSurface(frame: NSRect(x: 0, y: 0, width: 400, height: 176))
+        panel.contentView = surface
+        let content = surface.contentView
+
+        let titleLabel = NSTextField(labelWithString: "Mindmap umbenennen")
+        titleLabel.font = NSFont.systemFont(ofSize: 16, weight: .bold)
+        titleLabel.textColor = MindmapTheme.textOnGlass
+        titleLabel.isSelectable = false
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        nameField.stringValue = currentTitle
+        nameField.translatesAutoresizingMaskIntoConstraints = false
+        nameField.onReturn = { [weak self] in self?.submit() }
+        nameField.onEscape = { [weak self] in self?.closeSheet() }
+
+        let cancelBtn = CustomButton(title: "Abbrechen", style: .pillNeutral, cornerRadius: 17) { [weak self] in
+            self?.closeSheet()
+        }
+        let saveBtn = CustomButton(title: "Umbenennen", style: .pillPrimary, cornerRadius: 17) { [weak self] in
+            self?.submit()
+        }
+        for btn in [cancelBtn, saveBtn] {
+            btn.horizontalPadding = 16
+            btn.translatesAutoresizingMaskIntoConstraints = false
+            btn.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        }
+
+        for view in [titleLabel, nameField, cancelBtn, saveBtn] {
+            content.addSubview(view)
+        }
+
+        NSLayoutConstraint.activate([
+            titleLabel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+            titleLabel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            titleLabel.topAnchor.constraint(equalTo: content.topAnchor, constant: 22),
+
+            nameField.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+            nameField.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            nameField.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 14),
+            nameField.heightAnchor.constraint(equalToConstant: 34),
+
+            saveBtn.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            saveBtn.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20),
+
+            cancelBtn.trailingAnchor.constraint(equalTo: saveBtn.leadingAnchor, constant: -8),
+            cancelBtn.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20)
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
+
+    func present(from host: NSWindow) {
+        guard let panel = window as? CustomDialogPanel else { return }
+        panel.beginAsSheet(of: host, completion: nil)
+        panel.makeFirstResponder(nameField.textField)
+        nameField.textField.currentEditor()?.selectAll(nil)
+    }
+
+    private func submit() {
+        let trimmed = nameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        onSave(trimmed)
+        closeSheet()
+    }
+
+    private func closeSheet() {
+        if let win = window, let parent = win.sheetParent {
+            parent.endSheet(win)
+        } else {
+            window?.close()
+        }
+        onDismiss()
+    }
+}
+
+// MARK: - Trash Preview Sheet (S6-09, reuses TreePreviewView from S6-06)
+
+final class TrashPreviewSheetController: NSWindowController {
+    private let item: TrashItem
+    private let loadDocument: (@escaping (Result<MindmapDocument, MindmapAPIError>) -> Void) -> Void
+    private let onRestore: () -> Void
+    private let onDelete: () -> Void
+    private let onDismiss: () -> Void
+
+    private let previewContainer = NSView()
+    private let statusLabel = NSTextField(wrappingLabelWithString: "Vorschau wird geladen…")
+    private var previewView: TreePreviewView?
+
+    init(
+        item: TrashItem,
+        loadDocument: @escaping (@escaping (Result<MindmapDocument, MindmapAPIError>) -> Void) -> Void,
+        onRestore: @escaping () -> Void,
+        onDelete: @escaping () -> Void,
+        onDismiss: @escaping () -> Void
+    ) {
+        self.item = item
+        self.loadDocument = loadDocument
+        self.onRestore = onRestore
+        self.onDelete = onDelete
+        self.onDismiss = onDismiss
+
+        let panel = CustomDialogPanel(size: NSSize(width: 560, height: 480), title: item.title)
+        super.init(window: panel)
+
+        panel.onCancel = { [weak self] in self?.closeSheet() }
+
+        let surface = CustomDialogSurface(frame: NSRect(x: 0, y: 0, width: 560, height: 480))
+        panel.contentView = surface
+        let content = surface.contentView
+
+        let titleLabel = NSTextField(labelWithString: item.title)
+        titleLabel.font = NSFont.systemFont(ofSize: 17, weight: .bold)
+        titleLabel.textColor = MindmapTheme.textOnGlass
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.isSelectable = false
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "de_DE")
+        fmt.dateFormat = "dd.MM.yyyy, HH:mm"
+        let deletedText: String
+        if let date = MindmapIdentifiers.parseISOTimestamp(item.deletedAt) {
+            deletedText = "Gelöscht am \(fmt.string(from: date)) · \(item.nodeCount) Knoten"
+        } else {
+            deletedText = "\(item.nodeCount) Knoten"
+        }
+        let subtitleLabel = NSTextField(labelWithString: deletedText)
+        subtitleLabel.font = NSFont.systemFont(ofSize: 12.5)
+        subtitleLabel.textColor = MindmapTheme.textOnGlassSecondary
+        subtitleLabel.isSelectable = false
+        subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        previewContainer.wantsLayer = true
+        previewContainer.layer?.cornerRadius = 12
+        previewContainer.layer?.masksToBounds = true
+        previewContainer.translatesAutoresizingMaskIntoConstraints = false
+
+        statusLabel.font = NSFont.systemFont(ofSize: 13)
+        statusLabel.textColor = MindmapTheme.textOnGlassSecondary
+        statusLabel.alignment = .center
+        statusLabel.isSelectable = false
+        statusLabel.translatesAutoresizingMaskIntoConstraints = false
+        previewContainer.addSubview(statusLabel)
+
+        let deleteBtn = CustomButton(title: "Endgültig löschen", style: .pillDanger, cornerRadius: 17) { [weak self] in
+            self?.closeSheet()
+            self?.onDelete()
+        }
+        let closeBtn = CustomButton(title: "Schließen", style: .pillNeutral, cornerRadius: 17) { [weak self] in
+            self?.closeSheet()
+        }
+        let restoreBtn = CustomButton(title: "Wiederherstellen", style: .pillPrimary, cornerRadius: 17) { [weak self] in
+            self?.closeSheet()
+            self?.onRestore()
+        }
+        for btn in [deleteBtn, closeBtn, restoreBtn] {
+            btn.horizontalPadding = 16
+            btn.translatesAutoresizingMaskIntoConstraints = false
+            btn.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        }
+
+        for view in [titleLabel, subtitleLabel, previewContainer, deleteBtn, closeBtn, restoreBtn] {
+            content.addSubview(view)
+        }
+
+        NSLayoutConstraint.activate([
+            titleLabel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+            titleLabel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            titleLabel.topAnchor.constraint(equalTo: content.topAnchor, constant: 22),
+
+            subtitleLabel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+            subtitleLabel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 4),
+
+            previewContainer.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+            previewContainer.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            previewContainer.topAnchor.constraint(equalTo: subtitleLabel.bottomAnchor, constant: 14),
+            previewContainer.bottomAnchor.constraint(equalTo: restoreBtn.topAnchor, constant: -16),
+
+            statusLabel.leadingAnchor.constraint(equalTo: previewContainer.leadingAnchor, constant: 16),
+            statusLabel.trailingAnchor.constraint(equalTo: previewContainer.trailingAnchor, constant: -16),
+            statusLabel.centerYAnchor.constraint(equalTo: previewContainer.centerYAnchor),
+
+            deleteBtn.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+            deleteBtn.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20),
+
+            restoreBtn.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            restoreBtn.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20),
+
+            closeBtn.trailingAnchor.constraint(equalTo: restoreBtn.leadingAnchor, constant: -8),
+            closeBtn.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20)
+        ])
+
+        loadPreview()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
+
+    func present(from host: NSWindow) {
+        guard let panel = window as? CustomDialogPanel else { return }
+        panel.beginAsSheet(of: host, completion: nil)
+    }
+
+    private func loadPreview() {
+        loadDocument { [weak self] result in
+            guard let self = self else { return }
+            switch result {
+            case .success(let doc):
+                self.statusLabel.isHidden = true
+                self.previewView?.removeFromSuperview()
+                let tree = TreePreviewView(document: doc, comparingWith: nil, mode: .plain)
+                tree.translatesAutoresizingMaskIntoConstraints = false
+                self.previewContainer.addSubview(tree)
+                NSLayoutConstraint.activate([
+                    tree.leadingAnchor.constraint(equalTo: self.previewContainer.leadingAnchor),
+                    tree.trailingAnchor.constraint(equalTo: self.previewContainer.trailingAnchor),
+                    tree.topAnchor.constraint(equalTo: self.previewContainer.topAnchor),
+                    tree.bottomAnchor.constraint(equalTo: self.previewContainer.bottomAnchor)
+                ])
+                self.previewView = tree
+            case .failure(let error):
+                self.statusLabel.isHidden = false
+                self.statusLabel.stringValue = error.userText("Vorschau konnte nicht geladen werden.")
+            }
+        }
+    }
+
+    private func closeSheet() {
+        if let win = window, let parent = win.sheetParent {
+            parent.endSheet(win)
+        } else {
+            window?.close()
+        }
+        onDismiss()
+    }
+}

@@ -43,6 +43,7 @@ final class AppState {
         static let appearance = "de.cvl.mindmap-mac.appearanceMode"
         static let sidebarVisible = "de.cvl.mindmap-mac.sidebarVisible"
         static let lastMaps = "de.cvl.mindmap-mac.lastMaps"
+        static let openedMaps = "de.cvl.mindmap-mac.openedMaps"
     }
 
     private let demoStore = DemoStore()
@@ -283,11 +284,31 @@ final class AppState {
         return mapSummaries.first { $0.id == failedMapId ?? last }?.id ?? mapSummaries.first?.id
     }
 
+    private var openedMapsStoreKey: String {
+        session?.key ?? "demo"
+    }
+
+    var openedMapIds: [String] {
+        let dict = UserDefaults.standard.dictionary(forKey: Keys.openedMaps) as? [String: [String]] ?? [:]
+        return dict[openedMapsStoreKey] ?? []
+    }
+
     private func rememberOpenMap() {
+        let mapId = currentDocument.id
+        guard !mapId.isEmpty else { return }
+
+        var openedDict = UserDefaults.standard.dictionary(forKey: Keys.openedMaps) as? [String: [String]] ?? [:]
+        var list = openedDict[openedMapsStoreKey] ?? []
+        list.removeAll { $0 == mapId }
+        list.insert(mapId, at: 0)
+        if list.count > 20 { list = Array(list.prefix(20)) }
+        openedDict[openedMapsStoreKey] = list
+        UserDefaults.standard.set(openedDict, forKey: Keys.openedMaps)
+
         guard let session = session else { return }
         var maps = UserDefaults.standard.dictionary(forKey: Keys.lastMaps) as? [String: String] ?? [:]
-        guard maps[session.key] != currentDocument.id else { return }
-        maps[session.key] = currentDocument.id
+        guard maps[session.key] != mapId else { return }
+        maps[session.key] = mapId
         UserDefaults.standard.set(maps, forKey: Keys.lastMaps)
     }
 
@@ -752,6 +773,221 @@ final class AppState {
                     self.postToast(message: err.userText("Das Löschen hat nicht geklappt."), actionTitle: nil, action: nil)
                 }
             }
+        }
+    }
+
+    func emptyTrash() {
+        let ids = trashItems.map { $0.id }
+        guard !ids.isEmpty else { return }
+        if isDemoMode {
+            for id in ids { _ = demoStore.deleteTrashPermanently(id: id) }
+            trashItems = demoStore.listTrash()
+            postToast(message: "Papierkorb geleert", actionTitle: nil, action: nil)
+            notifyChange()
+            return
+        }
+        guard let client = apiClient else { return }
+        var remaining = ids.count
+        var failures = 0
+        for id in ids {
+            client.deleteTrash(id: id) { [weak self] result in
+                DispatchQueue.main.async {
+                    guard let self = self else { return }
+                    if case .failure = result { failures += 1 }
+                    remaining -= 1
+                    if remaining == 0 {
+                        self.refreshTrash()
+                        if failures == 0 {
+                            self.postToast(message: "Papierkorb geleert", actionTitle: nil, action: nil)
+                        } else {
+                            self.postToast(message: "Papierkorb konnte nicht vollständig geleert werden.", actionTitle: nil, action: nil)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    func loadTrashedMap(id: String, completion: @escaping (Result<MindmapDocument, MindmapAPIError>) -> Void) {
+        if isDemoMode {
+            if let doc = demoStore.getTrashedMap(id: id) {
+                completion(.success(doc))
+            } else {
+                completion(.failure(.notFound("Nicht gefunden")))
+            }
+            return
+        }
+        guard let client = apiClient else {
+            completion(.failure(.invalidURL(serverURLString)))
+            return
+        }
+        client.getTrashedMap(id: id) { result in
+            DispatchQueue.main.async { completion(result) }
+        }
+    }
+
+    func setPinned(mapId: String, pinned: Bool) {
+        if let summary = mapSummaries.first(where: { $0.id == mapId }), MapList.isQuickNotes(summary) {
+            return
+        }
+        if isDemoMode {
+            demoStore.setPinned(id: mapId, pinned: pinned)
+            mapSummaries = demoStore.listMaps()
+            notifyChange()
+            return
+        }
+        guard let session = session else { return }
+        let previousServerMaps = serverMaps
+        serverMaps = serverMaps.map { item in
+            guard item.id == mapId else { return item }
+            var next = item
+            next.pinned = pinned
+            return next
+        }
+        updateMapList()
+        notifyChange()
+
+        session.client.setPinned(id: mapId, pinned: pinned) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self, self.session === session else { return }
+                switch result {
+                case .success(let actual):
+                    self.serverMaps = self.serverMaps.map { item in
+                        guard item.id == mapId else { return item }
+                        var next = item
+                        next.pinned = actual
+                        return next
+                    }
+                    session.cache.saveList(self.serverMaps)
+                    self.updateMapList()
+                    self.notifyChange()
+                case .failure(let err):
+                    self.serverMaps = previousServerMaps
+                    self.updateMapList()
+                    self.notifyChange()
+                    let message: String
+                    if case .network = err {
+                        message = "Anpinnen geht nur mit Verbindung."
+                    } else {
+                        message = err.userText("Anpinnen hat nicht geklappt.")
+                    }
+                    self.postToast(message: message, actionTitle: nil, action: nil)
+                }
+            }
+        }
+    }
+
+    func renameMap(id: String, title: String) {
+        let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        if isMapOpen, currentDocument.id == id {
+            renameCurrentMap(to: cleaned)
+            return
+        }
+        if isDemoMode {
+            _ = demoStore.renameMap(id: id, title: cleaned)
+            mapSummaries = demoStore.listMaps()
+            notifyChange()
+            return
+        }
+        guard let session = session else { return }
+        func applyRename(to doc: MindmapDocument) {
+            guard doc.title != cleaned else { return }
+            let renamed = MindmapOperations.renameMap(in: doc, title: cleaned)
+            if session.saver.revision(mapId: id) == nil {
+                session.saver.track(mapId: id, revision: doc.revision)
+            }
+            session.saver.change(renamed)
+            session.saver.flush(mapId: id)
+            updateMapList()
+            notifyChange()
+        }
+        if let local = session.saver.unsent(mapId: id) ?? session.cache.load(mapId: id) {
+            applyRename(to: local)
+            return
+        }
+        session.client.getMap(id: id) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self, self.session === session else { return }
+                switch result {
+                case .success(let doc):
+                    applyRename(to: doc)
+                case .failure(let err):
+                    self.postToast(message: err.userText("Umbenennen hat nicht geklappt."), actionTitle: nil, action: nil)
+                }
+            }
+        }
+    }
+
+    func duplicateMap(id: String) {
+        if isDemoMode {
+            guard let copy = demoStore.duplicateMap(id: id) else { return }
+            mapSummaries = demoStore.listMaps()
+            setCurrentDocument(copy, resetHistory: true)
+            postToast(message: "Mindmap dupliziert", actionTitle: nil, action: nil)
+            notifyChange()
+            return
+        }
+        guard let session = session else { return }
+        func createDuplicate(from source: MindmapDocument) {
+            let now = MindmapIdentifiers.isoTimestamp()
+            var copy = source
+            copy.id = MindmapIdentifiers.generateId(prefix: "map")
+            copy.title = "\(source.title) (Kopie)"
+            copy.createdAt = now
+            copy.updatedAt = now
+            copy.revision = 1
+            session.saver.create(copy)
+            savedAt = nil
+            setCurrentDocument(copy, resetHistory: true)
+            updateMapList()
+            notifyChange()
+            postToast(message: "Mindmap dupliziert", actionTitle: nil, action: nil)
+        }
+        if isMapOpen, currentDocument.id == id {
+            createDuplicate(from: currentDocument)
+            return
+        }
+        if let local = session.saver.unsent(mapId: id) ?? session.cache.load(mapId: id) {
+            createDuplicate(from: local)
+            return
+        }
+        session.client.getMap(id: id) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self, self.session === session else { return }
+                switch result {
+                case .success(let doc):
+                    createDuplicate(from: doc)
+                case .failure(let err):
+                    self.postToast(message: err.userText("Duplizieren hat nicht geklappt."), actionTitle: nil, action: nil)
+                }
+            }
+        }
+    }
+
+    func loadMapForExport(id: String, completion: @escaping (Result<MindmapDocument, MindmapAPIError>) -> Void) {
+        if isMapOpen, currentDocument.id == id {
+            completion(.success(currentDocument))
+            return
+        }
+        if isDemoMode {
+            if let doc = demoStore.getMap(id: id) {
+                completion(.success(doc))
+            } else {
+                completion(.failure(.notFound("Nicht gefunden")))
+            }
+            return
+        }
+        guard let session = session else {
+            completion(.failure(.invalidURL(serverURLString)))
+            return
+        }
+        if let local = session.saver.unsent(mapId: id) ?? session.cache.load(mapId: id) {
+            completion(.success(local))
+            return
+        }
+        session.client.getMap(id: id) { result in
+            DispatchQueue.main.async { completion(result) }
         }
     }
 

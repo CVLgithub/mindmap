@@ -78,6 +78,7 @@ final class MainWindowController: NSWindowController,
     private var activePaperlessSheet: PaperlessSearchSheetController?
     private var activeGlobalSearchSheet: GlobalSearchSheetController?
     private var activeHistorySheet: HistorySheetController?
+    private var activeSheetController: NSWindowController?
 
     init(state: AppState) {
         self.state = state
@@ -518,6 +519,7 @@ final class MainWindowController: NSWindowController,
         updateOutlineIfVisible()
         sidebarView.update(
             maps: state.mapSummaries,
+            openedMapIds: state.openedMapIds,
             mapsState: state.hasMapList ? .loaded : (state.listProblem == nil && state.hasValidAddress ? .loading : .failed),
             unavailableIds: state.unavailableMapIds,
             trash: state.trashItems,
@@ -1719,12 +1721,111 @@ final class MainWindowController: NSWindowController,
 
     func sidebarDidSelectMap(id: String) {
         commitPendingEdits()
+        let wasSame = state.isMapOpen && state.currentDocument.id == id
         state.openMap(id: id)
+        if wasSame {
+            window?.makeFirstResponder(displayMode == .mindmap ? canvasView : outlineView)
+        }
     }
     func sidebarDidRequestNewMap() { createNewMap() }
+    func sidebarDidTogglePin(id: String, pinned: Bool) {
+        state.setPinned(mapId: id, pinned: pinned)
+    }
+    func sidebarDidRequestRenameMap(summary: MapSummary) {
+        commitPendingEdits()
+        guard let win = window else { return }
+        let sheet = RenameMapSheetController(
+            currentTitle: summary.title,
+            onSave: { [weak self] newTitle in
+                self?.state.renameMap(id: summary.id, title: newTitle)
+            },
+            onDismiss: { [weak self] in
+                self?.activeSheetController = nil
+            }
+        )
+        activeSheetController = sheet
+        sheet.present(from: win)
+    }
+    func sidebarDidRequestDuplicateMap(id: String) {
+        commitPendingEdits()
+        state.duplicateMap(id: id)
+    }
+    func sidebarDidRequestExportMap(summary: MapSummary) {
+        commitPendingEdits()
+        guard let win = window else { return }
+        let sheet = DecisionSheetController(
+            title: "„\(summary.title)“ exportieren",
+            message: "Wähle das gewünschte Dateiformat für den Export.",
+            laterTitle: "Abbrechen",
+            choices: [
+                DecisionSheetController.Choice(title: "Freeplane (.mm)", style: .pillNeutral) { [weak self] dialog in
+                    dialog.close()
+                    self?.exportSpecificMap(id: summary.id, format: "mm")
+                },
+                DecisionSheetController.Choice(title: "Markdown (.md)", style: .pillPrimary) { [weak self] dialog in
+                    dialog.close()
+                    self?.exportSpecificMap(id: summary.id, format: "md")
+                }
+            ],
+            onClose: { [weak self] in self?.activeSheetController = nil }
+        )
+        activeSheetController = sheet
+        sheet.present(from: win)
+    }
+    private func exportSpecificMap(id: String, format: String) {
+        state.loadMapForExport(id: id) { [weak self] result in
+            guard let self = self, let win = self.window else { return }
+            switch result {
+            case .failure(let err):
+                self.toastView.show(message: err.userText("Mindmap konnte nicht geladen werden."))
+            case .success(let doc):
+                let panel = NSSavePanel()
+                let isMarkdown = (format == "md")
+                panel.allowedFileTypes = [format]
+                panel.nameFieldStringValue = ImportExport.fileName(for: doc.title, extension: format)
+                panel.message = isMarkdown ? "Als Markdown exportieren" : "Als Freeplane (.mm) exportieren"
+                panel.beginSheetModal(for: win) { response in
+                    guard response == .OK, let url = panel.url else { return }
+                    let content = isMarkdown
+                        ? MindmapOperations.generateMarkdown(doc)
+                        : ImportExport.exportToFreeplaneXml(doc)
+                    do {
+                        try content.write(to: url, atomically: true, encoding: .utf8)
+                        let msg = isMarkdown ? "Markdown exportiert" : "Freeplane-Datei exportiert"
+                        self.toastView.show(message: msg, actionTitle: "Im Finder zeigen") {
+                            NSWorkspace.shared.activateFileViewerSelecting([url])
+                        }
+                    } catch {
+                        self.toastView.show(message: "Export fehlgeschlagen.")
+                    }
+                }
+            }
+        }
+    }
     func sidebarDidRequestDeleteMap(id: String) {
         commitPendingEdits()
         state.moveMapToTrash(id: id)
+    }
+    func sidebarDidSelectTrashItem(_ item: TrashItem) {
+        commitPendingEdits()
+        guard let win = window else { return }
+        let sheet = TrashPreviewSheetController(
+            item: item,
+            loadDocument: { [weak self] completion in
+                self?.state.loadTrashedMap(id: item.id, completion: completion)
+            },
+            onRestore: { [weak self] in
+                self?.state.restoreTrashItem(id: item.id)
+            },
+            onDelete: { [weak self] in
+                self?.sidebarDidRequestPermanentDeleteTrash(item: item)
+            },
+            onDismiss: { [weak self] in
+                self?.activeSheetController = nil
+            }
+        )
+        activeSheetController = sheet
+        sheet.present(from: win)
     }
     func sidebarDidRequestRestoreTrash(id: String) {
         commitPendingEdits()
@@ -1738,6 +1839,19 @@ final class MainWindowController: NSWindowController,
             confirmTitle: "Löschen"
         ) { [weak self] confirmed in
             if confirmed { self?.state.deleteTrashPermanently(id: item.id) }
+        }
+    }
+
+    func sidebarDidRequestEmptyTrash() {
+        let count = state.trashItems.count
+        guard count > 0 else { return }
+        let noun = count == 1 ? "1 Mindmap wird" : "\(count) Mindmaps werden"
+        confirm(
+            title: "Papierkorb leeren?",
+            message: "\(noun) endgültig gelöscht. Das lässt sich nicht rückgängig machen.",
+            confirmTitle: "Papierkorb leeren"
+        ) { [weak self] confirmed in
+            if confirmed { self?.state.emptyTrash() }
         }
     }
 

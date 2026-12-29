@@ -4,9 +4,15 @@ import MindmapCore
 protocol SidebarViewDelegate: AnyObject {
     func sidebarDidSelectMap(id: String)
     func sidebarDidRequestNewMap()
+    func sidebarDidTogglePin(id: String, pinned: Bool)
+    func sidebarDidRequestRenameMap(summary: MapSummary)
+    func sidebarDidRequestDuplicateMap(id: String)
+    func sidebarDidRequestExportMap(summary: MapSummary)
     func sidebarDidRequestDeleteMap(id: String)
+    func sidebarDidSelectTrashItem(_ item: TrashItem)
     func sidebarDidRequestRestoreTrash(id: String)
     func sidebarDidRequestPermanentDeleteTrash(item: TrashItem)
+    func sidebarDidRequestEmptyTrash()
     func sidebarDidRequestSettings()
     func sidebarDidRequestRetry()
 }
@@ -32,11 +38,13 @@ final class SidebarView: NSView {
     private let modeButton: CustomButton
 
     private var maps: [MapSummary] = []
+    private var openedMapIds: [String] = []
     private var trashItems: [TrashItem] = []
     private var unavailableIds: Set<String> = []
     private var mapsState: ListState = .loaded
     private var trashState: ListState = .loaded
     private var selectedMapId: String = ""
+    private var lastScrolledMapId: String = ""
     private var showingTrash = false
     private var searchQuery = ""
     private var modeLabel = "Demo-Modus"
@@ -112,6 +120,7 @@ final class SidebarView: NSView {
 
     func update(
         maps: [MapSummary],
+        openedMapIds: [String],
         mapsState: ListState,
         unavailableIds: Set<String>,
         trash: [TrashItem],
@@ -119,7 +128,9 @@ final class SidebarView: NSView {
         selectedMapId: String,
         modeLabel: String
     ) {
+        let selectionChanged = selectedMapId != self.selectedMapId
         self.maps = maps
+        self.openedMapIds = openedMapIds
         self.mapsState = mapsState
         self.unavailableIds = unavailableIds
         self.trashItems = trash
@@ -131,7 +142,7 @@ final class SidebarView: NSView {
         trashToggleButton.setTitle(showingTrash ? "Zurück zu Maps" : trashTitle)
         trashToggleButton.isActive = showingTrash
         modeButton.setTitle(modeLabel)
-        rebuildList()
+        rebuildList(scrollToSelection: selectionChanged && !showingTrash)
     }
 
     private func buildContent() {
@@ -212,15 +223,17 @@ final class SidebarView: NSView {
         searchBox.applyColors()
     }
 
-    private func rebuildList() {
+    private func rebuildList(scrollToSelection: Bool = false) {
+        let savedOrigin = listScrollView.contentView.bounds.origin
         for sub in rowViews { sub.removeFromSuperview() }
         rowViews.removeAll(keepingCapacity: true)
 
         let palette = MindmapTheme.palette(for: effectiveAppearance)
-        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
 
         if showingTrash {
-            let filtered = trashItems.filter { q.isEmpty || $0.title.lowercased().contains(q) }
+            let lower = q.lowercased()
+            let filtered = trashItems.filter { lower.isEmpty || $0.title.lowercased().contains(lower) }
             if filtered.isEmpty {
                 addEmptyRow(
                     trashItems.isEmpty ? trashState : .loaded,
@@ -232,42 +245,104 @@ final class SidebarView: NSView {
                 for item in filtered {
                     let row = SidebarTrashRowView(
                         item: item,
+                        onPreview: { [weak self] in self?.delegate?.sidebarDidSelectTrashItem(item) },
                         onRestore: { [weak self] in self?.delegate?.sidebarDidRequestRestoreTrash(id: item.id) },
                         onDelete: { [weak self] in self?.delegate?.sidebarDidRequestPermanentDeleteTrash(item: item) }
                     )
                     listDocumentView.addSubview(row)
                     rowViews.append(row)
                 }
+                if q.isEmpty && !trashItems.isEmpty {
+                    let emptyBtn = SidebarEmptyTrashRowView { [weak self] in
+                        self?.delegate?.sidebarDidRequestEmptyTrash()
+                    }
+                    listDocumentView.addSubview(emptyBtn)
+                    rowViews.append(emptyBtn)
+                }
             }
+            layoutListDocument()
+            restoreScrollOrigin(savedOrigin)
+            return
+        }
+
+        if maps.isEmpty {
+            addEmptyRow(
+                mapsState,
+                empty: "Noch keine Mindmap",
+                failed: "Mindmaps konnten nicht geladen werden",
+                palette: palette
+            )
             layoutListDocument()
             return
         }
 
-        let filtered = maps.filter { q.isEmpty || $0.title.lowercased().contains(q) }
-        if filtered.isEmpty {
-            addEmptyRow(
-                maps.isEmpty ? mapsState : .loaded,
-                empty: q.isEmpty ? "Noch keine Mindmap" : "Keine Treffer",
-                failed: "Mindmaps konnten nicht geladen werden",
-                palette: palette
+        var selectedRowToScroll: SidebarMapRowView?
+
+        func appendMapRow(_ map: MapSummary) {
+            let isSelected = map.id == selectedMapId
+            let row = SidebarMapRowView(
+                summary: map,
+                dotColor: MindmapTheme.branchTokens(for: map.dotColor, appearance: effectiveAppearance).line,
+                isSelected: isSelected,
+                isAvailable: !unavailableIds.contains(map.id),
+                onSelect: { [weak self] in self?.delegate?.sidebarDidSelectMap(id: map.id) },
+                onTogglePin: { [weak self] in self?.delegate?.sidebarDidTogglePin(id: map.id, pinned: !map.pinned) },
+                onRename: { [weak self] in self?.delegate?.sidebarDidRequestRenameMap(summary: map) },
+                onDuplicate: { [weak self] in self?.delegate?.sidebarDidRequestDuplicateMap(id: map.id) },
+                onExport: { [weak self] in self?.delegate?.sidebarDidRequestExportMap(summary: map) },
+                onDelete: { [weak self] in self?.delegate?.sidebarDidRequestDeleteMap(id: map.id) }
             )
-        } else {
-            for (index, map) in filtered.enumerated() {
-                let isSelected = map.id == selectedMapId
-                let dotColorId = NodeColorId.allCases[index % NodeColorId.allCases.count]
-                let row = SidebarMapRowView(
-                    summary: map,
-                    dotColor: MindmapTheme.branchTokens(for: dotColorId, appearance: effectiveAppearance).line,
-                    isSelected: isSelected,
-                    isAvailable: !unavailableIds.contains(map.id),
-                    onSelect: { [weak self] in self?.delegate?.sidebarDidSelectMap(id: map.id) },
-                    onDelete: { [weak self] in self?.delegate?.sidebarDidRequestDeleteMap(id: map.id) }
-                )
-                listDocumentView.addSubview(row)
-                rowViews.append(row)
+            listDocumentView.addSubview(row)
+            rowViews.append(row)
+            if isSelected && selectedRowToScroll == nil {
+                selectedRowToScroll = row
             }
         }
+
+        if !q.isEmpty {
+            let hits = MapList.mapsByTitle(maps, query: q)
+            if hits.isEmpty {
+                addEmptyRow(.loaded, empty: "Keine Treffer", failed: "", palette: palette)
+            } else {
+                for map in hits { appendMapRow(map) }
+            }
+        } else {
+            let sections = MapList.sections(maps: maps, openedIds: openedMapIds)
+            let hasUpperSections = !sections.pinned.isEmpty || !sections.recent.isEmpty
+            if !sections.pinned.isEmpty {
+                let header = SidebarSectionHeaderView(title: "ANGEPINNT", isFirst: true)
+                listDocumentView.addSubview(header)
+                rowViews.append(header)
+                for map in sections.pinned { appendMapRow(map) }
+            }
+            if !sections.recent.isEmpty {
+                let header = SidebarSectionHeaderView(title: "ZULETZT", isFirst: sections.pinned.isEmpty)
+                listDocumentView.addSubview(header)
+                rowViews.append(header)
+                for map in sections.recent { appendMapRow(map) }
+            }
+            if hasUpperSections {
+                let header = SidebarSectionHeaderView(title: "ALLE", isFirst: false)
+                listDocumentView.addSubview(header)
+                rowViews.append(header)
+            }
+            for map in sections.all { appendMapRow(map) }
+        }
+
         layoutListDocument()
+        if scrollToSelection, !selectedMapId.isEmpty, selectedMapId != lastScrolledMapId, let row = selectedRowToScroll {
+            lastScrolledMapId = selectedMapId
+            listDocumentView.scrollToVisible(row.frame.insetBy(dx: 0, dy: -6))
+        } else {
+            restoreScrollOrigin(savedOrigin)
+        }
+    }
+
+    private func restoreScrollOrigin(_ origin: NSPoint) {
+        let maxY = max(0, listDocumentView.frame.height - listScrollView.contentView.bounds.height)
+        let clampedY = max(0, min(origin.y, maxY))
+        listScrollView.contentView.scroll(to: NSPoint(x: 0, y: clampedY))
+        listScrollView.reflectScrolledClipView(listScrollView.contentView)
     }
 
     private func addEmptyRow(_ state: ListState, empty: String, failed: String, palette: MindmapPalette) {
@@ -300,8 +375,12 @@ final class SidebarView: NSView {
 
         for row in rowViews {
             let rowH: CGFloat
-            if row is SidebarTrashRowView {
-                rowH = 48
+            if let section = row as? SidebarSectionHeaderView {
+                rowH = section.preferredHeight
+            } else if row is SidebarTrashRowView {
+                rowH = 52
+            } else if row is SidebarEmptyTrashRowView {
+                rowH = 38
             } else if row is SidebarMapRowView {
                 rowH = 34
             } else if row is SidebarProblemView {
@@ -337,6 +416,7 @@ final class SidebarView: NSView {
         titleLabel.stringValue = showingTrash ? "Papierkorb" : "Mindmaps"
         update(
             maps: maps,
+            openedMapIds: openedMapIds,
             mapsState: mapsState,
             unavailableIds: unavailableIds,
             trash: trashItems,
@@ -344,6 +424,62 @@ final class SidebarView: NSView {
             selectedMapId: selectedMapId,
             modeLabel: modeLabel
         )
+    }
+}
+
+// MARK: - Sidebar Section Header & Empty Trash Footer
+
+private final class SidebarSectionHeaderView: NSView {
+    let preferredHeight: CGFloat
+    private let label: NSTextField
+    private let topInset: CGFloat
+
+    init(title: String, isFirst: Bool) {
+        self.topInset = isFirst ? 2 : 10
+        self.preferredHeight = topInset + 16
+        self.label = NSTextField(labelWithString: title)
+        super.init(frame: .zero)
+        label.font = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
+        label.isSelectable = false
+        addSubview(label)
+        applyColors()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+        super.layout()
+        label.frame = NSRect(x: 10, y: topInset, width: max(20, bounds.width - 20), height: 14)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyColors()
+    }
+
+    private func applyColors() {
+        let palette = MindmapTheme.palette(for: effectiveAppearance)
+        label.textColor = palette.textOnGlassSecondary.nsColor
+    }
+}
+
+private final class SidebarEmptyTrashRowView: NSView {
+    private let button: CustomButton
+
+    init(onEmpty: @escaping () -> Void) {
+        button = CustomButton(title: "Papierkorb leeren…", style: .danger, cornerRadius: 9, onClick: onEmpty)
+        super.init(frame: .zero)
+        button.horizontalPadding = 10
+        addSubview(button)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+        super.layout()
+        button.frame = NSRect(x: 4, y: 8, width: max(60, bounds.width - 8), height: 28)
     }
 }
 
@@ -380,7 +516,12 @@ private final class SidebarProblemView: NSView {
 // MARK: - Sidebar Map Row (fixed 28 pt dot column, hover delete icon, clean selection pill)
 
 private final class SidebarMapRowView: NSView {
+    private let summary: MapSummary
     private let onSelect: () -> Void
+    private let onTogglePin: () -> Void
+    private let onRename: () -> Void
+    private let onDuplicate: () -> Void
+    private let onExport: () -> Void
     private let onDelete: () -> Void
     private let isSelected: Bool
     private var isHovered = false
@@ -397,10 +538,19 @@ private final class SidebarMapRowView: NSView {
         isSelected: Bool,
         isAvailable: Bool,
         onSelect: @escaping () -> Void,
+        onTogglePin: @escaping () -> Void,
+        onRename: @escaping () -> Void,
+        onDuplicate: @escaping () -> Void,
+        onExport: @escaping () -> Void,
         onDelete: @escaping () -> Void
     ) {
+        self.summary = summary
         self.isSelected = isSelected
         self.onSelect = onSelect
+        self.onTogglePin = onTogglePin
+        self.onRename = onRename
+        self.onDuplicate = onDuplicate
+        self.onExport = onExport
         self.onDelete = onDelete
         self.titleLabel = NSTextField(labelWithString: summary.title)
         self.countLabel = NSTextField(labelWithString: "\(summary.nodeCount)")
@@ -432,8 +582,11 @@ private final class SidebarMapRowView: NSView {
         addSubview(deleteButton)
 
         if !isAvailable {
-            toolTip = "Offline nicht verfügbar"
+            toolTip = "\(summary.title)\nOffline nicht verfügbar"
             for view in [dotView, titleLabel, countLabel] { view.alphaValue = 0.45 }
+        } else {
+            let modified = SidebarDateFormat.shortDateTime(summary.updatedAt)
+            toolTip = modified.isEmpty ? summary.title : "\(summary.title)\nGeändert am \(modified)"
         }
         applyColors()
     }
@@ -512,15 +665,43 @@ private final class SidebarMapRowView: NSView {
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = NSMenu()
+        let openItem = NSMenuItem(title: "Öffnen", action: #selector(handleMenuOpen), keyEquivalent: "")
+        openItem.target = self
+        menu.addItem(openItem)
+
+        if !MapList.isQuickNotes(summary) {
+            let pinTitle = summary.pinned ? "Nicht mehr anpinnen" : "Anpinnen"
+            let pinItem = NSMenuItem(title: pinTitle, action: #selector(handleMenuPin), keyEquivalent: "")
+            pinItem.target = self
+            menu.addItem(pinItem)
+        }
+
+        let renameItem = NSMenuItem(title: "Umbenennen…", action: #selector(handleMenuRename), keyEquivalent: "")
+        renameItem.target = self
+        menu.addItem(renameItem)
+
+        let dupItem = NSMenuItem(title: "Duplizieren", action: #selector(handleMenuDuplicate), keyEquivalent: "")
+        dupItem.target = self
+        menu.addItem(dupItem)
+
+        let exportItem = NSMenuItem(title: "Exportieren…", action: #selector(handleMenuExport), keyEquivalent: "")
+        exportItem.target = self
+        menu.addItem(exportItem)
+
+        menu.addItem(.separator())
+
         let del = NSMenuItem(title: "In den Papierkorb", action: #selector(handleMenuDelete), keyEquivalent: "")
         del.target = self
         menu.addItem(del)
         return menu
     }
 
-    @objc private func handleMenuDelete() {
-        onDelete()
-    }
+    @objc private func handleMenuOpen() { onSelect() }
+    @objc private func handleMenuPin() { onTogglePin() }
+    @objc private func handleMenuRename() { onRename() }
+    @objc private func handleMenuDuplicate() { onDuplicate() }
+    @objc private func handleMenuExport() { onExport() }
+    @objc private func handleMenuDelete() { onDelete() }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
@@ -543,15 +724,54 @@ private final class SidebarMapRowView: NSView {
 
 // MARK: - Sidebar Trash Row
 
+private enum SidebarDateFormat {
+    private static let dateTimeFormatter: DateFormatter = {
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "de_DE")
+        fmt.dateFormat = "dd.MM.yyyy, HH:mm"
+        return fmt
+    }()
+
+    private static let shortDateFormatter: DateFormatter = {
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "de_DE")
+        fmt.dateFormat = "dd.MM."
+        return fmt
+    }()
+
+    static func shortDateTime(_ iso: String) -> String {
+        guard let date = MindmapIdentifiers.parseISOTimestamp(iso) else { return "" }
+        return dateTimeFormatter.string(from: date)
+    }
+
+    static func shortDate(_ iso: String) -> String {
+        guard let date = MindmapIdentifiers.parseISOTimestamp(iso) else { return "" }
+        return shortDateFormatter.string(from: date)
+    }
+}
+
 private final class SidebarTrashRowView: NSView {
+    private let onPreview: () -> Void
     private let nameLabel: NSTextField
     private let metaLabel: NSTextField
     private let restoreButton: CustomButton
     private let deleteButton: CustomButton
+    private var isHovered = false
+    private var trackingArea: NSTrackingArea?
 
-    init(item: TrashItem, onRestore: @escaping () -> Void, onDelete: @escaping () -> Void) {
+    init(
+        item: TrashItem,
+        onPreview: @escaping () -> Void,
+        onRestore: @escaping () -> Void,
+        onDelete: @escaping () -> Void
+    ) {
+        self.onPreview = onPreview
         nameLabel = NSTextField(labelWithString: item.title)
-        metaLabel = NSTextField(labelWithString: "\(item.nodeCount) Knoten")
+        let deletedShort = SidebarDateFormat.shortDate(item.deletedAt)
+        let metaText = deletedShort.isEmpty
+            ? "\(item.nodeCount) Knoten"
+            : "Gelöscht am \(deletedShort) · \(item.nodeCount) Knoten"
+        metaLabel = NSTextField(labelWithString: metaText)
         restoreButton = CustomButton(icon: .restore, iconSize: 13, tooltip: "Wiederherstellen", style: .glassSubtle, cornerRadius: 8, onClick: onRestore)
         deleteButton = CustomButton(icon: .trash, iconSize: 13, tooltip: "Endgültig löschen", style: .glassSubtle, cornerRadius: 8, onClick: onDelete)
         super.init(frame: .zero)
@@ -564,8 +784,14 @@ private final class SidebarTrashRowView: NSView {
         nameLabel.lineBreakMode = .byTruncatingTail
         nameLabel.isSelectable = false
 
-        metaLabel.font = NSFont.systemFont(ofSize: 11)
+        metaLabel.font = NSFont.systemFont(ofSize: 10.5)
+        metaLabel.lineBreakMode = .byTruncatingTail
         metaLabel.isSelectable = false
+
+        let fullDate = SidebarDateFormat.shortDateTime(item.deletedAt)
+        toolTip = fullDate.isEmpty
+            ? "\(item.title) · \(item.nodeCount) Knoten\nKlicken für Vorschau"
+            : "\(item.title)\nGelöscht am \(fullDate) · \(item.nodeCount) Knoten\nKlicken für Vorschau"
 
         addSubview(nameLabel)
         addSubview(metaLabel)
@@ -577,6 +803,13 @@ private final class SidebarTrashRowView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
 
     override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        if hit === restoreButton || hit === deleteButton { return hit }
+        return self
+    }
 
     override func setFrameSize(_ newSize: NSSize) {
         if newSize != frame.size { needsLayout = true }
@@ -590,8 +823,34 @@ private final class SidebarTrashRowView: NSView {
         deleteButton.frame = NSRect(x: w - 30, y: floor((h - 24) / 2), width: 24, height: 24)
         restoreButton.frame = NSRect(x: w - 58, y: floor((h - 24) / 2), width: 24, height: 24)
         let textW = max(20, w - 72)
-        nameLabel.frame = NSRect(x: 10, y: 7, width: textW, height: 16)
-        metaLabel.frame = NSRect(x: 10, y: 25, width: textW, height: 14)
+        nameLabel.frame = NSRect(x: 10, y: 8, width: textW, height: 16)
+        metaLabel.frame = NSRect(x: 10, y: 27, width: textW, height: 14)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea { removeTrackingArea(existing) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        applyColors()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        applyColors()
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        if restoreButton.frame.contains(pt) || deleteButton.frame.contains(pt) { return }
+        if bounds.contains(pt) {
+            onPreview()
+        }
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -601,7 +860,7 @@ private final class SidebarTrashRowView: NSView {
 
     private func applyColors() {
         let palette = MindmapTheme.palette(for: effectiveAppearance)
-        layer?.backgroundColor = palette.glassBtn.cgColor
+        layer?.backgroundColor = (isHovered ? palette.glassBtnHover : palette.glassBtn).cgColor
         nameLabel.textColor = palette.textOnGlass.nsColor
         metaLabel.textColor = palette.textOnGlassSecondary.nsColor
     }
