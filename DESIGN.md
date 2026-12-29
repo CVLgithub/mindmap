@@ -583,6 +583,7 @@ Beim Bearbeiten (Tastatur offen, `keyboardInset() > 80`):
 4. **Etappe 2 – Formel-Leiste:** eine zweite Kapsel (Glas `bar`, 44 hoch) stapelt sich 8 px über der Editor-Leiste und enthält eine waagrecht scrollende Symbolreihe (∫ ∂ ∇ √ ^ _ α β … ) sowie „Formel“-Umschalter. Der Knoten rückt um 44 + 8 px weiter nach oben. Glaszahl im Editiermodus damit: Topbar (3 Formen, zählen als 1 gemeinsame Gruppe) + Editor + Formel = 3.
 5. Return-Taste: `enterkeyhint="done"` → Fertig. Zeilenumbruch im Knoten nur über die Editor-Leiste (Etappe 2: „↵“-Knopf) – auf dem iPhone selten nötig.
 6. Wird die Tastatur geschlossen (Wischen), gilt der Text als übernommen; die Aktionsleiste kehrt zurück.
+7. **Fenster- oder App-Wechsel** (auch Desktop, auch Gliederung): Der Text wird gespeichert, der Editor bleibt mit Cursor und Auswahl offen. Weitertippen nach der Rückkehr schreibt an derselben Stelle weiter.
 
 ---
 

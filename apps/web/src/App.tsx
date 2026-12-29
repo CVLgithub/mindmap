@@ -1338,6 +1338,7 @@ export function App(): React.ReactElement {
                   }}
                   onStartEditing={handleStartEditing}
                   onCommitEdit={handleCommitEdit}
+                  onSaveDraft={session.renameNodeText}
                   onCancelEdit={endEdit}
                   onEditDraftChange={handleEditDraftChange}
                   onToggleChecked={(id) => session.toggleTaskCheckedFlag(id)}
@@ -1370,6 +1371,7 @@ export function App(): React.ReactElement {
                   onSelectNode={(id) => setSelectedNodeId(id)}
                   onStartEditing={(id) => handleStartEditing(id)}
                   onCommitEdit={handleCommitEdit}
+                  onSaveDraft={session.renameNodeText}
                   onCancelEdit={endEdit}
                   onEditDraftChange={handleEditDraftChange}
                   onAddChild={(pid) => handleAddChild(pid)}

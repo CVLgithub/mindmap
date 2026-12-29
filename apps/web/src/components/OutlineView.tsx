@@ -9,6 +9,7 @@ import {
   computeEffectiveColors,
   getBranchDotVar,
 } from '../utils/format';
+import { isWindowBlur } from '../utils/editorBlur';
 import {
   applyFormulaSnippet,
   hasUnescapedDollar,
@@ -44,6 +45,7 @@ export interface OutlineViewProps {
   onSelectNode: (nodeId: string) => void;
   onStartEditing: (nodeId: string) => void;
   onCommitEdit: (nodeId: string, text: string) => void;
+  onSaveDraft: (nodeId: string, text: string) => void;
   onCancelEdit: () => void;
   onEditDraftChange: (text: string) => void;
   onAddChild: (parentId: string) => void;
@@ -65,6 +67,7 @@ export function OutlineView({
   onSelectNode,
   onStartEditing,
   onCommitEdit,
+  onSaveDraft,
   onCancelEdit,
   onEditDraftChange,
   onAddChild,
@@ -310,7 +313,10 @@ export function OutlineView({
                           e.target.style.height = 'auto';
                           e.target.style.height = `${e.target.scrollHeight}px`;
                         }}
-                        onBlur={() => commit(node.id, draftRef.current)}
+                        onBlur={(e) => {
+                          if (isWindowBlur(e.currentTarget)) onSaveDraft(node.id, draftRef.current);
+                          else commit(node.id, draftRef.current);
+                        }}
                         onKeyDown={(e) => {
                           e.stopPropagation();
                           if (e.key === 'Escape') {

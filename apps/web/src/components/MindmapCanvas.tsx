@@ -35,6 +35,7 @@ import {
   waitForNodeFonts,
   type CameraState,
 } from '../utils/camera';
+import { isWindowBlur } from '../utils/editorBlur';
 import {
   applyFormulaSnippet,
   hasDisplayMath,
@@ -78,6 +79,7 @@ export interface MindmapCanvasProps {
   onSelectNode: (nodeId: string | null) => void;
   onStartEditing: (nodeId: string, replaceWithChar?: string) => void;
   onCommitEdit: (nodeId: string, text: string) => void;
+  onSaveDraft: (nodeId: string, text: string) => void;
   onCancelEdit: () => void;
   onEditDraftChange?: (text: string) => void;
   onToggleChecked: (nodeId: string) => void;
@@ -219,6 +221,7 @@ interface NodeCardProps {
   onToggleCollapse: (nodeId: string) => void;
   onOpenAttachment: (nodeId: string, attachment: NodeAttachment) => void;
   onCommitEdit: (nodeId: string, text: string) => void;
+  onSaveDraft: (nodeId: string, text: string) => void;
   onCancelEdit: () => void;
   onEditDraftChange?: (text: string) => void;
   registerNodeElement: (nodeId: string, el: HTMLDivElement | null) => void;
@@ -248,6 +251,7 @@ const NodeCard = React.memo(function NodeCard({
   onToggleCollapse,
   onOpenAttachment,
   onCommitEdit,
+  onSaveDraft,
   onCancelEdit,
   onEditDraftChange,
   registerNodeElement,
@@ -435,7 +439,10 @@ const NodeCard = React.memo(function NodeCard({
                 onEditDraftChange?.(e.target.value);
                 resizeTextarea();
               }}
-              onBlur={() => commit(draft)}
+              onBlur={(e) => {
+                if (isWindowBlur(e.currentTarget)) onSaveDraft(node.id, draft);
+                else commit(draft);
+              }}
               onKeyDown={(e) => {
                 e.stopPropagation();
                 if (e.key === 'Escape') {
@@ -569,6 +576,7 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
       onSelectNode,
       onStartEditing,
       onCommitEdit,
+      onSaveDraft,
       onCancelEdit,
       onEditDraftChange,
       onToggleChecked,
@@ -1788,6 +1796,7 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
                 onToggleCollapse={onToggleCollapse}
                 onOpenAttachment={onOpenAttachment}
                 onCommitEdit={onCommitEdit}
+                onSaveDraft={onSaveDraft}
                 onCancelEdit={onCancelEdit}
                 onEditDraftChange={onEditDraftChange}
                 registerNodeElement={registerNodeElement}
