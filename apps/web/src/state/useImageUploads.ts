@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MindmapDocument, NodeAttachment } from '@mindmap/core';
 import { ApiError, uploadImageAsset } from '../api/client';
+import { errorText } from '../utils/errorText';
 import { addAttachment } from './attachments';
 
 /** An image on its way to the server, shown as a tile on its node. */
@@ -68,7 +69,7 @@ export function useImageUploads(options: Options): {
       } catch (error) {
         if (error instanceof ApiError && error.status < 500) {
           remove();
-          optionsRef.current.onRejected(mapId, error.message);
+          optionsRef.current.onRejected(mapId, errorText(error, 'Bild nicht hochgeladen.'));
         } else {
           busyOrDone = false;
           optionsRef.current.onFailed(put(true));

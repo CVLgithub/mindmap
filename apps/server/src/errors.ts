@@ -12,10 +12,14 @@ export class InvalidIdError extends Error {
 
 export class ValidationError extends Error {
   readonly statusCode = 400;
-  readonly code = 'validation_error';
   readonly details: string[];
 
-  constructor(message: string, details: string[] = []) {
+  /** `code` tells apps the reason, so that they can explain it in their own words. */
+  constructor(
+    message: string,
+    details: string[] = [],
+    readonly code = 'validation_error',
+  ) {
     super(message);
     this.name = 'ValidationError';
     this.details = details;

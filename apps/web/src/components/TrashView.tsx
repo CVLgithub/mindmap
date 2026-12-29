@@ -7,6 +7,8 @@ import { IconChevronLeft, IconRestore, IconTrash } from './Icons';
 interface TrashViewProps {
   items: TrashItem[];
   loading: boolean;
+  failed: boolean;
+  onRetry: () => void;
   onBack: () => void;
   onRestore: (item: TrashItem) => Promise<void>;
   onDeletePermanent: (item: TrashItem) => Promise<void>;
@@ -16,6 +18,8 @@ interface TrashViewProps {
 export function TrashView({
   items,
   loading,
+  failed,
+  onRetry,
   onBack,
   onRestore,
   onDeletePermanent,
@@ -54,6 +58,13 @@ export function TrashView({
         {loading && items.length === 0 ? (
           <div className="mm-empty-state">
             <p className="mm-empty-desc">Lade Papierkorb…</p>
+          </div>
+        ) : failed && items.length === 0 ? (
+          <div className="mm-empty-state">
+            <p className="mm-empty-title">Papierkorb konnte nicht geladen werden</p>
+            <button type="button" className="mm-btn mm-btn--tonal" onClick={onRetry}>
+              Erneut versuchen
+            </button>
           </div>
         ) : items.length === 0 ? (
           <div className="mm-empty-state">

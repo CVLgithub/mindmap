@@ -8,6 +8,7 @@ import {
   type SketchPoint,
   type SketchStroke,
 } from '../utils/sketch';
+import { errorText } from '../utils/errorText';
 import { ConfirmDialog } from './Dialogs';
 import { DialogShell } from './DialogShell';
 import { IconBrush, IconClose, IconEraser, IconTrash, IconUndo } from './Icons';
@@ -274,9 +275,7 @@ export function SketchEditorModal({
       const svg = serializeStrokesToSvg(strokes);
       await onSave(svg, VIEW_W, VIEW_H);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Skizze konnte nicht gespeichert werden.',
-      );
+      setError(errorText(err, 'Skizze konnte nicht gespeichert werden.'));
       setSaving(false);
     }
   };

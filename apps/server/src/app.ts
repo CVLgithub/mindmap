@@ -24,6 +24,10 @@ import { PaperlessClient, type PaperlessConfig } from './paperless.js';
 import { SearchIndex } from './searchIndex.js';
 import { ASSET_TOO_LARGE_MESSAGE, FileSystemStorage, MAX_ASSET_BYTES } from './storage.js';
 
+/** For large mindmaps and SVG sketches. */
+export const MAX_BODY_BYTES = 16 * 1024 * 1024;
+const BODY_TOO_LARGE_MESSAGE = 'Das ist zu groß. Der Server nimmt höchstens 16 MB an.';
+
 export interface BuildAppOptions {
   dataDir: string;
   staticDir?: string;
@@ -71,7 +75,7 @@ function parseOptionalPositiveNumber(value: string | number | undefined): number
 export async function buildApp(options: BuildAppOptions): Promise<FastifyInstance> {
   const app = Fastify({
     logger: options.logger ?? false,
-    bodyLimit: 16 * 1024 * 1024, // 16 MiB for large mindmaps & SVG sketches
+    bodyLimit: MAX_BODY_BYTES,
   });
 
   const storage = new FileSystemStorage(options.dataDir);
@@ -144,6 +148,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
     if ((error as { code?: unknown }).code === 'FST_REQ_FILE_TOO_LARGE') {
       return reply.code(413).send({ error: 'file_too_large', message: ASSET_TOO_LARGE_MESSAGE });
+    }
+
+    if ((error as { code?: unknown }).code === 'FST_ERR_CTP_BODY_TOO_LARGE') {
+      return reply.code(413).send({ error: 'body_too_large', message: BODY_TOO_LARGE_MESSAGE });
     }
 
     const statusCode =
@@ -464,9 +472,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
           title: body.title,
         });
       } catch (err) {
-        throw new ValidationError(
-          err instanceof Error ? err.message : 'Invalid Freeplane XML.',
-        );
+        const reason = err instanceof Error ? err.message : String(err);
+        throw new ValidationError('Das ist keine Freeplane-Datei (.mm).', [reason], 'not_freeplane');
       }
 
       const map = await storage.createMap({

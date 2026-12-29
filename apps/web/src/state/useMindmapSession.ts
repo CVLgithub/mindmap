@@ -48,6 +48,7 @@ import { removeAttachment } from './attachments';
 import { restoreBranch } from './restoreBranch';
 import { expandAncestors, nodeAfterDelete } from './treeSelection';
 import { contentHash } from '../utils/contentHash';
+import { errorText, UserError } from '../utils/errorText';
 import { formatDayMonth, pickNextBranchColor } from '../utils/format';
 import { insertPastedLines, type PastedLine } from '../utils/pasteText';
 
@@ -83,6 +84,14 @@ export interface MapNeedingDecision {
   rejectedWith: number | null;
 }
 
+/** Why the page of a map is empty. */
+export interface LoadError {
+  mapId: string;
+  /** The server does not have this map any more. */
+  gone: boolean;
+  text: string;
+}
+
 /** A step of undo or redo. */
 export interface HistoryStep {
   before: MindmapDocument;
@@ -91,7 +100,8 @@ export interface HistoryStep {
 
 const OTHER_CHANGED_MESSAGE =
   'Die andere Fassung wurde gerade noch geändert. Bitte noch einmal wählen.';
-const GONE_MESSAGE = 'Diese Mindmap gibt es nicht mehr. Vielleicht liegt sie im Papierkorb.';
+
+const GONE_TEXT = 'Diese Mindmap gibt es nicht mehr. Vielleicht liegt sie im Papierkorb.';
 
 /** How often an open map is compared with the server while the window is visible (DESIGN.md §8.1). */
 const CHECK_EVERY_MS = 60_000;
@@ -126,7 +136,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
   const [doc, setDoc] = useState<MindmapDocument | null>(null);
   /** The map being loaded; the previous one stays on screen until then. */
   const [openingMapId, setOpeningMapId] = useState<string | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<LoadError | null>(null);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved');
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
   const [conflict, setConflict] = useState<ConflictState | null>(null);
@@ -330,7 +340,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
       if (isGone(err)) {
         if (isEditing()) return;
         dropDocument();
-        setLoadError(GONE_MESSAGE);
+        setLoadError({ mapId: shown.id, gone: true, text: GONE_TEXT });
       } else {
         saver.track(shown.id, shown.revision, connectionProblem(err));
         showSaveState(saver.state(shown.id));
@@ -423,11 +433,9 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
         }
         // The previous map must not stay under the address of this one
         dropDocument();
-        setLoadError(
-          isGone(err)
-            ? GONE_MESSAGE
-            : err instanceof Error ? err.message : 'Mindmap konnte nicht geladen werden.',
-        );
+        const gone = isGone(err);
+        const text = gone ? GONE_TEXT : errorText(err, 'Mindmap konnte nicht geladen werden.');
+        setLoadError({ mapId, gone, text });
         return null;
       }
     },
@@ -955,7 +963,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
   const confirmedConflict = useCallback(async (): Promise<ConflictState | null> => {
     const shown = openConflict();
     if (!shown) return null;
-    if ((await refreshConflict()) && openConflict()) throw new Error(OTHER_CHANGED_MESSAGE);
+    if ((await refreshConflict()) && openConflict()) throw new UserError(OTHER_CHANGED_MESSAGE);
     return openConflict();
   }, [openConflict, refreshConflict]);
 
@@ -981,7 +989,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
   const keepLocalVersion = useCallback(
     async (mapId: string): Promise<boolean> => {
       const saved = await saver.keepLocal(mapId);
-      if (openConflict()) throw new Error(OTHER_CHANGED_MESSAGE);
+      if (openConflict()) throw new UserError(OTHER_CHANGED_MESSAGE);
       return saved;
     },
     [openConflict, saver],

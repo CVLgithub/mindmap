@@ -831,6 +831,8 @@ export class FileSystemStorage {
         heic
           ? 'HEIC wird nicht unterstützt. Bitte als JPEG sichern.'
           : 'Dieses Format wird nicht unterstützt. Möglich sind PNG, JPEG, WebP, GIF und SVG.',
+        [],
+        heic ? 'heic_not_supported' : 'image_not_supported',
       );
     }
 
@@ -847,7 +849,7 @@ export class FileSystemStorage {
     }
 
     if (input.buffer.byteLength > MAX_ASSET_BYTES) {
-      throw new ValidationError(ASSET_TOO_LARGE_MESSAGE);
+      throw new ValidationError(ASSET_TOO_LARGE_MESSAGE, [], 'file_too_large');
     }
 
     if (normalizedMime === 'image/svg+xml') {
@@ -913,7 +915,7 @@ export class FileSystemStorage {
     }
 
     if (buffer.byteLength > MAX_ASSET_BYTES) {
-      throw new ValidationError(ASSET_TOO_LARGE_MESSAGE);
+      throw new ValidationError(ASSET_TOO_LARGE_MESSAGE, [], 'file_too_large');
     }
 
     assertValidSvgBuffer(buffer);

@@ -15,7 +15,7 @@ import {
   IconSearch,
   IconTrash,
 } from './Icons';
-import { isQuickNotesMap } from '../state/mapList';
+import { isQuickNotesMap, type ListProblem } from '../state/mapList';
 import { useIsMobile } from '../utils/screen';
 import { Menu, MenuItem } from './Menu';
 import { Sheet } from './Sheet';
@@ -34,7 +34,8 @@ export interface StartScreenProps {
   quickNoteOpening: boolean;
   lastOpenedMapId: string | null;
   loading: boolean;
-  offline: boolean;
+  problem: ListProblem | null;
+  onRetry: () => void;
   /** False without connection for a map that was never opened on this device. */
   isAvailable: (mapId: string) => boolean;
   theme: ThemePreference;
@@ -61,7 +62,8 @@ export function StartScreen({
   quickNoteOpening,
   lastOpenedMapId,
   loading,
-  offline,
+  problem,
+  onRetry,
   isAvailable,
   theme,
   onSetTheme,
@@ -328,7 +330,7 @@ export function StartScreen({
           </button>
         </div>
 
-        {offline && (
+        {problem && (
           <div className="mm-inline-banner" role="status">
             <span className="mm-status-dot mm-status-dot--offline" aria-hidden="true" />
             <span>Offline-Modus: lokale Änderungen werden automatisch übertragen.</span>
@@ -371,12 +373,17 @@ export function StartScreen({
               <div className="mm-empty-state">
                 <p className="mm-empty-desc">Lade Mindmaps…</p>
               </div>
-            ) : offline && maps.length === 0 ? (
+            ) : problem && maps.length === 0 ? (
               <div className="mm-empty-state">
-                <p className="mm-empty-title">Keine Verbindung</p>
+                <p className="mm-empty-title">Mindmaps konnten nicht geladen werden</p>
                 <p className="mm-empty-desc">
-                  Deine Mindmaps erscheinen, sobald der Server erreichbar ist.
+                  {problem === 'offline'
+                    ? 'Der Server ist nicht erreichbar. Bitte prüfe die Verbindung.'
+                    : 'Der Server hatte einen Fehler.'}
                 </p>
+                <button type="button" className="mm-btn mm-btn--tonal" onClick={onRetry}>
+                  Erneut versuchen
+                </button>
               </div>
             ) : regularMaps.length === 0 && !quickNotesMap ? (
               <div className="mm-empty-state">

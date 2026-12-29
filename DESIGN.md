@@ -848,6 +848,12 @@ Glas `sheet`, Scrim `--mm-scrim`. Desktop: 760 × max. 640 px, Radius 24, Paddin
 
 Glas `bar`, Kapsel 36 hoch (iPhone 44), Padding 0 / 16 px, Text 13/500 `--mm-text-on-glass`, Aktion als Textknopf 13/600 in `--mm-text-on-glass` mit Unterstreichung 1 px. iPhone: 8 px über der Leiste unten, in jeder Ansicht. Desktop: mittig 10 px über der Kontextleiste, auch wenn sie ausgegraut ist; ohne Leiste (Startseite, Gliederung) 16 px über dem Rand (Mac: über der Werkzeugleiste). Höchstens zwei Zeilen. Erscheinen: 94 → 100 %, 14 px Weg, 140 ms Blende. Dauer 4 s, mit Aktion 5 s, bei Hover mit der Maus und bei Fokus angehalten. „Rückgängig“ im Toast gilt nur für die gemeldete Änderung: Bei der nächsten Änderung schließt er. Hinweise nach § 8.1 bleiben stehen.
 
+### 8.4a Fehler (Web)
+
+- **Fehler sieht nie aus wie „leer“.** „Papierkorb ist leer“, „Noch keine Mindmap“ und „Keine Treffer“ stehen nur nach einer Antwort des Servers. Sonst: „Papierkorb konnte nicht geladen werden“ bzw. „Mindmaps konnten nicht geladen werden“ und „Erneut versuchen“. Was schon geladen ist, bleibt stehen.
+- **Eine Mindmap lässt sich nicht öffnen:** Gibt es sie nicht mehr, „Diese Mindmap gibt es nicht mehr. Vielleicht liegt sie im Papierkorb.“ mit „Papierkorb öffnen“ als Hauptknopf, sonst der Grund mit „Erneut versuchen“. Daneben „Zur Übersicht“.
+- **Texte kommen aus einer Stelle** (`utils/errorText.ts`), je Fehlercode des Servers ein deutscher Satz, der sagt, was man tun kann. Texte des Servers oder des Browsers werden nie angezeigt.
+
 ### 8.5 Verhalten von Dialogen und Menüs (Web)
 
 Alle Dialoge und Sheets nutzen `DialogShell`, alle Menüs `Menu`. Keine eigenen Esc- oder Klick-Handler daneben.

@@ -153,7 +153,7 @@ export function PaperlessLinkModal({
           <div ref={listRef} id="mm-paperless-list" className="mm-modal-list" role="listbox">
             {loading && results.length === 0 ? (
               <div className="mm-modal-empty">Suche Dokumente…</div>
-            ) : results.length === 0 ? (
+            ) : errorMsg ? null : results.length === 0 ? (
               <div className="mm-modal-empty">Keine passenden Dokumente gefunden.</div>
             ) : (
               results.map((item, idx) => {

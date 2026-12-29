@@ -1,6 +1,9 @@
 import type { MindmapDocument } from '@mindmap/core';
 import type { MapSummary } from '../api/client';
 
+/** Why a list could not be loaded: no answer at all, or an error of the server. */
+export type ListProblem = 'offline' | 'error';
+
 /** A map with changes that are only on this device. */
 export interface WaitingMap {
   summary: MapSummary;

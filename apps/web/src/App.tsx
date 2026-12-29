@@ -15,6 +15,7 @@ import {
   type NodeColorId,
 } from '@mindmap/core';
 import {
+  ApiNetworkError,
   assetUrl,
   createMap,
   createSketchAsset,
@@ -45,6 +46,7 @@ import {
   type MapMetaCache,
   type MapViewMode,
 } from './state/storage';
+import { UserError } from './utils/errorText';
 import { computeEffectiveColors, formatDateTime } from './utils/format';
 import { useTheme } from './state/useTheme';
 import { useMindmapSession, type HistoryStep, type SaveStatus } from './state/useMindmapSession';
@@ -62,6 +64,7 @@ import {
   isQuickNotesMap,
   summaryOf,
   withWaitingMaps,
+  type ListProblem,
 } from './state/mapList';
 import { retitle } from './state/nodeText';
 import { useQuickNotes } from './state/useQuickNotes';
@@ -154,9 +157,12 @@ export function App(): React.ReactElement {
   /** The list is the one of the server, not empty because it was never loaded. */
   const [mapsKnown, setMapsKnown] = useState<boolean>(() => loadMapList() !== null);
   const [mapsLoading, setMapsLoading] = useState<boolean>(true);
-  const [mapsOffline, setMapsOffline] = useState<boolean>(false);
+  /** Why the list shown is only what this device knows. */
+  const [mapsProblem, setMapsProblem] = useState<ListProblem | null>(null);
+  const mapsOffline = mapsProblem !== null;
   const [trashItems, setTrashItems] = useState<TrashItem[]>([]);
   const [trashLoading, setTrashLoading] = useState<boolean>(false);
+  const [trashFailed, setTrashFailed] = useState<boolean>(false);
   const [metaById, setMetaById] = useState<Record<string, MapMetaCache>>(() =>
     Object.fromEntries((loadMapList() ?? []).flatMap(({ id }) => {
       const meta = loadMapMeta(id);
@@ -458,18 +464,29 @@ export function App(): React.ReactElement {
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
-  // Load maps & trash lists
+  /** Returns false if it could not be loaded. What was loaded before stays. */
+  const refreshTrash = useCallback(async (): Promise<boolean> => {
+    setTrashLoading(true);
+    try {
+      setTrashItems(await listTrash());
+      setTrashFailed(false);
+      return true;
+    } catch {
+      setTrashFailed(true);
+      return false;
+    } finally {
+      setTrashLoading(false);
+    }
+  }, []);
+
   const refreshLists = useCallback(async () => {
     setMapsLoading(true);
+    void refreshTrash();
     try {
-      const [fetchedMaps, fetchedTrash] = await Promise.all([
-        listMaps(),
-        listTrash(),
-      ]);
+      const fetchedMaps = await listMaps();
       setMaps(fetchedMaps);
       setMapsKnown(true);
-      setTrashItems(fetchedTrash);
-      setMapsOffline(false);
+      setMapsProblem(null);
 
       // Load cached metadata and refresh stale entries in background
       const cachedMeta: Record<string, MapMetaCache> = {};
@@ -500,13 +517,13 @@ export function App(): React.ReactElement {
           }),
         );
       }
-    } catch {
-      // Whatever the reason, what is shown now is what this device knows
-      setMapsOffline(true);
+    } catch (err) {
+      const offline = err instanceof ApiNetworkError && err.status === null;
+      setMapsProblem(offline ? 'offline' : 'error');
     } finally {
       setMapsLoading(false);
     }
-  }, []);
+  }, [refreshTrash]);
 
   useEffect(() => {
     if (mapsKnown) saveMapList(serverMaps);
@@ -521,18 +538,6 @@ export function App(): React.ReactElement {
     window.addEventListener('online', onOnline);
     return () => window.removeEventListener('online', onOnline);
   }, [refreshLists]);
-
-  const refreshTrash = useCallback(async () => {
-    setTrashLoading(true);
-    try {
-      const items = await listTrash();
-      setTrashItems(items);
-    } catch {
-      /* ignore */
-    } finally {
-      setTrashLoading(false);
-    }
-  }, []);
 
   /** Jumps to a node, for search results and links: opens collapsed branches, selects it, brings it into view. */
   const { expandToNode } = session;
@@ -655,8 +660,10 @@ export function App(): React.ReactElement {
     session.closeMap();
     setView('trash');
     backStack.open(pageOf('trash'));
-    void refreshTrash();
-  }, [leavePage, refreshTrash, session]);
+    void refreshTrash().then((loaded) => {
+      if (!loaded && trashItems.length > 0) showToast('Papierkorb konnte nicht neu geladen werden.');
+    });
+  }, [leavePage, refreshTrash, session, showToast, trashItems]);
 
   // Back and forward
   backStack.onPage = () => {
@@ -1197,7 +1204,7 @@ export function App(): React.ReactElement {
         ? replaceAttachment(doc, nodeId, existing, attachment)
         : addAttachment(doc, nodeId, attachment),
     );
-    if (!added) throw new Error('Den Knoten zu dieser Skizze gibt es nicht mehr.');
+    if (!added) throw new UserError('Den Knoten zu dieser Skizze gibt es nicht mehr.');
     setSketchState(null);
     showToast('Skizze gespeichert');
   };
@@ -1657,7 +1664,8 @@ export function App(): React.ReactElement {
           onOpenWaitingNotes={() => quickNotes.openDialog()}
           lastOpenedMapId={lastOpenedMapId}
           loading={mapsLoading}
-          offline={mapsOffline}
+          problem={mapsProblem}
+          onRetry={() => void refreshLists()}
           isAvailable={(id) => !mapsOffline || isOnDevice(id)}
           theme={theme}
           onSetTheme={setTheme}
@@ -1689,6 +1697,8 @@ export function App(): React.ReactElement {
         <TrashView
           items={trashItems}
           loading={trashLoading}
+          failed={trashFailed}
+          onRetry={() => void refreshTrash()}
           onBack={handleGoHome}
           onRestore={handleRestoreTrashItem}
           onDeletePermanent={handleDeleteTrashItemPermanent}
@@ -1707,14 +1717,23 @@ export function App(): React.ReactElement {
           {session.loadError && !activeDoc && (
             <div className="mm-canvas-placeholder">
               <p className="mm-empty-title">Mindmap nicht verfügbar</p>
-              <p className="mm-empty-desc">{session.loadError}</p>
-              <button
-                type="button"
-                className="mm-btn mm-btn--primary"
-                onClick={handleGoHome}
-              >
-                Zur Übersicht
-              </button>
+              <p className="mm-empty-desc">{session.loadError.text}</p>
+              <div className="mm-empty-actions">
+                <button type="button" className="mm-btn mm-btn--tonal" onClick={handleGoHome}>
+                  Zur Übersicht
+                </button>
+                <button
+                  type="button"
+                  className="mm-btn mm-btn--primary"
+                  onClick={() => {
+                    const { gone, mapId } = session.loadError!;
+                    if (gone) handleOpenTrash();
+                    else void handleOpenMap(mapId);
+                  }}
+                >
+                  {session.loadError.gone ? 'Papierkorb öffnen' : 'Erneut versuchen'}
+                </button>
+              </div>
             </div>
           )}
 

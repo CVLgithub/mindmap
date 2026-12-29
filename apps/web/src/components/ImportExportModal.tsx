@@ -9,6 +9,7 @@ import {
   importMarkdown,
 } from '../api/client';
 import { exportMindmapAsPdf, exportMindmapAsPng } from '../utils/exportVisual';
+import { errorText } from '../utils/errorText';
 import { DialogShell } from './DialogShell';
 import { IconClose, IconDownload, IconUpload } from './Icons';
 
@@ -60,9 +61,7 @@ export function ImportExportModal({
       onImportedMap(created);
       onClose();
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Markdown-Import fehlgeschlagen.',
-      );
+      setError(errorText(err, 'Import fehlgeschlagen.'));
     } finally {
       setBusy(null);
     }
@@ -77,9 +76,7 @@ export function ImportExportModal({
       onImportedMap(created);
       onClose();
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Freeplane-Import (.mm) fehlgeschlagen.',
-      );
+      setError(errorText(err, 'Import fehlgeschlagen.'));
     } finally {
       setBusy(null);
     }
@@ -98,7 +95,7 @@ export function ImportExportModal({
         onToast('PDF gespeichert');
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Export fehlgeschlagen.');
+      setError(errorText(err, 'Export fehlgeschlagen.'));
     } finally {
       setBusy(null);
     }

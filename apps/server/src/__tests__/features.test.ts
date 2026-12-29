@@ -175,6 +175,28 @@ describe('Etappe 3–5 Server Features (Assets, Paperless, Search, ZIP, History 
     }
   });
 
+  it('says in German with its own code that an import does not fit', async () => {
+    const app = await buildApp({ dataDir: tmpDir });
+    try {
+      const post = async (url: string, payload: object) => {
+        const res = await app.inject({ method: 'POST', url, payload });
+        return [res.statusCode, res.json().error, res.json().message];
+      };
+      expect(await post('/api/import/markdown', { markdown: 'x'.repeat(16 * 1024 * 1024) })).toEqual([
+        413,
+        'body_too_large',
+        'Das ist zu groß. Der Server nimmt höchstens 16 MB an.',
+      ]);
+      expect(await post('/api/import/freeplane', { xml: '<html></html>' })).toEqual([
+        400,
+        'not_freeplane',
+        'Das ist keine Freeplane-Datei (.mm).',
+      ]);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('uploads images via multipart, saves & updates SVG sketches, serves headers, blocks traversal, and deletes assets', async () => {
     const app = await buildApp({ dataDir: tmpDir });
     try {

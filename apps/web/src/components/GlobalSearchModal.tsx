@@ -4,6 +4,7 @@ import {
   type GlobalSearchMatchType,
   type GlobalSearchResultItem,
 } from '../api/client';
+import { errorText } from '../utils/errorText';
 import { DialogShell } from './DialogShell';
 import { useActiveRow } from './useActiveRow';
 import { IconClose, IconSearch } from './Icons';
@@ -93,9 +94,9 @@ export function GlobalSearchModal({
           setActive(0);
           setError(null);
         })
-        .catch(() => {
+        .catch((err: unknown) => {
           if (!cancelled) {
-            setError('Globale Suche ist im Offline-Modus nicht verfügbar.');
+            setError(errorText(err, 'Suche fehlgeschlagen.'));
             setResults([]);
           }
         })
@@ -163,7 +164,7 @@ export function GlobalSearchModal({
           </div>
         ) : loading && results.length === 0 ? (
           <div className="mm-modal-empty">Suche läuft…</div>
-        ) : results.length === 0 ? (
+        ) : error ? null : results.length === 0 ? (
           <div className="mm-modal-empty">Keine Treffer gefunden.</div>
         ) : (
           results.map((item, idx) => (

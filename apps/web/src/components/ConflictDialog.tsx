@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { getVisibleNodeIds, type MindmapDocument } from '@mindmap/core';
 import type { ConflictState } from '../state/useMindmapSession';
 import { compareVersions } from '../utils/compareVersions';
+import { errorText } from '../utils/errorText';
 import { formatDateTime } from '../utils/format';
 import { DialogShell } from './DialogShell';
 
@@ -164,11 +165,7 @@ export function ConflictDialog({
     try {
       await fn();
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Aktion fehlgeschlagen. Bitte Verbindung prüfen.',
-      );
+      setError(errorText(err, 'Das hat nicht geklappt.'));
     } finally {
       setBusy(null);
     }

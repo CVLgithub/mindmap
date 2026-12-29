@@ -34,6 +34,7 @@ import {
   IconCheckCircle,
   IconChevronDown,
   IconChevronRight,
+  IconClose,
   IconDocument,
   IconImage,
   IconIndent,
@@ -484,21 +485,36 @@ export const OutlineView = forwardRef<OutlineViewHandle, OutlineViewProps>(funct
                           </button>
                         ))}
                         {uploads.get(node.id)?.map((upload) => (
-                          <button
-                            key={upload.id}
-                            type="button"
-                            className="mm-node-chip"
-                            aria-disabled={!upload.failed}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (upload.failed) upload.retry();
-                            }}
-                          >
-                            <IconImage size={12} />
-                            <span className="mm-node-chip-text">
-                              {upload.failed ? 'Nicht hochgeladen · Erneut versuchen' : 'Lädt hoch…'}
-                            </span>
-                          </button>
+                          <React.Fragment key={upload.id}>
+                            <button
+                              type="button"
+                              className="mm-node-chip"
+                              aria-disabled={!upload.failed}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (upload.failed) upload.retry();
+                              }}
+                            >
+                              <IconImage size={12} />
+                              <span className="mm-node-chip-text">
+                                {upload.failed ? 'Nicht hochgeladen · Erneut versuchen' : 'Lädt hoch…'}
+                              </span>
+                            </button>
+                            {upload.failed && (
+                              <button
+                                type="button"
+                                className="mm-node-chip"
+                                aria-label="Bild verwerfen"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  upload.dismiss();
+                                }}
+                              >
+                                <IconClose size={12} />
+                                <span className="mm-node-chip-text">Verwerfen</span>
+                              </button>
+                            )}
+                          </React.Fragment>
                         ))}
                         {node.paperlessLinks.map((pl) => (
                           <a
