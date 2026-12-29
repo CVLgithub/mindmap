@@ -6,6 +6,8 @@ import {
   type PaperlessSearchItem,
   type PaperlessStatusResponse,
 } from '../api/client';
+import { DialogShell } from './DialogShell';
+import { useActiveRow } from './useActiveRow';
 import { IconClose, IconDocument, IconSearch } from './Icons';
 
 interface PaperlessLinkModalProps {
@@ -27,6 +29,20 @@ export function PaperlessLinkModal({
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+
+  const isLinked = (index: number) => existingIds.includes(results[index]?.documentId ?? -1);
+  const pick = (index: number) => {
+    const item = results[index];
+    if (!item) return;
+    onSelectDocument({
+      documentId: item.documentId,
+      title: item.title,
+      correspondent: item.correspondent,
+      documentType: item.documentType,
+    });
+    onClose();
+  };
+  const { active, setActive, listRef, onKeyDown } = useActiveRow(results.length, pick, isLinked);
 
   useEffect(() => {
     if (!open) return;
@@ -58,24 +74,10 @@ export function PaperlessLinkModal({
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
-
-    const t = window.setTimeout(() => {
-      inputRef.current?.focus();
-    }, 30);
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
     return () => {
       cancelled = true;
-      window.clearTimeout(t);
-      window.removeEventListener('keydown', onKeyDown);
     };
-  }, [open, onClose]);
+  }, [open]);
 
   useEffect(() => {
     if (!open || !status || !status.configured || !status.reachable) return;
@@ -86,6 +88,7 @@ export function PaperlessLinkModal({
         .then((res) => {
           if (cancelled) return;
           setResults(res.results);
+          setActive(0);
           setErrorMsg(res.reachable ? null : res.error ?? null);
         })
         .catch(() => {
@@ -110,115 +113,108 @@ export function PaperlessLinkModal({
   const unavailable = status !== null && (!status.configured || !status.reachable);
 
   return (
-    <div
-      className="mm-scrim"
-      role="presentation"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <DialogShell
+      className="mm-modal-lg"
+      labelledBy="mm-paperless-title"
+      initialFocus={inputRef}
+      onClose={onClose}
     >
-      <div
-        className="mm-modal-lg mm-glass--sheet"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="mm-paperless-title"
-      >
-        <div className="mm-shortcuts-header">
-          <h2 id="mm-paperless-title" className="mm-dialog-title">
-            Paperless-Dokument verknüpfen
-          </h2>
-          <button
-            type="button"
-            className="mm-icon-btn"
-            onClick={onClose}
-            aria-label="Schließen"
-          >
-            <IconClose size={18} />
-          </button>
-        </div>
-
-        {unavailable ? (
-          <div className="mm-paperless-notice" role="status">
-            <p className="mm-paperless-notice-title">
-              Paperless ist gerade nicht erreichbar – alle anderen Funktionen laufen normal weiter.
-            </p>
-            <p className="mm-paperless-notice-meta">
-              {!status.configured
-                ? 'In der Server-Konfiguration ist noch kein PAPERLESS_TOKEN hinterlegt.'
-                : status.error || `Keine Antwort von ${status.baseUrl}.`}
-            </p>
-          </div>
-        ) : (
-          <>
-            <div className="mm-modal-search-wrap">
-              <IconSearch size={16} className="mm-search-icon" />
-              <input
-                ref={inputRef}
-                type="search"
-                className="mm-search-input"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Dokumente suchen (Titel, Fach, Typ)…"
-                aria-label="Paperless-Dokumente suchen"
-              />
-            </div>
-
-            {errorMsg && (
-              <div className="mm-paperless-notice" role="status">
-                <p className="mm-paperless-notice-title">
-                  Paperless ist gerade nicht erreichbar – alle anderen Funktionen laufen normal weiter.
-                </p>
-                <p className="mm-paperless-notice-meta">{errorMsg}</p>
-              </div>
-            )}
-
-            <div className="mm-modal-list">
-              {loading && results.length === 0 ? (
-                <div className="mm-modal-empty">Suche Dokumente…</div>
-              ) : results.length === 0 ? (
-                <div className="mm-modal-empty">Keine passenden Dokumente gefunden.</div>
-              ) : (
-                results.map((item) => {
-                  const alreadyLinked = existingIds.indexOf(item.documentId) !== -1;
-                  return (
-                    <button
-                      key={item.documentId}
-                      type="button"
-                      className={`mm-modal-row${alreadyLinked ? ' is-disabled' : ''}`}
-                      disabled={alreadyLinked}
-                      onClick={() => {
-                        onSelectDocument({
-                          documentId: item.documentId,
-                          title: item.title,
-                          correspondent: item.correspondent,
-                          documentType: item.documentType,
-                        });
-                        onClose();
-                      }}
-                    >
-                      <IconDocument size={18} className="mm-modal-row-icon" />
-                      <span className="mm-modal-row-body">
-                        <span className="mm-modal-row-title">{item.title}</span>
-                        <span className="mm-modal-row-chips">
-                          {item.correspondent && (
-                            <span className="mm-meta-chip">{item.correspondent}</span>
-                          )}
-                          {item.documentType && (
-                            <span className="mm-meta-chip">{item.documentType}</span>
-                          )}
-                          {alreadyLinked && (
-                            <span className="mm-meta-chip">Bereits verknüpft</span>
-                          )}
-                        </span>
-                      </span>
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          </>
-        )}
+      <div className="mm-shortcuts-header">
+        <h2 id="mm-paperless-title" className="mm-dialog-title">
+          Paperless-Dokument verknüpfen
+        </h2>
+        <button
+          type="button"
+          className="mm-icon-btn"
+          onClick={onClose}
+          aria-label="Schließen"
+        >
+          <IconClose size={18} />
+        </button>
       </div>
-    </div>
+
+      {unavailable ? (
+        <div className="mm-paperless-notice" role="status">
+          <p className="mm-paperless-notice-title">
+            Paperless ist gerade nicht erreichbar – alle anderen Funktionen laufen normal weiter.
+          </p>
+          <p className="mm-paperless-notice-meta">
+            {!status.configured
+              ? 'In der Server-Konfiguration ist noch kein PAPERLESS_TOKEN hinterlegt.'
+              : status.error || `Keine Antwort von ${status.baseUrl}.`}
+          </p>
+        </div>
+      ) : (
+        <>
+          <div className="mm-modal-search-wrap">
+            <IconSearch size={16} className="mm-search-icon" />
+            <input
+              ref={inputRef}
+              type="search"
+              className="mm-search-input"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Dokumente suchen (Titel, Fach, Typ)…"
+              aria-label="Paperless-Dokumente suchen"
+              role="combobox"
+              aria-expanded={results.length > 0}
+              aria-controls="mm-paperless-list"
+              aria-activedescendant={active >= 0 ? `mm-paperless-${active}` : undefined}
+              onKeyDown={onKeyDown}
+            />
+          </div>
+
+          {errorMsg && (
+            <div className="mm-paperless-notice" role="status">
+              <p className="mm-paperless-notice-title">
+                Paperless ist gerade nicht erreichbar – alle anderen Funktionen laufen normal weiter.
+              </p>
+              <p className="mm-paperless-notice-meta">{errorMsg}</p>
+            </div>
+          )}
+
+          <div ref={listRef} id="mm-paperless-list" className="mm-modal-list" role="listbox">
+            {loading && results.length === 0 ? (
+              <div className="mm-modal-empty">Suche Dokumente…</div>
+            ) : results.length === 0 ? (
+              <div className="mm-modal-empty">Keine passenden Dokumente gefunden.</div>
+            ) : (
+              results.map((item, idx) => {
+                const alreadyLinked = isLinked(idx);
+                return (
+                  <button
+                    key={item.documentId}
+                    id={`mm-paperless-${idx}`}
+                    type="button"
+                    role="option"
+                    aria-selected={idx === active}
+                    tabIndex={-1}
+                    className={`mm-modal-row${alreadyLinked ? ' is-disabled' : ''}${idx === active ? ' is-active' : ''}`}
+                    disabled={alreadyLinked}
+                    onClick={() => pick(idx)}
+                  >
+                    <IconDocument size={18} className="mm-modal-row-icon" />
+                    <span className="mm-modal-row-body">
+                      <span className="mm-modal-row-title">{item.title}</span>
+                      <span className="mm-modal-row-chips">
+                        {item.correspondent && (
+                          <span className="mm-meta-chip">{item.correspondent}</span>
+                        )}
+                        {item.documentType && (
+                          <span className="mm-meta-chip">{item.documentType}</span>
+                        )}
+                        {alreadyLinked && (
+                          <span className="mm-meta-chip">Bereits verknüpft</span>
+                        )}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </>
+      )}
+    </DialogShell>
   );
 }

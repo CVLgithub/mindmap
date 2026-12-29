@@ -6,7 +6,7 @@ import {
   formatDateTime,
   type ConflictDiff,
 } from '../utils/format';
-import { useDecisionDialog } from './useDecisionDialog';
+import { DialogShell } from './DialogShell';
 
 interface ConflictDialogProps {
   open: boolean;
@@ -156,14 +156,6 @@ export function ConflictDialog({
     }
   };
 
-  const { dialogRef, onClickCapture } = useDecisionDialog(open && conflict !== null, {
-    onEnter: () => {
-      if (!busy) void runAction('both', onKeepBoth);
-    },
-    onEscape: () => {
-      if (!busy) onLater();
-    },
-  });
 
   if (!open || !conflict || !localDiff || !serverDiff) return null;
 
@@ -204,106 +196,105 @@ export function ConflictDialog({
   );
 
   return (
-    <div className="mm-scrim" role="presentation" onClickCapture={onClickCapture}>
-      <div
-        ref={dialogRef}
-        tabIndex={-1}
-        className="mm-conflict-dialog mm-glass--sheet"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="mm-conflict-title"
-        aria-describedby="mm-conflict-desc"
-      >
-        <div className="mm-conflict-header">
-          <h2 id="mm-conflict-title" className="mm-conflict-title">
-            Zwei Fassungen
-          </h2>
-          <p id="mm-conflict-desc" className="mm-conflict-desc">
-            Diese Mindmap wurde auf einem anderen Gerät geändert, während du hier gearbeitet hast. Wähle, was gelten soll.
-          </p>
-        </div>
+    <DialogShell
+      className="mm-conflict-dialog"
+      labelledBy="mm-conflict-title"
+      describedBy="mm-conflict-desc"
+      onEnter={() => {
+        if (!busy) void runAction('both', onKeepBoth);
+      }}
+      onClose={onLater}
+      canClose={busy === null}
+    >
+      <div className="mm-conflict-header">
+        <h2 id="mm-conflict-title" className="mm-conflict-title">
+          Zwei Fassungen
+        </h2>
+        <p id="mm-conflict-desc" className="mm-conflict-desc">
+          Diese Mindmap wurde auf einem anderen Gerät geändert, während du hier gearbeitet hast. Wähle, was gelten soll.
+        </p>
+      </div>
 
-        <div className="mm-segmented mm-conflict-segmented" role="tablist" aria-label="Fassung wählen">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mobileTab === 'local'}
-            className={`mm-segmented-btn${mobileTab === 'local' ? ' is-active' : ''}`}
-            onClick={() => setMobileTab('local')}
-          >
-            Dieses Gerät
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mobileTab === 'server'}
-            className={`mm-segmented-btn${mobileTab === 'server' ? ' is-active' : ''}`}
-            onClick={() => setMobileTab('server')}
-          >
-            Andere Fassung
-          </button>
-        </div>
+      <div className="mm-segmented mm-conflict-segmented" role="tablist" aria-label="Fassung wählen">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mobileTab === 'local'}
+          className={`mm-segmented-btn${mobileTab === 'local' ? ' is-active' : ''}`}
+          onClick={() => setMobileTab('local')}
+        >
+          Dieses Gerät
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mobileTab === 'server'}
+          className={`mm-segmented-btn${mobileTab === 'server' ? ' is-active' : ''}`}
+          onClick={() => setMobileTab('server')}
+        >
+          Andere Fassung
+        </button>
+      </div>
 
-        <div className="mm-conflict-columns">
-          {renderVersionCard(
-            'Dieses Gerät',
-            conflict.localDoc,
-            localNodeCount,
-            localDiff,
-            mobileTab !== 'local',
-          )}
-          {renderVersionCard(
-            'Andere Fassung',
-            conflict.serverDoc,
-            serverNodeCount,
-            serverDiff,
-            mobileTab !== 'server',
-          )}
-        </div>
-
-        {error && (
-          <div className="mm-conflict-error" role="alert">
-            {error}
-          </div>
+      <div className="mm-conflict-columns">
+        {renderVersionCard(
+          'Dieses Gerät',
+          conflict.localDoc,
+          localNodeCount,
+          localDiff,
+          mobileTab !== 'local',
         )}
+        {renderVersionCard(
+          'Andere Fassung',
+          conflict.serverDoc,
+          serverNodeCount,
+          serverDiff,
+          mobileTab !== 'server',
+        )}
+      </div>
 
-        <div className="mm-conflict-footer">
+      {error && (
+        <div className="mm-conflict-error" role="alert">
+          {error}
+        </div>
+      )}
+
+      <div className="mm-conflict-footer">
+        <button
+          type="button"
+          className="mm-btn mm-btn--ghost"
+          onClick={onLater}
+          disabled={busy !== null}
+        >
+          Später
+        </button>
+        <div className="mm-conflict-actions">
           <button
             type="button"
-            className="mm-btn mm-btn--ghost"
-            onClick={onLater}
+            className="mm-btn mm-btn--tonal"
             disabled={busy !== null}
+            onClick={() => void runAction('server', onKeepServer)}
           >
-            Später
+            {busy === 'server' ? 'Übernehme…' : 'Andere übernehmen'}
           </button>
-          <div className="mm-conflict-actions">
-            <button
-              type="button"
-              className="mm-btn mm-btn--tonal"
-              disabled={busy !== null}
-              onClick={() => void runAction('server', onKeepServer)}
-            >
-              {busy === 'server' ? 'Übernehme…' : 'Andere übernehmen'}
-            </button>
-            <button
-              type="button"
-              className="mm-btn mm-btn--tonal"
-              disabled={busy !== null}
-              onClick={() => void runAction('local', onKeepLocal)}
-            >
-              {busy === 'local' ? 'Übernehme…' : 'Diese behalten'}
-            </button>
-            <button
-              type="button"
-              className="mm-btn mm-btn--primary"
-              disabled={busy !== null}
-              onClick={() => void runAction('both', onKeepBoth)}
-            >
-              {busy === 'both' ? 'Speichere…' : 'Beide behalten'}
-            </button>
-          </div>
+          <button
+            type="button"
+            className="mm-btn mm-btn--tonal"
+            disabled={busy !== null}
+            onClick={() => void runAction('local', onKeepLocal)}
+          >
+            {busy === 'local' ? 'Übernehme…' : 'Diese behalten'}
+          </button>
+          <button
+            type="button"
+            className="mm-btn mm-btn--primary"
+            disabled={busy !== null}
+            onClick={() => void runAction('both', onKeepBoth)}
+          >
+            {busy === 'both' ? 'Speichere…' : 'Beide behalten'}
+          </button>
         </div>
       </div>
-    </div>
+    </DialogShell>
   );
 }

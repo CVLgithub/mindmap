@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { DialogShell } from './DialogShell';
 import { IconClose, IconSearch, IconTrash } from './Icons';
 import { isMacPlatform } from '../utils/format';
 
@@ -26,67 +27,41 @@ export function ConfirmDialog({
 }: ConfirmDialogProps): React.ReactElement | null {
   const cancelRef = useRef<HTMLButtonElement | null>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    // Focus MUST be on Cancel so Enter never triggers permanent deletion (DESIGN.md §8.3)
-    const timer = window.setTimeout(() => {
-      cancelRef.current?.focus();
-    }, 10);
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onCancel();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [open, onCancel]);
-
   if (!open) return null;
 
   return (
-    <div
-      className="mm-scrim"
-      role="presentation"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onCancel();
-      }}
+    <DialogShell
+      className="mm-dialog"
+      role="alertdialog"
+      labelledBy="mm-confirm-title"
+      describedBy="mm-confirm-desc"
+      initialFocus={cancelRef} // so that Enter never deletes (DESIGN.md §8.3)
+      onClose={onCancel}
     >
-      <div
-        className="mm-dialog mm-glass--sheet"
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby="mm-confirm-title"
-        aria-describedby="mm-confirm-desc"
-      >
-        <h2 id="mm-confirm-title" className="mm-dialog-title">
-          {title}
-        </h2>
-        <p id="mm-confirm-desc" className="mm-dialog-desc">
-          {description}
-        </p>
-        <div className="mm-dialog-actions">
-          <button
-            ref={cancelRef}
-            type="button"
-            className="mm-btn mm-btn--tonal"
-            onClick={onCancel}
-          >
-            {cancelLabel}
-          </button>
-          <button
-            type="button"
-            className={`mm-btn ${danger ? 'mm-btn--danger' : 'mm-btn--primary'}`}
-            onClick={onConfirm}
-          >
-            {confirmLabel}
-          </button>
-        </div>
+      <h2 id="mm-confirm-title" className="mm-dialog-title">
+        {title}
+      </h2>
+      <p id="mm-confirm-desc" className="mm-dialog-desc">
+        {description}
+      </p>
+      <div className="mm-dialog-actions">
+        <button
+          ref={cancelRef}
+          type="button"
+          className="mm-btn mm-btn--tonal"
+          onClick={onCancel}
+        >
+          {cancelLabel}
+        </button>
+        <button
+          type="button"
+          className={`mm-btn ${danger ? 'mm-btn--danger' : 'mm-btn--primary'}`}
+          onClick={onConfirm}
+        >
+          {confirmLabel}
+        </button>
       </div>
-    </div>
+    </DialogShell>
   );
 }
 
@@ -107,10 +82,7 @@ export function ShortcutsDialog({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' || e.key === '?') {
-        e.preventDefault();
-        onClose();
-      }
+      if (e.key === '?') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -149,64 +121,55 @@ export function ShortcutsDialog({
   ];
 
   return (
-    <div
-      className="mm-scrim"
-      role="presentation"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <DialogShell
+      className="mm-shortcuts-dialog"
+      labelledBy="mm-shortcuts-title"
+      onClose={onClose}
     >
-      <div
-        className="mm-shortcuts-dialog mm-glass--sheet"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="mm-shortcuts-title"
-      >
-        <div className="mm-shortcuts-header">
-          <h2 id="mm-shortcuts-title" className="mm-dialog-title">
-            Tastenkürzel
-          </h2>
-          <button
-            type="button"
-            className="mm-icon-btn"
-            onClick={onClose}
-            aria-label="Schließen"
-          >
-            <IconClose size={18} />
-          </button>
+      <div className="mm-shortcuts-header">
+        <h2 id="mm-shortcuts-title" className="mm-dialog-title">
+          Tastenkürzel
+        </h2>
+        <button
+          type="button"
+          className="mm-icon-btn"
+          onClick={onClose}
+          aria-label="Schließen"
+        >
+          <IconClose size={18} />
+        </button>
+      </div>
+      <div className="mm-shortcuts-grid">
+        <div className="mm-shortcuts-col">
+          {leftCol.map((item) => (
+            <div key={item.label} className="mm-shortcut-row">
+              <span className="mm-shortcut-label">{item.label}</span>
+              <span className="mm-shortcut-keys">
+                {item.keys.map((k, idx) => (
+                  <kbd key={idx} className="mm-kbd">
+                    {k}
+                  </kbd>
+                ))}
+              </span>
+            </div>
+          ))}
         </div>
-        <div className="mm-shortcuts-grid">
-          <div className="mm-shortcuts-col">
-            {leftCol.map((item) => (
-              <div key={item.label} className="mm-shortcut-row">
-                <span className="mm-shortcut-label">{item.label}</span>
-                <span className="mm-shortcut-keys">
-                  {item.keys.map((k, idx) => (
-                    <kbd key={idx} className="mm-kbd">
-                      {k}
-                    </kbd>
-                  ))}
-                </span>
-              </div>
-            ))}
-          </div>
-          <div className="mm-shortcuts-col">
-            {rightCol.map((item) => (
-              <div key={item.label} className="mm-shortcut-row">
-                <span className="mm-shortcut-label">{item.label}</span>
-                <span className="mm-shortcut-keys">
-                  {item.keys.map((k, idx) => (
-                    <kbd key={idx} className="mm-kbd">
-                      {k}
-                    </kbd>
-                  ))}
-                </span>
-              </div>
-            ))}
-          </div>
+        <div className="mm-shortcuts-col">
+          {rightCol.map((item) => (
+            <div key={item.label} className="mm-shortcut-row">
+              <span className="mm-shortcut-label">{item.label}</span>
+              <span className="mm-shortcut-keys">
+                {item.keys.map((k, idx) => (
+                  <kbd key={idx} className="mm-kbd">
+                    {k}
+                  </kbd>
+                ))}
+              </span>
+            </div>
+          ))}
         </div>
       </div>
-    </div>
+    </DialogShell>
   );
 }
 
@@ -236,72 +199,60 @@ export function CrossLinkDialog({
   useEffect(() => {
     if (!open) return;
     setLabel(initialLabel);
-    const t = window.setTimeout(() => {
-      inputRef.current?.focus();
-      inputRef.current?.select();
-    }, 10);
-    return () => window.clearTimeout(t);
+    inputRef.current?.select();
   }, [open, initialLabel]);
 
   if (!open) return null;
 
   return (
-    <div
-      className="mm-scrim"
-      role="presentation"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <DialogShell
+      className="mm-dialog"
+      labelledBy="mm-link-title"
+      initialFocus={inputRef}
+      onClose={onClose}
     >
-      <div
-        className="mm-dialog mm-glass--sheet"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="mm-link-title"
+      <h2 id="mm-link-title" className="mm-dialog-title">
+        Querverbindung
+      </h2>
+      <p className="mm-dialog-desc">
+        {fromText || 'Knoten'} → {toText || 'Knoten'}
+      </p>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          onSave(label.trim().slice(0, 40));
+        }}
       >
-        <h2 id="mm-link-title" className="mm-dialog-title">
-          Querverbindung
-        </h2>
-        <p className="mm-dialog-desc">
-          {fromText || 'Knoten'} → {toText || 'Knoten'}
-        </p>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            onSave(label.trim().slice(0, 40));
-          }}
-        >
-          <input
-            ref={inputRef}
-            type="text"
-            className="mm-input"
-            maxLength={40}
-            value={label}
-            onChange={(e) => setLabel(e.target.value)}
-            placeholder="Beschriftung (optional, max. 40 Zeichen)"
-            aria-label="Beschriftung der Querverbindung"
-          />
-          <div className="mm-dialog-actions mm-dialog-actions--split">
-            <button
-              type="button"
-              className="mm-btn mm-btn--danger-ghost"
-              onClick={onDelete}
-            >
-              <IconTrash size={16} />
-              <span>Löschen</span>
+        <input
+          ref={inputRef}
+          type="text"
+          className="mm-input"
+          maxLength={40}
+          value={label}
+          onChange={(e) => setLabel(e.target.value)}
+          placeholder="Beschriftung (optional, max. 40 Zeichen)"
+          aria-label="Beschriftung der Querverbindung"
+        />
+        <div className="mm-dialog-actions mm-dialog-actions--split">
+          <button
+            type="button"
+            className="mm-btn mm-btn--danger-ghost"
+            onClick={onDelete}
+          >
+            <IconTrash size={16} />
+            <span>Löschen</span>
+          </button>
+          <div className="mm-dialog-actions-right">
+            <button type="button" className="mm-btn mm-btn--tonal" onClick={onClose}>
+              Abbrechen
             </button>
-            <div className="mm-dialog-actions-right">
-              <button type="button" className="mm-btn mm-btn--tonal" onClick={onClose}>
-                Abbrechen
-              </button>
-              <button type="submit" className="mm-btn mm-btn--primary">
-                Speichern
-              </button>
-            </div>
+            <button type="submit" className="mm-btn mm-btn--primary">
+              Speichern
+            </button>
           </div>
-        </form>
-      </div>
-    </div>
+        </div>
+      </form>
+    </DialogShell>
   );
 }
 

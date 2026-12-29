@@ -4,6 +4,8 @@ import {
   type GlobalSearchMatchType,
   type GlobalSearchResultItem,
 } from '../api/client';
+import { DialogShell } from './DialogShell';
+import { useActiveRow } from './useActiveRow';
 import { IconClose, IconSearch } from './Icons';
 
 interface GlobalSearchModalProps {
@@ -59,30 +61,23 @@ export function GlobalSearchModal({
   const [results, setResults] = useState<GlobalSearchResultItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [activeIdx, setActiveIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+
+  const pick = (index: number) => {
+    const picked = results[index];
+    if (!picked) return;
+    onSelectResult(picked.mapId, picked.nodeId);
+    onClose();
+  };
+  const { active, setActive, listRef, onKeyDown } = useActiveRow(results.length, pick);
 
   useEffect(() => {
     if (!open) return;
     setQuery(initialQuery);
-    setActiveIdx(0);
-    setError(null);
-    const t = window.setTimeout(() => {
-      inputRef.current?.focus();
-      inputRef.current?.select();
-    }, 20);
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
+    setActive(0);
+    setError(null);    return () => {
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.clearTimeout(t);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [open, initialQuery, onClose]);
+  }, [open, initialQuery]);
 
   useEffect(() => {
     if (!open) return;
@@ -101,7 +96,7 @@ export function GlobalSearchModal({
         .then((res) => {
           if (cancelled) return;
           setResults(res.results);
-          setActiveIdx(0);
+          setActive(0);
           setError(null);
         })
         .catch(() => {
@@ -124,109 +119,91 @@ export function GlobalSearchModal({
   if (!open) return null;
 
   return (
-    <div
-      className="mm-scrim"
-      role="presentation"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <DialogShell
+      className="mm-modal-lg"
+      labelledBy="mm-global-search-title"
+      initialFocus={inputRef}
+      onClose={onClose}
     >
-      <div
-        className="mm-modal-lg mm-glass--sheet"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="mm-global-search-title"
-      >
-        <div className="mm-shortcuts-header">
-          <h2 id="mm-global-search-title" className="mm-dialog-title">
-            In allen Mindmaps suchen
-          </h2>
-          <button
-            type="button"
-            className="mm-icon-btn"
-            onClick={onClose}
-            aria-label="Schließen"
-          >
-            <IconClose size={18} />
-          </button>
-        </div>
+      <div className="mm-shortcuts-header">
+        <h2 id="mm-global-search-title" className="mm-dialog-title">
+          In allen Mindmaps suchen
+        </h2>
+        <button
+          type="button"
+          className="mm-icon-btn"
+          onClick={onClose}
+          aria-label="Schließen"
+        >
+          <IconClose size={18} />
+        </button>
+      </div>
 
-        <div className="mm-modal-search-wrap">
-          <IconSearch size={16} className="mm-search-icon" />
-          <input
-            ref={inputRef}
-            type="search"
-            className="mm-search-input"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Knoten, Formeln, Notizen oder Dokumente suchen…"
-            aria-label="In allen Mindmaps suchen"
-            onKeyDown={(e) => {
-              if (e.key === 'ArrowDown' && results.length > 0) {
-                e.preventDefault();
-                setActiveIdx((i) => (i + 1) % results.length);
-              } else if (e.key === 'ArrowUp' && results.length > 0) {
-                e.preventDefault();
-                setActiveIdx((i) => (i - 1 + results.length) % results.length);
-              } else if (e.key === 'Enter' && results.length > 0) {
-                e.preventDefault();
-                const picked = results[activeIdx] ?? results[0];
-                if (picked) {
-                  onSelectResult(picked.mapId, picked.nodeId);
-                  onClose();
-                }
-              }
-            }}
-          />
-        </div>
+      <div className="mm-modal-search-wrap">
+        <IconSearch size={16} className="mm-search-icon" />
+        <input
+          ref={inputRef}
+          type="search"
+          className="mm-search-input"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Knoten, Formeln, Notizen oder Dokumente suchen…"
+          aria-label="In allen Mindmaps suchen"
+          role="combobox"
+          aria-expanded={results.length > 0}
+          aria-controls="mm-global-search-list"
+          aria-activedescendant={active >= 0 ? `mm-global-search-${active}` : undefined}
+          onKeyDown={onKeyDown}
+        />
+      </div>
 
-        {error && (
-          <div className="mm-paperless-notice" role="status">
-            <p className="mm-paperless-notice-meta">{error}</p>
+      {error && (
+        <div className="mm-paperless-notice" role="status">
+          <p className="mm-paperless-notice-meta">{error}</p>
+        </div>
+      )}
+
+      <div ref={listRef} id="mm-global-search-list" className="mm-modal-list" role="listbox">
+        {!query.trim() ? (
+          <div className="mm-modal-empty">
+            Tippe ein Stichwort, um alle Mindmaps zu durchsuchen.
           </div>
-        )}
-
-        <div className="mm-modal-list">
-          {!query.trim() ? (
-            <div className="mm-modal-empty">
-              Tippe ein Stichwort, um alle Mindmaps zu durchsuchen.
-            </div>
-          ) : loading && results.length === 0 ? (
-            <div className="mm-modal-empty">Suche läuft…</div>
-          ) : results.length === 0 ? (
-            <div className="mm-modal-empty">Keine Treffer gefunden.</div>
-          ) : (
-            results.map((item, idx) => (
-              <button
-                key={`${item.mapId}:${item.nodeId}:${item.matchType}:${idx}`}
-                type="button"
-                className={`mm-modal-row${idx === activeIdx ? ' is-active' : ''}`}
-                onClick={() => {
-                  onSelectResult(item.mapId, item.nodeId);
-                  onClose();
-                }}
-              >
-                <span className="mm-modal-row-body">
-                  <span className="mm-global-result-top">
-                    <span className="mm-modal-row-title">{item.mapTitle}</span>
-                    <span className="mm-meta-chip">
-                      {MATCH_TYPE_LABELS[item.matchType]}
-                    </span>
-                  </span>
-                  {item.breadcrumb.length > 1 && (
-                    <span className="mm-global-breadcrumb">
-                      {item.breadcrumb.join(' › ')}
-                    </span>
-                  )}
-                  <span className="mm-global-snippet">
-                    <HighlightedSnippet text={item.snippet} query={query} />
+        ) : loading && results.length === 0 ? (
+          <div className="mm-modal-empty">Suche läuft…</div>
+        ) : results.length === 0 ? (
+          <div className="mm-modal-empty">Keine Treffer gefunden.</div>
+        ) : (
+          results.map((item, idx) => (
+            <button
+              key={`${item.mapId}:${item.nodeId}:${item.matchType}:${idx}`}
+              id={`mm-global-search-${idx}`}
+              type="button"
+              role="option"
+              aria-selected={idx === active}
+              tabIndex={-1}
+              className={`mm-modal-row${idx === active ? ' is-active' : ''}`}
+              onClick={() => pick(idx)}
+            >
+              <span className="mm-modal-row-body">
+                <span className="mm-global-result-top">
+                  <span className="mm-modal-row-title">{item.mapTitle}</span>
+                  <span className="mm-meta-chip">
+                    {MATCH_TYPE_LABELS[item.matchType]}
                   </span>
                 </span>
-              </button>
-            ))
-          )}
-        </div>
+                {item.breadcrumb.length > 1 && (
+                  <span className="mm-global-breadcrumb">
+                    {item.breadcrumb.join(' › ')}
+                  </span>
+                )}
+                <span className="mm-global-snippet">
+                  <HighlightedSnippet text={item.snippet} query={query} />
+                </span>
+              </span>
+            </button>
+          ))
+        )}
       </div>
-    </div>
+    </DialogShell>
   );
 }

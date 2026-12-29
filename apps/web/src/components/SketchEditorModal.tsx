@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { DialogShell } from './DialogShell';
 import { IconBrush, IconClose, IconEraser, IconTrash, IconUndo } from './Icons';
 
 const VIEW_W = 800;
@@ -230,10 +231,7 @@ export function SketchEditorModal({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         setUndoStack((prev) => {
           if (prev.length === 0) return prev;
@@ -245,7 +243,7 @@ export function SketchEditorModal({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  }, [open]);
 
   const toViewPoint = useCallback((clientX: number, clientY: number): SketchPoint => {
     const svg = svgRef.current;
@@ -383,193 +381,185 @@ export function SketchEditorModal({
   if (!open) return null;
 
   return (
-    <div
-      className="mm-scrim"
-      role="presentation"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !saving) onClose();
-      }}
+    <DialogShell
+      className="mm-sketch-modal"
+      labelledBy="mm-sketch-title"
+      onClose={onClose}
+      canClose={!saving}
     >
-      <div
-        className="mm-sketch-modal mm-glass--sheet"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="mm-sketch-title"
-      >
-        <div className="mm-sketch-head">
-          <h2 id="mm-sketch-title" className="mm-dialog-title">
-            {existingSvgUrl ? 'Skizze bearbeiten' : 'Neue Skizze'}
-          </h2>
+      <div className="mm-sketch-head">
+        <h2 id="mm-sketch-title" className="mm-dialog-title">
+          {existingSvgUrl ? 'Skizze bearbeiten' : 'Neue Skizze'}
+        </h2>
+        <button
+          type="button"
+          className="mm-icon-btn"
+          onClick={onClose}
+          disabled={saving}
+          aria-label="Schließen"
+        >
+          <IconClose size={18} />
+        </button>
+      </div>
+
+      {/* Drawing Toolbar */}
+      <div className="mm-sketch-toolbar" role="toolbar" aria-label="Zeichenwerkzeuge">
+        <div className="mm-sketch-tool-group">
           <button
             type="button"
-            className="mm-icon-btn"
-            onClick={onClose}
-            disabled={saving}
-            aria-label="Schließen"
+            className={`mm-sketch-tool-btn${tool === 'pen' ? ' is-active' : ''}`}
+            onClick={() => setTool('pen')}
+            aria-label="Stift"
+            aria-pressed={tool === 'pen'}
+            title="Stift"
           >
-            <IconClose size={18} />
-          </button>
-        </div>
-
-        {/* Drawing Toolbar */}
-        <div className="mm-sketch-toolbar" role="toolbar" aria-label="Zeichenwerkzeuge">
-          <div className="mm-sketch-tool-group">
-            <button
-              type="button"
-              className={`mm-sketch-tool-btn${tool === 'pen' ? ' is-active' : ''}`}
-              onClick={() => setTool('pen')}
-              aria-label="Stift"
-              aria-pressed={tool === 'pen'}
-              title="Stift"
-            >
-              <IconBrush size={18} />
-            </button>
-            <button
-              type="button"
-              className={`mm-sketch-tool-btn${tool === 'eraser' ? ' is-active' : ''}`}
-              onClick={() => setTool('eraser')}
-              aria-label="Radierer"
-              aria-pressed={tool === 'eraser'}
-              title="Radierer (Strich berühren)"
-            >
-              <IconEraser size={18} />
-            </button>
-          </div>
-
-          <div className="mm-sketch-colors" role="radiogroup" aria-label="Stiftfarbe">
-            {SKETCH_COLORS.map((c, idx) => (
-              <button
-                key={c.id}
-                type="button"
-                role="radio"
-                aria-checked={tool === 'pen' && colorIdx === idx}
-                aria-label={c.label}
-                title={c.label}
-                className={`mm-color-dot-btn${tool === 'pen' && colorIdx === idx ? ' is-selected' : ''}`}
-                onClick={() => {
-                  setColorIdx(idx);
-                  setTool('pen');
-                }}
-              >
-                <span
-                  className="mm-color-dot-inner"
-                  style={{ backgroundColor: c.cssVar }}
-                />
-              </button>
-            ))}
-          </div>
-
-          <div className="mm-sketch-widths" role="radiogroup" aria-label="Strichstärke">
-            {STROKE_WIDTHS.map((w, idx) => (
-              <button
-                key={w.id}
-                type="button"
-                role="radio"
-                aria-checked={widthIdx === idx}
-                aria-label={w.label}
-                title={w.label}
-                className={`mm-sketch-width-btn${widthIdx === idx ? ' is-active' : ''}`}
-                onClick={() => {
-                  setWidthIdx(idx);
-                  setTool('pen');
-                }}
-              >
-                <span
-                  className="mm-sketch-width-dot"
-                  style={{ width: `${w.value + 3}px`, height: `${w.value + 3}px` }}
-                />
-              </button>
-            ))}
-          </div>
-
-          <div className="mm-sketch-tool-group">
-            <button
-              type="button"
-              className="mm-sketch-tool-btn"
-              onClick={handleUndo}
-              disabled={undoStack.length === 0}
-              aria-label="Rückgängig"
-              title="Rückgängig (⌘Z)"
-            >
-              <IconUndo size={18} />
-            </button>
-            <button
-              type="button"
-              className="mm-sketch-tool-btn"
-              onClick={handleClear}
-              disabled={strokes.length === 0}
-              aria-label="Leeren"
-              title="Alles leeren"
-            >
-              <IconTrash size={17} />
-            </button>
-          </div>
-        </div>
-
-        {/* SVG Drawing Surface */}
-        <div className="mm-sketch-stage">
-          {loading ? (
-            <div className="mm-sketch-loading">Lade Skizze…</div>
-          ) : (
-            <svg
-              ref={svgRef}
-              viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
-              className={`mm-sketch-svg${tool === 'eraser' ? ' is-eraser' : ''}`}
-              onPointerDown={handlePointerDown}
-              onPointerMove={handlePointerMove}
-              onPointerUp={handlePointerUp}
-              onPointerCancel={handlePointerUp}
-            >
-              {strokes.map((s) => (
-                <path
-                  key={s.id}
-                  d={buildSmoothPath(s.points)}
-                  fill="none"
-                  stroke={s.color}
-                  strokeWidth={s.width}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              ))}
-              {activeStroke && (
-                <path
-                  d={buildSmoothPath(activeStroke.points)}
-                  fill="none"
-                  stroke={activeStroke.color}
-                  strokeWidth={activeStroke.width}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              )}
-            </svg>
-          )}
-        </div>
-
-        {error && (
-          <div className="mm-conflict-error" role="alert">
-            {error}
-          </div>
-        )}
-
-        <div className="mm-sketch-footer">
-          <button
-            type="button"
-            className="mm-btn mm-btn--tonal"
-            onClick={onClose}
-            disabled={saving}
-          >
-            Abbrechen
+            <IconBrush size={18} />
           </button>
           <button
             type="button"
-            className="mm-btn mm-btn--primary"
-            onClick={() => void handleSave()}
-            disabled={saving || loading || strokes.length === 0}
+            className={`mm-sketch-tool-btn${tool === 'eraser' ? ' is-active' : ''}`}
+            onClick={() => setTool('eraser')}
+            aria-label="Radierer"
+            aria-pressed={tool === 'eraser'}
+            title="Radierer (Strich berühren)"
           >
-            {saving ? 'Speichere…' : 'Speichern'}
+            <IconEraser size={18} />
+          </button>
+        </div>
+
+        <div className="mm-sketch-colors" role="radiogroup" aria-label="Stiftfarbe">
+          {SKETCH_COLORS.map((c, idx) => (
+            <button
+              key={c.id}
+              type="button"
+              role="radio"
+              aria-checked={tool === 'pen' && colorIdx === idx}
+              aria-label={c.label}
+              title={c.label}
+              className={`mm-color-dot-btn${tool === 'pen' && colorIdx === idx ? ' is-selected' : ''}`}
+              onClick={() => {
+                setColorIdx(idx);
+                setTool('pen');
+              }}
+            >
+              <span
+                className="mm-color-dot-inner"
+                style={{ backgroundColor: c.cssVar }}
+              />
+            </button>
+          ))}
+        </div>
+
+        <div className="mm-sketch-widths" role="radiogroup" aria-label="Strichstärke">
+          {STROKE_WIDTHS.map((w, idx) => (
+            <button
+              key={w.id}
+              type="button"
+              role="radio"
+              aria-checked={widthIdx === idx}
+              aria-label={w.label}
+              title={w.label}
+              className={`mm-sketch-width-btn${widthIdx === idx ? ' is-active' : ''}`}
+              onClick={() => {
+                setWidthIdx(idx);
+                setTool('pen');
+              }}
+            >
+              <span
+                className="mm-sketch-width-dot"
+                style={{ width: `${w.value + 3}px`, height: `${w.value + 3}px` }}
+              />
+            </button>
+          ))}
+        </div>
+
+        <div className="mm-sketch-tool-group">
+          <button
+            type="button"
+            className="mm-sketch-tool-btn"
+            onClick={handleUndo}
+            disabled={undoStack.length === 0}
+            aria-label="Rückgängig"
+            title="Rückgängig (⌘Z)"
+          >
+            <IconUndo size={18} />
+          </button>
+          <button
+            type="button"
+            className="mm-sketch-tool-btn"
+            onClick={handleClear}
+            disabled={strokes.length === 0}
+            aria-label="Leeren"
+            title="Alles leeren"
+          >
+            <IconTrash size={17} />
           </button>
         </div>
       </div>
-    </div>
+
+      {/* SVG Drawing Surface */}
+      <div className="mm-sketch-stage">
+        {loading ? (
+          <div className="mm-sketch-loading">Lade Skizze…</div>
+        ) : (
+          <svg
+            ref={svgRef}
+            viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
+            className={`mm-sketch-svg${tool === 'eraser' ? ' is-eraser' : ''}`}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerUp}
+          >
+            {strokes.map((s) => (
+              <path
+                key={s.id}
+                d={buildSmoothPath(s.points)}
+                fill="none"
+                stroke={s.color}
+                strokeWidth={s.width}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            ))}
+            {activeStroke && (
+              <path
+                d={buildSmoothPath(activeStroke.points)}
+                fill="none"
+                stroke={activeStroke.color}
+                strokeWidth={activeStroke.width}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            )}
+          </svg>
+        )}
+      </div>
+
+      {error && (
+        <div className="mm-conflict-error" role="alert">
+          {error}
+        </div>
+      )}
+
+      <div className="mm-sketch-footer">
+        <button
+          type="button"
+          className="mm-btn mm-btn--tonal"
+          onClick={onClose}
+          disabled={saving}
+        >
+          Abbrechen
+        </button>
+        <button
+          type="button"
+          className="mm-btn mm-btn--primary"
+          onClick={() => void handleSave()}
+          disabled={saving || loading || strokes.length === 0}
+        >
+          {saving ? 'Speichere…' : 'Speichern'}
+        </button>
+      </div>
+    </DialogShell>
   );
 }

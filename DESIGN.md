@@ -818,6 +818,15 @@ Glas `sheet`, Scrim `--mm-scrim`. Desktop: 760 × max. 640 px, Radius 24, Paddin
 
 Glas `bar`, Kapsel 36 hoch (iPhone 44), Padding 0 / 16 px, Text 13/500 `--mm-text-on-glass`, Aktion als Textknopf 13/600 in `--mm-text-on-glass` mit Unterstreichung 1 px. iPhone: 8 px über der Aktionsleiste. Desktop: mittig 10 px über der Kontextleiste, auch wenn sie ausgegraut ist; ohne Leiste (Startseite, Gliederung) 16 px über dem Rand (Mac: über der Werkzeugleiste). Höchstens zwei Zeilen. Erscheinen: 94 → 100 %, 14 px Weg, 140 ms Blende. Dauer 4 s, mit Aktion 5 s, bei Hover/Fokus angehalten. „Rückgängig“ im Toast gilt nur für die gemeldete Änderung: Bei der nächsten Änderung schließt er. Hinweise nach § 8.1 bleiben stehen.
 
+### 8.5 Verhalten von Dialogen und Menüs (Web)
+
+Alle Dialoge und Sheets nutzen `DialogShell`, alle Menüs `Menu`. Keine eigenen Esc- oder Klick-Handler daneben.
+
+- **Dialog:** Der Fokus geht sofort hinein (Eingabefeld, sonst der Dialog selbst), Tab kreist darin, beim Schließen kehrt er zum Auslöser zurück. Esc schließt nur den obersten. Solange einer offen ist, tun alle Kürzel der Seite nichts, auch ⌘K.
+- **Klick daneben** schließt nur, wenn auch das Drücken daneben begann. Wer Text markiert und außerhalb loslässt, behält den Dialog.
+- **Trefferlisten** (Suche, Dokumente): Der Fokus bleibt im Feld, ↑/↓ wählen, ↵ nimmt die Zeile mit Akzentrahmen, sie bleibt im sichtbaren Bereich. Zeilen werden nie zusammengedrückt.
+- **Menü:** Der erste Eintrag hat den Fokus, ↑/↓ laufen um, Pos1/Ende, ↵. Esc, Tab, ein Klick daneben oder ein zweiter Klick auf den Auslöser schließen. Es ist immer nur eines offen, und keine Taste erreicht die Karte.
+
 ---
 
 ## 9. Bewegung und Barrierefreiheit (Web)

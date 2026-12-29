@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import type { SaveStatus } from '../state/mapSaver';
-import { useDecisionDialog } from './useDecisionDialog';
+import { DialogShell } from './DialogShell';
 
 export type SaveProblem = Extract<SaveStatus, 'deleted' | 'failed' | 'unsecured'>;
 
@@ -51,11 +51,6 @@ export function SaveProblemDialog({
       ? { label: 'Als neue Mindmap speichern', run: saveAsNew }
       : { label: 'Als Datei sichern', run: onSaveAsFile };
 
-  const { dialogRef, onClickCapture } = useDecisionDialog(problem !== null, {
-    onEnter: () => !busy && primary.run(),
-    onEscape: () => !busy && onLater(),
-  });
-
   if (!problem) return null;
 
   const description = {
@@ -69,53 +64,53 @@ export function SaveProblemDialog({
   }[problem];
 
   return (
-    <div className="mm-scrim" role="presentation" onClickCapture={onClickCapture}>
-      <div
-        ref={dialogRef}
-        tabIndex={-1}
-        className="mm-dialog mm-dialog--decision mm-glass--sheet"
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby="mm-save-problem-title"
-        aria-describedby="mm-save-problem-desc"
-      >
-        <h2 id="mm-save-problem-title" className="mm-dialog-title">
-          {TITLE[problem]}
-        </h2>
-        <p id="mm-save-problem-desc" className="mm-dialog-desc">
-          {description}
-        </p>
-        {error && (
-          <div className="mm-conflict-error" role="alert">
-            {error}
-          </div>
-        )}
-        <div className="mm-conflict-footer">
-          <button type="button" className="mm-btn mm-btn--ghost" onClick={onLater} disabled={busy}>
-            Später
-          </button>
-          <div className="mm-conflict-actions">
-            {problem === 'deleted' && (
-              <button
-                type="button"
-                className="mm-btn mm-btn--tonal"
-                onClick={onDiscard}
-                disabled={busy}
-              >
-                Verwerfen
-              </button>
-            )}
+    <DialogShell
+      className="mm-dialog mm-dialog--decision"
+      role="alertdialog"
+      labelledBy="mm-save-problem-title"
+      describedBy="mm-save-problem-desc"
+      onEnter={() => {
+        if (!busy) primary.run();
+      }}
+      onClose={onLater}
+      canClose={!busy}
+    >
+      <h2 id="mm-save-problem-title" className="mm-dialog-title">
+        {TITLE[problem]}
+      </h2>
+      <p id="mm-save-problem-desc" className="mm-dialog-desc">
+        {description}
+      </p>
+      {error && (
+        <div className="mm-conflict-error" role="alert">
+          {error}
+        </div>
+      )}
+      <div className="mm-conflict-footer">
+        <button type="button" className="mm-btn mm-btn--ghost" onClick={onLater} disabled={busy}>
+          Später
+        </button>
+        <div className="mm-conflict-actions">
+          {problem === 'deleted' && (
             <button
               type="button"
-              className="mm-btn mm-btn--primary"
-              onClick={primary.run}
+              className="mm-btn mm-btn--tonal"
+              onClick={onDiscard}
               disabled={busy}
             >
-              {busy ? 'Speichere…' : primary.label}
+              Verwerfen
             </button>
-          </div>
+          )}
+          <button
+            type="button"
+            className="mm-btn mm-btn--primary"
+            onClick={primary.run}
+            disabled={busy}
+          >
+            {busy ? 'Speichere…' : primary.label}
+          </button>
         </div>
       </div>
-    </div>
+    </DialogShell>
   );
 }

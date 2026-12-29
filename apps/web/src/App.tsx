@@ -70,6 +70,7 @@ import { FormulaToolbar } from './components/FormulaToolbar';
 import { FormulaLivePreview } from './components/RichNodeText';
 import { hasUnescapedDollar } from './utils/math';
 import { SpaceTap } from './utils/spaceTap';
+import { isDialogOpen } from './utils/dialogStack';
 import {
   DesktopContextBar,
   NodeContextMenu,
@@ -977,18 +978,6 @@ export function App(): React.ReactElement {
     [activeDoc, session, showToast],
   );
 
-  /** A dialog that takes over the keyboard. The help and the context menu still allow a few keys. */
-  const dialogOpen =
-    session.conflictDialogOpen ||
-    saveProblemOpen ||
-    editingCrossLink !== null ||
-    sketchState !== null ||
-    paperlessNodeId !== null ||
-    globalSearchOpen ||
-    importExportOpen ||
-    historyOpen ||
-    lightboxState !== null;
-
   const handlePasteText = useCallback(
     (nodeId: string, text: string) => {
       const lines = parsePastedText(text);
@@ -1007,7 +996,7 @@ export function App(): React.ReactElement {
   useEffect(() => {
     if (view !== 'map' || !activeDoc || !selectedNodeId) return;
     const onPaste = (e: ClipboardEvent) => {
-      if (editingNodeId !== null || dialogOpen || shortcutsOpen || contextMenu) return;
+      if (editingNodeId !== null || isDialogOpen() || contextMenu) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -1045,12 +1034,10 @@ export function App(): React.ReactElement {
   }, [
     activeDoc,
     contextMenu,
-    dialogOpen,
     editingNodeId,
     handlePasteText,
     handleUploadImageFile,
     selectedNodeId,
-    shortcutsOpen,
     view,
   ]);
 
@@ -1059,6 +1046,7 @@ export function App(): React.ReactElement {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        if (isDialogOpen()) return;
         setGlobalSearchInitialQuery('');
         setGlobalSearchOpen(true);
       }
@@ -1077,6 +1065,7 @@ export function App(): React.ReactElement {
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== ' ') cancelSpaceTap();
+      if (isDialogOpen()) return;
       const mod = e.metaKey || e.ctrlKey;
       const target = e.target as HTMLElement | null;
       const inInput =
@@ -1118,17 +1107,11 @@ export function App(): React.ReactElement {
         return;
       }
 
-      if (
-        inInput ||
-        editingNodeId !== null ||
-        dialogOpen
-      ) {
-        return;
-      }
+      if (inInput || editingNodeId !== null) return;
 
       if (e.key === '?' || (e.shiftKey && e.key === '/')) {
         e.preventDefault();
-        setShortcutsOpen((v) => !v);
+        setShortcutsOpen(true);
         return;
       }
 
@@ -1141,20 +1124,14 @@ export function App(): React.ReactElement {
           e.preventDefault();
           setSearchOpen(false);
           setSearchQuery('');
-        } else if (shortcutsOpen) {
-          e.preventDefault();
-          setShortcutsOpen(false);
-        } else if (contextMenu) {
-          e.preventDefault();
-          setContextMenu(null);
         } else {
           setSelectedNodeId(null);
         }
         return;
       }
 
-      // Typing must not change the node behind the help or a menu
-      if (shortcutsOpen || contextMenu) return;
+      // Typing must not change the node behind a menu
+      if (contextMenu) return;
 
       // A button of the outline reached with the keyboard keeps its own keys
       if (inOutline && target?.closest('button') && (e.key === 'Enter' || e.key === ' ')) return;
@@ -1350,7 +1327,6 @@ export function App(): React.ReactElement {
     activeDoc,
     connectFromId,
     contextMenu,
-    dialogOpen,
     dismissToast,
     editingNodeId,
     handleAddChild,
@@ -1366,7 +1342,6 @@ export function App(): React.ReactElement {
     searchOpen,
     selectedNodeId,
     session,
-    shortcutsOpen,
     view,
     viewMode,
   ]);
@@ -1718,7 +1693,12 @@ export function App(): React.ReactElement {
                     }}
                     onToggleFormula={() => setDesktopFormulaBarOpen((v) => !v)}
                     onOpenContextMenu={(x, y) => {
-                      if (selectedNode) setContextMenu({ nodeId: selectedNode.id, x, y, above: true });
+                      if (!selectedNode) return;
+                      // The menu takes the focus, which ends editing. A new node stays, it is about this one
+                      if (newNodeRef.current) newNodeRef.current.keepEmpty = true;
+                      setContextMenu((open) =>
+                        open?.above ? null : { nodeId: selectedNode.id, x, y, above: true },
+                      );
                     }}
                   />
                 </div>

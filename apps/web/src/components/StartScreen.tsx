@@ -17,6 +17,7 @@ import {
   IconSearch,
   IconTrash,
 } from './Icons';
+import { Menu, MenuItem } from './Menu';
 
 export interface StartScreenProps {
   maps: MapSummary[];
@@ -153,32 +154,19 @@ export function StartScreen({
           </button>
 
           {rowMenuActive && (
-            <div className="mm-popover mm-menu-surface mm-list-row-menu" role="menu">
-              <button
-                type="button"
-                role="menuitem"
-                className="mm-menu-item"
-                onClick={() => {
-                  setRowMenuId(null);
-                  onDuplicateMap(map);
-                }}
-              >
-                <IconDuplicate size={16} />
-                <span>Duplizieren</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="mm-menu-item mm-menu-item--danger"
-                onClick={() => {
-                  setRowMenuId(null);
-                  onDeleteMap(map);
-                }}
-              >
-                <IconTrash size={16} />
-                <span>In den Papierkorb</span>
-              </button>
-            </div>
+            <Menu className="mm-popover mm-list-row-menu" onClose={() => setRowMenuId(null)}>
+              <MenuItem
+                icon={<IconDuplicate size={16} />}
+                label="Duplizieren"
+                onSelect={() => onDuplicateMap(map)}
+              />
+              <MenuItem
+                icon={<IconTrash size={16} />}
+                label="In den Papierkorb"
+                danger
+                onSelect={() => onDeleteMap(map)}
+              />
+            </Menu>
           )}
         </div>
       </div>
@@ -186,13 +174,7 @@ export function StartScreen({
   };
 
   return (
-    <div
-      className="mm-chrome-page"
-      onClick={() => {
-        if (menuOpen) setMenuOpen(false);
-        if (rowMenuId) setRowMenuId(null);
-      }}
-    >
+    <div className="mm-chrome-page">
       <div className="mm-chrome-fade" aria-hidden="true" />
       <div className="mm-chrome-container">
         <header className="mm-home-header">
@@ -228,17 +210,15 @@ export function StartScreen({
                 <IconMore size={20} />
               </button>
               {menuOpen && (
-                <div
-                  className="mm-popover mm-menu-surface mm-home-menu"
-                  role="menu"
-                  onClick={(e) => e.stopPropagation()}
-                >
+                <Menu className="mm-popover mm-home-menu" onClose={() => setMenuOpen(false)}>
                   <div className="mm-menu-section-label">Erscheinungsbild</div>
                   <div className="mm-segmented mm-menu-segmented">
                     {(['system', 'light', 'dark'] as const).map((pref) => (
                       <button
                         key={pref}
                         type="button"
+                        role="menuitemradio"
+                        aria-checked={theme === pref}
                         className={`mm-segmented-btn${theme === pref ? ' is-active' : ''}`}
                         onClick={() => onSetTheme(pref)}
                       >
@@ -247,55 +227,23 @@ export function StartScreen({
                     ))}
                   </div>
                   <div className="mm-menu-divider" />
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="mm-menu-item"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onOpenGlobalSearch(query);
-                    }}
-                  >
-                    <IconSearch size={16} />
-                    <span>In allen Mindmaps suchen</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="mm-menu-item"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onOpenImportExport();
-                    }}
-                  >
-                    <IconDownload size={16} />
-                    <span>Import & Export</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="mm-menu-item"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onOpenTrash();
-                    }}
-                  >
-                    <IconTrash size={16} />
-                    <span>Papierkorb{trashCount > 0 ? ` · ${trashCount}` : ''}</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="mm-menu-item"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onOpenShortcuts();
-                    }}
-                  >
-                    <IconHelp size={16} />
-                    <span>Tastenkürzel</span>
-                  </button>
-                </div>
+                  <MenuItem
+                    icon={<IconSearch size={16} />}
+                    label="In allen Mindmaps suchen"
+                    onSelect={() => onOpenGlobalSearch(query)}
+                  />
+                  <MenuItem
+                    icon={<IconDownload size={16} />}
+                    label="Import & Export"
+                    onSelect={onOpenImportExport}
+                  />
+                  <MenuItem
+                    icon={<IconTrash size={16} />}
+                    label={`Papierkorb${trashCount > 0 ? ` · ${trashCount}` : ''}`}
+                    onSelect={onOpenTrash}
+                  />
+                  <MenuItem icon={<IconHelp size={16} />} label="Tastenkürzel" onSelect={onOpenShortcuts} />
+                </Menu>
               )}
             </div>
           </div>

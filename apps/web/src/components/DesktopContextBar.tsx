@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import type { MindmapNode, NodeColorId } from '@mindmap/core';
 import { BRANCH_COLORS, getBranchDotVar } from '../utils/format';
 import { closeOnClickOrEscape } from '../utils/closeMenu';
+import { Menu, MenuItem } from './Menu';
 import { softDisabled } from '../utils/softDisabled';
 import {
   IconAddChild,
@@ -268,212 +269,90 @@ export function NodeContextMenu({
   onDuplicate,
   onDelete,
 }: NodeContextMenuProps): React.ReactElement {
-  useEffect(() => {
-    return closeOnClickOrEscape(onClose);
-  }, [onClose]);
-
   // Clamp position inside viewport
   const clampedX = Math.min(x, Math.max(12, window.innerWidth - 236));
   const clampedY = Math.min(y, Math.max(12, window.innerHeight - 460));
 
   return (
-    <div
-      className="mm-context-menu mm-menu-surface"
+    <Menu
+      className="mm-context-menu"
       style={
         above
           ? { left: `${clampedX}px`, bottom: `${window.innerHeight - y}px`, maxHeight: `${y - 12}px` }
           : { left: `${clampedX}px`, top: `${clampedY}px` }
       }
-      role="menu"
-      onClick={(e) => e.stopPropagation()}
+      onClose={onClose}
     >
-      <button
-        type="button"
-        role="menuitem"
-        className="mm-menu-item"
-        onClick={() => {
-          onEdit();
-          onClose();
-        }}
-      >
-        <IconEdit size={15} />
-        <span className="mm-menu-item-label">Bearbeiten</span>
-        <span className="mm-menu-shortcut">F2</span>
-      </button>
+      <MenuItem icon={<IconEdit size={15} />} label="Bearbeiten" shortcut="F2" onSelect={onEdit} />
 
       <div className="mm-menu-divider" />
 
-      <button
-        type="button"
-        role="menuitem"
-        className="mm-menu-item"
-        onClick={() => {
-          onAddChild();
-          onClose();
-        }}
-      >
-        <IconAddChild size={15} />
-        <span className="mm-menu-item-label">Kind anlegen</span>
-        <span className="mm-menu-shortcut">Tab</span>
-      </button>
-      <button
-        type="button"
-        role="menuitem"
-        className="mm-menu-item"
-        onClick={() => {
-          onAddSibling();
-          onClose();
-        }}
-      >
-        <IconAddSibling size={15} />
-        <span className="mm-menu-item-label">Daneben anlegen</span>
-        <span className="mm-menu-shortcut">↵</span>
-      </button>
+      <MenuItem
+        icon={<IconAddChild size={15} />}
+        label="Kind anlegen"
+        shortcut="Tab"
+        onSelect={onAddChild}
+      />
+      <MenuItem
+        icon={<IconAddSibling size={15} />}
+        label="Daneben anlegen"
+        shortcut="↵"
+        onSelect={onAddSibling}
+      />
       {node.childIds.length > 0 && (
-        <button
-          type="button"
-          role="menuitem"
-          className="mm-menu-item"
-          onClick={() => {
-            onToggleCollapse();
-            onClose();
-          }}
-        >
-          {node.collapsed ? <IconExpand size={15} /> : <IconCollapse size={15} />}
-          <span className="mm-menu-item-label">
-            {node.collapsed ? 'Ausklappen' : 'Einklappen'}
-          </span>
-          <span className="mm-menu-shortcut">{node.collapsed ? '⌘→' : '⌘←'}</span>
-        </button>
+        <MenuItem
+          icon={node.collapsed ? <IconExpand size={15} /> : <IconCollapse size={15} />}
+          label={node.collapsed ? 'Ausklappen' : 'Einklappen'}
+          shortcut={node.collapsed ? '⌘→' : '⌘←'}
+          onSelect={onToggleCollapse}
+        />
       )}
-      <button
-        type="button"
-        role="menuitem"
-        className="mm-menu-item"
-        onClick={() => {
-          onStartConnect();
-          onClose();
-        }}
-      >
-        <IconLink size={15} />
-        <span className="mm-menu-item-label">Querverbindung anlegen</span>
-        <span className="mm-menu-shortcut">⌘L</span>
-      </button>
+      <MenuItem
+        icon={<IconLink size={15} />}
+        label="Querverbindung anlegen"
+        shortcut="⌘L"
+        onSelect={onStartConnect}
+      />
 
       <div className="mm-menu-divider" />
 
-      <button
-        type="button"
-        role="menuitem"
-        className="mm-menu-item"
-        onClick={() => {
-          onToggleChecked();
-          onClose();
-        }}
-      >
-        <IconCheckCircle size={15} />
-        <span className="mm-menu-item-label">
-          {node.task?.checked ? 'Als offen markieren' : 'Als erledigt markieren'}
-        </span>
-        <span className="mm-menu-shortcut">⌘↵</span>
-      </button>
-      <button
-        type="button"
-        role="menuitem"
-        className="mm-menu-item"
-        onClick={() => {
-          onToggleTask();
-          onClose();
-        }}
-      >
-        <IconCheckSquare size={15} />
-        <span className="mm-menu-item-label">
-          {node.task ? 'Checkbox entfernen' : 'Checkbox hinzufügen'}
-        </span>
-      </button>
-      <button
-        type="button"
-        role="menuitem"
-        className="mm-menu-item"
-        onClick={() => {
-          onOpenInspector();
-          onClose();
-        }}
-      >
-        <IconInspector size={15} />
-        <span className="mm-menu-item-label">Details</span>
-        <span className="mm-menu-shortcut">⌥⌘I</span>
-      </button>
+      <MenuItem
+        icon={<IconCheckCircle size={15} />}
+        label={node.task?.checked ? 'Als offen markieren' : 'Als erledigt markieren'}
+        shortcut="⌘↵"
+        onSelect={onToggleChecked}
+      />
+      <MenuItem
+        icon={<IconCheckSquare size={15} />}
+        label={node.task ? 'Checkbox entfernen' : 'Checkbox hinzufügen'}
+        onSelect={onToggleTask}
+      />
+      <MenuItem
+        icon={<IconInspector size={15} />}
+        label="Details"
+        shortcut="⌥⌘I"
+        onSelect={onOpenInspector}
+      />
 
       <div className="mm-menu-divider" />
 
-      <button
-        type="button"
-        role="menuitem"
-        className="mm-menu-item"
-        onClick={() => {
-          onAttachImage();
-          onClose();
-        }}
-      >
-        <IconImage size={15} />
-        <span className="mm-menu-item-label">Bild hinzufügen</span>
-      </button>
-      <button
-        type="button"
-        role="menuitem"
-        className="mm-menu-item"
-        onClick={() => {
-          onDrawSketch();
-          onClose();
-        }}
-      >
-        <IconBrush size={15} />
-        <span className="mm-menu-item-label">Skizze zeichnen</span>
-      </button>
-      <button
-        type="button"
-        role="menuitem"
-        className="mm-menu-item"
-        onClick={() => {
-          onLinkPaperless();
-          onClose();
-        }}
-      >
-        <IconDocument size={15} />
-        <span className="mm-menu-item-label">Dokument verknüpfen</span>
-      </button>
+      <MenuItem icon={<IconImage size={15} />} label="Bild hinzufügen" onSelect={onAttachImage} />
+      <MenuItem icon={<IconBrush size={15} />} label="Skizze zeichnen" onSelect={onDrawSketch} />
+      <MenuItem icon={<IconDocument size={15} />} label="Dokument verknüpfen" onSelect={onLinkPaperless} />
 
       {!isRoot && (
         <>
           <div className="mm-menu-divider" />
-          <button
-            type="button"
-            role="menuitem"
-            className="mm-menu-item"
-            onClick={() => {
-              onDuplicate();
-              onClose();
-            }}
-          >
-            <IconDuplicate size={15} />
-            <span className="mm-menu-item-label">Duplizieren</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="mm-menu-item mm-menu-item--danger"
-            onClick={() => {
-              onDelete();
-              onClose();
-            }}
-          >
-            <IconTrash size={15} />
-            <span className="mm-menu-item-label">Löschen</span>
-            <span className="mm-menu-shortcut">⌫</span>
-          </button>
+          <MenuItem icon={<IconDuplicate size={15} />} label="Duplizieren" onSelect={onDuplicate} />
+          <MenuItem
+            icon={<IconTrash size={15} />}
+            label="Löschen"
+            shortcut="⌫"
+            danger
+            onSelect={onDelete}
+          />
         </>
       )}
-    </div>
+    </Menu>
   );
 }

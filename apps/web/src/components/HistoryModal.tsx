@@ -7,6 +7,7 @@ import {
   type HistoryVersionInfo,
 } from '../api/client';
 import { formatDateTime } from '../utils/format';
+import { DialogShell } from './DialogShell';
 import { IconClose, IconHistory, IconRestore } from './Icons';
 
 interface HistoryModalProps {
@@ -105,19 +106,10 @@ export function HistoryModal({
       .finally(() => {
         if (!cancelled) setLoadingList(false);
       });
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
     return () => {
       cancelled = true;
-      window.removeEventListener('keydown', onKeyDown);
     };
-  }, [open, mapId, onClose]);
+  }, [open, mapId]);
 
   useEffect(() => {
     if (!open || !selectedId) {
@@ -163,112 +155,104 @@ export function HistoryModal({
   };
 
   return (
-    <div
-      className="mm-scrim"
-      role="presentation"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !restoring) onClose();
-      }}
+    <DialogShell
+      className="mm-history-modal"
+      labelledBy="mm-history-title"
+      onClose={onClose}
+      canClose={!restoring}
     >
-      <div
-        className="mm-history-modal mm-glass--sheet"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="mm-history-title"
-      >
-        <div className="mm-shortcuts-header">
-          <h2 id="mm-history-title" className="mm-dialog-title">
-            Ältere Stände · {mapTitle}
-          </h2>
-          <button
-            type="button"
-            className="mm-icon-btn"
-            onClick={onClose}
-            disabled={restoring}
-            aria-label="Schließen"
-          >
-            <IconClose size={18} />
-          </button>
-        </div>
-
-        {error && (
-          <div className="mm-conflict-error" role="alert">
-            {error}
-          </div>
-        )}
-
-        {loadingList ? (
-          <div className="mm-modal-empty">Lade Verlauf…</div>
-        ) : versions.length === 0 ? (
-          <div className="mm-modal-empty">
-            Noch keine älteren Stände vorhanden. Sobald du Änderungen speicherst, werden bis zu 20 Stände automatisch gesichert.
-          </div>
-        ) : (
-          <div className="mm-history-layout">
-            <div className="mm-history-list" role="listbox" aria-label="Gespeicherte Stände">
-              {versions.map((ver) => (
-                <button
-                  key={ver.versionId}
-                  type="button"
-                  role="option"
-                  aria-selected={selectedId === ver.versionId}
-                  className={`mm-history-item${selectedId === ver.versionId ? ' is-active' : ''}`}
-                  onClick={() => setSelectedId(ver.versionId)}
-                >
-                  <div className="mm-history-item-top">
-                    <IconHistory size={14} />
-                    <span className="mm-history-rev">Stand #{ver.revision}</span>
-                  </div>
-                  <div className="mm-history-meta">
-                    {formatDateTime(ver.savedAt)} · {ver.nodeCount} Knoten
-                  </div>
-                </button>
-              ))}
-            </div>
-
-            <div className="mm-history-preview-pane">
-              <div className="mm-history-preview-head">
-                <span className="mm-sheet-label">
-                  {selectedVersion
-                    ? `Vorschau · Stand #${selectedVersion.revision}`
-                    : 'Vorschau'}
-                </span>
-              </div>
-              {loadingPreview ? (
-                <div className="mm-modal-empty">Lade Vorschau…</div>
-              ) : previewDoc ? (
-                <TreePreview doc={previewDoc} />
-              ) : (
-                <div className="mm-modal-empty">Wähle einen Stand aus.</div>
-              )}
-            </div>
-          </div>
-        )}
-
-        <div className="mm-dialog-actions">
-          <button
-            type="button"
-            className="mm-btn mm-btn--tonal"
-            onClick={onClose}
-            disabled={restoring}
-          >
-            Schließen
-          </button>
-          {versions.length > 0 && (
-            <button
-              type="button"
-              className="mm-btn mm-btn--primary"
-              disabled={!selectedId || restoring}
-              onClick={() => void handleRestore()}
-            >
-              <IconRestore size={16} />
-              <span>
-                {restoring ? 'Stelle wieder her…' : 'Diesen Stand wiederherstellen'}
-              </span>
-            </button>
-          )}
-        </div>
+      <div className="mm-shortcuts-header">
+        <h2 id="mm-history-title" className="mm-dialog-title">
+          Ältere Stände · {mapTitle}
+        </h2>
+        <button
+          type="button"
+          className="mm-icon-btn"
+          onClick={onClose}
+          disabled={restoring}
+          aria-label="Schließen"
+        >
+          <IconClose size={18} />
+        </button>
       </div>
-    </div>
+
+      {error && (
+        <div className="mm-conflict-error" role="alert">
+          {error}
+        </div>
+      )}
+
+      {loadingList ? (
+        <div className="mm-modal-empty">Lade Verlauf…</div>
+      ) : versions.length === 0 ? (
+        <div className="mm-modal-empty">
+          Noch keine älteren Stände vorhanden. Sobald du Änderungen speicherst, werden bis zu 20 Stände automatisch gesichert.
+        </div>
+      ) : (
+        <div className="mm-history-layout">
+          <div className="mm-history-list" role="listbox" aria-label="Gespeicherte Stände">
+            {versions.map((ver) => (
+              <button
+                key={ver.versionId}
+                type="button"
+                role="option"
+                aria-selected={selectedId === ver.versionId}
+                className={`mm-history-item${selectedId === ver.versionId ? ' is-active' : ''}`}
+                onClick={() => setSelectedId(ver.versionId)}
+              >
+                <div className="mm-history-item-top">
+                  <IconHistory size={14} />
+                  <span className="mm-history-rev">Stand #{ver.revision}</span>
+                </div>
+                <div className="mm-history-meta">
+                  {formatDateTime(ver.savedAt)} · {ver.nodeCount} Knoten
+                </div>
+              </button>
+            ))}
+          </div>
+
+          <div className="mm-history-preview-pane">
+            <div className="mm-history-preview-head">
+              <span className="mm-sheet-label">
+                {selectedVersion
+                  ? `Vorschau · Stand #${selectedVersion.revision}`
+                  : 'Vorschau'}
+              </span>
+            </div>
+            {loadingPreview ? (
+              <div className="mm-modal-empty">Lade Vorschau…</div>
+            ) : previewDoc ? (
+              <TreePreview doc={previewDoc} />
+            ) : (
+              <div className="mm-modal-empty">Wähle einen Stand aus.</div>
+            )}
+          </div>
+        </div>
+      )}
+
+      <div className="mm-dialog-actions">
+        <button
+          type="button"
+          className="mm-btn mm-btn--tonal"
+          onClick={onClose}
+          disabled={restoring}
+        >
+          Schließen
+        </button>
+        {versions.length > 0 && (
+          <button
+            type="button"
+            className="mm-btn mm-btn--primary"
+            disabled={!selectedId || restoring}
+            onClick={() => void handleRestore()}
+          >
+            <IconRestore size={16} />
+            <span>
+              {restoring ? 'Stelle wieder her…' : 'Diesen Stand wiederherstellen'}
+            </span>
+          </button>
+        )}
+      </div>
+    </DialogShell>
   );
 }

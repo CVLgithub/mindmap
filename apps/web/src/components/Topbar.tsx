@@ -3,7 +3,8 @@ import { needsDecision, type SaveStatus } from '../state/mapSaver';
 import { SAVE_STATUS_LABEL, saveStatusHint } from '../state/saveStatusText';
 import type { ThemePreference } from '../state/storage';
 import { softDisabled } from '../utils/softDisabled';
-import { closeOnClickOrEscape } from '../utils/closeMenu';
+import { DialogShell } from './DialogShell';
+import { Menu, MenuItem } from './Menu';
 import { formatZoomPercent } from '../utils/format';
 import {
   IconChevronLeft,
@@ -154,15 +155,6 @@ export function Topbar({
     }
   }, [editingTitle]);
 
-  useEffect(() => {
-    if (!zoomMenuOpen && !themeMenuOpen && !desktopMoreOpen) return;
-    return closeOnClickOrEscape(() => {
-      setZoomMenuOpen(false);
-      setThemeMenuOpen(false);
-      setDesktopMoreOpen(false);
-    });
-  }, [zoomMenuOpen, themeMenuOpen, desktopMoreOpen]);
-
   const commitTitle = () => {
     setEditingTitle(false);
     const trimmed = draftTitle.trim();
@@ -271,160 +263,152 @@ export function Topbar({
         </header>
 
         {mobileMenuOpen && (
-          <div
-            className="mm-scrim mm-scrim--sheet"
-            role="presentation"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setMobileMenuOpen(false);
-            }}
+          <DialogShell
+            className="mm-sheet"
+            label="Mindmap-Menü"
+            scrimClassName="mm-scrim--sheet"
+            onClose={() => setMobileMenuOpen(false)}
           >
-            <div
-              className="mm-sheet mm-glass--sheet"
-              role="dialog"
-              aria-modal="true"
-              aria-label="Mindmap-Menü"
-            >
-              <div className="mm-sheet-handle" aria-hidden="true" />
-              <div className="mm-sheet-section">
-                <div className="mm-sheet-label">Ansicht</div>
-                <div className="mm-segmented" role="tablist">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={viewMode === 'mindmap'}
-                    className={`mm-segmented-btn${viewMode === 'mindmap' ? ' is-active' : ''}`}
-                    onClick={() => {
-                      onChangeViewMode('mindmap');
-                      setMobileMenuOpen(false);
-                    }}
-                  >
-                    Mindmap
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={viewMode === 'outline'}
-                    className={`mm-segmented-btn${viewMode === 'outline' ? ' is-active' : ''}`}
-                    onClick={() => {
-                      onChangeViewMode('outline');
-                      setMobileMenuOpen(false);
-                    }}
-                  >
-                    Gliederung
-                  </button>
-                </div>
-              </div>
-              <div className="mm-sheet-section">
-                <div className="mm-sheet-label">Erscheinungsbild</div>
-                <div className="mm-segmented">
-                  {(['system', 'light', 'dark'] as const).map((pref) => (
-                    <button
-                      key={pref}
-                      type="button"
-                      className={`mm-segmented-btn${theme === pref ? ' is-active' : ''}`}
-                      onClick={() => onSetTheme(pref)}
-                    >
-                      {pref === 'system' ? 'System' : pref === 'light' ? 'Hell' : 'Dunkel'}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="mm-sheet-list">
-                {viewMode === 'mindmap' && (
-                  <button
-                    type="button"
-                    className="mm-sheet-row"
-                    onClick={() => {
-                      setMobileMenuOpen(false);
-                      onFitView();
-                    }}
-                  >
-                    <IconFit size={20} />
-                    <span>Einpassen</span>
-                  </button>
-                )}
+            <div className="mm-sheet-handle" aria-hidden="true" />
+            <div className="mm-sheet-section">
+              <div className="mm-sheet-label">Ansicht</div>
+              <div className="mm-segmented" role="tablist">
                 <button
                   type="button"
-                  className="mm-sheet-row"
+                  role="tab"
+                  aria-selected={viewMode === 'mindmap'}
+                  className={`mm-segmented-btn${viewMode === 'mindmap' ? ' is-active' : ''}`}
                   onClick={() => {
+                    onChangeViewMode('mindmap');
                     setMobileMenuOpen(false);
-                    onOpenSearch();
                   }}
                 >
-                  <IconSearch size={20} />
-                  <span>In Mindmap suchen</span>
+                  Mindmap
                 </button>
                 <button
                   type="button"
-                  className="mm-sheet-row"
+                  role="tab"
+                  aria-selected={viewMode === 'outline'}
+                  className={`mm-segmented-btn${viewMode === 'outline' ? ' is-active' : ''}`}
                   onClick={() => {
+                    onChangeViewMode('outline');
                     setMobileMenuOpen(false);
-                    onOpenGlobalSearch();
                   }}
                 >
-                  <IconSearch size={20} />
-                  <span>In allen Mindmaps suchen</span>
-                </button>
-                <button
-                  type="button"
-                  className="mm-sheet-row"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onOpenHistory();
-                  }}
-                >
-                  <IconHistory size={20} />
-                  <span>Ältere Stände</span>
-                </button>
-                <button
-                  type="button"
-                  className="mm-sheet-row"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onOpenImportExport();
-                  }}
-                >
-                  <IconDownload size={20} />
-                  <span>Import & Export</span>
-                </button>
-                {statusNeedsDecision && (
-                  <button
-                    type="button"
-                    className="mm-sheet-row"
-                    onClick={() => {
-                      setMobileMenuOpen(false);
-                      onOpenSaveProblem();
-                    }}
-                  >
-                    <StatusGlyph status={saveStatus} />
-                    <span>{saveStatus === 'conflict' ? 'Konflikt lösen' : `${statusLabel}…`}</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="mm-sheet-row"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onOpenTrash();
-                  }}
-                >
-                  <IconTrash size={20} />
-                  <span>Papierkorb{trashCount > 0 ? ` · ${trashCount}` : ''}</span>
-                </button>
-                <button
-                  type="button"
-                  className="mm-sheet-row"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onOpenShortcuts();
-                  }}
-                >
-                  <IconHelp size={20} />
-                  <span>Tastenkürzel</span>
+                  Gliederung
                 </button>
               </div>
             </div>
-          </div>
+            <div className="mm-sheet-section">
+              <div className="mm-sheet-label">Erscheinungsbild</div>
+              <div className="mm-segmented">
+                {(['system', 'light', 'dark'] as const).map((pref) => (
+                  <button
+                    key={pref}
+                    type="button"
+                    className={`mm-segmented-btn${theme === pref ? ' is-active' : ''}`}
+                    onClick={() => onSetTheme(pref)}
+                  >
+                    {pref === 'system' ? 'System' : pref === 'light' ? 'Hell' : 'Dunkel'}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="mm-sheet-list">
+              {viewMode === 'mindmap' && (
+                <button
+                  type="button"
+                  className="mm-sheet-row"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onFitView();
+                  }}
+                >
+                  <IconFit size={20} />
+                  <span>Einpassen</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="mm-sheet-row"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onOpenSearch();
+                }}
+              >
+                <IconSearch size={20} />
+                <span>In Mindmap suchen</span>
+              </button>
+              <button
+                type="button"
+                className="mm-sheet-row"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onOpenGlobalSearch();
+                }}
+              >
+                <IconSearch size={20} />
+                <span>In allen Mindmaps suchen</span>
+              </button>
+              <button
+                type="button"
+                className="mm-sheet-row"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onOpenHistory();
+                }}
+              >
+                <IconHistory size={20} />
+                <span>Ältere Stände</span>
+              </button>
+              <button
+                type="button"
+                className="mm-sheet-row"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onOpenImportExport();
+                }}
+              >
+                <IconDownload size={20} />
+                <span>Import & Export</span>
+              </button>
+              {statusNeedsDecision && (
+                <button
+                  type="button"
+                  className="mm-sheet-row"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onOpenSaveProblem();
+                  }}
+                >
+                  <StatusGlyph status={saveStatus} />
+                  <span>{saveStatus === 'conflict' ? 'Konflikt lösen' : `${statusLabel}…`}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="mm-sheet-row"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onOpenTrash();
+                }}
+              >
+                <IconTrash size={20} />
+                <span>Papierkorb{trashCount > 0 ? ` · ${trashCount}` : ''}</span>
+              </button>
+              <button
+                type="button"
+                className="mm-sheet-row"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onOpenShortcuts();
+                }}
+              >
+                <IconHelp size={20} />
+                <span>Tastenkürzel</span>
+              </button>
+            </div>
+          </DialogShell>
         )}
       </>
     );
@@ -552,7 +536,6 @@ export function Topbar({
             className="mm-glass-btn mm-zoom-readout"
             onClick={(e) => {
               e.stopPropagation();
-              setThemeMenuOpen(false);
               setZoomMenuOpen((v) => !v);
             }}
             aria-label={`Zoom ${formatZoomPercent(zoom)}`}
@@ -562,38 +545,18 @@ export function Topbar({
             {formatZoomPercent(zoom)}
           </button>
           {zoomMenuOpen && (
-            <div
-              className="mm-popover mm-menu-surface mm-zoom-menu"
-              role="menu"
-              onClick={(e) => e.stopPropagation()}
-            >
+            <Menu className="mm-popover mm-zoom-menu" onClose={() => setZoomMenuOpen(false)}>
               {ZOOM_PRESETS.map((preset) => (
-                <button
+                <MenuItem
                   key={preset}
-                  type="button"
-                  role="menuitem"
-                  className={`mm-menu-item${Math.abs(zoom - preset) < 0.02 ? ' is-active' : ''}`}
-                  onClick={() => {
-                    onSetZoom(preset);
-                    setZoomMenuOpen(false);
-                  }}
-                >
-                  <span>{formatZoomPercent(preset)}</span>
-                </button>
+                  label={formatZoomPercent(preset)}
+                  active={Math.abs(zoom - preset) < 0.02}
+                  onSelect={() => onSetZoom(preset)}
+                />
               ))}
               <div className="mm-menu-divider" />
-              <button
-                type="button"
-                role="menuitem"
-                className="mm-menu-item"
-                onClick={() => {
-                  onFitView();
-                  setZoomMenuOpen(false);
-                }}
-              >
-                <span>Einpassen</span>
-              </button>
-            </div>
+              <MenuItem label="Einpassen" onSelect={onFitView} />
+            </Menu>
           )}
         </div>
 
@@ -624,7 +587,6 @@ export function Topbar({
             className="mm-glass-btn mm-glass-btn--circle"
             onClick={(e) => {
               e.stopPropagation();
-              setZoomMenuOpen(false);
               setThemeMenuOpen((v) => !v);
             }}
             aria-label="Erscheinungsbild wählen"
@@ -634,29 +596,16 @@ export function Topbar({
             <IconTheme size={17} />
           </button>
           {themeMenuOpen && (
-            <div
-              className="mm-popover mm-menu-surface mm-theme-menu"
-              role="menu"
-              onClick={(e) => e.stopPropagation()}
-            >
+            <Menu className="mm-popover mm-theme-menu" onClose={() => setThemeMenuOpen(false)}>
               {(['system', 'light', 'dark'] as const).map((pref) => (
-                <button
+                <MenuItem
                   key={pref}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={theme === pref}
-                  className={`mm-menu-item${theme === pref ? ' is-active' : ''}`}
-                  onClick={() => {
-                    onSetTheme(pref);
-                    setThemeMenuOpen(false);
-                  }}
-                >
-                  <span>
-                    {pref === 'system' ? 'System' : pref === 'light' ? 'Hell' : 'Dunkel'}
-                  </span>
-                </button>
+                  label={pref === 'system' ? 'System' : pref === 'light' ? 'Hell' : 'Dunkel'}
+                  active={theme === pref}
+                  onSelect={() => onSetTheme(pref)}
+                />
               ))}
-            </div>
+            </Menu>
           )}
         </div>
 
@@ -676,8 +625,6 @@ export function Topbar({
             className="mm-glass-btn mm-glass-btn--circle"
             onClick={(e) => {
               e.stopPropagation();
-              setZoomMenuOpen(false);
-              setThemeMenuOpen(false);
               setDesktopMoreOpen((v) => !v);
             }}
             aria-label="Weitere Aktionen"
@@ -687,49 +634,20 @@ export function Topbar({
             <IconMore size={17} />
           </button>
           {desktopMoreOpen && (
-            <div
-              className="mm-popover mm-menu-surface mm-desktop-more-menu"
-              role="menu"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <button
-                type="button"
-                role="menuitem"
-                className="mm-menu-item"
-                onClick={() => {
-                  setDesktopMoreOpen(false);
-                  onOpenGlobalSearch();
-                }}
-              >
-                <IconSearch size={15} />
-                <span className="mm-menu-item-label">Alle durchsuchen</span>
-                <span className="mm-menu-shortcut">⌘K</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="mm-menu-item"
-                onClick={() => {
-                  setDesktopMoreOpen(false);
-                  onOpenHistory();
-                }}
-              >
-                <IconHistory size={15} />
-                <span className="mm-menu-item-label">Ältere Stände</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="mm-menu-item"
-                onClick={() => {
-                  setDesktopMoreOpen(false);
-                  onOpenImportExport();
-                }}
-              >
-                <IconDownload size={15} />
-                <span className="mm-menu-item-label">Import & Export</span>
-              </button>
-            </div>
+            <Menu className="mm-popover mm-desktop-more-menu" onClose={() => setDesktopMoreOpen(false)}>
+              <MenuItem
+                icon={<IconSearch size={15} />}
+                label="Alle durchsuchen"
+                shortcut="⌘K"
+                onSelect={onOpenGlobalSearch}
+              />
+              <MenuItem icon={<IconHistory size={15} />} label="Ältere Stände" onSelect={onOpenHistory} />
+              <MenuItem
+                icon={<IconDownload size={15} />}
+                label="Import & Export"
+                onSelect={onOpenImportExport}
+              />
+            </Menu>
           )}
         </div>
 
