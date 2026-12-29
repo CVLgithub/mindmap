@@ -187,6 +187,27 @@ export function App(): React.ReactElement {
   const [toast, setToast] = useState<ToastItem | null>(null);
   const toastIdRef = useRef<number>(1);
   const editDraftRef = useRef<string>('');
+  // Same as editingNodeId, but current within one event: "commit, then add a node" runs before React
+  // renders again, and the state would still name the node that was just committed.
+  const editingNodeIdRef = useRef<string | null>(null);
+
+  const beginEdit = useCallback((nodeId: string, draft: string, keepDraft = false) => {
+    editingNodeIdRef.current = nodeId;
+    editDraftRef.current = draft;
+    setSelectedNodeId(nodeId);
+    setEditingInitialText(keepDraft ? draft : null);
+    setEditingNodeId(nodeId);
+    setEditingDraft(draft);
+    setDesktopFormulaBarOpen(hasUnescapedDollar(draft));
+  }, []);
+
+  const endEdit = useCallback(() => {
+    editingNodeIdRef.current = null;
+    setEditingNodeId(null);
+    setEditingInitialText(null);
+    setEditingDraft('');
+    setDesktopFormulaBarOpen(false);
+  }, []);
   const canvasRef = useRef<MindmapCanvasHandle | null>(null);
 
   const showToast = useCallback(
@@ -341,13 +362,10 @@ export function App(): React.ReactElement {
       if (loaded) {
         if (options?.startEditing) {
           const targetNode = options.selectNodeId ?? loaded.rootId;
-          setSelectedNodeId(targetNode);
-          setEditingInitialText(null);
-          setEditingNodeId(targetNode);
+          beginEdit(targetNode, loaded.nodes[targetNode]?.text ?? '');
         } else if (options?.selectNodeId !== undefined) {
           setSelectedNodeId(options.selectNodeId);
-          setEditingNodeId(null);
-          setEditingInitialText(null);
+          endEdit();
           // A newly opened map is placed on this node by the canvas itself
           if (wasOpen) {
             window.setTimeout(() => {
@@ -358,12 +376,11 @@ export function App(): React.ReactElement {
           // On mobile, leave unselected on initial open so bottom bar shows "+ Ast / Einpassen / Suchen"
           const isNarrow = window.innerWidth < 768;
           setSelectedNodeId(isNarrow ? null : loaded.rootId);
-          setEditingNodeId(null);
-          setEditingInitialText(null);
+          endEdit();
         }
       }
     },
-    [session],
+    [beginEdit, endEdit, session],
   );
 
   // Initial load + URL hash restore
@@ -402,7 +419,7 @@ export function App(): React.ReactElement {
   }, [handleOpenMap, refreshLists, refreshTrash, session, view]);
 
   const handleGoHome = useCallback(() => {
-    setEditingNodeId(null);
+    endEdit();
     setConnectFromId(null);
     setSearchOpen(false);
     setContextMenu(null);
@@ -413,7 +430,7 @@ export function App(): React.ReactElement {
   }, [refreshLists, session]);
 
   const handleOpenTrash = useCallback(() => {
-    setEditingNodeId(null);
+    endEdit();
     setConnectFromId(null);
     setSearchOpen(false);
     setContextMenu(null);
@@ -476,9 +493,7 @@ export function App(): React.ReactElement {
 
       const newNodeId = session.addChildNode(targetDoc.rootId, '');
       if (newNodeId) {
-        setSelectedNodeId(newNodeId);
-        setEditingInitialText('');
-        setEditingNodeId(newNodeId);
+        beginEdit(newNodeId, '', true);
         window.setTimeout(() => {
           canvasRef.current?.panToNode(newNodeId);
         }, 60);
@@ -486,7 +501,7 @@ export function App(): React.ReactElement {
     } catch {
       showToast('Schnellnotiz konnte nicht geöffnet werden.');
     }
-  }, [maps, session, showToast, updateMapSummaryFromDoc]);
+  }, [beginEdit, maps, session, showToast, updateMapSummaryFromDoc]);
 
   const handleDeleteMapFromList = useCallback(
     async (map: MapSummary) => {
@@ -599,38 +614,32 @@ export function App(): React.ReactElement {
     activeDoc && selectedNode && selectedNode.id === activeDoc.rootId,
   );
 
-  const commitActiveEditIfAny = useCallback(() => {
-    if (editingNodeId) {
-      session.renameNodeText(editingNodeId, editDraftRef.current);
-      setEditingNodeId(null);
-      setEditingInitialText(null);
-      setEditingDraft('');
-      setDesktopFormulaBarOpen(false);
-    }
-  }, [editingNodeId, session]);
-
-  const handleStartEditing = useCallback((nodeId: string, replaceWithChar?: string) => {
-    setSelectedNodeId(nodeId);
-    setEditingInitialText(replaceWithChar !== undefined ? replaceWithChar : null);
-    setEditingNodeId(nodeId);
-    const initial =
-      replaceWithChar !== undefined
-        ? replaceWithChar
-        : session.doc?.nodes[nodeId]?.text ?? '';
-    editDraftRef.current = initial;
-    setEditingDraft(initial);
-    setDesktopFormulaBarOpen(hasUnescapedDollar(initial));
-  }, [session.doc]);
-
   const handleCommitEdit = useCallback(
     (nodeId: string, text: string) => {
+      if (editingNodeIdRef.current !== nodeId) return;
       session.renameNodeText(nodeId, text);
-      setEditingNodeId(null);
-      setEditingInitialText(null);
-      setEditingDraft('');
-      setDesktopFormulaBarOpen(false);
+      endEdit();
     },
-    [session],
+    [endEdit, session],
+  );
+
+  const commitActiveEditIfAny = useCallback(() => {
+    if (editingNodeIdRef.current) {
+      handleCommitEdit(editingNodeIdRef.current, editDraftRef.current);
+    }
+  }, [handleCommitEdit]);
+
+  const handleStartEditing = useCallback(
+    (nodeId: string, replaceWithChar?: string) => {
+      if (editingNodeIdRef.current === nodeId) return;
+      commitActiveEditIfAny();
+      beginEdit(
+        nodeId,
+        replaceWithChar ?? session.doc?.nodes[nodeId]?.text ?? '',
+        replaceWithChar !== undefined,
+      );
+    },
+    [beginEdit, commitActiveEditIfAny, session.doc],
   );
 
   const handleEditDraftChange = useCallback(
@@ -644,13 +653,6 @@ export function App(): React.ReactElement {
     [isMobile],
   );
 
-  const handleCancelEdit = useCallback(() => {
-    setEditingNodeId(null);
-    setEditingInitialText(null);
-    setEditingDraft('');
-    setDesktopFormulaBarOpen(false);
-  }, []);
-
   const handleAddChild = useCallback(
     (parentId?: string) => {
       if (!activeDoc) return;
@@ -658,29 +660,25 @@ export function App(): React.ReactElement {
       const targetParent = parentId ?? selectedNodeId ?? activeDoc.rootId;
       const newId = session.addChildNode(targetParent, '');
       if (newId) {
-        setSelectedNodeId(newId);
-        setEditingInitialText('');
-        setEditingNodeId(newId);
+        beginEdit(newId, '', true);
         window.setTimeout(() => canvasRef.current?.panToNode(newId), 40);
       }
     },
-    [activeDoc, commitActiveEditIfAny, selectedNodeId, session],
+    [activeDoc, beginEdit, commitActiveEditIfAny, selectedNodeId, session],
   );
 
   const handleAddSibling = useCallback(
-    (position: 'after' | 'before' = 'after') => {
+    (position: 'after' | 'before' = 'after', nodeId?: string) => {
       if (!activeDoc) return;
       commitActiveEditIfAny();
-      const baseId = selectedNodeId ?? activeDoc.rootId;
+      const baseId = nodeId ?? selectedNodeId ?? activeDoc.rootId;
       const newId = session.addSiblingNode(baseId, position, '');
       if (newId) {
-        setSelectedNodeId(newId);
-        setEditingInitialText('');
-        setEditingNodeId(newId);
+        beginEdit(newId, '', true);
         window.setTimeout(() => canvasRef.current?.panToNode(newId), 40);
       }
     },
-    [activeDoc, commitActiveEditIfAny, selectedNodeId, session],
+    [activeDoc, beginEdit, commitActiveEditIfAny, selectedNodeId, session],
   );
 
   const handleDeleteNode = useCallback(
@@ -688,7 +686,7 @@ export function App(): React.ReactElement {
       if (!activeDoc) return;
       const targetId = nodeId ?? selectedNodeId;
       if (!targetId || targetId === activeDoc.rootId) return;
-      setEditingNodeId(null);
+      endEdit();
       const { nextSelectId, removedChildrenCount } = session.deleteNodeById(targetId);
       setSelectedNodeId(nextSelectId);
       if (removedChildrenCount > 0) {
@@ -703,7 +701,7 @@ export function App(): React.ReactElement {
         );
       }
     },
-    [activeDoc, selectedNodeId, session, showToast],
+    [activeDoc, endEdit, selectedNodeId, session, showToast],
   );
 
   const handleDuplicateNode = useCallback(
@@ -1310,7 +1308,7 @@ export function App(): React.ReactElement {
                   }}
                   onStartEditing={handleStartEditing}
                   onCommitEdit={handleCommitEdit}
-                  onCancelEdit={handleCancelEdit}
+                  onCancelEdit={endEdit}
                   onEditDraftChange={handleEditDraftChange}
                   onToggleChecked={(id) => session.toggleTaskCheckedFlag(id)}
                   onToggleCollapse={(id) => session.toggleCollapseNode(id)}
@@ -1342,12 +1340,10 @@ export function App(): React.ReactElement {
                   onSelectNode={(id) => setSelectedNodeId(id)}
                   onStartEditing={(id) => handleStartEditing(id)}
                   onCommitEdit={handleCommitEdit}
-                  onCancelEdit={handleCancelEdit}
+                  onCancelEdit={endEdit}
+                  onEditDraftChange={handleEditDraftChange}
                   onAddChild={(pid) => handleAddChild(pid)}
-                  onAddSibling={(nid) => {
-                    setSelectedNodeId(nid);
-                    handleAddSibling('after');
-                  }}
+                  onAddSibling={(nid) => handleAddSibling('after', nid)}
                   onToggleChecked={(id) => session.toggleTaskCheckedFlag(id)}
                   onToggleCollapse={(id) => session.toggleCollapseNode(id)}
                   onMoveNode={(nid, newParentId, idx) =>

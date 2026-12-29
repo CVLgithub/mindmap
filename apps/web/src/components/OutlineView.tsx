@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   getAllTaskProgress,
   type MindmapDocument,
@@ -45,6 +45,7 @@ export interface OutlineViewProps {
   onStartEditing: (nodeId: string) => void;
   onCommitEdit: (nodeId: string, text: string) => void;
   onCancelEdit: () => void;
+  onEditDraftChange: (text: string) => void;
   onAddChild: (parentId: string) => void;
   onAddSibling: (nodeId: string) => void;
   onToggleChecked: (nodeId: string) => void;
@@ -65,6 +66,7 @@ export function OutlineView({
   onStartEditing,
   onCommitEdit,
   onCancelEdit,
+  onEditDraftChange,
   onAddChild,
   onAddSibling,
   onToggleChecked,
@@ -103,28 +105,37 @@ export function OutlineView({
     return out;
   }, [doc]);
 
-  useEffect(() => {
+  const updateDraft = useCallback(
+    (text: string) => {
+      draftRef.current = text;
+      setDraft(text);
+      onEditDraftChange(text);
+    },
+    [onEditDraftChange],
+  );
+
+  // Start editing only when the edited node changes. Re-running on document changes would reset the
+  // draft while typing. Runs without a timer, so the very next key press lands in the field.
+  useLayoutEffect(() => {
     if (!editingNodeId) {
       setShowFormulaTools(false);
       return;
     }
-    const node = doc.nodes[editingNodeId];
-    const startText = node?.text ?? '';
+    const startText = doc.nodes[editingNodeId]?.text ?? '';
     committedRef.current = false;
-    setDraft(startText);
-    draftRef.current = startText;
+    updateDraft(startText);
     setShowFormulaTools(hasUnescapedDollar(startText));
 
-    const t = window.setTimeout(() => {
-      const ta = textareaRef.current;
-      if (!ta) return;
-      ta.focus();
-      ta.select();
-      ta.style.height = 'auto';
-      ta.style.height = `${ta.scrollHeight}px`;
-    }, 15);
-    return () => window.clearTimeout(t);
-  }, [editingNodeId, doc.nodes]);
+    const ta = textareaRef.current;
+    if (!ta) return;
+    // Set the value directly: the state update above only reaches the field after the selection is made
+    ta.value = startText;
+    ta.focus();
+    ta.select();
+    ta.style.height = 'auto';
+    ta.style.height = `${ta.scrollHeight}px`;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editingNodeId]);
 
   const commit = useCallback(
     (nodeId: string, value: string) => {
@@ -173,8 +184,7 @@ export function OutlineView({
       selEnd,
       snippet,
     );
-    draftRef.current = nextText;
-    setDraft(nextText);
+    updateDraft(nextText);
     window.requestAnimationFrame(() => {
       const input = textareaRef.current;
       if (!input) return;
@@ -183,7 +193,7 @@ export function OutlineView({
       input.style.height = 'auto';
       input.style.height = `${input.scrollHeight}px`;
     });
-  }, []);
+  }, [updateDraft]);
 
   const containerClasses = [
     'mm-outline-page',
@@ -293,8 +303,7 @@ export function OutlineView({
                         aria-label="Knotentext bearbeiten"
                         onClick={(e) => e.stopPropagation()}
                         onChange={(e) => {
-                          setDraft(e.target.value);
-                          draftRef.current = e.target.value;
+                          updateDraft(e.target.value);
                           if (hasUnescapedDollar(e.target.value)) {
                             setShowFormulaTools(true);
                           }
