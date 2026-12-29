@@ -771,7 +771,7 @@ Lichtkante, Lichtsaum, Haarlinie und zweiteilige Schatten exakt nach GLASS-DESIG
 
 Die Demo-Prüfung `checkGlass` (übernehmen) zählt mit. **Keine Kontextleiste am Knoten** auf dem Mac – sie wäre die sechste Fläche. Statt dessen:
 
-- Die **Werkzeugleiste** unten wechselt mit der Auswahl: ohne Auswahl `[−] [100 %] [+] [Einpassen] │ [+ Ast]`, mit Auswahl `[−] [100 %] [+] [Einpassen] │ [Kind] [Daneben] [Erledigt] [Farbe ▾] [Einklappen] [Verbindung]`. Knöpfe 30 × 30 pt, Radius Kapsel, Tooltip mit Kürzel. Der Wechsel: Inhalt blendet in 140 ms, Breite folgt mit Feder `appear`.
+- Die **Werkzeugleiste** unten hat immer dieselben Knöpfe in derselben Reihenfolge und Breite: `[−] [100 %] [+] [Einpassen] │ [Kind] [Daneben] [Bearbeiten] [Erledigt] [Farbe ▾] [Einklappen] [Verbindung] [Löschen]`. Inhalt wechselt nicht mit der Auswahl, nicht verfügbare Knöpfe werden ausgegraut. Ausnahme: „Kind“ bleibt ohne Auswahl aktiv und legt einen Hauptast an (Tooltip „Hauptast anlegen“). Knöpfe 30 × 30 pt, Radius Kapsel, Tooltip mit Kürzel. Die Mitte liegt bei `max(Fensterbreite / 2, 478)`, unabhängig vom Zustand der Seitenleiste; der Inspektor endet immer 64 pt über dem Fensterrand.
 - **Rechtsklick** → `NSMenu` (Systemmaterial, eigenes Fenster, zählt nicht).
 - **Hauptmenü** mit allen Kürzeln aus 6.4 (`keyEquivalent`), dort gilt ⌘N = Neue Mindmap, ⇧⌘N = Schnellnotiz.
 

@@ -221,8 +221,6 @@ final class FloatingToolbarView: NSView {
     private let fitBtn: CustomButton
     private let divider = NSView()
 
-    private let addBranchBtn: CustomButton
-
     private let childBtn: CustomButton
     private let siblingBtn: CustomButton
     private let editBtn: CustomButton
@@ -232,15 +230,15 @@ final class FloatingToolbarView: NSView {
     private let linkBtn: CustomButton
     private let deleteBtn: CustomButton
 
+    private var hasSelectedNode = false
+
     override init(frame frameRect: NSRect) {
         zoomOutBtn = CustomButton(icon: .zoomOut, tooltip: "Verkleinern (⌘−)", style: .glassSubtle, cornerRadius: 15)
         zoomLabelBtn = CustomButton(title: "100 %", tooltip: "Auf 100 % zurücksetzen (⌘0)", style: .glassSubtle, cornerRadius: 15)
         zoomInBtn = CustomButton(icon: .zoomIn, tooltip: "Vergrößern (⌘+)", style: .glassSubtle, cornerRadius: 15)
         fitBtn = CustomButton(icon: .fit, tooltip: "Einpassen (⇧1)", style: .glassSubtle, cornerRadius: 15)
 
-        addBranchBtn = CustomButton(icon: .plus, iconSize: 13, title: "Ast", tooltip: "Neuen Hauptast anlegen", style: .glassSubtle, cornerRadius: 15)
-
-        childBtn = CustomButton(icon: .childNode, tooltip: "Unterknoten (Tab)", style: .glassSubtle, cornerRadius: 15)
+        childBtn = CustomButton(icon: .childNode, tooltip: "Hauptast anlegen", style: .glassSubtle, cornerRadius: 15)
         siblingBtn = CustomButton(icon: .siblingNode, tooltip: "Geschwister (↵)", style: .glassSubtle, cornerRadius: 15)
         editBtn = CustomButton(icon: .edit, tooltip: "Bearbeiten (Leertaste)", style: .glassSubtle, cornerRadius: 15)
         checkBtn = CustomButton(icon: .checkFilled, tooltip: "Abhaken (⌘↵)", style: .glassSubtle, cornerRadius: 15)
@@ -270,27 +268,42 @@ final class FloatingToolbarView: NSView {
         divider.layer?.backgroundColor = MindmapTheme.palette(for: effectiveAppearance).glassDivider.cgColor
     }
 
+    /// Fixed buttons in fixed order and width (S6-02 / DESIGN.md §7.2):
+    /// nothing is ever hidden or shifted when selection changes; unavailable actions are dimmed instead.
     func update(zoom: CGFloat, selectedNode: MindmapNode?, isRoot: Bool) {
         let percent = Int((zoom * 100).rounded())
         zoomLabelBtn.setTitle("\(percent) %", weight: .medium, monospacedDigits: true)
 
         let hasNode = (selectedNode != nil)
-        addBranchBtn.isHidden = hasNode
+        hasSelectedNode = hasNode
 
-        for btn in [childBtn, siblingBtn, editBtn, checkBtn, colorBtn, collapseBtn, linkBtn, deleteBtn] {
-            btn.isHidden = !hasNode
-        }
+        childBtn.isEnabled = true
+        childBtn.toolTip = hasNode ? "Unterknoten (Tab)" : "Hauptast anlegen"
+        childBtn.setAccessibilityLabel(hasNode ? "Kind anlegen" : "Hauptast anlegen")
 
         if let node = selectedNode {
             siblingBtn.isEnabled = !isRoot
-            deleteBtn.isEnabled = !isRoot
+            editBtn.isEnabled = true
+            checkBtn.isEnabled = true
+            colorBtn.isEnabled = true
             collapseBtn.isEnabled = !isRoot && !node.childIds.isEmpty
             collapseBtn.setIcon(node.collapsed ? .expand : .collapse)
             checkBtn.setIcon(node.task?.checked == true ? .checkFilled : .checkCircle)
             checkBtn.isActive = (node.task?.checked == true)
+            linkBtn.isEnabled = true
+            deleteBtn.isEnabled = !isRoot
+        } else {
+            siblingBtn.isEnabled = false
+            editBtn.isEnabled = false
+            checkBtn.isEnabled = false
+            checkBtn.setIcon(.checkCircle)
+            checkBtn.isActive = false
+            colorBtn.isEnabled = false
+            collapseBtn.isEnabled = false
+            collapseBtn.setIcon(.collapse)
+            linkBtn.isEnabled = false
+            deleteBtn.isEnabled = false
         }
-        invalidateIntrinsicContentSize()
-        needsLayout = true
     }
 
     private func wireButtons() {
@@ -298,8 +311,14 @@ final class FloatingToolbarView: NSView {
         zoomLabelBtn.onClick = { [weak self] in self?.delegate?.toolbarDidResetZoom() }
         zoomInBtn.onClick = { [weak self] in self?.delegate?.toolbarDidZoomIn() }
         fitBtn.onClick = { [weak self] in self?.delegate?.toolbarDidFit() }
-        addBranchBtn.onClick = { [weak self] in self?.delegate?.toolbarDidAddMainBranch() }
-        childBtn.onClick = { [weak self] in self?.delegate?.toolbarDidAddChild() }
+        childBtn.onClick = { [weak self] in
+            guard let self = self else { return }
+            if self.hasSelectedNode {
+                self.delegate?.toolbarDidAddChild()
+            } else {
+                self.delegate?.toolbarDidAddMainBranch()
+            }
+        }
         siblingBtn.onClick = { [weak self] in self?.delegate?.toolbarDidAddSibling() }
         editBtn.onClick = { [weak self] in self?.delegate?.toolbarDidEditNode() }
         checkBtn.onClick = { [weak self] in self?.delegate?.toolbarDidToggleTaskChecked() }
@@ -338,28 +357,22 @@ final class FloatingToolbarView: NSView {
             ])
         }
 
-        zoomLabelBtn.fixedSize = nil
-        zoomLabelBtn.horizontalPadding = 8
+        zoomLabelBtn.fixedSize = NSSize(width: 58, height: 30)
+        zoomLabelBtn.horizontalPadding = 6
         zoomLabelBtn.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            zoomLabelBtn.widthAnchor.constraint(greaterThanOrEqualToConstant: 58),
+            zoomLabelBtn.widthAnchor.constraint(equalToConstant: 58),
             zoomLabelBtn.heightAnchor.constraint(equalToConstant: 30)
         ])
-
-        addBranchBtn.fixedSize = nil
-        addBranchBtn.horizontalPadding = 10
-        addBranchBtn.translatesAutoresizingMaskIntoConstraints = false
-        addBranchBtn.heightAnchor.constraint(equalToConstant: 30).isActive = true
 
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 3
-        stack.detachesHiddenViews = true
+        stack.detachesHiddenViews = false
         stack.translatesAutoresizingMaskIntoConstraints = false
 
         let items: [NSView] = [
             zoomOutBtn, zoomLabelBtn, zoomInBtn, fitBtn, divider,
-            addBranchBtn,
             childBtn, siblingBtn, editBtn, checkBtn, colorBtn, collapseBtn, linkBtn, deleteBtn
         ]
         for item in items {

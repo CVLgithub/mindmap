@@ -52,6 +52,7 @@ final class MainWindowController: NSWindowController,
     private var sidebarToggleLeftConstraint: NSLayoutConstraint?
     private var leadingCapsuleLeftConstraint: NSLayoutConstraint?
     private var mapTitleWidthConstraint: NSLayoutConstraint?
+    private var bottomToolbarCenterXConstraint: NSLayoutConstraint?
     private var isInspectorVisible = false
     private var seenProblem: SeenProblem?
     /// Every map that comes on screen is fitted once.
@@ -196,6 +197,12 @@ final class MainWindowController: NSWindowController,
         )
         leadingCapsuleLeftConstraint = leadingLeft
 
+        let toolbarCenterX = bottomToolbar.centerXAnchor.constraint(
+            equalTo: root.leadingAnchor,
+            constant: CGFloat(CameraMath.toolbarCenterX(windowWidth: Double(root.bounds.width), toolbarWidth: 436))
+        )
+        bottomToolbarCenterXConstraint = toolbarCenterX
+
         NSLayoutConstraint.activate([
             canvasView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             canvasView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
@@ -251,15 +258,15 @@ final class MainWindowController: NSWindowController,
             trailingCapsule.topAnchor.constraint(equalTo: root.topAnchor, constant: gap),
             trailingCapsule.heightAnchor.constraint(equalToConstant: DesignMetrics.topbarHeight),
 
-            bottomToolbar.centerXAnchor.constraint(equalTo: root.centerXAnchor),
+            toolbarCenterX,
             bottomToolbar.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16),
 
             inspectorView.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -gap),
             inspectorView.topAnchor.constraint(equalTo: trailingCapsule.bottomAnchor, constant: gap),
-            inspectorView.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -gap),
+            inspectorView.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -64),
             inspectorView.widthAnchor.constraint(equalToConstant: DesignMetrics.inspectorWidth),
 
-            toastView.centerXAnchor.constraint(equalTo: root.centerXAnchor),
+            toastView.centerXAnchor.constraint(equalTo: bottomToolbar.centerXAnchor),
             toastView.bottomAnchor.constraint(equalTo: bottomToolbar.topAnchor, constant: -10)
         ])
 
@@ -318,7 +325,7 @@ final class MainWindowController: NSWindowController,
             mapTitleField.leadingAnchor.constraint(equalTo: leadingCapsule.leadingAnchor, constant: 14),
             mapTitleField.centerYAnchor.constraint(equalTo: leadingCapsule.centerYAnchor),
             mapTitleField.widthAnchor.constraint(greaterThanOrEqualToConstant: 80),
-            mapTitleField.widthAnchor.constraint(lessThanOrEqualToConstant: 200),
+            mapTitleField.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
 
             saveStatusView.leadingAnchor.constraint(equalTo: mapTitleField.trailingAnchor, constant: 10),
             saveStatusView.trailingAnchor.constraint(equalTo: leadingCapsule.trailingAnchor, constant: -12),
@@ -442,7 +449,16 @@ final class MainWindowController: NSWindowController,
     // MARK: - Window Delegate
 
     func windowDidResize(_ notification: Notification) {
+        updateToolbarPlacement()
         updateTopbarBackdropCapsules()
+    }
+
+    private func updateToolbarPlacement() {
+        guard let root = window?.contentView else { return }
+        let toolbarW = max(436.0, Double(bottomToolbar.fittingSize.width))
+        bottomToolbarCenterXConstraint?.constant = CGFloat(
+            CameraMath.toolbarCenterX(windowWidth: Double(root.bounds.width), toolbarWidth: toolbarW)
+        )
     }
 
     func windowWillEnterFullScreen(_ notification: Notification) {
@@ -576,6 +592,7 @@ final class MainWindowController: NSWindowController,
 
     private func updateTopbarBackdropCapsules() {
         guard let root = window?.contentView else { return }
+        updateToolbarPlacement()
         root.layoutSubtreeIfNeeded()
         updateStatusRoom()
         root.layoutSubtreeIfNeeded()
