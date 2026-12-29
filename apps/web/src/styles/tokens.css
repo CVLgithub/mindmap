@@ -258,8 +258,13 @@
   --mm-branch-line: #78818c;
 }
 
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
 /* ================= DUNKEL (explizit data-theme='dark') ================= */
 :root[data-theme='dark'] {
+  color-scheme: dark;
   --mm-canvas: #131315;
   --mm-canvas-dot: rgba(255, 255, 255, 0.08);
   --mm-canvas-dot-major: rgba(255, 255, 255, 0.13);

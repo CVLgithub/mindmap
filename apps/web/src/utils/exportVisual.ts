@@ -1,96 +1,100 @@
 import {
   getAllTaskProgress,
   getHiddenDescendantCount,
-  getVisibleNodeIds,
   type MindmapDocument,
-  type MindmapNode,
+  type NodeAttachment,
   type NodeColorId,
 } from '@mindmap/core';
-import { fileNameOf } from './downloadMap';
-import { computeEffectiveColors, computeNodeDepths } from './format';
+import { assetUrl } from '../api/client';
+import { downloadBlob, fileNameOf } from './downloadMap';
+import {
+  BADGE_FONT,
+  CHECKBOX_SPACE,
+  CHIP_FONT,
+  CHIP_HEIGHT,
+  exportScale,
+  LABEL_FONT,
+  layoutForExport,
+  linkArch,
+  PILL_FONT,
+  pillWidth,
+  tierOf,
+  type MeasureText,
+} from './exportLayout';
+import { computeEffectiveColors } from './format';
 
-interface ExportPalette {
-  canvas: string;
-  dot: string;
-  rootBg: string;
-  rootText: string;
-  nodeBg: string;
-  nodeBorder: string;
-  nodeText: string;
-  nodeTextDone: string;
-  link: string;
-  linkLabelBg: string;
-  linkLabelText: string;
-  pillBg: string;
-  pillText: string;
-  success: string;
-  successSoft: string;
-  successText: string;
-  checkMark: string;
-  controlBorder: string;
-  branches: Record<NodeColorId, { fill: string; border: string; text: string; line: string }>;
+/** Always the light colours of tokens.css, whatever the app shows: the picture is made for paper. */
+export const EXPORT_COLORS = {
+  '--mm-node-root-bg': '#1c1c1e',
+  '--mm-node-root-text': '#ffffff',
+  '--mm-node-bg': '#ffffff',
+  '--mm-node-border': 'rgba(17, 17, 20, 0.10)',
+  '--mm-node-text': '#1c1c1e',
+  '--mm-node-text-done': '#6e6e76',
+  '--mm-link': '#6e6e76',
+  '--mm-link-label-bg': '#ffffff',
+  '--mm-link-label-text': '#4f4f56',
+  '--mm-pill': '#ececf0',
+  '--mm-text-secondary': '#62626a',
+  '--mm-success': '#16803f',
+  '--mm-success-soft': 'rgba(22, 128, 63, 0.12)',
+  '--mm-success-text': '#15703a',
+  '--mm-check-mark': '#ffffff',
+  '--mm-border-control': '#8a8a92',
+} as const;
+
+export const EXPORT_BRANCH_COLORS: Record<
+  NodeColorId,
+  { text: string; fill: string; border: string; line: string }
+> = {
+  blue: { text: '#2c5fb3', fill: '#ecf1f8', border: '#afc2e2', line: '#5a82c4' },
+  teal: { text: '#1a6a74', fill: '#eaf2f2', border: '#a8c6ca', line: '#4c8b93' },
+  green: { text: '#276b43', fill: '#ecf2ee', border: '#adc7b8', line: '#578c6c' },
+  amber: { text: '#6b5d17', fill: '#f2f0ea', border: '#c7c1a7', line: '#8c814a' },
+  orange: { text: '#9a4a19', fill: '#f6efea', border: '#d9baa8', line: '#b0724c' },
+  red: { text: '#ad3338', fill: '#f8eded', border: '#e0b1b3', line: '#bf6064' },
+  purple: { text: '#6547b0', fill: '#f1eef8', border: '#c4b9e1', line: '#876fc1' },
+  slate: { text: '#525d6b', fill: '#eff0f2', border: '#bdc1c7', line: '#78818c' },
+};
+
+const MARGIN = 48;
+const IMAGE_TIMEOUT_MS = 15_000;
+const PARALLEL_IMAGES = 4;
+
+export interface VisualExportOptions {
+  /** Leaves out what is collapsed on screen, otherwise everything is exported. */
+  skipCollapsed: boolean;
 }
 
-function readCssVar(name: string, fallback: string): string {
-  if (typeof document === 'undefined') return fallback;
-  const val = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  return val || fallback;
+function loadImage(url: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const image = new Image();
+    const timer = window.setTimeout(() => resolve(null), IMAGE_TIMEOUT_MS);
+    const finish = (result: HTMLImageElement | null) => {
+      window.clearTimeout(timer);
+      resolve(result);
+    };
+    image.onload = () => finish(image);
+    image.onerror = () => finish(null);
+    image.src = url;
+  });
 }
 
-function readBranchPalette(colorId: NodeColorId): {
-  fill: string;
-  border: string;
-  text: string;
-  line: string;
-} {
-  const probe = document.createElement('div');
-  probe.className = `mm-color-${colorId}`;
-  probe.style.position = 'fixed';
-  probe.style.visibility = 'hidden';
-  probe.style.pointerEvents = 'none';
-  document.body.appendChild(probe);
-  const cs = getComputedStyle(probe);
-  const res = {
-    fill: cs.getPropertyValue('--mm-branch-fill').trim() || '#eff0f2',
-    border: cs.getPropertyValue('--mm-branch-border').trim() || '#bdc1c7',
-    text: cs.getPropertyValue('--mm-branch-text').trim() || '#525d6b',
-    line: cs.getPropertyValue('--mm-branch-line').trim() || '#78818c',
+/** The images that could be loaded, by the id of the attachment. */
+async function loadImages(
+  mapId: string,
+  attachments: NodeAttachment[],
+): Promise<Map<string, HTMLImageElement>> {
+  const images = new Map<string, HTMLImageElement>();
+  const queue = [...attachments];
+  const work = async () => {
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      const image = await loadImage(assetUrl(mapId, next.filename, next.createdAt));
+      if (image) images.set(next.id, image);
+    }
   };
-  document.body.removeChild(probe);
-  return res;
-}
-
-function getExportPalette(): ExportPalette {
-  return {
-    canvas: readCssVar('--mm-canvas', '#f3f3f6'),
-    dot: readCssVar('--mm-canvas-dot', 'rgba(17, 17, 20, 0.10)'),
-    rootBg: readCssVar('--mm-node-root-bg', '#1c1c1e'),
-    rootText: readCssVar('--mm-node-root-text', '#ffffff'),
-    nodeBg: readCssVar('--mm-node-bg', '#ffffff'),
-    nodeBorder: readCssVar('--mm-node-border', 'rgba(17, 17, 20, 0.10)'),
-    nodeText: readCssVar('--mm-node-text', '#1c1c1e'),
-    nodeTextDone: readCssVar('--mm-node-text-done', '#6e6e76'),
-    link: readCssVar('--mm-link', '#6e6e76'),
-    linkLabelBg: readCssVar('--mm-link-label-bg', '#ffffff'),
-    linkLabelText: readCssVar('--mm-link-label-text', '#4f4f56'),
-    pillBg: readCssVar('--mm-pill', '#ececf0'),
-    pillText: readCssVar('--mm-text-secondary', '#62626a'),
-    success: readCssVar('--mm-success', '#16803f'),
-    successSoft: readCssVar('--mm-success-soft', 'rgba(22, 128, 63, 0.12)'),
-    successText: readCssVar('--mm-success-text', '#15703a'),
-    checkMark: readCssVar('--mm-check-mark', '#ffffff'),
-    controlBorder: readCssVar('--mm-border-control', '#8a8a92'),
-    branches: {
-      blue: readBranchPalette('blue'),
-      teal: readBranchPalette('teal'),
-      green: readBranchPalette('green'),
-      amber: readBranchPalette('amber'),
-      orange: readBranchPalette('orange'),
-      red: readBranchPalette('red'),
-      purple: readBranchPalette('purple'),
-      slate: readBranchPalette('slate'),
-    },
-  };
+  await Promise.all(Array.from({ length: PARALLEL_IMAGES }, work));
+  return images;
 }
 
 function drawRoundedRect(
@@ -115,375 +119,287 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
-function wrapLines(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  maxWidth: number,
-): string[] {
-  const raw = text || 'Neuer Knoten';
-  const paragraphs = raw.split('\n');
-  const lines: string[] = [];
-
-  for (const para of paragraphs) {
-    if (para.trim().length === 0) {
-      lines.push('');
-      continue;
-    }
-    const words = para.split(/\s+/);
-    let current = '';
-    for (const word of words) {
-      const candidate = current ? `${current} ${word}` : word;
-      if (ctx.measureText(candidate).width <= maxWidth || !current) {
-        current = candidate;
-      } else {
-        lines.push(current);
-        current = word;
-      }
-    }
-    if (current) lines.push(current);
-  }
-  return lines.length > 0 ? lines : [' '];
-}
-
-/**
- * Renders the complete visible mindmap cleanly onto an offscreen 2x Canvas (100% local, Safari 15 safe).
- */
-export function renderMindmapToCanvas(doc: MindmapDocument): HTMLCanvasElement {
-  const palette = getExportPalette();
-  const visibleIds = getVisibleNodeIds(doc);
-  const visibleSet = new Set(visibleIds);
-  const effectiveColors = computeEffectiveColors(doc);
-  const depths = computeNodeDepths(doc);
-  const progressMap = getAllTaskProgress(doc);
-
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-
-  for (const id of visibleIds) {
-    const n = doc.nodes[id];
-    if (!n) continue;
-    const hw = n.size.width / 2;
-    const hh = n.size.height / 2;
-    if (n.position.x - hw < minX) minX = n.position.x - hw;
-    if (n.position.y - hh < minY) minY = n.position.y - hh;
-    if (n.position.x + hw > maxX) maxX = n.position.x + hw;
-    if (n.position.y + hh > maxY) maxY = n.position.y + hh;
-  }
-
-  if (!Number.isFinite(minX)) {
-    minX = -140;
-    maxX = 140;
-    minY = -60;
-    maxY = 60;
-  }
-
-  // Account for cross-link arches above/below nodes
-  const padX = 88;
-  const padY = doc.crossLinks.length > 0 ? 128 : 88;
-  const worldW = Math.max(360, maxX - minX + padX * 2);
-  const worldH = Math.max(240, maxY - minY + padY * 2);
-
-  // Keep within Safari's safe canvas dimensions while rendering crisp 2x
-  const maxDim = Math.max(worldW, worldH);
-  const scale = Math.min(2, Math.max(1, 3600 / maxDim));
-
+/** Draws the whole map on white. Resolves with the number of images that could not be loaded. */
+async function renderMindmapToCanvas(
+  source: MindmapDocument,
+  { skipCollapsed }: VisualExportOptions,
+): Promise<{ canvas: HTMLCanvasElement; missingImages: number }> {
   const canvas = document.createElement('canvas');
-  canvas.width = Math.round(worldW * scale);
-  canvas.height = Math.round(worldH * scale);
-
   const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    throw new Error('Canvas 2D-Kontext nicht verfügbar.');
-  }
+  if (!ctx) throw new Error('Canvas 2D context unavailable');
+  const measure: MeasureText = (text, font) => {
+    ctx.font = font;
+    return ctx.measureText(text).width;
+  };
 
+  const progress = getAllTaskProgress(source);
+  const layout = (imageSizes: Map<string, { width: number; height: number }>) =>
+    layoutForExport(source, { skipCollapsed, measure, imageSizes, progress });
+  const attachments = layout(new Map()).ids.flatMap((id) => source.nodes[id]!.attachments);
+  const [images] = await Promise.all([loadImages(source.id, attachments), document.fonts?.ready]);
+  const sizes = new Map(
+    attachments
+      .filter(({ id }) => images.has(id))
+      .map(({ id, width = 0, height = 0 }) => {
+        const image = images.get(id)!;
+        // An SVG without its own size reports 0 in some browsers
+        return [id, { width: image.naturalWidth || width, height: image.naturalHeight || height }];
+      }),
+  );
+  const { doc, ids, depths, contents } = layout(sizes);
+
+  const colors = EXPORT_COLORS;
+  const effectiveColors = computeEffectiveColors(doc);
+  const branchOf = (id: string) => EXPORT_BRANCH_COLORS[effectiveColors.get(id) ?? 'slate'];
+  const visible = new Set(ids);
+  const links = doc.crossLinks
+    .filter(({ fromId, toId }) => visible.has(fromId) && visible.has(toId))
+    .map((link) => ({ ...linkArch(doc, link.fromId, link.toId), label: link.label }));
+
+  const xs: number[] = [];
+  const ys: number[] = [];
+  for (const id of ids) {
+    const { position, size, collapsed } = doc.nodes[id]!;
+    const badge = collapsed ? 70 : 0;
+    xs.push(position.x - size.width / 2 - badge, position.x + size.width / 2 + badge);
+    ys.push(position.y - size.height / 2, position.y + size.height / 2);
+  }
+  for (const { middle, label } of links) {
+    const half = label ? measure(label, LABEL_FONT) / 2 + 8 : 0;
+    xs.push(middle.x - half, middle.x + half);
+    ys.push(middle.y - 11, middle.y + 11);
+  }
+  const smallest = (values: number[]) => values.reduce((a, b) => Math.min(a, b));
+  const largest = (values: number[]) => values.reduce((a, b) => Math.max(a, b));
+  const left = smallest(xs) - MARGIN;
+  const top = smallest(ys) - MARGIN;
+  const width = largest(xs) + MARGIN - left;
+  const height = largest(ys) + MARGIN - top;
+
+  const scale = exportScale({ width, height }, navigator.maxTouchPoints > 0 ? 16_000_000 : 50_000_000);
+  canvas.width = Math.floor(width * scale);
+  canvas.height = Math.floor(height * scale);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.scale(scale, scale);
+  ctx.translate(-left, -top);
 
-  // Background
-  ctx.fillStyle = palette.canvas;
-  ctx.fillRect(0, 0, worldW, worldH);
-
-  // Calm 24px dot grid
-  ctx.fillStyle = palette.dot;
-  for (let gx = 12; gx < worldW; gx += 24) {
-    for (let gy = 12; gy < worldH; gy += 24) {
-      ctx.beginPath();
-      ctx.arc(gx, gy, 1.1, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
-  const offsetX = -minX + padX;
-  const offsetY = -minY + padY;
-  ctx.save();
-  ctx.translate(offsetX, offsetY);
-
-  // 1. Branch edges
+  // 1. Branches
   ctx.lineCap = 'round';
-  for (const id of visibleIds) {
-    const node = doc.nodes[id];
-    if (!node || !node.parentId || !visibleSet.has(node.parentId)) continue;
-    const parent = doc.nodes[node.parentId];
+  for (const id of ids) {
+    const node = doc.nodes[id]!;
+    const parent = node.parentId ? doc.nodes[node.parentId] : undefined;
     if (!parent) continue;
-
     const depth = depths.get(id) ?? 1;
-    const isLeft = node.side === 'left' || node.position.x < parent.position.x;
-    const p0x = parent.position.x + (isLeft ? -parent.size.width / 2 : parent.size.width / 2);
-    const p0y = parent.position.y;
-    const p3x = node.position.x + (isLeft ? node.size.width / 2 : -node.size.width / 2);
-    const p3y = node.position.y;
-    const dx = p3x - p0x;
-
-    const colorId = effectiveColors.get(id) ?? 'slate';
-    const branch = palette.branches[colorId];
-
+    const sign = node.position.x < parent.position.x ? -1 : 1;
+    const startX = parent.position.x + (sign * parent.size.width) / 2;
+    const endX = node.position.x - (sign * node.size.width) / 2;
+    const middleX = (startX + endX) / 2;
     ctx.beginPath();
-    ctx.moveTo(p0x, p0y);
-    ctx.bezierCurveTo(p0x + 0.5 * dx, p0y, p3x - 0.5 * dx, p3y, p3x, p3y);
-    ctx.strokeStyle = branch.line;
+    ctx.moveTo(startX, parent.position.y);
+    ctx.bezierCurveTo(middleX, parent.position.y, middleX, node.position.y, endX, node.position.y);
+    ctx.strokeStyle = branchOf(id).line;
     ctx.lineWidth = depth === 1 ? 3 : depth === 2 ? 2 : 1.5;
     ctx.stroke();
   }
 
-  // 2. Cross-links (top/bottom arch)
-  const rootNode: MindmapNode | null = doc.nodes[doc.rootId] ?? null;
-  const rootX = rootNode ? rootNode.position.x : 0;
-  const rootY = rootNode ? rootNode.position.y : 0;
-  const rootTop = rootNode ? rootNode.position.y - rootNode.size.height / 2 : -28;
-  const rootBottom = rootNode ? rootNode.position.y + rootNode.size.height / 2 : 28;
-
-  for (const link of doc.crossLinks) {
-    if (!visibleSet.has(link.fromId) || !visibleSet.has(link.toId)) continue;
-    const from = doc.nodes[link.fromId]!;
-    const to = doc.nodes[link.toId]!;
-    const archDown = from.position.y > rootY + 32 && to.position.y > rootY + 32;
-    const p0x = from.position.x;
-    const p0y = archDown ? from.position.y + from.size.height / 2 : from.position.y - from.size.height / 2;
-    const p3x = to.position.x;
-    const p3y = archDown ? to.position.y + to.size.height / 2 : to.position.y - to.size.height / 2;
-    const dist = Math.hypot(p3x - p0x, p3y - p0y);
-    const arch = Math.max(64, dist * 0.22);
-    const crossesRootX = (p0x <= rootX && p3x >= rootX) || (p3x <= rootX && p0x >= rootX);
-    const ctrlY = archDown
-      ? (crossesRootX ? Math.max(p0y, p3y, rootBottom) : Math.max(p0y, p3y)) + arch
-      : (crossesRootX ? Math.min(p0y, p3y, rootTop) : Math.min(p0y, p3y)) - arch;
-
-    ctx.save();
+  // 2. Cross links
+  for (const { start, end, controlY, middle, label } of links) {
+    ctx.strokeStyle = colors['--mm-link'];
+    ctx.lineWidth = 1.5;
     ctx.setLineDash([6, 4]);
-    ctx.strokeStyle = palette.link;
-    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(p0x, p0y);
-    ctx.bezierCurveTo(p0x, ctrlY, p3x, ctrlY, p3x, p3y);
+    ctx.moveTo(start.x, start.y);
+    ctx.bezierCurveTo(start.x, controlY, end.x, controlY, end.x, end.y);
     ctx.stroke();
-    ctx.restore();
+    ctx.setLineDash([]);
 
-    // Arrowhead
-    const uy = p3y - ctrlY >= 0 ? 1 : -1;
-    ctx.strokeStyle = palette.link;
-    ctx.lineWidth = 1.5;
+    const tip = end.y >= controlY ? -8 : 8;
     ctx.beginPath();
-    ctx.moveTo(p3x - 4.2, p3y - uy * 8);
-    ctx.lineTo(p3x, p3y);
-    ctx.lineTo(p3x + 4.2, p3y - uy * 8);
+    ctx.moveTo(end.x - 4.2, end.y + tip);
+    ctx.lineTo(end.x, end.y);
+    ctx.lineTo(end.x + 4.2, end.y + tip);
     ctx.stroke();
 
-    if (link.label) {
-      const midX = (p0x + p3x) / 2;
-      const midY = 0.125 * (p0y + p3y) + 0.75 * ctrlY;
-      ctx.font = '500 12px Inter, system-ui, sans-serif';
-      const labelW = ctx.measureText(link.label).width + 16;
-      const labelH = 22;
-      drawRoundedRect(ctx, midX - labelW / 2, midY - labelH / 2, labelW, labelH, 11);
-      ctx.fillStyle = palette.linkLabelBg;
+    if (label) {
+      const labelWidth = measure(label, LABEL_FONT) + 16;
+      drawRoundedRect(ctx, middle.x - labelWidth / 2, middle.y - 11, labelWidth, 22, 11);
+      ctx.fillStyle = colors['--mm-link-label-bg'];
       ctx.fill();
-      ctx.strokeStyle = palette.nodeBorder;
+      ctx.strokeStyle = colors['--mm-node-border'];
       ctx.lineWidth = 1;
       ctx.stroke();
-      ctx.fillStyle = palette.linkLabelText;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(link.label, midX, midY);
+      drawCentered(ctx, label, middle.x, middle.y, LABEL_FONT, colors['--mm-link-label-text']);
     }
   }
 
   // 3. Nodes
-  for (const id of visibleIds) {
-    const node = doc.nodes[id];
-    if (!node) continue;
+  for (const id of ids) {
+    const node = doc.nodes[id]!;
+    const { lines, textHeight, images: placed, chips } = contents.get(id)!;
     const depth = depths.get(id) ?? 0;
-    const colorId = effectiveColors.get(id) ?? 'slate';
-    const branch = palette.branches[colorId];
-    const progress = progressMap.get(id) ?? { done: 0, total: 0 };
+    const tier = tierOf(depth);
+    const branch = branchOf(id);
+    const { width: w, height: h } = node.size;
+    const x = node.position.x - w / 2;
+    const y = node.position.y - h / 2;
+    const middleY = y + textHeight / 2;
 
-    const x = node.position.x - node.size.width / 2;
-    const y = node.position.y - node.size.height / 2;
-    const w = node.size.width;
-    const h = node.size.height;
-    const radius = depth === 0 ? 18 : depth === 1 ? 14 : 10;
-
-    drawRoundedRect(ctx, x, y, w, h, radius);
+    drawRoundedRect(ctx, x, y, w, h, depth === 0 ? 18 : depth === 1 ? 14 : 10);
     if (depth === 0) {
-      ctx.fillStyle = palette.rootBg;
+      ctx.fillStyle = colors['--mm-node-root-bg'];
       ctx.fill();
-    } else if (depth === 1) {
-      ctx.fillStyle = branch.fill;
-      ctx.fill();
-      ctx.strokeStyle = branch.border;
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
     } else {
-      ctx.fillStyle = palette.nodeBg;
+      ctx.fillStyle = depth === 1 ? branch.fill : colors['--mm-node-bg'];
       ctx.fill();
-      ctx.strokeStyle = palette.nodeBorder;
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = depth === 1 ? branch.border : colors['--mm-node-border'];
+      ctx.lineWidth = depth === 1 ? 1.5 : 1;
       ctx.stroke();
-      if (node.color !== null) {
-        ctx.fillStyle = branch.line;
+      if (depth > 1 && node.color !== null) {
         drawRoundedRect(ctx, x, y + 1, 3, h - 2, 2);
+        ctx.fillStyle = branch.line;
         ctx.fill();
       }
     }
 
-    const padX = depth === 0 ? 20 : depth === 1 ? 16 : 12;
-    let cursorX = x + padX;
-
-    // Checkbox
-    if (node.task !== null) {
-      const boxY = node.position.y - 9;
-      drawRoundedRect(ctx, cursorX, boxY, 18, 18, 5);
-      if (node.task.checked) {
-        ctx.fillStyle = palette.success;
-        ctx.fill();
-        ctx.strokeStyle = palette.checkMark;
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(cursorX + 4, boxY + 9.2);
-        ctx.lineTo(cursorX + 7.5, boxY + 12.8);
-        ctx.lineTo(cursorX + 14, boxY + 5.8);
-        ctx.stroke();
-      } else {
-        ctx.strokeStyle = palette.controlBorder;
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-      }
-      cursorX += 26;
+    let textX = x + tier.padX;
+    if (node.task) {
+      drawCheckbox(ctx, textX, middleY - 9, node.task.checked);
+      textX += CHECKBOX_SPACE;
     }
 
-    const progressReserve = progress.total > 0 ? 48 : 0;
-    const textMaxW = Math.max(40, w - (cursorX - x) - padX - progressReserve);
-
-    const fontSize = depth === 0 ? 21 : depth === 1 ? 17 : 16;
-    const lineHeight = depth === 0 ? 28 : 22;
-    const weight = depth === 0 ? '600' : depth === 1 ? '600' : '400';
-    ctx.font = `${weight} ${fontSize}px Inter, system-ui, sans-serif`;
-    ctx.fillStyle =
-      node.task?.checked
-        ? palette.nodeTextDone
-        : depth === 0
-          ? palette.rootText
-          : depth === 1
-            ? branch.text
-            : palette.nodeText;
+    ctx.font = tier.font;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
+    ctx.fillStyle = node.task?.checked
+      ? colors['--mm-node-text-done']
+      : [colors['--mm-node-root-text'], branch.text][depth] ?? colors['--mm-node-text'];
+    lines.forEach((line, i) => {
+      ctx.fillText(line, textX, middleY + (i - (lines.length - 1) / 2) * tier.lineHeight);
+    });
 
-    const lines = wrapLines(ctx, node.text, textMaxW);
-    const totalTextH = lines.length * lineHeight;
-    let lineY = node.position.y - totalTextH / 2 + lineHeight / 2;
-    for (const line of lines) {
-      ctx.fillText(line, cursorX, lineY);
-      lineY += lineHeight;
-    }
-
-    // Progress pill (3/5)
-    if (progress.total > 0) {
-      const pillLabel = `${progress.done}/${progress.total}`;
-      ctx.font = '600 11px Inter, system-ui, sans-serif';
-      const pw = Math.max(30, ctx.measureText(pillLabel).width + 14);
-      const px = x + w - padX - pw;
-      const py = node.position.y - 10;
-      const allDone = progress.done === progress.total;
-      drawRoundedRect(ctx, px, py, pw, 20, 10);
-      ctx.fillStyle = allDone ? palette.successSoft : palette.pillBg;
-      ctx.fill();
-      ctx.fillStyle = allDone ? palette.successText : palette.pillText;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(pillLabel, px + pw / 2, node.position.y);
-    }
-
-    // Collapse badge (+N)
-    if (node.collapsed) {
-      const hidden = getHiddenDescendantCount(doc, id);
-      if (hidden > 0) {
-        const isLeft = node.side === 'left';
-        const badgeText = `+${hidden}`;
-        ctx.font = '600 12px Inter, system-ui, sans-serif';
-        const bw = Math.max(26, ctx.measureText(badgeText).width + 14);
-        const bx = isLeft ? x - 12 - bw : x + w + 12;
-        const by = node.position.y - 11;
-        ctx.strokeStyle = branch.line;
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(isLeft ? x : x + w, node.position.y);
-        ctx.lineTo(isLeft ? x - 12 : x + w + 12, node.position.y);
-        ctx.stroke();
-
-        drawRoundedRect(ctx, bx, by, bw, 22, 11);
-        ctx.fillStyle = palette.nodeBg;
+    const tasks = progress.get(id);
+    if (tasks && tasks.total > 0) {
+      const pill = pillWidth(tasks, measure);
+      const pillX = x + w - tier.padX - pill;
+      const allDone = tasks.done === tasks.total;
+      drawRoundedRect(ctx, pillX, middleY - 10, pill, 20, 10);
+      if (depth === 0) {
+        ctx.fillStyle = '#ffffff';
         ctx.fill();
-        ctx.strokeStyle = branch.line;
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-        ctx.fillStyle = branch.text;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(badgeText, bx + bw / 2, node.position.y);
       }
+      ctx.fillStyle = colors[allDone ? '--mm-success-soft' : '--mm-pill'];
+      ctx.fill();
+      const color = colors[allDone ? '--mm-success-text' : '--mm-text-secondary'];
+      drawCentered(ctx, `${tasks.done}/${tasks.total}`, pillX + pill / 2, middleY, PILL_FONT, color);
+    }
+
+    for (const place of placed) {
+      drawImage(ctx, images.get(place.id), x + place.x, y + place.y, place.width, place.height);
+    }
+    for (const chip of chips) {
+      drawRoundedRect(ctx, x + chip.x, y + chip.y, chip.width, CHIP_HEIGHT, CHIP_HEIGHT / 2);
+      ctx.fillStyle = colors['--mm-pill'];
+      ctx.fill();
+      const color = colors['--mm-text-secondary'];
+      drawCentered(ctx, chip.text, x + chip.x + chip.width / 2, y + chip.y + 12, CHIP_FONT, color);
+    }
+
+    const hidden = getHiddenDescendantCount(doc, id);
+    if (hidden > 0) {
+      const badge = Math.max(26, measure(`+${hidden}`, BADGE_FONT) + 14);
+      const sign = node.side === 'left' ? -1 : 1;
+      const edge = node.position.x + (sign * w) / 2;
+      const badgeX = sign > 0 ? edge + 12 : edge - 12 - badge;
+      ctx.strokeStyle = branch.line;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(edge, node.position.y);
+      ctx.lineTo(edge + sign * 12, node.position.y);
+      ctx.stroke();
+      drawRoundedRect(ctx, badgeX, node.position.y - 11, badge, 22, 11);
+      ctx.fillStyle = colors['--mm-node-bg'];
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      drawCentered(ctx, `+${hidden}`, badgeX + badge / 2, node.position.y, BADGE_FONT, branch.text);
     }
   }
 
-  ctx.restore();
-  return canvas;
+  return { canvas, missingImages: attachments.length - images.size };
 }
 
-function triggerBlobDownload(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+function drawCentered(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  font: string,
+  color: string,
+): void {
+  ctx.font = font;
+  ctx.fillStyle = color;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, x, y);
 }
 
-export async function exportMindmapAsPng(doc: MindmapDocument): Promise<void> {
-  const canvas = renderMindmapToCanvas(doc);
-  await new Promise<void>((resolve, reject) => {
+function drawCheckbox(ctx: CanvasRenderingContext2D, x: number, y: number, checked: boolean): void {
+  drawRoundedRect(ctx, x, y, 18, 18, 5);
+  if (!checked) {
+    ctx.strokeStyle = EXPORT_COLORS['--mm-border-control'];
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    return;
+  }
+  ctx.fillStyle = EXPORT_COLORS['--mm-success'];
+  ctx.fill();
+  ctx.strokeStyle = EXPORT_COLORS['--mm-check-mark'];
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(x + 4, y + 9.2);
+  ctx.lineTo(x + 7.5, y + 12.8);
+  ctx.lineTo(x + 14, y + 5.8);
+  ctx.stroke();
+}
+
+/** Without an image, a frame that says so. */
+function drawImage(
+  ctx: CanvasRenderingContext2D,
+  image: HTMLImageElement | undefined,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+): void {
+  drawRoundedRect(ctx, x, y, width, height, 8);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  if (image) {
+    ctx.save();
+    ctx.clip();
+    ctx.drawImage(image, x, y, width, height);
+    ctx.restore();
+  } else {
+    const color = EXPORT_COLORS['--mm-text-secondary'];
+    drawCentered(ctx, 'Bild fehlt', x + width / 2, y + height / 2, LABEL_FONT, color);
+  }
+  drawRoundedRect(ctx, x, y, width, height, 8);
+  ctx.setLineDash(image ? [] : [4, 3]);
+  ctx.strokeStyle = EXPORT_COLORS[image ? '--mm-node-border' : '--mm-border-control'];
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+function toBlob(canvas: HTMLCanvasElement, type: string, quality?: number): Promise<Blob> {
+  return new Promise((resolve, reject) => {
     canvas.toBlob(
-      (blob) => {
-        if (!blob) {
-          reject(new Error('PNG konnte nicht erzeugt werden.'));
-          return;
-        }
-        triggerBlobDownload(blob, fileNameOf(doc, 'png'));
-        resolve();
-      },
-      'image/png',
+      (blob) => (blob ? resolve(blob) : reject(new Error('Canvas could not be encoded'))),
+      type,
+      quality,
     );
   });
-}
-
-function decodeBase64ToBytes(b64: string): Uint8Array {
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) {
-    bytes[i] = bin.charCodeAt(i);
-  }
-  return bytes;
 }
 
 function asciiBytes(str: string): Uint8Array {
@@ -498,7 +414,7 @@ function asciiBytes(str: string): Uint8Array {
  * Generates a valid, self-contained PDF 1.4 binary embedding the 2x JPEG image
  * with proportional page dimensions (no CDN, no external PDF library, Safari 15 safe).
  */
-export function buildSingleImagePdf(
+function buildSingleImagePdf(
   jpegBytes: Uint8Array,
   imgWidthPx: number,
   imgHeightPx: number,
@@ -581,14 +497,23 @@ export function buildSingleImagePdf(
   return new Blob([merged], { type: 'application/pdf' });
 }
 
-export async function exportMindmapAsPdf(doc: MindmapDocument): Promise<void> {
-  const canvas = renderMindmapToCanvas(doc);
-  const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
-  const commaIdx = dataUrl.indexOf(',');
-  if (commaIdx === -1) {
-    throw new Error('PDF-Export fehlgeschlagen.');
-  }
-  const jpegBytes = decodeBase64ToBytes(dataUrl.slice(commaIdx + 1));
-  const pdfBlob = buildSingleImagePdf(jpegBytes, canvas.width, canvas.height);
-  triggerBlobDownload(pdfBlob, fileNameOf(doc, 'pdf'));
+/** Resolves with the number of images missing in the file. */
+export async function exportMindmapAsPng(
+  doc: MindmapDocument,
+  options: VisualExportOptions,
+): Promise<number> {
+  const { canvas, missingImages } = await renderMindmapToCanvas(doc, options);
+  downloadBlob(await toBlob(canvas, 'image/png'), fileNameOf(doc, 'png'));
+  return missingImages;
+}
+
+/** Resolves with the number of images missing in the file. */
+export async function exportMindmapAsPdf(
+  doc: MindmapDocument,
+  options: VisualExportOptions,
+): Promise<number> {
+  const { canvas, missingImages } = await renderMindmapToCanvas(doc, options);
+  const jpeg = new Uint8Array(await (await toBlob(canvas, 'image/jpeg', 0.92)).arrayBuffer());
+  downloadBlob(buildSingleImagePdf(jpeg, canvas.width, canvas.height), fileNameOf(doc, 'pdf'));
+  return missingImages;
 }

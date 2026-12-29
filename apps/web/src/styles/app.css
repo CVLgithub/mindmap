@@ -4127,6 +4127,34 @@ button.mm-node-note-icon::after {
   color: var(--mm-text-secondary);
 }
 
+.mm-io-card--wide {
+  grid-column: 1 / -1;
+}
+
+.mm-io-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  font-size: var(--mm-text-body);
+  cursor: pointer;
+}
+
+.mm-io-option input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: var(--mm-accent);
+}
+
+.mm-io-hint {
+  margin: 0;
+  font-size: var(--mm-text-meta);
+  line-height: 1.4;
+  color: var(--mm-text-secondary);
+}
+
 .mm-io-zip-btn {
   text-decoration: none;
   width: 100%;
@@ -4344,4 +4372,126 @@ button.mm-node-note-icon::after {
 
 :where(.mm-desktop) .mm-history-list {
   max-height: none;
+}
+
+/* ================= PRINT: the map as an outline (PrintOutline) ================= */
+/* Laid out but invisible on screen, so that fonts and images are loaded before printing */
+.mm-print {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 180mm;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: -1;
+  color-scheme: light;
+  color: #1c1c1e;
+  font-family: var(--mm-font-node);
+  font-size: 11pt;
+  line-height: 1.4;
+}
+
+.mm-print-row {
+  display: flex;
+  gap: 2mm;
+  margin-top: 1mm;
+}
+
+.mm-print-row.is-level-0 {
+  margin-bottom: 4mm;
+  font-size: 18pt;
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+.mm-print-row.is-level-1 {
+  margin: 5mm 0 1.5mm;
+  font-size: 13pt;
+  font-weight: 600;
+  break-after: avoid;
+}
+
+.mm-print-row.is-level-1 > .mm-print-content > .mm-node-text {
+  padding-bottom: 1mm;
+  border-bottom: 0.3mm solid;
+}
+
+.mm-print-row.is-done {
+  color: #6e6e76;
+}
+
+.mm-print-mark {
+  flex: 0 0 4mm;
+}
+
+.mm-print-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.mm-print-note,
+.mm-print-extra {
+  color: #4f4f56;
+  font-size: 9.5pt;
+  font-weight: 400;
+}
+
+.mm-print-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3mm;
+  margin: 2mm 0;
+}
+
+.mm-print-images img {
+  max-width: min(100%, 110mm);
+  max-height: 80mm;
+  break-inside: avoid;
+}
+
+.mm-print-missing {
+  padding: 6mm 10mm;
+  border: 0.3mm dashed #8a8a92;
+  border-radius: 2mm;
+  color: #62626a;
+  font-size: 9.5pt;
+}
+
+.mm-print .mm-math-inline,
+.mm-print .mm-math-display {
+  overflow: visible;
+}
+
+.mm-print .mm-math-error {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+}
+
+.mm-print .mm-math-error-hint {
+  display: none;
+}
+
+@page {
+  margin: 16mm;
+}
+
+@media print {
+  html.mm-printing,
+  html.mm-printing body {
+    height: auto;
+    overflow: visible;
+    background: #ffffff;
+  }
+
+  html.mm-printing body > :not(.mm-print) {
+    display: none !important;
+  }
+
+  .mm-print {
+    position: static;
+    width: auto;
+    visibility: visible;
+  }
 }

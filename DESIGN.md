@@ -880,6 +880,13 @@ Alle Dialoge und Sheets nutzen `DialogShell`, alle Menüs `Menu`. Keine eigenen 
 - Lässt sich eine Map nicht laden, erscheint die Fehlerseite statt der alten Map.
 - Beim Wechsel schließen Bildansicht, Dokumentsuche und Verlauf. Eine angefangene Skizze bleibt offen und landet in ihrer Map.
 
+### 8.8 Export und Druck (Web)
+
+- **Bild und PDF** zeigen die ganze Mindmap auf Weiß, immer in den hellen Farben und ohne Punktraster, auch im Dunkelmodus. Eingeklappte Äste sind dabei. „Eingeklappte Äste weglassen“ (aus) steht nur da, wenn etwas eingeklappt ist.
+- Bilder werden vorher geladen und passen in 240 × 160 px. Fehlt eines, steht dort ein gestrichelter Rahmen „Bild fehlt“, und der Toast sagt es: „PNG gespeichert. Ein Bild fehlt darin.“
+- **„Als Gliederung drucken“** öffnet den Druckdialog mit echtem Text auf so vielen Seiten wie nötig: Hauptäste als Überschriften in ihrer Farbe, darunter die eingerückte Liste mit Aufgaben, Notizen, Bildern, gesetzten Formeln und Querverbindungen.
+- Formeln stehen in Bild und PDF als Quelltext. Enthält die Mindmap welche, sagt der Dialog das.
+
 ---
 
 ## 9. Bewegung und Barrierefreiheit (Web)

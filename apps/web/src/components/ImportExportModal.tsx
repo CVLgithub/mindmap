@@ -10,8 +10,10 @@ import {
 } from '../api/client';
 import { exportMindmapAsPdf, exportMindmapAsPng } from '../utils/exportVisual';
 import { errorText } from '../utils/errorText';
+import { hasMathSegments } from '../utils/math';
 import { DialogShell } from './DialogShell';
 import { IconClose, IconDownload, IconUpload } from './Icons';
+import { PrintOutline } from './PrintOutline';
 
 interface ImportExportModalProps {
   open: boolean;
@@ -32,6 +34,12 @@ export function ImportExportModal({
   const [mdText, setMdText] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [skipCollapsed, setSkipCollapsed] = useState(false);
+  const [printing, setPrinting] = useState<{
+    key: number;
+    doc: MindmapDocument;
+    skipCollapsed: boolean;
+  } | null>(null);
   const mdFileRef = useRef<HTMLInputElement | null>(null);
   const mmFileRef = useRef<HTMLInputElement | null>(null);
 
@@ -41,6 +49,8 @@ export function ImportExportModal({
     setTab(activeDoc ? 'export' : 'import');
     setError(null);
     setBusy(null);
+    setSkipCollapsed(false);
+    setPrinting(null);
     // Only when it opens: a save in the background must not switch the tab
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -86,19 +96,21 @@ export function ImportExportModal({
     setBusy(kind);
     setError(null);
     try {
-      if (kind === 'png') {
-        await exportMindmapAsPng(activeDoc);
-        onToast('PNG gespeichert');
-      } else {
-        await exportMindmapAsPdf(activeDoc);
-        onToast('PDF gespeichert');
-      }
+      const run = kind === 'png' ? exportMindmapAsPng : exportMindmapAsPdf;
+      const missing = await run(activeDoc, { skipCollapsed });
+      const saved = `${kind.toUpperCase()} gespeichert`;
+      if (missing === 0) onToast(saved);
+      else onToast(`${saved}. ${missing === 1 ? 'Ein Bild fehlt' : `${missing} Bilder fehlen`} darin.`);
     } catch (err) {
       setError(errorText(err, 'Export fehlgeschlagen.'));
     } finally {
       setBusy(null);
     }
   };
+
+  const nodes = activeDoc ? Object.values(activeDoc.nodes) : [];
+  const hasCollapsed = nodes.some((node) => node.collapsed && node.childIds.length > 0);
+  const hasFormulas = nodes.some((node) => hasMathSegments(node.text));
 
   return (
     <DialogShell
@@ -185,7 +197,7 @@ export function ImportExportModal({
                   <span className="mm-io-card-title">
                     {busy === 'png' ? 'Erzeuge PNG…' : 'Bild (.png)'}
                   </span>
-                  <span className="mm-io-card-desc">Hochauflösende 2× Grafik</span>
+                  <span className="mm-io-card-desc">Ganze Mindmap als Grafik</span>
                 </button>
 
                 <button
@@ -198,9 +210,44 @@ export function ImportExportModal({
                   <span className="mm-io-card-title">
                     {busy === 'pdf' ? 'Erzeuge PDF…' : 'Dokument (.pdf)'}
                   </span>
-                  <span className="mm-io-card-desc">Druckfertige Seite (2×)</span>
+                  <span className="mm-io-card-desc">Ganze Mindmap auf einer Seite A4</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="mm-io-card mm-io-card--wide"
+                  disabled={busy !== null}
+                  onClick={() => {
+                    setBusy('print');
+                    setPrinting({ key: Date.now(), doc: activeDoc, skipCollapsed });
+                  }}
+                >
+                  <IconDownload size={18} />
+                  <span className="mm-io-card-title">
+                    {busy === 'print' ? 'Bereite Druck vor…' : 'Als Gliederung drucken'}
+                  </span>
+                  <span className="mm-io-card-desc">
+                    Gut lesbar auf mehreren Seiten, mit Notizen, Bildern und Formeln
+                  </span>
                 </button>
               </div>
+              {hasCollapsed && (
+                <label className="mm-io-option">
+                  <input
+                    type="checkbox"
+                    checked={skipCollapsed}
+                    disabled={busy !== null}
+                    onChange={(e) => setSkipCollapsed(e.target.checked)}
+                  />
+                  <span>Eingeklappte Äste weglassen (Bild, PDF und Druck)</span>
+                </label>
+              )}
+              {hasFormulas && (
+                <p className="mm-io-hint">
+                  Formeln stehen in Bild und PDF als Quelltext. In der gedruckten Gliederung sind sie
+                  gesetzt.
+                </p>
+              )}
             </section>
           )}
 
@@ -293,6 +340,14 @@ export function ImportExportModal({
             </div>
           </section>
         </div>
+      )}
+      {printing && (
+        <PrintOutline
+          key={printing.key}
+          doc={printing.doc}
+          skipCollapsed={printing.skipCollapsed}
+          onPrinted={() => setBusy(null)}
+        />
       )}
     </DialogShell>
   );
