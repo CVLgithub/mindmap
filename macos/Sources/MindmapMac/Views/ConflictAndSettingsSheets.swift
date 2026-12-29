@@ -321,16 +321,31 @@ final class ConflictSheetController: NSWindowController {
     }
 }
 
-// MARK: - Server Settings Sheet (CustomDialogPanel + PaddedTextFieldBox + CustomToggleSwitch + CustomButton)
+// MARK: - Server Settings Sheet (S6-04: URL normalization, test-before-save, fixed-height status card)
 
 final class ServerSettingsSheetController: NSWindowController {
+    private static let panelSize = NSSize(width: 520, height: 432)
+
     private let state: AppState
-    private let urlBox = PaddedTextFieldBox(placeholder: MindmapAPIClient.defaultBaseURLString, showSearchIcon: false, isOnGlass: false)
+    private let urlBox = PaddedTextFieldBox(placeholder: "https://mindmap.example", showSearchIcon: false, isOnGlass: false)
     private let demoToggle = CustomToggleSwitch(title: "Lokalen Demo-Modus verwenden (ohne Server)")
+    private let statusCard = NSView()
+    private let statusDot = NSView()
     private let statusLabel = NSTextField(wrappingLabelWithString: "")
     private let testButton: CustomButton
+    private let saveAnywayButton: CustomButton
+    private let cancelButton: CustomButton
+    private let saveButton: CustomButton
     private let onSave: (_ address: String, _ demoMode: Bool) -> Void
     private let onDismiss: () -> Void
+
+    private var isTesting = false
+    private var pendingSaveAddress: String?
+    private var statusKind: StatusKind = .info
+
+    private enum StatusKind {
+        case info, running, success, error
+    }
 
     /// `onSave` runs after the sheet is gone, so that a question can take its place.
     init(state: AppState, onSave: @escaping (_ address: String, _ demoMode: Bool) -> Void, onDismiss: @escaping () -> Void) {
@@ -338,8 +353,11 @@ final class ServerSettingsSheetController: NSWindowController {
         self.onSave = onSave
         self.onDismiss = onDismiss
         self.testButton = CustomButton(title: "Verbindung testen", style: .pillNeutral, cornerRadius: 16)
+        self.saveAnywayButton = CustomButton(title: "Trotzdem speichern", style: .pillNeutral, cornerRadius: 17)
+        self.cancelButton = CustomButton(title: "Abbrechen", style: .pillNeutral, cornerRadius: 17)
+        self.saveButton = CustomButton(title: "Speichern", style: .pillPrimary, cornerRadius: 17)
 
-        let panel = CustomDialogPanel(size: NSSize(width: 500, height: 350), title: "Server & Modus")
+        let panel = CustomDialogPanel(size: Self.panelSize, title: "Server & Modus")
         super.init(window: panel)
 
         panel.onConfirm = { [weak self] in self?.handleSave() }
@@ -352,57 +370,80 @@ final class ServerSettingsSheetController: NSWindowController {
     func present(from host: NSWindow) {
         guard let panel = window as? CustomDialogPanel else { return }
         panel.beginAsSheet(of: host, completion: nil)
+        panel.makeFirstResponder(urlBox.textField)
     }
 
     private func buildUI(in panel: CustomDialogPanel) {
-        let surface = CustomDialogSurface(frame: NSRect(x: 0, y: 0, width: 500, height: 350))
+        let surface = CustomDialogSurface(frame: NSRect(origin: .zero, size: Self.panelSize))
         panel.contentView = surface
         let content = surface.contentView
-        let palette = MindmapTheme.palette(for: content.effectiveAppearance)
 
         let title = NSTextField(labelWithString: "Server & Modus")
         title.font = NSFont.systemFont(ofSize: 17, weight: .bold)
-        title.textColor = palette.textOnGlass.nsColor
+        title.textColor = MindmapTheme.textOnGlass
         title.isSelectable = false
         title.translatesAutoresizingMaskIntoConstraints = false
 
         let urlCaption = NSTextField(labelWithString: "Server-Adresse")
         urlCaption.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
-        urlCaption.textColor = palette.textOnGlassSecondary.nsColor
+        urlCaption.textColor = MindmapTheme.textOnGlassSecondary
         urlCaption.isSelectable = false
         urlCaption.translatesAutoresizingMaskIntoConstraints = false
 
         urlBox.stringValue = state.serverURLString
+        urlBox.onChange = { [weak self] _ in
+            self?.saveAnywayButton.isHidden = true
+            self?.pendingSaveAddress = nil
+        }
         urlBox.onReturn = { [weak self] in self?.handleSave() }
         urlBox.translatesAutoresizingMaskIntoConstraints = false
 
         demoToggle.isOn = state.isDemoMode
+        demoToggle.onToggle = { [weak self] isDemo in
+            if isDemo {
+                self?.saveAnywayButton.isHidden = true
+                self?.pendingSaveAddress = nil
+            }
+        }
         demoToggle.translatesAutoresizingMaskIntoConstraints = false
 
         testButton.horizontalPadding = 14
         testButton.translatesAutoresizingMaskIntoConstraints = false
         testButton.onClick = { [weak self] in self?.handleTestConnection() }
 
+        // Opaque fixed-height status card (room for ~5 lines so nothing jumps when testing, S6-04).
+        statusCard.wantsLayer = true
+        statusCard.layer?.cornerRadius = 10
+        statusCard.layer?.cornerCurve = .continuous
+        statusCard.layer?.borderWidth = 1
+        statusCard.translatesAutoresizingMaskIntoConstraints = false
+
+        statusDot.wantsLayer = true
+        statusDot.layer?.cornerRadius = 4.5
+        statusDot.translatesAutoresizingMaskIntoConstraints = false
+
         statusLabel.font = NSFont.systemFont(ofSize: 12)
-        statusLabel.textColor = palette.textOnGlassSecondary.nsColor
-        statusLabel.stringValue = state.certificateProblem ?? "HTTPS-Zertifikate werden strikt über den macOS-Schlüsselbund geprüft."
-        statusLabel.isSelectable = false
+        statusLabel.isSelectable = true
+        statusLabel.maximumNumberOfLines = 5
+        statusLabel.cell?.truncatesLastVisibleLine = true
+        statusLabel.yieldToLayout()
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        let cancelBtn = CustomButton(title: "Abbrechen", style: .pillNeutral, cornerRadius: 17) { [weak self] in
-            self?.closeSheet()
-        }
-        let saveBtn = CustomButton(title: "Speichern", style: .pillPrimary, cornerRadius: 17) { [weak self] in
-            self?.handleSave()
-        }
+        statusCard.addSubview(statusDot)
+        statusCard.addSubview(statusLabel)
 
-        for btn in [cancelBtn, saveBtn] {
-            btn.horizontalPadding = 16
+        saveAnywayButton.isHidden = true
+        saveAnywayButton.onClick = { [weak self] in self?.handleSaveAnyway() }
+        cancelButton.onClick = { [weak self] in self?.closeSheet() }
+        saveButton.onClick = { [weak self] in self?.handleSave() }
+
+        for btn in [saveAnywayButton, cancelButton, saveButton] {
+            btn.horizontalPadding = 14
             btn.translatesAutoresizingMaskIntoConstraints = false
             btn.heightAnchor.constraint(equalToConstant: 34).isActive = true
         }
 
-        for view in [title, urlCaption, urlBox, demoToggle, testButton, statusLabel, cancelBtn, saveBtn] {
+        for view in [title, urlCaption, urlBox, demoToggle, testButton, statusCard, saveAnywayButton, cancelButton, saveButton] {
             content.addSubview(view)
         }
 
@@ -427,37 +468,166 @@ final class ServerSettingsSheetController: NSWindowController {
             testButton.topAnchor.constraint(equalTo: demoToggle.bottomAnchor, constant: 14),
             testButton.heightAnchor.constraint(equalToConstant: 32),
 
-            statusLabel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
-            statusLabel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
-            statusLabel.topAnchor.constraint(equalTo: testButton.bottomAnchor, constant: 10),
+            statusCard.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+            statusCard.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            statusCard.topAnchor.constraint(equalTo: testButton.bottomAnchor, constant: 12),
+            statusCard.heightAnchor.constraint(equalToConstant: 96),
 
-            saveBtn.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
-            saveBtn.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20),
+            statusDot.leadingAnchor.constraint(equalTo: statusCard.leadingAnchor, constant: 12),
+            statusDot.topAnchor.constraint(equalTo: statusCard.topAnchor, constant: 14),
+            statusDot.widthAnchor.constraint(equalToConstant: 9),
+            statusDot.heightAnchor.constraint(equalToConstant: 9),
 
-            cancelBtn.trailingAnchor.constraint(equalTo: saveBtn.leadingAnchor, constant: -8),
-            cancelBtn.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20)
+            statusLabel.leadingAnchor.constraint(equalTo: statusDot.trailingAnchor, constant: 9),
+            statusLabel.trailingAnchor.constraint(equalTo: statusCard.trailingAnchor, constant: -12),
+            statusLabel.topAnchor.constraint(equalTo: statusCard.topAnchor, constant: 10),
+            statusLabel.bottomAnchor.constraint(lessThanOrEqualTo: statusCard.bottomAnchor, constant: -8),
+
+            saveAnywayButton.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+            saveAnywayButton.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20),
+
+            saveButton.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            saveButton.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20),
+
+            cancelButton.trailingAnchor.constraint(equalTo: saveButton.leadingAnchor, constant: -8),
+            cancelButton.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20)
         ])
+
+        urlBox.textField.nextKeyView = demoToggle
+        demoToggle.nextKeyView = testButton
+        testButton.nextKeyView = cancelButton
+        cancelButton.nextKeyView = saveButton
+        saveButton.nextKeyView = urlBox.textField
+
+        if let certProblem = state.certificateProblem {
+            setStatus(.error, text: certProblem)
+        } else {
+            setStatus(.info, text: "HTTPS-Zertifikate werden strikt über den macOS-Schlüsselbund geprüft.")
+        }
+    }
+
+    private func setStatus(_ kind: StatusKind, text: String) {
+        statusKind = kind
+        statusLabel.stringValue = text
+        let palette = MindmapTheme.palette(for: statusCard.effectiveAppearance)
+        statusCard.layer?.backgroundColor = palette.surface.cgColor
+        switch kind {
+        case .info:
+            statusDot.layer?.backgroundColor = palette.borderControl.cgColor
+            statusCard.layer?.borderColor = palette.borderSubtle.cgColor
+            statusLabel.textColor = MindmapTheme.textSecondary
+        case .running:
+            statusDot.layer?.backgroundColor = palette.accent.cgColor
+            statusCard.layer?.borderColor = palette.borderMedium.cgColor
+            statusLabel.textColor = MindmapTheme.text
+        case .success:
+            statusDot.layer?.backgroundColor = palette.success.cgColor
+            statusCard.layer?.borderColor = palette.success.withAlpha(0.35).cgColor
+            statusLabel.textColor = MindmapTheme.text
+        case .error:
+            statusDot.layer?.backgroundColor = palette.danger.cgColor
+            statusCard.layer?.borderColor = palette.dangerBorder.cgColor
+            statusLabel.textColor = MindmapTheme.danger
+        }
+    }
+
+    private func normalizeFieldAddress() -> String? {
+        switch ServerURLNormalizer.normalize(urlBox.stringValue) {
+        case .success(let normalized):
+            if urlBox.stringValue != normalized {
+                urlBox.stringValue = normalized
+            }
+            return normalized
+        case .failure(let err):
+            setStatus(.error, text: err.germanMessage)
+            saveAnywayButton.isHidden = true
+            pendingSaveAddress = nil
+            return nil
+        }
+    }
+
+    private func setBusy(_ busy: Bool) {
+        isTesting = busy
+        testButton.isEnabled = !busy
+        saveButton.isEnabled = !busy
+        saveAnywayButton.isEnabled = !busy
     }
 
     private func handleTestConnection() {
-        let candidate = urlBox.stringValue
-        statusLabel.stringValue = "Verbindung wird geprüft…"
-        testButton.isEnabled = false
-        state.testConnection(urlString: candidate) { [weak self] result in
+        guard !isTesting, let normalized = normalizeFieldAddress() else { return }
+        saveAnywayButton.isHidden = true
+        pendingSaveAddress = nil
+        setBusy(true)
+        setStatus(.running, text: "Verbindung zu \(normalized) wird geprüft…")
+        state.testConnection(urlString: normalized) { [weak self] result in
             guard let self = self else { return }
-            self.testButton.isEnabled = true
+            self.setBusy(false)
             switch result {
             case .success(let health):
-                self.statusLabel.stringValue = "Verbindung erfolgreich (Formatversion \(health.formatVersion))."
+                // Turn off Demo mode visibly when a server test succeeds (S6-04 point 3).
+                if self.demoToggle.isOn {
+                    self.demoToggle.isOn = false
+                }
+                self.setStatus(.success, text: "Verbindung erfolgreich (Formatversion \(health.formatVersion)).")
             case .failure(let err):
-                self.statusLabel.stringValue = err.localizedDescriptionGerman
+                self.setStatus(.error, text: err.localizedDescriptionGerman)
             }
         }
     }
 
     private func handleSave() {
+        guard !isTesting else { return }
+        let wantsDemo = demoToggle.isOn
+
+        if wantsDemo {
+            let trimmed = urlBox.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            let addressToKeep: String
+            if trimmed.isEmpty {
+                addressToKeep = state.serverURLString
+            } else if case .success(let norm) = ServerURLNormalizer.normalize(trimmed) {
+                addressToKeep = norm
+            } else {
+                addressToKeep = state.serverURLString
+            }
+            closeSheet()
+            // Close without reload if nothing changed (S6-04 point 5).
+            if addressToKeep != state.serverURLString || wantsDemo != state.isDemoMode {
+                onSave(addressToKeep, true)
+            }
+            return
+        }
+
+        // Server mode: validate & normalize address; invalid address cannot be saved.
+        guard let normalized = normalizeFieldAddress() else { return }
+
+        // No change -> just close without reloading (S6-04 point 5).
+        if normalized == state.serverURLString && !state.isDemoMode {
+            closeSheet()
+            return
+        }
+
+        // Test before saving (S6-04 point 2). On failure stay open and offer "Trotzdem speichern".
+        setBusy(true)
+        setStatus(.running, text: "Verbindung zu \(normalized) wird geprüft…")
+        state.testConnection(urlString: normalized) { [weak self] result in
+            guard let self = self else { return }
+            self.setBusy(false)
+            switch result {
+            case .success:
+                self.closeSheet()
+                self.onSave(normalized, false)
+            case .failure(let err):
+                self.pendingSaveAddress = normalized
+                self.saveAnywayButton.isHidden = false
+                self.setStatus(.error, text: err.localizedDescriptionGerman)
+            }
+        }
+    }
+
+    private func handleSaveAnyway() {
+        guard !isTesting, let address = pendingSaveAddress ?? normalizeFieldAddress() else { return }
         closeSheet()
-        onSave(urlBox.stringValue, demoToggle.isOn)
+        onSave(address, false)
     }
 
     private func closeSheet() {
