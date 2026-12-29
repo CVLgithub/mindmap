@@ -1951,6 +1951,7 @@ export function App(): React.ReactElement {
               {!isMobile && (
                 <Sidebar
                   open={sidebarOpen}
+                  overlay={viewportWidth < 1100}
                   maps={maps}
                   openedIds={openedIds}
                   stuckMapIds={stuckMapIds}

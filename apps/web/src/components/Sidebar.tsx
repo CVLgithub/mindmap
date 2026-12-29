@@ -18,6 +18,8 @@ import {
 
 interface SidebarProps {
   open: boolean;
+  /** True on narrow desktop windows (< 1100px): sidebar sits below the topbar instead of shifting it. */
+  overlay?: boolean;
   maps: MapSummary[];
   /** Maps opened on this device, the last one first. */
   openedIds: string[];
@@ -40,6 +42,7 @@ const MENU_SIZE = { width: 216, height: 140 };
 
 export function Sidebar({
   open,
+  overlay = false,
   maps,
   openedIds,
   stuckMapIds,
@@ -149,7 +152,7 @@ export function Sidebar({
 
   return (
     <aside
-      className={`mm-sidebar mm-glass--panel${open ? ' is-open' : ''}`}
+      className={`mm-sidebar mm-glass--panel${open ? ' is-open' : ''}${overlay ? ' is-overlay' : ''}`}
       aria-label="Mindmap-Liste"
       aria-hidden={!open}
     >

@@ -675,7 +675,7 @@ Beim Bearbeiten (Tastatur offen, `keyboardInset() > 80`):
 
 Zwei Glas-Kapseln `bar`, Höhe 40, Radius Pill, oben 12 px, Knöpfe 32 × 32, Radius Pill, Abstand 2 px, Innenabstand 4 px.
 
-- **Links** (beginnt 12 px rechts der Seitenleiste bzw. 12 px vom Rand): Seitenleisten-Knopf ▤ · Titel 15/600 (Klick = umbenennen, exakte Breite ohne Springen, max. 360 px) · Speicherstatus (feste Breite, Punkt 8 px + Text 12/500 `--mm-text-on-glass-secondary`) · Ansicht-Umschalter. Unter 1100 px (mit offener Seitenleiste unter 1280 px) wechselt die Topbar in den Kompaktmodus (nur Status-Punkt mit Tooltip, Umschalter als Symbole, Theme und Hilfe im „⋯“-Menü); unter 1100 px legt sich die Seitenleiste über die Topbar und schließt nach Auswahl.
+- **Links** (beginnt 12 px rechts der Seitenleiste bzw. 12 px vom Rand): Seitenleisten-Knopf ▤ · Titel 15/600 (Klick = umbenennen, exakte Breite ohne Springen, max. 360 px) · Speicherstatus (feste Breite, Punkt 8 px + Text 12/500 `--mm-text-on-glass-secondary`) · Ansicht-Umschalter. Unter 1100 px (mit offener Seitenleiste unter 1280 px) wechselt die Topbar in den Kompaktmodus (nur Status-Punkt mit Tooltip, Umschalter als Symbole, Theme und Hilfe im „⋯“-Menü); unter 1100 px öffnet die Seitenleiste unterhalb der Topbar über dem Canvas (kein Glas auf Glas) und schließt nach Auswahl.
 - **Rechts** (12 px vom Rand): Rückgängig, Wiederholen │ Verkleinern, Zoom-Wert („100 %“, 52 px breit, tabular-nums, Klick = Menü mit Stufen), Vergrößern, Einpassen │ Theme (Menü System/Hell/Dunkel) · Tastenkürzel „?“ · Details (⌥⌘I, blendet den Inspektor ein).
 
 ### 6.3 Kontextaktionen
