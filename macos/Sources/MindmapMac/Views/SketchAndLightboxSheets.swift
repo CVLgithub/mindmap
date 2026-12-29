@@ -167,6 +167,9 @@ private final class SketchDrawingView: NSView {
     private var activeStroke: SketchStroke?
     private var hasEraseUndo = false
     private var undoStack: [[SketchStroke]] = []
+    private var redoStack: [[SketchStroke]] = []
+    /// While the sketch is being saved.
+    var isLocked = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -185,9 +188,14 @@ private final class SketchDrawingView: NSView {
 
     var canUndo: Bool { !undoStack.isEmpty }
 
-    func undo() {
-        guard let prev = undoStack.popLast() else { return }
-        strokes = prev
+    func undo() { step(from: &undoStack, to: &redoStack) }
+    func redo() { step(from: &redoStack, to: &undoStack) }
+
+    private func step(from source: inout [[SketchStroke]], to target: inout [[SketchStroke]]) {
+        // A stroke in progress has its undo step already, but is not in `strokes` yet.
+        guard !isLocked, activeStroke == nil, let next = source.popLast() else { return }
+        target.append(strokes)
+        strokes = next
         onStrokesChanged?()
     }
 
@@ -199,6 +207,7 @@ private final class SketchDrawingView: NSView {
     }
 
     private func pushUndo() {
+        redoStack.removeAll()
         undoStack.append(strokes)
         if undoStack.count > 60 { undoStack.removeFirst() }
     }
@@ -219,6 +228,7 @@ private final class SketchDrawingView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard !isLocked else { return }
         let pt = viewToCanvas(convert(event.locationInWindow, from: nil))
         switch tool {
         case .pen:
@@ -246,7 +256,7 @@ private final class SketchDrawingView: NSView {
             activeStroke = current
             needsDisplay = true
         case .eraser:
-            eraseAt(pt)
+            if !isLocked { eraseAt(pt) }
         }
     }
 
@@ -332,13 +342,26 @@ final class SketchSheetController: NSWindowController {
     private let clearBtn: CustomButton
     private var widthButtons: [(CGFloat, CustomButton)] = []
     private var colorDots: [(String, NSView)] = []
-    private let onComplete: (String?) -> Void
+    private let saveBtn = CustomButton(title: "Skizze speichern", style: .pillPrimary, cornerRadius: 17)
+    private let cancelBtn = CustomButton(title: "Abbrechen", style: .pillNeutral, cornerRadius: 17)
+    private let problemLabel = NSTextField(wrappingLabelWithString: "")
+    private var discardQuestion: ConfirmDialogController?
+    private var initialStrokes: [SketchStroke] = []
+    private var isSaving = false
 
-    init(initialSVG: String? = nil, onComplete: @escaping (String?) -> Void) {
-        self.onComplete = onComplete
+    /// Hands over the drawing. `completion` gets nil after success, otherwise the reason.
+    typealias SaveHandler = (_ svg: String, _ completion: @escaping (String?) -> Void) -> Void
+    private let onSave: SaveHandler
+    private let onClose: () -> Void
+
+    var hasChanges: Bool { drawingView.strokes != initialStrokes }
+
+    init(initialSVG: String? = nil, onSave: @escaping SaveHandler, onClose: @escaping () -> Void) {
+        self.onSave = onSave
+        self.onClose = onClose
         penBtn = CustomButton(icon: .edit, iconSize: 13, title: "Stift", style: .pillNeutral, cornerRadius: 14)
         eraserBtn = CustomButton(icon: .eraser, iconSize: 13, title: "Radierer", style: .pillNeutral, cornerRadius: 14)
-        undoBtn = CustomButton(icon: .undo, iconSize: 13, tooltip: "Rückgängig", style: .pillNeutral, cornerRadius: 14)
+        undoBtn = CustomButton(icon: .undo, iconSize: 13, tooltip: "Rückgängig (⌘Z)", style: .pillNeutral, cornerRadius: 14)
         clearBtn = CustomButton(title: "Leeren", style: .pillNeutral, cornerRadius: 14)
 
         let panel = CustomDialogPanel(size: Self.panelSize, title: "Skizze zeichnen")
@@ -346,9 +369,12 @@ final class SketchSheetController: NSWindowController {
 
         if let svg = initialSVG {
             drawingView.strokes = SketchSVGCodec.decodeSVG(svg)
+            initialStrokes = drawingView.strokes
         }
-        panel.onCancel = { [weak self] in self?.finish(svg: nil) }
-        panel.onConfirm = nil
+        // AppKit refuses to quit while a sheet is open. Here the app itself asks about the drawing.
+        panel.preventsApplicationTerminationWhenModal = false
+        panel.onCancel = { [weak self] in self?.askToClose() }
+        panel.onCommandReturn = { [weak self] in self?.save() }
         buildUI(in: panel)
         refreshToolStates()
     }
@@ -442,21 +468,24 @@ final class SketchSheetController: NSWindowController {
         drawingView.translatesAutoresizingMaskIntoConstraints = false
         drawingView.onStrokesChanged = { [weak self] in self?.refreshToolStates() }
 
-        let cancelBtn = CustomButton(title: "Abbrechen", style: .pillNeutral, cornerRadius: 17) { [weak self] in
-            self?.finish(svg: nil)
-        }
-        let saveBtn = CustomButton(title: "Skizze speichern", style: .pillPrimary, cornerRadius: 17) { [weak self] in
-            guard let self = self else { return }
-            let svg = SketchSVGCodec.encodeSVG(strokes: self.drawingView.strokes)
-            self.finish(svg: svg)
-        }
+        cancelBtn.onClick = { [weak self] in self?.askToClose() }
+        saveBtn.toolTip = "Skizze speichern (⌘↩)"
+        saveBtn.onClick = { [weak self] in self?.save() }
+        problemLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        problemLabel.textColor = palette.textOnGlass.nsColor
+        problemLabel.yieldToLayout()
+        problemLabel.isSelectable = false
+        problemLabel.translatesAutoresizingMaskIntoConstraints = false
         for btn in [cancelBtn, saveBtn] {
             btn.horizontalPadding = 16
             btn.translatesAutoresizingMaskIntoConstraints = false
             btn.heightAnchor.constraint(equalToConstant: 34).isActive = true
         }
 
-        for view in [title, toolBar, drawingView, cancelBtn, saveBtn] {
+        // The title changes while saving, but no button may move.
+        saveBtn.widthAnchor.constraint(equalToConstant: saveBtn.intrinsicContentSize.width).isActive = true
+
+        for view in [title, toolBar, drawingView, problemLabel, cancelBtn, saveBtn] {
             content.addSubview(view)
         }
 
@@ -476,6 +505,10 @@ final class SketchSheetController: NSWindowController {
             saveBtn.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
             saveBtn.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -18),
 
+            problemLabel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+            problemLabel.trailingAnchor.constraint(lessThanOrEqualTo: cancelBtn.leadingAnchor, constant: -12),
+            problemLabel.centerYAnchor.constraint(equalTo: saveBtn.centerYAnchor),
+
             cancelBtn.trailingAnchor.constraint(equalTo: saveBtn.leadingAnchor, constant: -8),
             cancelBtn.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -18)
         ])
@@ -484,8 +517,8 @@ final class SketchSheetController: NSWindowController {
     private func refreshToolStates() {
         penBtn.style = (drawingView.tool == .pen) ? .pillPrimary : .pillNeutral
         eraserBtn.style = (drawingView.tool == .eraser) ? .pillPrimary : .pillNeutral
-        undoBtn.isEnabled = drawingView.canUndo
-        clearBtn.isEnabled = !drawingView.strokes.isEmpty
+        undoBtn.isEnabled = drawingView.canUndo && !isSaving
+        clearBtn.isEnabled = !drawingView.strokes.isEmpty && !isSaving
         for (w, btn) in widthButtons {
             btn.style = abs(drawingView.strokeWidth - w) < 0.2 ? .pillPrimary : .pillNeutral
         }
@@ -494,13 +527,54 @@ final class SketchSheetController: NSWindowController {
         }
     }
 
-    private func finish(svg: String?) {
+    func undo() { drawingView.undo() }
+    func redo() { drawingView.redo() }
+
+    /// Esc and "Abbrechen". A drawing is never thrown away without asking.
+    func askToClose() {
+        guard !isSaving, discardQuestion == nil else { return }
+        guard hasChanges, let panel = window else { return close() }
+        let question = ConfirmDialogController(
+            title: "Skizze verwerfen?",
+            message: "Deine Zeichnung ist noch nicht gespeichert.",
+            confirmTitle: "Verwerfen",
+            cancelTitle: "Weiter zeichnen"
+        ) { [weak self] discards in
+            self?.discardQuestion = nil
+            if discards { self?.close() }
+        }
+        discardQuestion = question
+        question.present(from: panel)
+    }
+
+    /// Stays open until the sketch has really arrived.
+    private func save() {
+        guard !isSaving, discardQuestion == nil else { return }
+        setSaving(true, problem: nil)
+        onSave(SketchSVGCodec.encodeSVG(strokes: drawingView.strokes)) { [weak self] problem in
+            guard let self = self else { return }
+            self.setSaving(false, problem: problem)
+            if problem == nil { self.close() }
+        }
+    }
+
+    private func setSaving(_ saving: Bool, problem: String?) {
+        isSaving = saving
+        drawingView.isLocked = saving
+        saveBtn.isEnabled = !saving
+        cancelBtn.isEnabled = !saving
+        saveBtn.setTitle(saving ? "Speichert…" : (problem == nil ? "Skizze speichern" : "Erneut versuchen"))
+        problemLabel.stringValue = problem ?? ""
+        refreshToolStates()
+    }
+
+    override func close() {
         if let win = window, let parent = win.sheetParent {
             parent.endSheet(win)
         } else {
             window?.close()
         }
-        onComplete(svg)
+        onClose()
     }
 }
 

@@ -681,109 +681,114 @@ final class AppState {
             return
         }
 
-        apiClient?.uploadImageAsset(
-            mapId: mapId,
-            data: data,
-            filename: filename,
-            mimeType: mimeType,
-            width: size.map { Double($0.width) },
-            height: size.map { Double($0.height) },
-            alt: filename
-        ) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                switch result {
-                case .success(let uploaded):
-                    let key = self.assetCacheKey(mapId: mapId, filename: uploaded.attachment.filename)
-                    self.assetDataCache[key] = data
-                    if let img = NSImage(data: data) { self.assetImageCache[key] = img }
-                    // Every map has a "root" node: never attach to a map opened during the upload.
-                    guard self.currentDocument.id == mapId else {
-                        self.postToast(message: "Hochgeladen, aber nicht angehängt: Die Mindmap wurde gewechselt.", actionTitle: nil, action: nil)
-                        return
-                    }
-                    let next = MindmapOperations.addAttachment(in: self.currentDocument, nodeId: nodeId, attachment: uploaded.attachment)
-                    self.applyDocumentEdit(next)
-                    self.postToast(message: "Bild angehängt", actionTitle: nil, action: nil)
-                case .failure(let err):
-                    self.postToast(message: err.localizedDescriptionGerman, actionTitle: nil, action: nil)
+        whenOnServer(mapId: mapId) { [weak self] client, problem in
+            guard let client = client else {
+                self?.postToast(message: problem ?? "", actionTitle: nil, action: nil)
+                return
+            }
+            client.uploadImageAsset(
+                mapId: mapId,
+                data: data,
+                filename: filename,
+                mimeType: mimeType,
+                width: size.map { Double($0.width) },
+                height: size.map { Double($0.height) },
+                alt: filename
+            ) { [weak self] result in
+                DispatchQueue.main.async {
+                    self?.handleUploadedImage(result, data: data, mapId: mapId, nodeId: nodeId)
                 }
             }
         }
     }
 
-    func saveSketch(to nodeId: String, svg: String, existingAttachment: NodeAttachment?) {
+    private func handleUploadedImage(
+        _ result: Result<AssetUploadResult, MindmapAPIError>,
+        data: Data,
+        mapId: String,
+        nodeId: String
+    ) {
+        switch result {
+        case .success(let uploaded):
+            let key = assetCacheKey(mapId: mapId, filename: uploaded.attachment.filename)
+            assetDataCache[key] = data
+            if let img = NSImage(data: data) { assetImageCache[key] = img }
+            // Every map has a "root" node: never attach to a map opened during the upload.
+            guard currentDocument.id == mapId else {
+                postToast(message: "Hochgeladen, aber nicht angehängt: Die Mindmap wurde gewechselt.", actionTitle: nil, action: nil)
+                return
+            }
+            applyDocumentEdit(MindmapOperations.addAttachment(in: currentDocument, nodeId: nodeId, attachment: uploaded.attachment))
+            postToast(message: "Bild hinzugefügt", actionTitle: nil, action: nil)
+        case .failure(let err):
+            postToast(message: err.userText("Das Bild konnte nicht hochgeladen werden."), actionTitle: nil, action: nil)
+        }
+    }
+
+    /// Every version of a sketch is a new file: undo, older versions and other devices keep the old one.
+    /// `completion` gets nil after success, otherwise the reason. Only then the drawing may be closed.
+    func saveSketch(
+        to nodeId: String,
+        svg: String,
+        replacing existing: NodeAttachment?,
+        completion: @escaping (_ problem: String?) -> Void
+    ) {
         let mapId = currentDocument.id
-        let data = svg.data(using: .utf8) ?? Data()
+        let data = Data(svg.utf8)
+        let attach: (NodeAttachment) -> Void = { [weak self] attachment in
+            guard let self = self, self.currentDocument.id == mapId else { return }
+            let key = self.assetCacheKey(mapId: mapId, filename: attachment.filename)
+            self.assetDataCache[key] = data
+            self.assetImageCache[key] = SketchSVGCodec.renderImage(svg: svg)
+            let doc = self.currentDocument
+            self.applyDocumentEdit(existing.map {
+                MindmapOperations.replaceAttachment(in: doc, nodeId: nodeId, attachmentId: $0.id, with: attachment)
+            } ?? MindmapOperations.addAttachment(in: doc, nodeId: nodeId, attachment: attachment))
+            self.postToast(message: "Skizze gespeichert", actionTitle: nil, action: nil)
+        }
 
         if isDemoMode {
-            if let existing = existingAttachment {
-                demoStore.saveAssetData(mapId: mapId, filename: existing.filename, data: data)
-                let key = assetCacheKey(mapId: mapId, filename: existing.filename)
-                assetDataCache[key] = data
-                assetImageCache[key] = SketchSVGCodec.renderImage(svg: svg)
-                notifyChange()
-                postToast(message: "Skizze aktualisiert", actionTitle: nil, action: nil)
-            } else {
-                let filename = "skizze-\(MindmapIdentifiers.generateId(prefix: "s")).svg"
-                let att = NodeAttachment(
-                    id: MindmapIdentifiers.generateId(prefix: "att"),
-                    type: .sketch,
-                    filename: filename,
-                    mimeType: "image/svg+xml",
-                    width: Double(SketchSVGCodec.canvasWidth),
-                    height: Double(SketchSVGCodec.canvasHeight),
-                    alt: "Skizze",
-                    createdAt: MindmapIdentifiers.isoTimestamp()
-                )
-                demoStore.saveAssetData(mapId: mapId, filename: filename, data: data)
-                let key = assetCacheKey(mapId: mapId, filename: filename)
-                assetDataCache[key] = data
-                assetImageCache[key] = SketchSVGCodec.renderImage(svg: svg)
-                let next = MindmapOperations.addAttachment(in: currentDocument, nodeId: nodeId, attachment: att)
-                applyDocumentEdit(next)
-                postToast(message: "Skizze gespeichert", actionTitle: nil, action: nil)
-            }
+            let filename = "skizze-\(MindmapIdentifiers.generateId(prefix: "s")).svg"
+            demoStore.saveAssetData(mapId: mapId, filename: filename, data: data)
+            attach(NodeAttachment(
+                id: MindmapIdentifiers.generateId(prefix: "att"),
+                type: .sketch,
+                filename: filename,
+                mimeType: "image/svg+xml",
+                width: Double(SketchSVGCodec.canvasWidth),
+                height: Double(SketchSVGCodec.canvasHeight),
+                alt: "Skizze",
+                createdAt: MindmapIdentifiers.isoTimestamp()
+            ))
+            completion(nil)
             return
         }
 
-        if let existing = existingAttachment {
-            apiClient?.updateSketchAsset(mapId: mapId, filename: existing.filename, svg: svg) { [weak self] result in
+        whenOnServer(mapId: mapId) { client, problem in
+            guard let client = client else { return completion(problem) }
+            client.createSketchAsset(mapId: mapId, svg: svg, alt: "Skizze") { result in
                 DispatchQueue.main.async {
-                    guard let self = self else { return }
                     switch result {
-                    case .success:
-                        let key = self.assetCacheKey(mapId: mapId, filename: existing.filename)
-                        self.assetDataCache[key] = data
-                        self.assetImageCache[key] = SketchSVGCodec.renderImage(svg: svg)
-                        self.notifyChange()
-                        self.postToast(message: "Skizze aktualisiert", actionTitle: nil, action: nil)
+                    case .success(let uploaded):
+                        attach(uploaded.attachment)
+                        completion(nil)
                     case .failure(let err):
-                        self.postToast(message: err.localizedDescriptionGerman, actionTitle: nil, action: nil)
+                        completion(err.userText("Die Skizze konnte nicht gespeichert werden."))
                     }
                 }
             }
-        } else {
-            apiClient?.createSketchAsset(mapId: mapId, svg: svg, alt: "Skizze") { [weak self] result in
-                DispatchQueue.main.async {
-                    guard let self = self else { return }
-                    switch result {
-                    case .success(let uploaded):
-                        let key = self.assetCacheKey(mapId: mapId, filename: uploaded.attachment.filename)
-                        self.assetDataCache[key] = data
-                        self.assetImageCache[key] = SketchSVGCodec.renderImage(svg: svg)
-                        // Every map has a "root" node: never attach to a map opened during the upload.
-                        guard self.currentDocument.id == mapId else {
-                            self.postToast(message: "Hochgeladen, aber nicht angehängt: Die Mindmap wurde gewechselt.", actionTitle: nil, action: nil)
-                            return
-                        }
-                        let next = MindmapOperations.addAttachment(in: self.currentDocument, nodeId: nodeId, attachment: uploaded.attachment)
-                        self.applyDocumentEdit(next)
-                        self.postToast(message: "Skizze gespeichert", actionTitle: nil, action: nil)
-                    case .failure(let err):
-                        self.postToast(message: err.localizedDescriptionGerman, actionTitle: nil, action: nil)
-                    }
-                }
+        }
+    }
+
+    /// Files need their map on the server. Waits if it is just being created there.
+    private func whenOnServer(mapId: String, _ body: @escaping (_ client: MindmapAPIClient?, _ problem: String?) -> Void) {
+        guard let session = session else { return body(nil, "Die Server-Adresse ist ungültig.") }
+        guard !session.saver.isOnServer(mapId: mapId) else { return body(session.client, nil) }
+        session.saver.flush(mapId: mapId) { _ in
+            if session.saver.isOnServer(mapId: mapId) {
+                body(session.client, nil)
+            } else {
+                body(nil, session.saver.state(mapId: mapId).error?.userText("Die Mindmap ist noch nicht auf dem Server."))
             }
         }
     }
@@ -1024,11 +1029,6 @@ final class AppState {
         session?.saver.flush(mapId: currentDocument.id)
     }
 
-    private func currentSaveStatus() -> SaveStatus {
-        guard let session = session else { return .demo }
-        let state = session.saver.state(mapId: currentDocument.id)
-        return .server(state.status, savedAt: savedAt, error: state.error)
-    }
     /// Sends what is left, but nobody waits longer than two seconds: the rest is stored on this Mac and
     /// goes out on the next start. `completion` gets false if something could not even be stored.
     func finishBeforeQuitting(completion: @escaping (_ isSafe: Bool) -> Void) {
@@ -1046,6 +1046,11 @@ final class AppState {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: finish)
     }
 
+    private func currentSaveStatus() -> SaveStatus {
+        guard let session = session else { return .demo }
+        let state = session.saver.state(mapId: currentDocument.id)
+        return .server(state.status, savedAt: savedAt, error: state.error)
+    }
 
     /// Maps that were left are still being sent, but only the open one shows its status.
     private func handleSaveState(_ state: MapSaveState, saved: MindmapDocument?) {

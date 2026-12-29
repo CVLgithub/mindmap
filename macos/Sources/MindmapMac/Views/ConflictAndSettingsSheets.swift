@@ -583,6 +583,7 @@ final class ConfirmDialogController: NSWindowController {
         title: String,
         message: String,
         confirmTitle: String,
+        cancelTitle: String = "Abbrechen",
         isDestructive: Bool = true,
         onDecision: @escaping (Bool) -> Void
     ) {
@@ -590,8 +591,8 @@ final class ConfirmDialogController: NSWindowController {
         let panel = CustomDialogPanel(size: NSSize(width: 410, height: 186), title: title)
         super.init(window: panel)
 
-        // Never bind Return to a destructive confirmation (DESIGN.md §8.3).
-        panel.onConfirm = isDestructive ? nil : { [weak self] in self?.finish(true) }
+        // Return never confirms anything destructive (DESIGN.md §8.3). It takes the safe way instead.
+        panel.onConfirm = { [weak self] in self?.finish(!isDestructive) }
         panel.onCancel = { [weak self] in self?.finish(false) }
 
         let surface = CustomDialogSurface(frame: NSRect(x: 0, y: 0, width: 410, height: 186))
@@ -611,7 +612,7 @@ final class ConfirmDialogController: NSWindowController {
         msgField.isSelectable = false
         msgField.translatesAutoresizingMaskIntoConstraints = false
 
-        let cancelBtn = CustomButton(title: "Abbrechen", style: .pillNeutral, cornerRadius: 17) { [weak self] in
+        let cancelBtn = CustomButton(title: cancelTitle, style: .pillNeutral, cornerRadius: 17) { [weak self] in
             self?.finish(false)
         }
         let confirmBtn = CustomButton(

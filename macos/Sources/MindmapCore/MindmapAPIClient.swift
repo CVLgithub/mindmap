@@ -30,6 +30,27 @@ public enum MindmapAPIError: Error, Equatable {
     /// Short form of `MindmapAPIClient.tlsErrorMessage`, which only fits into the settings.
     public static let untrustedCertificate = "Dem Zertifikat des Servers wird nicht vertraut."
 
+    /// Text for the user (DESIGN.md §8.4a, as `errorText` in the web app). Texts of the server or the
+    /// system are never shown. `fallback` says what did not work, for causes that need no explanation.
+    public func userText(_ fallback: String) -> String {
+        switch self {
+        case .network:
+            return "Der Server ist nicht erreichbar. Bitte prüfe die Verbindung."
+        case .tlsCertificate:
+            return Self.untrustedCertificate
+        case .invalidURL:
+            return "Die Server-Adresse ist ungültig."
+        case .server(413, _):
+            return "Das ist zu groß für den Server."
+        case .server(let status, _) where [502, 503, 504].contains(status):
+            return "Der Server ist gerade nicht erreichbar. Versuche es gleich noch einmal."
+        case .server(let status, _) where status >= 500:
+            return "\(fallback) Der Server hatte einen Fehler."
+        case .server, .conflict, .alreadyExists, .notFound, .decoding:
+            return fallback
+        }
+    }
+
     public var localizedDescriptionGerman: String {
         switch self {
         case .invalidURL(let url):

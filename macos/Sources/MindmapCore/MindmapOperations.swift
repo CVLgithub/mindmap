@@ -615,6 +615,24 @@ public enum MindmapOperations {
         return LayoutEngine.computeLayout(updated)
     }
 
+    /// Puts `attachment` in the place of an older one, or at the end if that is gone.
+    public static func replaceAttachment(
+        in doc: MindmapDocument,
+        nodeId: String,
+        attachmentId: String,
+        with attachment: NodeAttachment,
+        now: String = MindmapIdentifiers.isoTimestamp()
+    ) -> MindmapDocument {
+        guard let index = doc.nodes[nodeId]?.attachments.firstIndex(where: { $0.id == attachmentId }) else {
+            return addAttachment(in: doc, nodeId: nodeId, attachment: attachment, now: now)
+        }
+        var updated = doc
+        updated.nodes[nodeId]?.attachments[index] = attachment
+        updated.nodes[nodeId]?.updatedAt = now
+        updated.updatedAt = now
+        return updated
+    }
+
     public static func removeAttachment(
         in doc: MindmapDocument,
         nodeId: String,

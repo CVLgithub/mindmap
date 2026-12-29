@@ -1014,6 +1014,8 @@ final class WindowDragView: NSView {
 final class CustomDialogPanel: NSPanel {
     var onConfirm: (() -> Void)?
     var onCancel: (() -> Void)?
+    /// ⌘↩, also while a control inside has the keyboard.
+    var onCommandReturn: (() -> Void)?
 
     override var canBecomeKey: Bool { true }
 
@@ -1053,6 +1055,16 @@ final class CustomDialogPanel: NSPanel {
 
     override func cancelOperation(_ sender: Any?) {
         onCancel?()
+    }
+
+    /// Asked before the main menu, which has its own command for ⌘↩.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        if let action = onCommandReturn, flags == .command, event.keyCode == 36 || event.keyCode == 76 {
+            action()
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
     }
 
     override func keyDown(with event: NSEvent) {

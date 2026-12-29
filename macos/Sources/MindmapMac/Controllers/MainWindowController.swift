@@ -518,6 +518,11 @@ final class MainWindowController: NSWindowController,
 
     /// Calls `completion` right away if there is nothing to wait for.
     func prepareToQuit(completion: @escaping (_ mayQuit: Bool) -> Void) {
+        if let sketch = activeSketchSheet, sketch.hasChanges {
+            sketch.askToClose()
+            completion(false)
+            return
+        }
         commitPendingEdits()
         if !isInFullScreen { window?.orderOut(nil) }
         state.finishBeforeQuitting { [weak self] isSafe in
@@ -578,8 +583,15 @@ final class MainWindowController: NSWindowController,
         }
     }
 
-    @objc func performUndo() { state.undo() }
-    @objc func performRedo() { state.redo() }
+    @objc func performUndo() {
+        if let sketch = activeSketchSheet { return sketch.undo() }
+        state.undo()
+    }
+
+    @objc func performRedo() {
+        if let sketch = activeSketchSheet { return sketch.redo() }
+        state.redo()
+    }
 
     @objc func addChildToSelected() {
         commitPendingEdits()
@@ -598,6 +610,7 @@ final class MainWindowController: NSWindowController,
     }
 
     @objc func deleteSelectedNode() {
+        commitPendingEdits()
         guard let target = state.selectedNodeId else { return }
         state.deleteNode(target)
     }
@@ -608,32 +621,31 @@ final class MainWindowController: NSWindowController,
     }
 
     @objc func toggleSelectedTaskChecked() {
+        commitPendingEdits()
         guard let target = state.selectedNodeId else { return }
         state.toggleTaskChecked(target)
-        commitPendingEdits()
     }
 
     @objc func toggleSelectedCollapse() {
+        commitPendingEdits()
         guard let target = state.selectedNodeId else { return }
         state.toggleCollapse(target)
     }
 
     @objc func startCrossLinkFromSelected() {
+        commitPendingEdits()
         guard let target = state.selectedNodeId else { return }
         setDisplayMode(.mindmap)
-        commitPendingEdits()
         canvasView.startCrossLinkMode(from: target)
         toastView.show(message: "Klicke auf den Zielknoten für die Querverbindung (Esc zum Abbrechen)")
     }
 
     @objc func toggleSidebar() {
-        commitPendingEdits()
         state.isSidebarVisible.toggle()
         sidebarView.isHidden = !state.isSidebarVisible
         sidebarToggleButton.isActive = state.isSidebarVisible
         updateWindowButtonPlacement()
         updateOutlineIfVisible()
-        commitPendingEdits()
         window?.contentView?.layoutSubtreeIfNeeded()
         updateTopbarBackdropCapsules()
     }
@@ -663,6 +675,7 @@ final class MainWindowController: NSWindowController,
     // MARK: - Etappe 3: Image & Sketch Attachments
 
     @objc func attachImageToSelected() {
+        commitPendingEdits()
         guard let target = state.selectedNodeId ?? Optional(state.currentDocument.rootId) else { return }
         attachImage(to: target)
     }
@@ -675,7 +688,6 @@ final class MainWindowController: NSWindowController,
         panel.canChooseDirectories = false
         panel.allowedFileTypes = ["png", "jpg", "jpeg", "webp", "gif"]
         panel.beginSheetModal(for: win) { [weak self] response in
-        commitPendingEdits()
             guard response == .OK, let url = panel.url, let data = try? Data(contentsOf: url) else { return }
             let ext = url.pathExtension.lowercased()
             let mime: String
@@ -691,11 +703,13 @@ final class MainWindowController: NSWindowController,
     }
 
     @objc func drawSketchForSelected() {
+        commitPendingEdits()
         guard let target = state.selectedNodeId ?? Optional(state.currentDocument.rootId) else { return }
         openSketchEditor(for: target, existing: nil)
     }
 
     @objc func pasteImageFromClipboard() {
+        commitPendingEdits()
         guard let target = state.selectedNodeId ?? Optional(state.currentDocument.rootId) else { return }
         let pb = NSPasteboard.general
         if let png = pb.data(forType: .png), !png.isEmpty {
@@ -703,13 +717,11 @@ final class MainWindowController: NSWindowController,
             state.attachImage(to: target, data: png, filename: "zwischenablage.png", mimeType: "image/png", size: imgSize)
             return
         }
-        commitPendingEdits()
         if let tiff = pb.data(forType: .tiff),
            let rep = NSBitmapImageRep(data: tiff),
            let png = rep.representation(using: .png, properties: [:]) {
             let imgSize = NSImage(data: png)?.size
             state.attachImage(to: target, data: png, filename: "zwischenablage.png", mimeType: "image/png", size: imgSize)
-        commitPendingEdits()
             return
         }
         toastView.show(message: "Kein Bild in der Zwischenablage gefunden.")
@@ -718,12 +730,13 @@ final class MainWindowController: NSWindowController,
     private func openSketchEditor(for nodeId: String, existing: NodeAttachment?) {
         guard let win = window, activeSketchSheet == nil else { return }
         func showSheet(initialSVG: String?) {
-            let sheet = SketchSheetController(initialSVG: initialSVG) { [weak self] svg in
-                self?.activeSketchSheet = nil
-                if let svg = svg {
-                    self?.state.saveSketch(to: nodeId, svg: svg, existingAttachment: existing)
-                }
-            }
+            let sheet = SketchSheetController(
+                initialSVG: initialSVG,
+                onSave: { [weak self] svg, completion in
+                    self?.state.saveSketch(to: nodeId, svg: svg, replacing: existing, completion: completion)
+                },
+                onClose: { [weak self] in self?.activeSketchSheet = nil }
+            )
             self.activeSketchSheet = sheet
             sheet.present(from: win)
         }
@@ -763,6 +776,7 @@ final class MainWindowController: NSWindowController,
     // MARK: - Etappe 4: Paperless-ngx
 
     @objc func openPaperlessSearchForSelected() {
+        commitPendingEdits()
         guard let target = state.selectedNodeId ?? Optional(state.currentDocument.rootId) else { return }
         openPaperlessSearch(for: target)
     }
@@ -776,7 +790,6 @@ final class MainWindowController: NSWindowController,
                 self?.toastView.show(message: "Dokument verknüpft")
             }
         }
-        commitPendingEdits()
         activePaperlessSheet = sheet
         sheet.present(from: win)
     }
@@ -790,6 +803,7 @@ final class MainWindowController: NSWindowController,
     // MARK: - Etappe 5: Global Search, History, Import & Export
 
     @objc func openGlobalSearch() {
+        commitPendingEdits()
         guard let win = window, activeGlobalSearchSheet == nil else { return }
         let sheet = GlobalSearchSheetController(state: state) { [weak self] hit in
             self?.activeGlobalSearchSheet = nil
@@ -803,11 +817,11 @@ final class MainWindowController: NSWindowController,
             }
         }
         activeGlobalSearchSheet = sheet
-        commitPendingEdits()
         sheet.present(from: win)
     }
 
     @objc func openHistorySheet() {
+        commitPendingEdits()
         guard let win = window, activeHistorySheet == nil else { return }
         let sheet = HistorySheetController(state: state) { [weak self] in
             self?.activeHistorySheet = nil
@@ -817,11 +831,11 @@ final class MainWindowController: NSWindowController,
     }
 
     @objc func importMarkdownFile() {
+        commitPendingEdits()
         guard let win = window else { return }
         let panel = NSOpenPanel()
         panel.title = "Markdown-Liste importieren"
         panel.allowedFileTypes = ["md", "markdown", "txt"]
-        commitPendingEdits()
         panel.beginSheetModal(for: win) { [weak self] response in
             guard response == .OK, let url = panel.url, let text = try? String(contentsOf: url, encoding: .utf8) else { return }
             let fallbackTitle = url.deletingPathExtension().lastPathComponent
@@ -831,13 +845,13 @@ final class MainWindowController: NSWindowController,
                 finalDoc.title = fallbackTitle
             }
             self?.state.importDocument(finalDoc) { [weak self] _ in
-        commitPendingEdits()
                 self?.fitCanvasToVisibleArea()
             }
         }
     }
 
     @objc func importFreeplaneFile() {
+        commitPendingEdits()
         guard let win = window else { return }
         let panel = NSOpenPanel()
         panel.title = "Freeplane-Mindmap (.mm) importieren"
@@ -851,12 +865,12 @@ final class MainWindowController: NSWindowController,
                 }
             } catch {
                 self?.toastView.show(message: error.localizedDescription)
-        commitPendingEdits()
             }
         }
     }
 
     @objc func exportMarkdownFile() {
+        commitPendingEdits()
         guard let win = window else { return }
         let panel = NSSavePanel()
         panel.title = "Als Markdown exportieren"
@@ -870,12 +884,12 @@ final class MainWindowController: NSWindowController,
                 self.toastView.show(message: "Markdown exportiert")
             } catch {
                 self.toastView.show(message: "Export fehlgeschlagen: \(error.localizedDescription)")
-        commitPendingEdits()
             }
         }
     }
 
     @objc func exportFreeplaneFile() {
+        commitPendingEdits()
         guard let win = window else { return }
         let panel = NSSavePanel()
         panel.title = "Als Freeplane (.mm) exportieren"
@@ -889,12 +903,12 @@ final class MainWindowController: NSWindowController,
                 self.toastView.show(message: "Freeplane-Datei exportiert")
             } catch {
                 self.toastView.show(message: "Export fehlgeschlagen: \(error.localizedDescription)")
-        commitPendingEdits()
             }
         }
     }
 
     @objc func exportPNGFile() {
+        commitPendingEdits()
         guard let win = window else { return }
         let panel = NSSavePanel()
         panel.title = "Als Bild (PNG 2×) exportieren"
@@ -908,7 +922,6 @@ final class MainWindowController: NSWindowController,
             }
             do {
                 try data.write(to: url, options: .atomic)
-        commitPendingEdits()
                 self.toastView.show(message: "PNG-Bild exportiert")
             } catch {
                 self.toastView.show(message: "Export fehlgeschlagen: \(error.localizedDescription)")
@@ -917,6 +930,7 @@ final class MainWindowController: NSWindowController,
     }
 
     @objc func exportPDFFile() {
+        commitPendingEdits()
         guard let win = window else { return }
         let panel = NSSavePanel()
         panel.title = "Als PDF exportieren"
@@ -930,12 +944,12 @@ final class MainWindowController: NSWindowController,
                 self.toastView.show(message: "PDF exportiert")
             } catch {
                 self.toastView.show(message: "Export fehlgeschlagen: \(error.localizedDescription)")
-        commitPendingEdits()
             }
         }
     }
 
     @objc func exportAllMapsZip() {
+        commitPendingEdits()
         guard let win = window else { return }
         let panel = NSSavePanel()
         panel.title = "Alle Mindmaps als ZIP sichern"
@@ -949,7 +963,6 @@ final class MainWindowController: NSWindowController,
                     do {
                         try data.write(to: url, options: .atomic)
                         self.toastView.show(message: "ZIP-Backup gespeichert")
-        commitPendingEdits()
                     } catch {
                         self.toastView.show(message: "Speichern fehlgeschlagen: \(error.localizedDescription)")
                     }
@@ -963,6 +976,7 @@ final class MainWindowController: NSWindowController,
     // MARK: - Settings, Shortcuts, Theme & Conflict
 
     @objc func openServerSettings() {
+        commitPendingEdits()
         guard let win = window, activeSettingsSheet == nil else { return }
         let sheet = ServerSettingsSheetController(state: state) { [weak self] in
             self?.activeSettingsSheet = nil
@@ -976,7 +990,6 @@ final class MainWindowController: NSWindowController,
         let sheet = ShortcutsHelpSheetController { [weak self] in
             self?.activeShortcutsSheet = nil
         }
-        commitPendingEdits()
         activeShortcutsSheet = sheet
         sheet.present(from: win)
     }
@@ -1171,6 +1184,7 @@ final class MainWindowController: NSWindowController,
     func toolbarDidEditNode() { editSelectedNode() }
     func toolbarDidToggleTaskChecked() { toggleSelectedTaskChecked() }
     func toolbarDidSelectColor(_ color: NodeColorId?) {
+        commitPendingEdits()
         guard let sel = state.selectedNodeId else { return }
         state.setNodeColor(sel, color: color)
     }
@@ -1184,7 +1198,6 @@ final class MainWindowController: NSWindowController,
         guard let win = window, let content = win.contentView else {
             completion(false)
             return
-        commitPendingEdits()
         }
 
         do {
