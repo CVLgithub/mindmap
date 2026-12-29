@@ -119,12 +119,12 @@ export function ShortcutsDialog({
   if (!open) return null;
 
   const leftCol: Array<{ label: string; keys: string[] }> = [
-    { label: 'Kind anlegen', keys: ['Tab'] },
+    { label: 'Kind anlegen, auch im Editor', keys: ['Tab'] },
     { label: 'Geschwister danach', keys: ['↵'] },
     { label: 'Geschwister davor', keys: ['⇧', '↵'] },
     { label: 'Bearbeiten', keys: ['Leertaste'] },
     { label: 'Bearbeiten (alt.)', keys: ['F2'] },
-    { label: 'Beenden / Abwählen', keys: ['Esc'] },
+    { label: 'Übernehmen / Abwählen', keys: ['Esc'] },
     { label: 'Zeilenumbruch im Editor', keys: ['⇧', '↵'] },
     { label: 'Ansicht verschieben', keys: ['Leertaste', 'Ziehen'] },
     { label: 'Navigieren', keys: ['←', '→', '↑', '↓'] },

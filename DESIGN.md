@@ -635,7 +635,8 @@ Glaszahl Desktop: Seitenleiste + Topbar (beide Kapseln = 1 Gruppe) + Kontextleis
 | Kind anlegen | Tab |
 | Geschwister danach / davor | ↵ / ⇧↵ |
 | Bearbeiten | Leertaste antippen (beginnt beim Loslassen) oder F2 (Tippen eines Zeichens beginnt Bearbeiten und ersetzt den Text) |
-| Bearbeiten beenden / Auswahl aufheben | Esc |
+| Text übernehmen und Bearbeiten beenden / Auswahl aufheben | Esc (Verwerfen: danach ⌘Z) |
+| Text übernehmen und Kind anlegen | Tab (im Editor) |
 | Zeilenumbruch im Knoten | ⇧↵ (im Editor) |
 | Navigieren | ← → ↑ ↓ |
 | Erledigt umschalten | ⌘↵ |
@@ -650,6 +651,14 @@ Glaszahl Desktop: Seitenleiste + Topbar (beide Kapseln = 1 Gruppe) + Kontextleis
 | Neue Mindmap / Schnellnotiz | ⌥⌘N / ⇧⌥⌘N (⌘N gehört im Browser dem Browser) |
 | Seitenleiste / Inspektor | ⌥⌘S / ⌥⌘I |
 | Tastenkürzel zeigen | ? |
+
+**Schreibfluss** (Canvas und Gliederung gleich, wo nicht anders genannt):
+
+- Getippter Text geht nie verloren: Esc, ↵, Tab, Klick daneben und Ansichtswechsel übernehmen ihn. ⌘Z stellt den vorherigen Text in einem Schritt wieder her.
+- Ein gerade angelegter Knoten, der leer bleibt, verschwindet beim Beenden spurlos (kein Undo-Schritt), die vorige Auswahl kommt zurück. Er bleibt, wenn er schon Kinder, eine Notiz, einen Anhang oder eine Verbindung hat. Bestehende Knoten, die jemand leert, bleiben immer.
+- Anlegen und erster Text sind ein Undo-Schritt.
+- Tab, „Kind“ und „Daneben“ tun nichts, solange der neue Knoten noch leer ist: Der Editor bleibt offen.
+- Gliederung: ↵ übernimmt und legt die nächste Zeile an. Tab / ⇧Tab rückt ein / aus, der Editor bleibt dabei offen; beim ersten Kind legt Tab ein Kind an.
 
 Unter Windows/Linux: ⌘ → Strg, ⌥ → Alt. **Tastenkürzel-Hilfe:** Glas-`sheet`-Dialog 600 px breit, Radius 24, Titel „Tastenkürzel“ (17/600), zwei Spalten, Tasten als `<kbd>`: Höhe 22, Padding 0 / 6 px, Radius 6, Grund `--mm-surface`, 1 px `--mm-border-medium`, Unterkante 2 px `--mm-border-medium`, 12/600.
 

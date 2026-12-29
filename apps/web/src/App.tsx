@@ -191,10 +191,13 @@ export function App(): React.ReactElement {
   // Same as editingNodeId, but current within one event: "commit, then add a node" runs before React
   // renders again, and the state would still name the node that was just committed.
   const editingNodeIdRef = useRef<string | null>(null);
+  // Set while a node created without text is edited for the first time
+  const newNodeRef = useRef<{ previousId: string | null; keepEmpty: boolean } | null>(null);
   const spaceTapRef = useRef(new SpaceTap());
 
   const beginEdit = useCallback((nodeId: string, draft: string, keepDraft = false) => {
     editingNodeIdRef.current = nodeId;
+    newNodeRef.current = null;
     editDraftRef.current = draft;
     setSelectedNodeId(nodeId);
     setEditingInitialText(keepDraft ? draft : null);
@@ -203,8 +206,18 @@ export function App(): React.ReactElement {
     setDesktopFormulaBarOpen(hasUnescapedDollar(draft));
   }, []);
 
+  /** previousId is selected again if the new node stays empty. */
+  const beginNewNode = useCallback(
+    (nodeId: string, previousId: string | null) => {
+      beginEdit(nodeId, '', true);
+      newNodeRef.current = { previousId, keepEmpty: false };
+    },
+    [beginEdit],
+  );
+
   const endEdit = useCallback(() => {
     editingNodeIdRef.current = null;
+    newNodeRef.current = null;
     setEditingNodeId(null);
     setEditingInitialText(null);
     setEditingDraft('');
@@ -267,6 +280,24 @@ export function App(): React.ReactElement {
       showToast('Verbindung wiederhergestellt · Gespeichert');
     },
   });
+
+  /** Returns false if the edited node was new, stayed empty and is gone again. */
+  const handleCommitEdit = useCallback(
+    (nodeId: string, text: string): boolean => {
+      if (editingNodeIdRef.current !== nodeId) return false;
+      const newNode = newNodeRef.current;
+      const kept = session.commitNodeText(nodeId, text, newNode?.keepEmpty);
+      endEdit();
+      if (!kept && newNode) setSelectedNodeId(newNode.previousId);
+      return kept;
+    },
+    [endEdit, session],
+  );
+
+  const commitActiveEditIfAny = useCallback((): boolean => {
+    const nodeId = editingNodeIdRef.current;
+    return nodeId === null || handleCommitEdit(nodeId, editDraftRef.current);
+  }, [handleCommitEdit]);
 
   // Track viewport resize
   useEffect(() => {
@@ -347,6 +378,7 @@ export function App(): React.ReactElement {
         startEditing?: boolean;
       },
     ) => {
+      commitActiveEditIfAny();
       setView('map');
       setHashRoute('map', mapId);
       setLastOpenedMapId(mapId);
@@ -382,7 +414,7 @@ export function App(): React.ReactElement {
         }
       }
     },
-    [beginEdit, endEdit, session],
+    [beginEdit, commitActiveEditIfAny, endEdit, session],
   );
 
   // Initial load + URL hash restore
@@ -407,10 +439,12 @@ export function App(): React.ReactElement {
           void handleOpenMap(route.mapId);
         }
       } else if (route.view === 'trash') {
+        commitActiveEditIfAny();
         session.closeMap();
         setView('trash');
         void refreshTrash();
       } else {
+        commitActiveEditIfAny();
         session.closeMap();
         setView('home');
         void refreshLists();
@@ -418,10 +452,10 @@ export function App(): React.ReactElement {
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [handleOpenMap, refreshLists, refreshTrash, session, view]);
+  }, [commitActiveEditIfAny, handleOpenMap, refreshLists, refreshTrash, session, view]);
 
   const handleGoHome = useCallback(() => {
-    endEdit();
+    commitActiveEditIfAny();
     setConnectFromId(null);
     setSearchOpen(false);
     setContextMenu(null);
@@ -429,10 +463,10 @@ export function App(): React.ReactElement {
     setView('home');
     setHashRoute('home');
     void refreshLists();
-  }, [refreshLists, session]);
+  }, [commitActiveEditIfAny, refreshLists, session]);
 
   const handleOpenTrash = useCallback(() => {
-    endEdit();
+    commitActiveEditIfAny();
     setConnectFromId(null);
     setSearchOpen(false);
     setContextMenu(null);
@@ -440,7 +474,7 @@ export function App(): React.ReactElement {
     setView('trash');
     setHashRoute('trash');
     void refreshTrash();
-  }, [refreshTrash, session]);
+  }, [commitActiveEditIfAny, refreshTrash, session]);
 
   // 1-Tap: Neue Mindmap -> opens canvas with root node immediately in edit mode!
   const handleCreateMap = useCallback(async () => {
@@ -459,6 +493,7 @@ export function App(): React.ReactElement {
 
   // 1-Tap: Schnellnotiz -> opens/creates "Schnellnotizen", adds a main branch & starts editing!
   const handleQuickNote = useCallback(async () => {
+    commitActiveEditIfAny();
     try {
       const existing = maps.find(
         (m) =>
@@ -495,7 +530,7 @@ export function App(): React.ReactElement {
 
       const newNodeId = session.addChildNode(targetDoc.rootId, '');
       if (newNodeId) {
-        beginEdit(newNodeId, '', true);
+        beginNewNode(newNodeId, isMobile ? null : targetDoc.rootId);
         window.setTimeout(() => {
           canvasRef.current?.panToNode(newNodeId);
         }, 60);
@@ -503,7 +538,15 @@ export function App(): React.ReactElement {
     } catch {
       showToast('Schnellnotiz konnte nicht geöffnet werden.');
     }
-  }, [beginEdit, maps, session, showToast, updateMapSummaryFromDoc]);
+  }, [
+    beginNewNode,
+    commitActiveEditIfAny,
+    isMobile,
+    maps,
+    session,
+    showToast,
+    updateMapSummaryFromDoc,
+  ]);
 
   const handleDeleteMapFromList = useCallback(
     async (map: MapSummary) => {
@@ -616,21 +659,6 @@ export function App(): React.ReactElement {
     activeDoc && selectedNode && selectedNode.id === activeDoc.rootId,
   );
 
-  const handleCommitEdit = useCallback(
-    (nodeId: string, text: string) => {
-      if (editingNodeIdRef.current !== nodeId) return;
-      session.renameNodeText(nodeId, text);
-      endEdit();
-    },
-    [endEdit, session],
-  );
-
-  const commitActiveEditIfAny = useCallback(() => {
-    if (editingNodeIdRef.current) {
-      handleCommitEdit(editingNodeIdRef.current, editDraftRef.current);
-    }
-  }, [handleCommitEdit]);
-
   const handleStartEditing = useCallback(
     (nodeId: string, replaceWithChar?: string) => {
       if (editingNodeIdRef.current === nodeId) return;
@@ -655,32 +683,45 @@ export function App(): React.ReactElement {
     [isMobile],
   );
 
+  /** Before adding another node. Returns false if a new node is open and still empty: it stays open. */
+  const commitBeforeAdding = useCallback((): boolean => {
+    if (newNodeRef.current && !editDraftRef.current.trim()) return false;
+    return commitActiveEditIfAny();
+  }, [commitActiveEditIfAny]);
+
+  const handleUndo = useCallback(() => {
+    // An empty new node disappears with the commit, that already was the undo
+    if (commitActiveEditIfAny()) session.undo();
+  }, [commitActiveEditIfAny, session]);
+
+  const handleRedo = useCallback(() => {
+    if (commitActiveEditIfAny()) session.redo();
+  }, [commitActiveEditIfAny, session]);
+
   const handleAddChild = useCallback(
     (parentId?: string) => {
-      if (!activeDoc) return;
-      commitActiveEditIfAny();
-      const targetParent = parentId ?? selectedNodeId ?? activeDoc.rootId;
+      const targetParent = parentId ?? selectedNodeId ?? activeDoc?.rootId;
+      if (!targetParent || !activeDoc?.nodes[targetParent] || !commitBeforeAdding()) return;
       const newId = session.addChildNode(targetParent, '');
       if (newId) {
-        beginEdit(newId, '', true);
+        beginNewNode(newId, selectedNodeId);
         window.setTimeout(() => canvasRef.current?.panToNode(newId), 40);
       }
     },
-    [activeDoc, beginEdit, commitActiveEditIfAny, selectedNodeId, session],
+    [activeDoc, beginNewNode, commitBeforeAdding, selectedNodeId, session],
   );
 
   const handleAddSibling = useCallback(
     (position: 'after' | 'before' = 'after', nodeId?: string) => {
-      if (!activeDoc) return;
-      commitActiveEditIfAny();
-      const baseId = nodeId ?? selectedNodeId ?? activeDoc.rootId;
+      const baseId = nodeId ?? selectedNodeId ?? activeDoc?.rootId;
+      if (!baseId || !activeDoc?.nodes[baseId] || !commitBeforeAdding()) return;
       const newId = session.addSiblingNode(baseId, position, '');
       if (newId) {
-        beginEdit(newId, '', true);
+        beginNewNode(newId, selectedNodeId);
         window.setTimeout(() => canvasRef.current?.panToNode(newId), 40);
       }
     },
-    [activeDoc, beginEdit, commitActiveEditIfAny, selectedNodeId, session],
+    [activeDoc, beginNewNode, commitBeforeAdding, selectedNodeId, session],
   );
 
   const handleDeleteNode = useCallback(
@@ -1002,13 +1043,13 @@ export function App(): React.ReactElement {
       // Undo / Redo
       if (mod && e.key.toLowerCase() === 'z') {
         e.preventDefault();
-        if (e.shiftKey) session.redo();
-        else session.undo();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
         return;
       }
       if (mod && e.key.toLowerCase() === 'y') {
         e.preventDefault();
-        session.redo();
+        handleRedo();
         return;
       }
 
@@ -1175,9 +1216,11 @@ export function App(): React.ReactElement {
     handleCreateMap,
     handleDeleteNode,
     handleQuickNote,
+    handleRedo,
     handleSetColor,
     handleStartConnect,
     handleStartEditing,
+    handleUndo,
     historyOpen,
     importExportOpen,
     lightboxState,
@@ -1338,9 +1381,9 @@ export function App(): React.ReactElement {
                   }}
                   onStartEditing={handleStartEditing}
                   onCommitEdit={handleCommitEdit}
-                  onSaveDraft={session.renameNodeText}
-                  onCancelEdit={endEdit}
+                  onSaveDraft={session.saveNodeDraft}
                   onEditDraftChange={handleEditDraftChange}
+                  onAddChild={handleAddChild}
                   onToggleChecked={(id) => session.toggleTaskCheckedFlag(id)}
                   onToggleCollapse={(id) => session.toggleCollapseNode(id)}
                   onMoveNode={(nodeId, newParentId, idx, side) =>
@@ -1371,8 +1414,7 @@ export function App(): React.ReactElement {
                   onSelectNode={(id) => setSelectedNodeId(id)}
                   onStartEditing={(id) => handleStartEditing(id)}
                   onCommitEdit={handleCommitEdit}
-                  onSaveDraft={session.renameNodeText}
-                  onCancelEdit={endEdit}
+                  onSaveDraft={session.saveNodeDraft}
                   onEditDraftChange={handleEditDraftChange}
                   onAddChild={(pid) => handleAddChild(pid)}
                   onAddSibling={(nid) => handleAddSibling('after', nid)}
@@ -1438,8 +1480,8 @@ export function App(): React.ReactElement {
                   setViewMode(mode);
                 }}
                 onRenameTitle={session.renameMapTitle}
-                onUndo={() => session.undo()}
-                onRedo={() => session.redo()}
+                onUndo={handleUndo}
+                onRedo={handleRedo}
                 onZoomIn={() => canvasRef.current?.zoomIn()}
                 onZoomOut={() => canvasRef.current?.zoomOut()}
                 onSetZoom={(z) => canvasRef.current?.setZoom(z)}
@@ -1542,37 +1584,45 @@ export function App(): React.ReactElement {
 
               {/* Desktop Optional Inspector Panel */}
               {!isMobile && (
-                <InspectorPanel
-                  open={inspectorOpen}
-                  doc={activeDoc}
-                  node={selectedNode}
-                  onClose={() => setInspectorOpen(false)}
-                  onSetColor={handleSetColor}
-                  onToggleTask={(id) => session.toggleNodeTaskFlag(id)}
-                  onToggleChecked={(id) => session.toggleTaskCheckedFlag(id)}
-                  onToggleCollapse={(id) => session.toggleCollapseNode(id)}
-                  onSetNote={(id, note) => session.setNodeNoteText(id, note)}
-                  onStartConnect={handleStartConnect}
-                  onEditCrossLink={(link) => setEditingCrossLink(link)}
-                  onDeleteCrossLink={(linkId) => session.removeCrossLinkEdge(linkId)}
-                  onPickImage={(id) => triggerImagePicker(id, false)}
-                  onPickCamera={(id) => triggerImagePicker(id, true)}
-                  onNewSketch={(id) => setSketchState({ nodeId: id })}
-                  onOpenAttachment={(nodeId, attachment) =>
-                    setLightboxState({ nodeId, attachment })
-                  }
-                  onEditSketch={(nodeId, attachment) =>
-                    setSketchState({ nodeId, existingAttachment: attachment })
-                  }
-                  onDeleteAttachment={(nodeId, attachment) =>
-                    void handleDeleteAttachment(nodeId, attachment)
-                  }
-                  onOpenPaperless={(id) => setPaperlessNodeId(id)}
-                  onRemovePaperlessLink={(nodeId, docId) => {
-                    session.removeNodePaperlessLink(nodeId, docId);
-                    showToast('Dokument-Verknüpfung entfernt');
+                <div
+                  style={{ display: 'contents' }}
+                  onPointerDownCapture={() => {
+                    // Writing a note or adding an image to a new node must not make it disappear first
+                    if (newNodeRef.current) newNodeRef.current.keepEmpty = true;
                   }}
-                />
+                >
+                  <InspectorPanel
+                    open={inspectorOpen}
+                    doc={activeDoc}
+                    node={selectedNode}
+                    onClose={() => setInspectorOpen(false)}
+                    onSetColor={handleSetColor}
+                    onToggleTask={(id) => session.toggleNodeTaskFlag(id)}
+                    onToggleChecked={(id) => session.toggleTaskCheckedFlag(id)}
+                    onToggleCollapse={(id) => session.toggleCollapseNode(id)}
+                    onSetNote={(id, note) => session.setNodeNoteText(id, note)}
+                    onStartConnect={handleStartConnect}
+                    onEditCrossLink={(link) => setEditingCrossLink(link)}
+                    onDeleteCrossLink={(linkId) => session.removeCrossLinkEdge(linkId)}
+                    onPickImage={(id) => triggerImagePicker(id, false)}
+                    onPickCamera={(id) => triggerImagePicker(id, true)}
+                    onNewSketch={(id) => setSketchState({ nodeId: id })}
+                    onOpenAttachment={(nodeId, attachment) =>
+                      setLightboxState({ nodeId, attachment })
+                    }
+                    onEditSketch={(nodeId, attachment) =>
+                      setSketchState({ nodeId, existingAttachment: attachment })
+                    }
+                    onDeleteAttachment={(nodeId, attachment) =>
+                      void handleDeleteAttachment(nodeId, attachment)
+                    }
+                    onOpenPaperless={(id) => setPaperlessNodeId(id)}
+                    onRemovePaperlessLink={(nodeId, docId) => {
+                      session.removeNodePaperlessLink(nodeId, docId);
+                      showToast('Dokument-Verknüpfung entfernt');
+                    }}
+                  />
+                </div>
               )}
 
               {/* Mobile Floating Bottom Action Bar */}
@@ -1584,8 +1634,8 @@ export function App(): React.ReactElement {
                   canUndo={session.canUndo}
                   canRedo={session.canRedo}
                   lastUsedColor={lastUsedColor}
-                  onUndo={() => session.undo()}
-                  onRedo={() => session.redo()}
+                  onUndo={handleUndo}
+                  onRedo={handleRedo}
                   onAddMainBranch={() => handleAddChild(activeDoc.rootId)}
                   onAddChild={() => handleAddChild()}
                   onAddSibling={() => handleAddSibling('after')}

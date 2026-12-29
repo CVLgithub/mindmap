@@ -39,6 +39,7 @@ import {
   saveOfflineCache,
   savePending,
 } from './storage';
+import { applyNodeText, type OpenEdit } from './nodeText';
 import { formatDayMonth, pickNextBranchColor } from '../utils/format';
 
 export type SaveStatus = 'saved' | 'saving' | 'offline' | 'conflict';
@@ -75,6 +76,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
 
   const historyRef = useRef<HistoryStack<MindmapDocument> | null>(null);
   const latestDocRef = useRef<MindmapDocument | null>(null);
+  const openEditRef = useRef<OpenEdit | null>(null);
   const expectedRevisionRef = useRef<number>(1);
   const dirtyVersionRef = useRef<number>(0);
   const syncedVersionRef = useRef<number>(0);
@@ -320,6 +322,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
       const laidOut = computeLayout(loaded);
       historyRef.current = new HistoryStack<MindmapDocument>(laidOut);
       latestDocRef.current = laidOut;
+      openEditRef.current = null;
       expectedRevisionRef.current = expectedRev;
       dirtyVersionRef.current = markDirty ? 1 : 0;
       syncedVersionRef.current = 0;
@@ -511,8 +514,17 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     }
   }, []);
 
+  /** Remembers a node created without text, see OpenEdit.created. */
+  const trackNewNode = useCallback(
+    (base: MindmapDocument | null, nodeId: string | null, text: string) => {
+      if (base && nodeId && !text) openEditRef.current = { nodeId, base, created: true };
+    },
+    [],
+  );
+
   const addChildNode = useCallback(
     (parentId: string, text = ''): string | null => {
+      const base = latestDocRef.current;
       let createdId: string | null = null;
       commitChange((current) => {
         const color =
@@ -521,13 +533,15 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
         createdId = res.nodeId;
         return res.doc;
       });
+      trackNewNode(base, createdId, text);
       return createdId;
     },
-    [commitChange],
+    [commitChange, trackNewNode],
   );
 
   const addSiblingNode = useCallback(
     (nodeId: string, position: 'after' | 'before' = 'after', text = ''): string | null => {
+      const base = latestDocRef.current;
       let createdId: string | null = null;
       commitChange((current) => {
         const target = current.nodes[nodeId];
@@ -537,20 +551,46 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
         createdId = res.nodeId;
         return res.doc;
       });
+      trackNewNode(base, createdId, text);
       return createdId;
     },
-    [commitChange],
+    [commitChange, trackNewNode],
   );
 
-  const renameNodeText = useCallback(
-    (nodeId: string, text: string) => {
-      commitChange((current) => {
-        const existing = current.nodes[nodeId];
-        if (!existing || existing.text === text) return current;
-        return renameNode(current, nodeId, text);
-      });
+  const writeNodeText = useCallback(
+    (nodeId: string, text: string, options: { final: boolean; keepEmpty?: boolean }): boolean => {
+      const history = historyRef.current;
+      if (!history) return false;
+      const before = history.present;
+      if (openEditRef.current?.nodeId !== nodeId) {
+        openEditRef.current = { nodeId, base: before, created: false };
+      }
+      const kept = applyNodeText(history, openEditRef.current, text, options);
+      if (options.final) openEditRef.current = null;
+      if (history.present !== before) {
+        latestDocRef.current = history.present;
+        setDoc(history.present);
+        scheduleSave(history.present);
+      }
+      syncUndoFlags();
+      return kept;
     },
-    [commitChange],
+    [scheduleSave, syncUndoFlags],
+  );
+
+  /** Saves the text while the editor stays open. */
+  const saveNodeDraft = useCallback(
+    (nodeId: string, text: string) => {
+      writeNodeText(nodeId, text, { final: false });
+    },
+    [writeNodeText],
+  );
+
+  /** Ends editing. Returns false if the node was new, stayed empty and was removed again. */
+  const commitNodeText = useCallback(
+    (nodeId: string, text: string, keepEmpty = false) =>
+      writeNodeText(nodeId, text, { final: true, keepEmpty }),
+    [writeNodeText],
   );
 
   const renameMapTitle = useCallback(
@@ -574,6 +614,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     (nodeId: string): { nextSelectId: string | null; removedChildrenCount: number } => {
       let nextSelectId: string | null = null;
       let removedChildrenCount = 0;
+      openEditRef.current = null;
 
       commitChange((current) => {
         if (nodeId === current.rootId) return current;
@@ -944,7 +985,8 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     applyMeasuredSizes,
     addChildNode,
     addSiblingNode,
-    renameNodeText,
+    saveNodeDraft,
+    commitNodeText,
     renameMapTitle,
     deleteNodeById,
     duplicateNodeById,

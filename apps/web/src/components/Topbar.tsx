@@ -95,6 +95,9 @@ function StatusGlyph({ status }: { status: SaveStatus }): React.ReactElement {
   return <span className="mm-status-dot mm-status-dot--saved" aria-hidden="true" />;
 }
 
+// Undo and redo act on the open editor, a click must not close it first
+const keepEditorFocus = (e: React.MouseEvent) => e.preventDefault();
+
 export function Topbar({
   title,
   saveStatus,
@@ -528,6 +531,7 @@ export function Topbar({
         <button
           type="button"
           className="mm-glass-btn mm-glass-btn--circle"
+          onMouseDown={keepEditorFocus}
           onClick={onUndo}
           disabled={!canUndo}
           aria-label="Rückgängig"
@@ -538,6 +542,7 @@ export function Topbar({
         <button
           type="button"
           className="mm-glass-btn mm-glass-btn--circle"
+          onMouseDown={keepEditorFocus}
           onClick={onRedo}
           disabled={!canRedo}
           aria-label="Wiederholen"

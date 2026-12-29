@@ -44,9 +44,9 @@ export interface OutlineViewProps {
   isMobile: boolean;
   onSelectNode: (nodeId: string) => void;
   onStartEditing: (nodeId: string) => void;
-  onCommitEdit: (nodeId: string, text: string) => void;
+  /** Returns false if the node was new, stayed empty and is gone again. */
+  onCommitEdit: (nodeId: string, text: string) => boolean;
   onSaveDraft: (nodeId: string, text: string) => void;
-  onCancelEdit: () => void;
   onEditDraftChange: (text: string) => void;
   onAddChild: (parentId: string) => void;
   onAddSibling: (nodeId: string) => void;
@@ -68,7 +68,6 @@ export function OutlineView({
   onStartEditing,
   onCommitEdit,
   onSaveDraft,
-  onCancelEdit,
   onEditDraftChange,
   onAddChild,
   onAddSibling,
@@ -141,10 +140,10 @@ export function OutlineView({
   }, [editingNodeId]);
 
   const commit = useCallback(
-    (nodeId: string, value: string) => {
-      if (committedRef.current) return;
+    (nodeId: string, value: string): boolean => {
+      if (committedRef.current) return false;
       committedRef.current = true;
-      onCommitEdit(nodeId, value);
+      return onCommitEdit(nodeId, value);
     },
     [onCommitEdit],
   );
@@ -321,21 +320,20 @@ export function OutlineView({
                           e.stopPropagation();
                           if (e.key === 'Escape') {
                             e.preventDefault();
-                            committedRef.current = true;
-                            onCancelEdit();
+                            commit(node.id, draftRef.current);
                           } else if (e.key === 'Enter' && !e.shiftKey) {
                             e.preventDefault();
-                            commit(node.id, draftRef.current);
-                            onAddSibling(node.id);
+                            if (commit(node.id, draftRef.current)) onAddSibling(node.id);
                           } else if (e.key === 'Tab') {
                             e.preventDefault();
-                            commit(node.id, draftRef.current);
+                            // The editor stays open while the row moves, so a new row can be
+                            // indented before it has any text
                             if (e.shiftKey) {
                               handleOutdent(node);
                             } else if (canIndent) {
                               handleIndent(node);
                             } else {
-                              onAddChild(node.id);
+                              onAddChild(node.id); // commits this text first
                             }
                           }
                         }}

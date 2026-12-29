@@ -78,6 +78,22 @@ export class HistoryStack<T = MindmapDocument> {
     this.current = next;
   }
 
+  /**
+   * Merges the undo steps since `base` into a single one. Does nothing and returns false if `base` is
+   * no longer on the undo path or more than `maxSteps` steps were taken since.
+   */
+  squashSince(base: T, maxSteps = Infinity): boolean {
+    const index = this.past.lastIndexOf(base);
+    if (index === -1 || this.past.length - index > maxSteps) return false;
+    this.past.length = index + 1;
+    return true;
+  }
+
+  /** Forgets the last undo step without changing the present, for a step that ended up changing nothing. */
+  dropLastStep(): void {
+    this.past.pop();
+  }
+
   reset(initial: T): void {
     this.past = [];
     this.future = [];

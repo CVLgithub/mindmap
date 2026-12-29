@@ -80,7 +80,7 @@ export interface MindmapCanvasProps {
   onStartEditing: (nodeId: string, replaceWithChar?: string) => void;
   onCommitEdit: (nodeId: string, text: string) => void;
   onSaveDraft: (nodeId: string, text: string) => void;
-  onCancelEdit: () => void;
+  onAddChild: (parentId: string) => void;
   onEditDraftChange?: (text: string) => void;
   onToggleChecked: (nodeId: string) => void;
   onToggleCollapse: (nodeId: string) => void;
@@ -222,7 +222,7 @@ interface NodeCardProps {
   onOpenAttachment: (nodeId: string, attachment: NodeAttachment) => void;
   onCommitEdit: (nodeId: string, text: string) => void;
   onSaveDraft: (nodeId: string, text: string) => void;
-  onCancelEdit: () => void;
+  onAddChild: (parentId: string) => void;
   onEditDraftChange?: (text: string) => void;
   registerNodeElement: (nodeId: string, el: HTMLDivElement | null) => void;
   registerEditorActions: (
@@ -252,7 +252,7 @@ const NodeCard = React.memo(function NodeCard({
   onOpenAttachment,
   onCommitEdit,
   onSaveDraft,
-  onCancelEdit,
+  onAddChild,
   onEditDraftChange,
   registerNodeElement,
   registerEditorActions,
@@ -445,14 +445,14 @@ const NodeCard = React.memo(function NodeCard({
               }}
               onKeyDown={(e) => {
                 e.stopPropagation();
-                if (e.key === 'Escape') {
+                if (e.key === 'Tab' && !e.shiftKey) {
                   e.preventDefault();
-                  committedRef.current = true;
-                  onCancelEdit();
-                } else if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  commit(draft);
-                } else if (e.key === 'Tab') {
+                  onAddChild(node.id); // commits this text first
+                } else if (
+                  e.key === 'Escape' ||
+                  e.key === 'Tab' ||
+                  (e.key === 'Enter' && !e.shiftKey)
+                ) {
                   e.preventDefault();
                   commit(draft);
                 }
@@ -577,7 +577,7 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
       onStartEditing,
       onCommitEdit,
       onSaveDraft,
-      onCancelEdit,
+      onAddChild,
       onEditDraftChange,
       onToggleChecked,
       onToggleCollapse,
@@ -1797,7 +1797,7 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
                 onOpenAttachment={onOpenAttachment}
                 onCommitEdit={onCommitEdit}
                 onSaveDraft={onSaveDraft}
-                onCancelEdit={onCancelEdit}
+                onAddChild={onAddChild}
                 onEditDraftChange={onEditDraftChange}
                 registerNodeElement={registerNodeElement}
                 registerEditorActions={registerEditorActions}

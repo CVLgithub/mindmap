@@ -61,6 +61,28 @@ describe('HistoryStack', () => {
     expect(stack.futureCount).toBe(0);
     expect(stack.present).toBe(999);
   });
+
+  it('squashSince merges steps back to a snapshot, but only while it is on the undo path', () => {
+    const stack = new HistoryStack('a');
+    stack.push('b');
+    stack.push('c');
+    stack.push('d');
+    expect(stack.squashSince('b', 1)).toBe(false);
+    expect(stack.squashSince('b')).toBe(true);
+    expect(stack.present).toBe('d');
+    expect(stack.undo()).toBe('b');
+    expect(stack.undo()).toBe('a');
+    expect(stack.squashSince('b')).toBe(false);
+  });
+
+  it('dropLastStep keeps the present and forgets one undo step', () => {
+    const stack = new HistoryStack('a');
+    stack.push('b');
+    stack.push('c');
+    stack.dropLastStep();
+    expect(stack.present).toBe('c');
+    expect(stack.undo()).toBe('a');
+  });
 });
 
 describe('generateMarkdown', () => {
