@@ -101,8 +101,9 @@ final class MainWindowController: NSWindowController,
         helpButton = CustomButton(icon: .help, tooltip: "Tastenkürzel (?)", style: .glassSubtle, cornerRadius: 13)
         inspectorToggleButton = CustomButton(icon: .inspector, tooltip: "Details ein-/ausblenden (⌥⌘I)", style: .glassSubtle, cornerRadius: 13)
 
-        let isScreenshotRun = CommandLine.arguments.contains("--render-demo-screenshots")
-        if !isScreenshotRun {
+        let isHeadlessRun = CommandLine.arguments.contains("--render-demo-screenshots")
+            || CommandLine.arguments.contains("--run-benchmarks")
+        if !isHeadlessRun {
             if let rawMode = UserDefaults.standard.string(forKey: WindowKeys.displayMode),
                let savedMode = DisplayMode(rawValue: rawMode) {
                 self.displayMode = savedMode
@@ -121,7 +122,7 @@ final class MainWindowController: NSWindowController,
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.hideSystemButtons(true)
-        if !isScreenshotRun {
+        if !isHeadlessRun {
             let hadSavedFrame = UserDefaults.standard.string(forKey: "NSWindow Frame \(WindowKeys.frameAutosaveName)") != nil
             window.setFrameAutosaveName(WindowKeys.frameAutosaveName)
             if !hadSavedFrame {
@@ -2112,6 +2113,30 @@ final class MainWindowController: NSWindowController,
     func toolbarDidToggleCollapse() { toggleSelectedCollapse() }
     func toolbarDidStartCrossLink() { startCrossLinkFromSelected() }
     func toolbarDidDeleteNode() { deleteSelectedNode() }
+
+    // MARK: - Benchmark Accessors (used only by `--run-benchmarks`)
+
+    var benchmarkCanvasView: MindmapCanvasView { canvasView }
+    var benchmarkOutlineView: OutlineView { outlineView }
+
+    func benchmarkInMapSearch(query: String, jump: Bool) -> Int {
+        inMapSearchDebounce?.cancel()
+        inMapSearchBar.isHidden = false
+        inMapSearchBar.searchBox.stringValue = query
+        updateInMapSearchResults(jump: jump)
+        return inMapSearchMatches.count
+    }
+
+    func benchmarkTeardown() {
+        checkTimer?.invalidate()
+        checkTimer = nil
+        inMapSearchDebounce?.cancel()
+        inMapSearchDebounce = nil
+        NotificationCenter.default.removeObserver(self)
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        window?.orderOut(nil)
+        window?.close()
+    }
 
     // MARK: - Headless Demo Screenshot Renderer (`--render-demo-screenshots <dir>`)
 

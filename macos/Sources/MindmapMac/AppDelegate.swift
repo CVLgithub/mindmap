@@ -16,6 +16,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             object: state
         )
 
+        // Headless CI benchmark mode: `MindmapMac --run-benchmarks /path/to/output.json`
+        if let outputPath = argumentValue(after: "--run-benchmarks") {
+            let outputURL = URL(fileURLWithPath: outputPath)
+            let success = PerformanceBenchmarkRunner.runAndWrite(to: outputURL)
+            exit(success ? 0 : 1)
+        }
+
         let controller = MainWindowController(state: state)
         mainWindowController = controller
 
@@ -34,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         return argumentValue(after: "--render-demo-screenshots") == nil
+            && argumentValue(after: "--run-benchmarks") == nil
     }
 
     /// Text being typed is taken over and sent. Nobody gets asked unless something would really be lost.

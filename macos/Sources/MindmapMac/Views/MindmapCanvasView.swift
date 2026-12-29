@@ -1109,6 +1109,23 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         return nil
     }
 
+    // MARK: - Benchmark Helpers (used only by `--run-benchmarks`)
+
+    func benchmarkPan(dx: CGFloat, dy: CGFloat) {
+        cancelCameraAnimation()
+        canvasOrigin.x += dx
+        canvasOrigin.y += dy
+        clampCanvasOrigin()
+        repositionInlineEditorIfNeeded()
+        needsDisplay = true
+    }
+
+    func benchmarkHitTest(at point: CGPoint) -> String? {
+        if let id = hitCollapseBadge(at: point) { return id }
+        if let id = hitCheckbox(at: point) { return id }
+        return hitNode(at: point)
+    }
+
     // MARK: - Mouse & Trackpad Events
 
     override func mouseMoved(with event: NSEvent) {

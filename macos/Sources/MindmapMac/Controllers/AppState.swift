@@ -143,6 +143,33 @@ final class AppState {
         loadInitialData()
     }
 
+    /// Isolated benchmark initializer that exercises real MapSaver + DraftCache without touching UserDefaults or network.
+    init(benchmarkDocument: MindmapDocument, session: ServerSession) {
+        self.serverURLString = session.address
+        self.isDemoMode = false
+        self.appearanceMode = .light
+        self.isSidebarVisible = true
+        self.session = session
+        self.placeholder = nil
+        self.currentDocument = benchmarkDocument
+        self.history = UndoHistory(initial: benchmarkDocument, capacity: 200)
+        self.selectedNodeId = benchmarkDocument.rootId
+        self.lastSelectedNodeId = benchmarkDocument.rootId
+        self.hasMapList = true
+        let summary = MapSummary(benchmarkDocument)
+        self.serverMaps = [summary]
+        self.mapSummaries = [summary]
+        session.saver.track(mapId: benchmarkDocument.id, revision: benchmarkDocument.revision)
+        session.saver.onChange = { [weak self] state, saved in
+            self?.handleSaveState(state, saved: saved)
+        }
+        self.saveStatus = currentSaveStatus()
+    }
+
+    func teardownForBenchmark() {
+        session?.saver.close()
+    }
+
     /// Stands for "no map" (see `placeholder`), so that views always have a document to show.
     private static let noDocument = MindmapOperations.createMindmap(id: "", title: "")
 

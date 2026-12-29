@@ -21,6 +21,14 @@ final class ServerSession {
         drafts.adoptDraftsWithoutServer()
         saver = MapSaver(transport: ClientTransport(client: client), store: drafts)
     }
+
+    /// Custom dependency initializer for isolated headless benchmarks (uses temp directories and stub transport).
+    init(address: String, client: MindmapAPIClient, saver: MapSaver, cache: MapCache) {
+        self.address = address
+        self.client = client
+        self.saver = saver
+        self.cache = cache
+    }
 }
 
 /// Hands the answers of the client over on the main queue, where everything else runs.
