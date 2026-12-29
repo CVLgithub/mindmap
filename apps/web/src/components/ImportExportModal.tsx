@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import type { MindmapDocument } from '@mindmap/core';
 import { fileNameOf } from '../utils/downloadMap';
 import {
@@ -34,7 +34,8 @@ export function ImportExportModal({
   const mdFileRef = useRef<HTMLInputElement | null>(null);
   const mmFileRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
+  // Before the first frame, otherwise the other tab flashes up and takes the focus with it
+  useLayoutEffect(() => {
     if (!open) return;
     setTab(activeDoc ? 'export' : 'import');
     setError(null);

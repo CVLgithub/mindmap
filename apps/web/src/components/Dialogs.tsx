@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { DialogShell } from './DialogShell';
 import { IconClose, IconSearch, IconTrash } from './Icons';
 import { isMacPlatform } from '../utils/format';
@@ -196,7 +196,7 @@ export function CrossLinkDialog({
   const [label, setLabel] = useState(initialLabel);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
     setLabel(initialLabel);
     inputRef.current?.select();
@@ -266,7 +266,7 @@ interface RenameDialogProps {
 export function RenameDialog({ title, onSave, onClose }: RenameDialogProps): React.ReactElement {
   const [value, setValue] = useState(title);
   const inputRef = useRef<HTMLInputElement | null>(null);
-  useEffect(() => inputRef.current?.select(), []);
+  useLayoutEffect(() => inputRef.current?.select(), []);
 
   return (
     <DialogShell
