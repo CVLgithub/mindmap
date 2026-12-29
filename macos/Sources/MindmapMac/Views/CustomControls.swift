@@ -577,6 +577,11 @@ final class PaddedTextFieldBox: NSView, NSTextFieldDelegate {
     var onReturn: (() -> Void)?
     /// Escape key while typing; without a handler the dialog closes as usual.
     var onEscape: (() -> Void)?
+    /// Tab / Shift+Tab while typing (used in OutlineView for indent/outdent).
+    var onTab: ((_ isShift: Bool) -> Void)?
+    /// Arrow Up / Down while typing (used in search sheets for keyboard list navigation).
+    var onMoveUp: (() -> Void)?
+    var onMoveDown: (() -> Void)?
 
     var stringValue: String {
         get { textField.stringValue }
@@ -685,12 +690,29 @@ final class PaddedTextFieldBox: NSView, NSTextFieldDelegate {
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if textView.hasMarkedText() { return false }
         if let onReturn = onReturn, commandSelector == #selector(NSResponder.insertNewline(_:)) {
             onReturn()
             return true
         }
         if let onEscape = onEscape, commandSelector == #selector(NSResponder.cancelOperation(_:)) {
             onEscape()
+            return true
+        }
+        if let onTab = onTab, commandSelector == #selector(NSResponder.insertTab(_:)) {
+            onTab(false)
+            return true
+        }
+        if let onTab = onTab, commandSelector == #selector(NSResponder.insertBacktab(_:)) {
+            onTab(true)
+            return true
+        }
+        if let onMoveUp = onMoveUp, commandSelector == #selector(NSResponder.moveUp(_:)) {
+            onMoveUp()
+            return true
+        }
+        if let onMoveDown = onMoveDown, commandSelector == #selector(NSResponder.moveDown(_:)) {
+            onMoveDown()
             return true
         }
         return false
