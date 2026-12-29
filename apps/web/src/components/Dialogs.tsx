@@ -209,12 +209,18 @@ export function CrossLinkDialog({
 
   if (!open) return null;
 
+  const commitIfChanged = () => {
+    const next = label.trim().slice(0, 40);
+    if (next !== initialLabel) onSave(next);
+    else onClose();
+  };
+
   return (
     <DialogShell
       className="mm-dialog"
       labelledBy="mm-link-title"
       initialFocus={inputRef}
-      onClose={() => onSave(label.trim().slice(0, 40))}
+      onClose={commitIfChanged}
     >
       <h2 id="mm-link-title" className="mm-dialog-title">
         Querverbindung
@@ -225,7 +231,7 @@ export function CrossLinkDialog({
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          onSave(label.trim().slice(0, 40));
+          commitIfChanged();
         }}
       >
         <input
@@ -239,7 +245,7 @@ export function CrossLinkDialog({
             if (e.key === 'Escape') {
               e.preventDefault();
               e.stopPropagation();
-              onSave(label.trim().slice(0, 40));
+              commitIfChanged();
             }
           }}
           placeholder="Beschriftung (optional, max. 40 Zeichen)"

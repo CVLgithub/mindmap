@@ -1124,8 +1124,11 @@ export function App(): React.ReactElement {
     (fromId: string) => {
       dismissToast();
       setConnectFromId(fromId);
+      const msg = isMobile ? 'Tippe auf das Ziel' : 'Zielknoten anklicken · Esc zum Abbrechen';
+      setLiveAnnouncement('');
+      window.requestAnimationFrame(() => setLiveAnnouncement(msg));
     },
-    [dismissToast],
+    [dismissToast, isMobile],
   );
 
   const connectNotice = useMemo((): ToastItem | null => {
