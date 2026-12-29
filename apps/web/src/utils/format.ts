@@ -219,13 +219,6 @@ export function formatDayMonth(dateInput: Date | string): string {
   return `${dd}.${mm}.`;
 }
 
-export function formatTrashRetention(deletedAtIso: string): string {
-  const deleted = new Date(deletedAtIso);
-  if (Number.isNaN(deleted.getTime())) return '';
-  const expiry = new Date(deleted.getTime() + 30 * 86400000);
-  return `Gelöscht am ${formatDayMonth(deleted)} · endgültig am ${formatDayMonth(expiry)}`;
-}
-
 export function formatZoomPercent(zoom: number): string {
   return `${Math.round(zoom * 100)} %`;
 }

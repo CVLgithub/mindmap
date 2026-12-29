@@ -1,8 +1,12 @@
-import React, { useState } from 'react';
-import type { TrashItem } from '../api/client';
-import { formatTrashRetention } from '../utils/format';
+import React, { useEffect, useState } from 'react';
+import type { MindmapDocument } from '@mindmap/core';
+import { getTrashedMap, type TrashItem } from '../api/client';
+import { errorText } from '../utils/errorText';
+import { formatShortDate } from '../utils/format';
 import { ConfirmDialog } from './Dialogs';
-import { IconChevronLeft, IconRestore, IconTrash } from './Icons';
+import { DialogShell } from './DialogShell';
+import { IconChevronLeft, IconClose, IconRestore, IconTrash } from './Icons';
+import { TreePreview } from './TreePreview';
 
 interface TrashViewProps {
   items: TrashItem[];
@@ -28,6 +32,16 @@ export function TrashView({
   const [confirmItem, setConfirmItem] = useState<TrashItem | null>(null);
   const [confirmEmpty, setConfirmEmpty] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [previewItem, setPreviewItem] = useState<TrashItem | null>(null);
+
+  const restore = async (item: TrashItem) => {
+    setBusyId(item.id);
+    try {
+      await onRestore(item);
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   return (
     <div className="mm-chrome-page">
@@ -70,7 +84,7 @@ export function TrashView({
           <div className="mm-empty-state">
             <p className="mm-empty-title">Papierkorb ist leer</p>
             <p className="mm-empty-desc">
-              Gelöschte Mindmaps bleiben hier 30 Tage gespeichert.
+              Gelöschte Mindmaps bleiben hier, bis du sie endgültig löschst.
             </p>
           </div>
         ) : (
@@ -81,25 +95,23 @@ export function TrashView({
                   key={item.id}
                   className={`mm-trash-row${idx === items.length - 1 ? ' mm-list-row--last' : ''}`}
                 >
-                  <div className="mm-trash-row-info">
-                    <div className="mm-list-row-title">{item.title}</div>
-                    <div className="mm-list-row-meta">
-                      {formatTrashRetention(item.deletedAt)} · {item.nodeCount} Knoten
-                    </div>
-                  </div>
+                  <button
+                    type="button"
+                    className="mm-trash-row-info"
+                    aria-label={`${item.title} ansehen`}
+                    onClick={() => setPreviewItem(item)}
+                  >
+                    <span className="mm-list-row-title">{item.title}</span>
+                    <span className="mm-list-row-meta">
+                      Gelöscht am {formatShortDate(item.deletedAt)} · {item.nodeCount} Knoten
+                    </span>
+                  </button>
                   <div className="mm-trash-row-buttons">
                     <button
                       type="button"
                       className="mm-btn mm-btn--tonal mm-btn--sm"
                       disabled={busyId === item.id}
-                      onClick={async () => {
-                        setBusyId(item.id);
-                        try {
-                          await onRestore(item);
-                        } finally {
-                          setBusyId(null);
-                        }
-                      }}
+                      onClick={() => void restore(item)}
                     >
                       <IconRestore size={15} />
                       <span>Wiederherstellen</span>
@@ -135,6 +147,21 @@ export function TrashView({
         </div>
       )}
 
+      {previewItem && (
+        <TrashPreview
+          item={previewItem}
+          onClose={() => setPreviewItem(null)}
+          onRestore={() => {
+            setPreviewItem(null);
+            void restore(previewItem);
+          }}
+          onDelete={() => {
+            setPreviewItem(null);
+            setConfirmItem(previewItem);
+          }}
+        />
+      )}
+
       <ConfirmDialog
         open={confirmItem !== null}
         title="Endgültig löschen?"
@@ -166,5 +193,80 @@ export function TrashView({
         }}
       />
     </div>
+  );
+}
+
+interface TrashPreviewProps {
+  item: TrashItem;
+  onClose: () => void;
+  onRestore: () => void;
+  onDelete: () => void;
+}
+
+/** What is in a deleted map, to look at before deciding. */
+function TrashPreview({
+  item,
+  onClose,
+  onRestore,
+  onDelete,
+}: TrashPreviewProps): React.ReactElement {
+  const [doc, setDoc] = useState<MindmapDocument | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let isActive = true;
+    setError(null);
+    getTrashedMap(item.id).then(
+      (map) => isActive && setDoc(map),
+      (err) => isActive && setError(errorText(err, 'Mindmap konnte nicht geladen werden.')),
+    );
+    return () => {
+      isActive = false;
+    };
+  }, [attempt, item.id]);
+
+  return (
+    <DialogShell className="mm-modal-lg" labelledBy="mm-trash-preview-title" onClose={onClose}>
+      <div className="mm-shortcuts-header">
+        <h2 id="mm-trash-preview-title" className="mm-dialog-title">
+          {item.title}
+        </h2>
+        <button type="button" className="mm-icon-btn" onClick={onClose} aria-label="Schließen">
+          <IconClose size={18} />
+        </button>
+      </div>
+      <div className="mm-trash-preview">
+        {doc ? (
+          <TreePreview doc={doc} />
+        ) : error ? (
+          <div className="mm-modal-empty" role="alert">
+            <p>{error}</p>
+            <button
+              type="button"
+              className="mm-btn mm-btn--tonal"
+              onClick={() => setAttempt((n) => n + 1)}
+            >
+              Erneut versuchen
+            </button>
+          </div>
+        ) : (
+          <div className="mm-modal-empty">Lade Vorschau…</div>
+        )}
+      </div>
+      <div className="mm-dialog-actions">
+        <button
+          type="button"
+          className="mm-btn mm-btn--danger-ghost"
+          aria-label="Endgültig löschen"
+          onClick={onDelete}
+        >
+          Löschen
+        </button>
+        <button type="button" className="mm-btn mm-btn--primary" onClick={onRestore}>
+          Wiederherstellen
+        </button>
+      </div>
+    </DialogShell>
   );
 }

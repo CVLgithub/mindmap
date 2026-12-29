@@ -689,6 +689,10 @@ export class FileSystemStorage {
     return items;
   }
 
+  async getTrashedMap(trashId: string): Promise<MindmapDocument> {
+    return this.readMapJson(path.join(this.resolveTrashDir(trashId), MAP_JSON_FILE));
+  }
+
   async restoreFromTrash(trashId: string): Promise<RestoreTrashResult> {
     assertValidEntityId(trashId, 'trash id');
 

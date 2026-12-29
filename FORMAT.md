@@ -192,6 +192,7 @@ Bei `PUT /api/maps/:id` übermittelt der Client `{ map, expectedRevision }`. Sti
 - `DELETE /api/maps/:id` löscht keine Daten sofort, sondern verschiebt den gesamten Map-Ordner (`map.json`, `map.md`, `assets/`, `.history/`) atomar nach `<DATA_DIR>/.trash/<trashId>/`.
 - Im verschobenen Ordner wird atomar `.trash-meta.json` mit `id`, `originalId`, `title`, `deletedAt`, `revision` und `nodeCount` abgelegt.
 - `GET /api/trash` listet alle Einträge im Papierkorb.
+- `GET /api/trash/:id` liefert den Inhalt eines Eintrags (`{ map }`), ohne ihn wiederherzustellen.
 - `POST /api/trash/:id/restore` verschiebt den Ordner zurück nach `<DATA_DIR>/`. Ist die ursprüngliche ID zwischenzeitlich neu vergeben worden, wird automatisch ein freier Suffix (`-2`, `-3`, …) angehängt, `map.json` entsprechend aktualisiert, `.trash-meta.json` entfernt und `map.md` neu erzeugt.
 - Erst `DELETE /api/trash/:id` entfernt den Ordner endgültig vom Dateisystem.
 

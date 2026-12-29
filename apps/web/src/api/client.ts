@@ -268,6 +268,14 @@ export async function deleteMap(id: string): Promise<TrashItem> {
   return data.trashed;
 }
 
+/** A map in the trash, only to look at. */
+export async function getTrashedMap(trashId: string): Promise<MindmapDocument> {
+  const data = await requestJson<{ map: MindmapDocument }>(
+    `/api/trash/${encodeURIComponent(trashId)}`,
+  );
+  return data.map;
+}
+
 export async function listTrash(): Promise<TrashItem[]> {
   const data = await requestJson<{ items: TrashItem[] }>('/api/trash');
   return data.items;

@@ -236,6 +236,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     return { items };
   });
 
+  app.get<{ Params: { id: string } }>('/api/trash/:id', async (request) => ({
+    map: await storage.getTrashedMap(request.params.id),
+  }));
+
   app.post<{ Params: { id: string } }>(
     '/api/trash/:id/restore',
     async (request) => {

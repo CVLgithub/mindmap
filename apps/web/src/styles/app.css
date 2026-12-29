@@ -702,7 +702,28 @@ textarea:focus-visible {
 }
 
 .mm-trash-row-info {
+  display: block;
+  flex: 1;
   min-width: 0;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mm-trash-row-info > span {
+  display: block;
+}
+
+/* Fixed height, so that the buttons stay where they are when the map arrives */
+.mm-trash-preview {
+  display: flex;
+  flex-direction: column;
+  height: 380px;
+  min-height: 120px;
+  overflow-y: auto;
 }
 
 .mm-trash-row-buttons {

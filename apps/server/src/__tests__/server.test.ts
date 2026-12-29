@@ -208,6 +208,12 @@ describe('@mindmap/server API & FileSystemStorage', () => {
       expect(trashList.json().items).toHaveLength(1);
       expect(trashList.json().items[0].id).toBe('ideen');
 
+      // Can be read without restoring it
+      const trashedMap = await app.inject({ method: 'GET', url: '/api/trash/ideen' });
+      expect(trashedMap.json().map.title).toBe('Alte Ideen');
+      const missing = await app.inject({ method: 'GET', url: '/api/trash/gibt-es-nicht' });
+      expect(missing.statusCode).toBe(404);
+
       // Create a new map with the same ID 'ideen' to test collision-safe restore
       await app.inject({
         method: 'POST',

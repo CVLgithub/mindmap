@@ -555,7 +555,7 @@ Viewport: `<meta name="viewport" content="width=device-width, initial-scale=1, v
 - Ohne Verbindung zeigt die Seite sofort die zuletzt bekannte Liste. Maps, die nie auf diesem Gerät offen waren, sind abgeblendet, Meta „Nur mit Verbindung“. Wurde noch nie eine Liste geladen: „Keine Verbindung“ statt „Noch keine Mindmap“.
 - Ist der Server nicht erreichbar, steht neben dem Titel ein Punkt `--mm-warn` mit „Offline“, bei einem Fehler „Serverfehler“. Der Platz ist dort immer frei, die Liste verschiebt sich nicht.
 - Leerer Zustand: zentriert „Noch keine Mindmap“ (Headline), darunter der Knopf „Neue Mindmap“ (Tönung). Keine Illustration.
-- Papierkorb-Ansicht: Kopf „Papierkorb“ (Title 22) mit Zurück; Zeilen wie oben, Meta „Gelöscht am 27.12. · endgültig am 26.01.“; Wischen nach rechts = „Wiederherstellen“ (Akzent), nach links = „Löschen“ (rot, mit Abfrage, Abschnitt 8.3). Unten Glas-Leiste mit einem Knopf „Papierkorb leeren“ (Text `--mm-text-on-glass`, Symbol rot) – nur sichtbar, wenn nicht leer.
+- Papierkorb-Ansicht: Kopf „Papierkorb“ (Title 22) mit Zurück; Zeilen wie oben, Meta „Gelöscht am 27.12.2026 · 12 Knoten“; Antippen zeigt den Inhalt als Baum-Vorschau mit „Löschen“ (mit Abfrage) und „Wiederherstellen“; Wischen nach rechts = „Wiederherstellen“ (Akzent), nach links = „Löschen“ (rot, mit Abfrage, Abschnitt 8.3). Unten Glas-Leiste mit einem Knopf „Papierkorb leeren“ (Text `--mm-text-on-glass`, Symbol rot) – nur sichtbar, wenn nicht leer.
 
 ### 5.2 Canvas-Ansicht
 
@@ -837,7 +837,7 @@ Glas `sheet`, Scrim `--mm-scrim`. Desktop: 760 × max. 640 px, Radius 24, Paddin
 
 - **Map in den Papierkorb:** ohne Abfrage; Toast „In den Papierkorb gelegt · Rückgängig“ (5 s).
 - **Knoten löschen:** ohne Abfrage, Undo; Toast „Knoten gelöscht · Rückgängig“ nur, wenn er Kinder hatte („Knoten und 4 Unterknoten gelöscht“).
-- Einträge bleiben 30 Tage im Papierkorb.
+- Einträge bleiben im Papierkorb, bis jemand sie endgültig löscht. Von selbst wird nichts gelöscht.
 - **Endgültig löschen** (einzeln):
   - Titel: „Endgültig löschen?“
   - Text: „„Mechanik I“ und alle 42 Knoten werden entfernt. Das lässt sich nicht rückgängig machen.“
