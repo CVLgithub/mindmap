@@ -8,6 +8,7 @@ public final class DemoStore {
     private var historyByMap: [String: [(info: HistoryVersionInfo, document: MindmapDocument)]] = [:]
     private var assetsByKey: [String: Data] = [:]
     private var changedIds: Set<String> = []
+    private var pinnedIds: Set<String> = []
 
     /// Maps the user made or changed. They exist only as long as the app runs.
     public var changedMaps: [MindmapDocument] {
@@ -26,7 +27,36 @@ public final class DemoStore {
     public func listMaps() -> [MapSummary] {
         maps.values
             .sorted { $0.updatedAt > $1.updatedAt }
-            .map(MapSummary.init)
+            .map { MapSummary($0, pinned: pinnedIds.contains($0.id)) }
+    }
+
+    public func setPinned(id: String, pinned: Bool) {
+        guard maps[id] != nil else { return }
+        if pinned { pinnedIds.insert(id) } else { pinnedIds.remove(id) }
+    }
+
+    public func renameMap(id: String, title: String) -> MindmapDocument? {
+        guard let existing = maps[id] else { return nil }
+        let updated = MindmapOperations.renameMap(in: existing, title: title)
+        return saveMap(updated)
+    }
+
+    public func duplicateMap(id: String) -> MindmapDocument? {
+        guard let existing = maps[id] else { return nil }
+        let now = MindmapIdentifiers.isoTimestamp()
+        var copy = existing
+        copy.id = MindmapIdentifiers.generateId(prefix: "map")
+        copy.title = "\(existing.title) (Kopie)"
+        copy.createdAt = now
+        copy.updatedAt = now
+        copy.revision = 1
+        maps[copy.id] = copy
+        changedIds.insert(copy.id)
+        return copy
+    }
+
+    public func getTrashedMap(id: String) -> MindmapDocument? {
+        trash[id]?.document
     }
 
     public func getMap(id: String) -> MindmapDocument? {

@@ -384,25 +384,92 @@ public struct MapSummary: Codable, Equatable {
     public let updatedAt: String
     public let revision: Int
     public let nodeCount: Int
+    public var pinned: Bool
+    public let branchColors: [NodeColorId]
+    public let taskDone: Int
+    public let taskTotal: Int
 
-    public init(id: String, title: String, createdAt: String, updatedAt: String, revision: Int, nodeCount: Int) {
+    public init(
+        id: String,
+        title: String,
+        createdAt: String,
+        updatedAt: String,
+        revision: Int,
+        nodeCount: Int,
+        pinned: Bool = false,
+        branchColors: [NodeColorId] = [],
+        taskDone: Int = 0,
+        taskTotal: Int = 0
+    ) {
         self.id = id
         self.title = title
         self.createdAt = createdAt
         self.updatedAt = updatedAt
         self.revision = revision
         self.nodeCount = nodeCount
+        self.pinned = pinned
+        self.branchColors = branchColors
+        self.taskDone = taskDone
+        self.taskTotal = taskTotal
     }
 
-    public init(_ document: MindmapDocument) {
+    public init(_ document: MindmapDocument, pinned: Bool = false) {
+        var colors: [NodeColorId] = []
+        if let root = document.nodes[document.rootId] {
+            for cid in root.childIds {
+                if let c = document.nodes[cid]?.color, !colors.contains(c) {
+                    colors.append(c)
+                    if colors.count >= 3 { break }
+                }
+            }
+        }
+        var done = 0
+        var total = 0
+        for node in document.nodes.values {
+            if let task = node.task {
+                total += 1
+                if task.checked { done += 1 }
+            }
+        }
         self.init(
             id: document.id,
             title: document.title,
             createdAt: document.createdAt,
             updatedAt: document.updatedAt,
             revision: document.revision,
-            nodeCount: document.nodes.count
+            nodeCount: document.nodes.count,
+            pinned: pinned,
+            branchColors: colors,
+            taskDone: done,
+            taskTotal: total
         )
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, createdAt, updatedAt, revision, nodeCount, pinned, branchColors, taskDone, taskTotal
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        createdAt = try c.decode(String.self, forKey: .createdAt)
+        updatedAt = try c.decode(String.self, forKey: .updatedAt)
+        revision = try c.decode(Int.self, forKey: .revision)
+        nodeCount = try c.decode(Int.self, forKey: .nodeCount)
+        pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+        branchColors = try c.decodeIfPresent([NodeColorId].self, forKey: .branchColors) ?? []
+        taskDone = try c.decodeIfPresent(Int.self, forKey: .taskDone) ?? 0
+        taskTotal = try c.decodeIfPresent(Int.self, forKey: .taskTotal) ?? 0
+    }
+
+    /// First main branch color from `GET /api/maps`, or deterministic color derived from the map ID
+    /// (sum of Unicode scalar values mod 8 — never `hashValue` which changes per launch).
+    public var dotColor: NodeColorId {
+        if let first = branchColors.first {
+            return first
+        }
+        return MapList.stableColor(forMapId: id)
     }
 }
 
@@ -436,19 +503,40 @@ public struct RestoreTrashResult: Codable, Equatable {
     }
 }
 
+public struct HistoryChanges: Codable, Equatable {
+    public let removed: Int
+    public let added: Int
+    public let changed: Int
+
+    public init(removed: Int, added: Int, changed: Int) {
+        self.removed = removed
+        self.added = added
+        self.changed = changed
+    }
+}
+
 public struct HistoryVersionInfo: Codable, Equatable {
     public let versionId: String
     public let revision: Int
     public let savedAt: String
     public let title: String
     public let nodeCount: Int
+    public let changesAfter: HistoryChanges?
 
-    public init(versionId: String, revision: Int, savedAt: String, title: String, nodeCount: Int) {
+    public init(
+        versionId: String,
+        revision: Int,
+        savedAt: String,
+        title: String,
+        nodeCount: Int,
+        changesAfter: HistoryChanges? = nil
+    ) {
         self.versionId = versionId
         self.revision = revision
         self.savedAt = savedAt
         self.title = title
         self.nodeCount = nodeCount
+        self.changesAfter = changesAfter
     }
 }
 

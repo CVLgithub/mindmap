@@ -318,6 +318,7 @@ public enum MindmapOperations {
         now: String = MindmapIdentifiers.isoTimestamp()
     ) -> MindmapDocument {
         guard var node = doc.nodes[nodeId] else { return doc }
+        let oldSingle = node.text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
         var updated = doc
         node.text = text
         node.updatedAt = now
@@ -332,7 +333,7 @@ public enum MindmapOperations {
             paperlessLinkCount: node.paperlessLinks.count
         )
         updated.nodes[nodeId] = node
-        if nodeId == doc.rootId {
+        if nodeId == doc.rootId && (doc.title == oldSingle || doc.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
             let single = text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
             if !single.isEmpty {
                 updated.title = single
@@ -924,5 +925,372 @@ public enum MindmapOperations {
             current = doc.nodes[id]?.parentId
         }
         return refreshEstimatedSizes(in: doc, affectedIds: ids)
+    }
+
+    // MARK: - In-Map Search & Expand Ancestors (S5-09)
+
+    /// Searches all nodes in pre-order tree traversal (including collapsed branches), matching text or note.
+    public static func searchNodes(in doc: MindmapDocument, query: String) -> [String] {
+        let wanted = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !wanted.isEmpty else { return [] }
+        var matches: [String] = []
+        var visited: Set<String> = []
+
+        func visit(_ id: String) {
+            guard !visited.contains(id), let node = doc.nodes[id] else { return }
+            visited.insert(id)
+            if node.text.lowercased().contains(wanted)
+                || (node.note?.lowercased().contains(wanted) == true) {
+                matches.append(id)
+            }
+            for cid in node.childIds {
+                visit(cid)
+            }
+        }
+        visit(doc.rootId)
+        return matches
+    }
+
+    /// Expands all collapsed ancestors of `nodeId` so it becomes visible. Does not alter `updatedAt`
+    /// unless an ancestor was actually expanded.
+    public static func expandAncestors(
+        of nodeId: String,
+        in doc: MindmapDocument,
+        now: String = MindmapIdentifiers.isoTimestamp()
+    ) -> (document: MindmapDocument, didExpand: Bool) {
+        guard doc.nodes[nodeId] != nil else { return (doc, false) }
+        var updated = doc
+        var didExpand = false
+        var current = doc.nodes[nodeId]?.parentId
+        var seen: Set<String> = [nodeId]
+        while let id = current, !seen.contains(id), var ancestor = updated.nodes[id] {
+            seen.insert(id)
+            if ancestor.collapsed {
+                ancestor.collapsed = false
+                ancestor.updatedAt = now
+                updated.nodes[id] = ancestor
+                didExpand = true
+            }
+            current = ancestor.parentId
+        }
+        guard didExpand else { return (doc, false) }
+        updated.updatedAt = now
+        return (LayoutEngine.computeLayout(updated), true)
+    }
+
+    // MARK: - Outline Navigation, Indent & Outdent (S5-10)
+
+    /// Flat pre-order list of visible node IDs matching the Outline view rows.
+    public static func visibleOutlineOrder(in doc: MindmapDocument) -> [String] {
+        var order: [String] = []
+        var visited: Set<String> = []
+        func visit(_ id: String) {
+            guard !visited.contains(id), let node = doc.nodes[id] else { return }
+            visited.insert(id)
+            order.append(id)
+            if !node.collapsed {
+                for cid in node.childIds { visit(cid) }
+            }
+        }
+        visit(doc.rootId)
+        return order
+    }
+
+    /// Moves `nodeId` to become the last child of its immediately preceding sibling.
+    /// Returns `nil` for root or when `nodeId` is already the first child of its parent.
+    public static func indentNode(
+        in doc: MindmapDocument,
+        nodeId: String,
+        now: String = MindmapIdentifiers.isoTimestamp()
+    ) -> MindmapDocument? {
+        guard nodeId != doc.rootId,
+              let node = doc.nodes[nodeId],
+              let parentId = node.parentId,
+              let parent = doc.nodes[parentId],
+              let idx = parent.childIds.firstIndex(of: nodeId),
+              idx > 0 else {
+            return nil
+        }
+        let prevSiblingId = parent.childIds[idx - 1]
+        guard let prevSibling = doc.nodes[prevSiblingId] else { return nil }
+        return moveNode(
+            in: doc,
+            nodeId: nodeId,
+            toParentId: prevSiblingId,
+            index: prevSibling.childIds.count,
+            side: prevSibling.side,
+            now: now
+        )
+    }
+
+    /// Moves `nodeId` up one level to sit directly after its parent under its grandparent.
+    /// Returns `nil` for root or direct children of root.
+    public static func outdentNode(
+        in doc: MindmapDocument,
+        nodeId: String,
+        now: String = MindmapIdentifiers.isoTimestamp()
+    ) -> MindmapDocument? {
+        guard nodeId != doc.rootId,
+              let node = doc.nodes[nodeId],
+              let parentId = node.parentId,
+              parentId != doc.rootId,
+              let parent = doc.nodes[parentId],
+              let grandParentId = parent.parentId,
+              let grandParent = doc.nodes[grandParentId],
+              let parentIdx = grandParent.childIds.firstIndex(of: parentId) else {
+            return nil
+        }
+        return moveNode(
+            in: doc,
+            nodeId: nodeId,
+            toParentId: grandParentId,
+            index: parentIdx + 1,
+            side: parent.side,
+            now: now
+        )
+    }
+
+    // MARK: - Subtree Copy, Paste & Duplicate (S5-11)
+
+    public struct SubtreeClipboard: Codable, Equatable {
+        public struct Entry: Codable, Equatable {
+            public let originalId: String
+            public let text: String
+            public let color: NodeColorId?
+            public let collapsed: Bool
+            public let task: NodeTask?
+            public let note: String?
+            public let attachments: [NodeAttachment]
+            public let paperlessLinks: [PaperlessLink]
+            public let children: [Entry]
+        }
+
+        public struct Link: Codable, Equatable {
+            public let fromOriginalId: String
+            public let toOriginalId: String
+            public let label: String
+            public let color: NodeColorId?
+        }
+
+        public let root: Entry
+        public let crossLinks: [Link]
+    }
+
+    /// Serializes a node and its subtree as tab-indented plain text for clipboard interoperability.
+    public static func serializeSubtreeAsText(in doc: MindmapDocument, nodeId: String) -> String {
+        var lines: [String] = []
+        var visited: Set<String> = []
+        func visit(_ id: String, depth: Int) {
+            guard !visited.contains(id), let node = doc.nodes[id] else { return }
+            visited.insert(id)
+            let prefix = String(repeating: "\t", count: depth)
+            let firstLine = node.text.replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\n", with: " ")
+            lines.append("\(prefix)\(firstLine)")
+            for cid in node.childIds { visit(cid, depth: depth + 1) }
+        }
+        visit(nodeId, depth: 0)
+        return lines.joined(separator: "\n")
+    }
+
+    public static func copySubtree(in doc: MindmapDocument, nodeId: String) -> SubtreeClipboard? {
+        guard doc.nodes[nodeId] != nil else { return nil }
+        var included: Set<String> = []
+
+        func capture(_ id: String) -> SubtreeClipboard.Entry? {
+            guard !included.contains(id), let node = doc.nodes[id] else { return nil }
+            included.insert(id)
+            let children = node.childIds.compactMap { capture($0) }
+            return SubtreeClipboard.Entry(
+                originalId: node.id,
+                text: node.text,
+                color: node.color,
+                collapsed: node.collapsed,
+                task: node.task,
+                note: node.note,
+                attachments: node.attachments,
+                paperlessLinks: node.paperlessLinks,
+                children: children
+            )
+        }
+
+        guard let rootEntry = capture(nodeId) else { return nil }
+        let internalLinks = doc.crossLinks.compactMap { link -> SubtreeClipboard.Link? in
+            guard included.contains(link.fromId) && included.contains(link.toId) else { return nil }
+            return SubtreeClipboard.Link(
+                fromOriginalId: link.fromId,
+                toOriginalId: link.toId,
+                label: link.label,
+                color: link.color
+            )
+        }
+        return SubtreeClipboard(root: rootEntry, crossLinks: internalLinks)
+    }
+
+    /// Pastes a copied subtree as a child of `parentId` (or right after `afterSiblingId` if specified).
+    public static func pasteSubtree(
+        into doc: MindmapDocument,
+        parentId: String,
+        afterSiblingId: String? = nil,
+        clipboard: SubtreeClipboard,
+        now: String = MindmapIdentifiers.isoTimestamp(),
+        idGenerator: () -> String = { MindmapIdentifiers.generateId(prefix: "n") }
+    ) -> (document: MindmapDocument, newRootId: String)? {
+        guard var parent = doc.nodes[parentId] else { return nil }
+        var updated = doc
+        var idMap: [String: String] = [:]
+
+        let targetSide: NodeSide?
+        let topBranchColor: NodeColorId?
+        if parentId == doc.rootId {
+            let rightCount = parent.childIds.filter { doc.nodes[$0]?.side != .left }.count
+            let leftCount = parent.childIds.count - rightCount
+            targetSide = (doc.layout.direction == .right || rightCount <= leftCount) ? .right : .left
+            let usedColors = parent.childIds.compactMap { doc.nodes[$0]?.color }
+            topBranchColor = clipboard.root.color ?? NodeColorId.nextBranchColor(usedColors: usedColors)
+        } else {
+            targetSide = parent.side
+            topBranchColor = clipboard.root.color
+        }
+
+        func insert(_ entry: SubtreeClipboard.Entry, under pid: String, isTop: Bool) -> String {
+            let newId = idGenerator()
+            idMap[entry.originalId] = newId
+            let childIds = entry.children.map { insert($0, under: newId, isTop: false) }
+            let node = MindmapNode(
+                id: newId,
+                parentId: pid,
+                childIds: childIds,
+                text: entry.text,
+                color: isTop ? topBranchColor : entry.color,
+                collapsed: entry.collapsed,
+                side: targetSide,
+                task: entry.task,
+                position: parent.position,
+                size: CanvasSize(width: 140, height: 42),
+                attachments: entry.attachments,
+                paperlessLinks: entry.paperlessLinks,
+                note: entry.note,
+                createdAt: now,
+                updatedAt: now
+            )
+            updated.nodes[newId] = node
+            return newId
+        }
+
+        let newRootId = insert(clipboard.root, under: parentId, isTop: true)
+        if let siblingId = afterSiblingId, let idx = parent.childIds.firstIndex(of: siblingId) {
+            parent.childIds.insert(newRootId, at: idx + 1)
+        } else {
+            parent.childIds.append(newRootId)
+        }
+        parent.collapsed = false
+        parent.updatedAt = now
+        updated.nodes[parentId] = parent
+
+        for link in clipboard.crossLinks {
+            if let fromId = idMap[link.fromOriginalId], let toId = idMap[link.toOriginalId], fromId != toId {
+                updated.crossLinks.append(CrossLink(
+                    id: MindmapIdentifiers.generateId(prefix: "link"),
+                    fromId: fromId,
+                    toId: toId,
+                    label: link.label,
+                    color: link.color
+                ))
+            }
+        }
+
+        updated.updatedAt = now
+        let allNewIds = Array(idMap.values)
+        updated = refreshEstimatedSizes(in: updated, affectedIds: allNewIds)
+        updated = refreshAncestorSizes(in: updated, startingFrom: parentId)
+        return (LayoutEngine.computeLayout(updated), newRootId)
+    }
+
+    /// Duplicates `nodeId` (and its whole subtree) as a sibling directly below `nodeId`.
+    /// On the root node, returns `nil` (cannot duplicate root).
+    public static func duplicateNode(
+        in doc: MindmapDocument,
+        nodeId: String,
+        now: String = MindmapIdentifiers.isoTimestamp()
+    ) -> (document: MindmapDocument, newNodeId: String)? {
+        guard nodeId != doc.rootId,
+              let parentId = doc.nodes[nodeId]?.parentId,
+              let clip = copySubtree(in: doc, nodeId: nodeId) else {
+            return nil
+        }
+        guard let pasted = pasteSubtree(into: doc, parentId: parentId, afterSiblingId: nodeId, clipboard: clip, now: now) else {
+            return nil
+        }
+        return (pasted.document, pasted.newRootId)
+    }
+
+    /// Pastes multi-line plain text as children of `parentId`, preserving indentation hierarchy,
+    /// stripping list marks, turning `[ ]`/`[x]` into tasks, and capping at `maxLines` (default 500).
+    public static func pasteTextLines(
+        into doc: MindmapDocument,
+        parentId: String,
+        text: String,
+        maxLines: Int = 500,
+        now: String = MindmapIdentifiers.isoTimestamp(),
+        idGenerator: () -> String = { MindmapIdentifiers.generateId(prefix: "n") }
+    ) -> (document: MindmapDocument, insertedCount: Int, firstInsertedId: String?) {
+        guard doc.nodes[parentId] != nil else { return (doc, 0, nil) }
+        let parsed = Array(TextLines.parseTextLines(text).prefix(maxLines))
+        guard !parsed.isEmpty else { return (doc, 0, nil) }
+
+        var updated = doc
+        var path: [String] = [parentId]
+        var insertedIds: [String] = []
+
+        for entry in parsed {
+            let pid = path[min(entry.depth, path.count - 1)]
+            guard var parent = updated.nodes[pid] else { continue }
+            let newId = idGenerator()
+
+            var branchColor: NodeColorId? = nil
+            var side: NodeSide? = (parent.side == .center) ? nil : parent.side
+            if pid == updated.rootId {
+                let used = parent.childIds.compactMap { updated.nodes[$0]?.color }
+                branchColor = NodeColorId.nextBranchColor(usedColors: used)
+                let rightCount = parent.childIds.filter { updated.nodes[$0]?.side != .left }.count
+                let leftCount = parent.childIds.count - rightCount
+                side = (updated.layout.direction == .right || rightCount <= leftCount) ? .right : .left
+            }
+
+            let node = MindmapNode(
+                id: newId,
+                parentId: pid,
+                childIds: [],
+                text: entry.text,
+                color: branchColor,
+                collapsed: false,
+                side: side,
+                task: entry.task,
+                position: parent.position,
+                size: CanvasSize(width: 140, height: 42),
+                attachments: [],
+                paperlessLinks: [],
+                note: nil,
+                createdAt: now,
+                updatedAt: now
+            )
+            parent.childIds.append(newId)
+            parent.collapsed = false
+            parent.updatedAt = now
+            updated.nodes[pid] = parent
+            updated.nodes[newId] = node
+            insertedIds.append(newId)
+
+            if path.count > entry.depth + 1 {
+                path.removeSubrange((entry.depth + 1)...)
+            }
+            path.append(newId)
+        }
+
+        updated.updatedAt = now
+        updated = refreshEstimatedSizes(in: updated, affectedIds: insertedIds)
+        updated = refreshAncestorSizes(in: updated, startingFrom: parentId)
+        return (LayoutEngine.computeLayout(updated), insertedIds.count, insertedIds.first)
     }
 }

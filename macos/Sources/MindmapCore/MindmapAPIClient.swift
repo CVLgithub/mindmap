@@ -225,6 +225,27 @@ public final class MindmapAPIClient {
         }
     }
 
+    public func setPinned(
+        id: String,
+        pinned: Bool,
+        completion: @escaping (Result<Bool, MindmapAPIError>) -> Void
+    ) {
+        guard let encodedId = encodePathComponent(id) else {
+            completion(.failure(.invalidURL(id)))
+            return
+        }
+        struct PinBody: Encodable { let pinned: Bool }
+        struct PinResponse: Decodable { let pinned: Bool }
+        do {
+            let data = try encoder.encode(PinBody(pinned: pinned))
+            performRequest(method: "PUT", path: "/api/maps/\(encodedId)/pin", bodyData: data) { (result: Result<PinResponse, MindmapAPIError>) in
+                completion(result.map { $0.pinned })
+            }
+        } catch {
+            completion(.failure(.decoding(error.localizedDescription)))
+        }
+    }
+
     public func deleteMap(id: String, completion: @escaping (Result<TrashItem, MindmapAPIError>) -> Void) {
         guard let encodedId = encodePathComponent(id) else {
             completion(.failure(.invalidURL(id)))
@@ -240,6 +261,17 @@ public final class MindmapAPIClient {
         struct TrashListResponse: Decodable { let items: [TrashItem] }
         performRequest(method: "GET", path: "/api/trash", bodyData: nil) { (result: Result<TrashListResponse, MindmapAPIError>) in
             completion(result.map { $0.items })
+        }
+    }
+
+    public func getTrashedMap(id: String, completion: @escaping (Result<MindmapDocument, MindmapAPIError>) -> Void) {
+        guard let encodedId = encodePathComponent(id) else {
+            completion(.failure(.invalidURL(id)))
+            return
+        }
+        struct MapEnvelope: Decodable { let map: MindmapDocument }
+        performRequest(method: "GET", path: "/api/trash/\(encodedId)", bodyData: nil) { (result: Result<MapEnvelope, MindmapAPIError>) in
+            completion(result.map { $0.map })
         }
     }
 

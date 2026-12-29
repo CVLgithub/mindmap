@@ -1,22 +1,120 @@
 import Foundation
 
-/// The list of maps as the user should see it, the same rules as in the web app
-/// (`apps/web/src/state/mapList.ts`).
+public struct MapSections: Equatable {
+    /// "Schnellnotizen" first, then alphabetical.
+    public let pinned: [MapSummary]
+    /// Up to 5 most recently opened maps on this device that are not pinned. Only shown from 6 maps onwards.
+    public let recent: [MapSummary]
+    /// Every map, sorted alphabetically with numeric German comparison ("Kapitel 2" before "Kapitel 10").
+    public let all: [MapSummary]
+
+    public init(pinned: [MapSummary], recent: [MapSummary], all: [MapSummary]) {
+        self.pinned = pinned
+        self.recent = recent
+        self.all = all
+    }
+}
+
+/// The list of maps as the user should see it, matching `apps/web/src/state/mapList.ts` (S3-06 & S6-09).
 public enum MapList {
+    public static let quickNotesId = "schnellnotizen"
+    public static let quickNotesTitle = "Schnellnotizen"
+    public static let minMapsForRecent = 6
+    public static let maxRecentMaps = 5
+
+    public static func isQuickNotes(id: String, title: String) -> Bool {
+        id == quickNotesId || title.lowercased() == quickNotesTitle.lowercased()
+    }
+
+    public static func isQuickNotes(_ map: MapSummary) -> Bool {
+        isQuickNotes(id: map.id, title: map.title)
+    }
+
+    /// Deterministic color from map ID: sum of Unicode scalar values modulo 8.
+    /// Never uses Swift's `hashValue` (which is randomized per process launch).
+    public static func stableColor(forMapId id: String) -> NodeColorId {
+        let sum = id.unicodeScalars.reduce(0) { $0 &+ Int($1.value) }
+        let all = NodeColorId.allCases
+        return all[abs(sum) % all.count]
+    }
+
     /// The list of the server with everything that is newer on this Mac, newest first.
+    /// Preserves `pinned` status from the server list.
     public static func merged(_ maps: [MapSummary], waiting: [WaitingMap]) -> [MapSummary] {
         guard !waiting.isEmpty else { return maps }
-        let local = waiting.map { MapSummary($0.document) }
+        let pinnedIds = Set(maps.filter { $0.pinned }.map { $0.id })
+        let local = waiting.map { MapSummary($0.document, pinned: pinnedIds.contains($0.document.id)) }
         let localIds = Set(local.map { $0.id })
-        return sorted(maps.filter { !localIds.contains($0.id) } + local)
+        return sortedByUpdated(maps.filter { !localIds.contains($0.id) } + local)
     }
 
-    /// Takes over a version that has just arrived on the server.
+    /// Takes over a version that has just arrived on the server, preserving its `pinned` flag.
     public static func updating(_ maps: [MapSummary], with saved: MindmapDocument) -> [MapSummary] {
-        return sorted(maps.filter { $0.id != saved.id } + [MapSummary(saved)])
+        let wasPinned = maps.first(where: { $0.id == saved.id })?.pinned ?? false
+        return sortedByUpdated(maps.filter { $0.id != saved.id } + [MapSummary(saved, pinned: wasPinned)])
     }
 
-    private static func sorted(_ maps: [MapSummary]) -> [MapSummary] {
+    /// Builds "Angepinnt", "Zuletzt" and "Alle" sections (DESIGN.md §5.1, §6.1).
+    /// Nothing in them depends on when a map was last edited, so lists never jump while working.
+    public static func sections(maps: [MapSummary], openedIds: [String]) -> MapSections {
+        let all = maps.sorted(by: alphabetical)
+        let isPinned: (MapSummary) -> Bool = { $0.pinned || isQuickNotes($0) }
+        let byId = Dictionary(uniqueKeysWithValues: maps.map { ($0.id, $0) })
+
+        let pinned = all.filter(isPinned).sorted { a, b in
+            let aq = isQuickNotes(a)
+            let bq = isQuickNotes(b)
+            if aq != bq { return aq }
+            return alphabetical(a, b)
+        }
+
+        let recent: [MapSummary]
+        if maps.count < minMapsForRecent {
+            recent = []
+        } else {
+            var seen: Set<String> = []
+            var list: [MapSummary] = []
+            for id in openedIds {
+                guard !seen.contains(id), let m = byId[id], !isPinned(m) else { continue }
+                seen.insert(id)
+                list.append(m)
+                if list.count >= maxRecentMaps { break }
+            }
+            recent = list
+        }
+
+        return MapSections(pinned: pinned, recent: recent, all: all)
+    }
+
+    /// Maps whose title contains `query`: first those that begin with it, then with a word that does.
+    public static func mapsByTitle(_ maps: [MapSummary], query: String) -> [MapSummary] {
+        let wanted = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !wanted.isEmpty else { return [] }
+        let locale = Locale(identifier: "de_DE")
+        func rank(_ map: MapSummary) -> Int {
+            let lower = map.title.lowercased(with: locale)
+            if lower.hasPrefix(wanted) { return 0 }
+            let words = lower.components(separatedBy: CharacterSet.alphanumerics.inverted)
+            if words.contains(where: { !$0.isEmpty && $0.hasPrefix(wanted) }) { return 1 }
+            return 2
+        }
+        return maps
+            .filter { $0.title.lowercased(with: locale).contains(wanted) }
+            .sorted { a, b in
+                let ra = rank(a), rb = rank(b)
+                return ra == rb ? alphabetical(a, b) : ra < rb
+            }
+    }
+
+    private static let germanLocale = Locale(identifier: "de_DE")
+
+    public static func alphabetical(_ a: MapSummary, _ b: MapSummary) -> Bool {
+        let cmp = a.title.compare(b.title, options: [.caseInsensitive, .diacriticInsensitive, .numeric], locale: germanLocale)
+        if cmp != .orderedSame { return cmp == .orderedAscending }
+        return a.id < b.id
+    }
+
+    private static func sortedByUpdated(_ maps: [MapSummary]) -> [MapSummary] {
         return maps.sorted { $0.updatedAt == $1.updatedAt ? $0.id < $1.id : $0.updatedAt > $1.updatedAt }
     }
 }
