@@ -572,6 +572,16 @@ final class ToastView: NSView {
     private func present(_ message: Message) {
         current = message
         render(message)
+        if let target: Any = window ?? (NSApp as Any?) {
+            NSAccessibility.post(
+                element: target,
+                notification: .announcementRequested,
+                userInfo: [
+                    .announcement: message.text,
+                    .priority: NSAccessibilityPriorityLevel.medium.rawValue
+                ]
+            )
+        }
         startCountdown()
     }
 

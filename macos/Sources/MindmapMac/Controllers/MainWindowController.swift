@@ -67,6 +67,7 @@ final class MainWindowController: NSWindowController,
     private var bottomToolbarCenterXConstraint: NSLayoutConstraint?
     private var isInspectorVisible = false
     private var seenProblem: SeenProblem?
+    private var lastAnnouncedSaveStatus: MapSaveStatus?
     /// Every map that comes on screen is fitted once.
     private var fittedMapId: String?
     private var checkTimer: Timer?
@@ -532,6 +533,41 @@ final class MainWindowController: NSWindowController,
     @objc private func handleSaveStatusDidChange() {
         saveStatusView.update(status: state.saveStatus)
         updateNotice()
+        announceSaveStatusIfMeaningful()
+    }
+
+    /// Announces only meaningful save-status changes to VoiceOver (never routine "Gespeichert", S7-04).
+    private func announceSaveStatusIfMeaningful() {
+        guard case .server(let current, _, _) = state.saveStatus else {
+            lastAnnouncedSaveStatus = nil
+            return
+        }
+        let previous = lastAnnouncedSaveStatus
+        lastAnnouncedSaveStatus = current
+        guard previous != current else { return }
+
+        let announcement: String?
+        switch current {
+        case .offline:
+            announcement = "Offline gespeichert"
+        case .conflict:
+            announcement = "Konflikt"
+        case .saved where previous == .offline || previous == .retrying || previous == .disconnected:
+            announcement = "Wieder verbunden"
+        default:
+            announcement = nil
+        }
+
+        if let text = announcement, let win = window {
+            NSAccessibility.post(
+                element: win,
+                notification: .announcementRequested,
+                userInfo: [
+                    .announcement: text,
+                    .priority: NSAccessibilityPriorityLevel.medium.rawValue
+                ]
+            )
+        }
     }
 
     private func syncAllViews() {

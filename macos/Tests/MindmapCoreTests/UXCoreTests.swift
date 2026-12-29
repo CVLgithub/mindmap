@@ -339,4 +339,38 @@ final class UXCoreTests: XCTestCase {
         XCTAssertNil(MindmapOperations.addCrossLink(in: firstLink.document, fromId: a.newNodeId, toId: b.newNodeId))
         XCTAssertNil(MindmapOperations.addCrossLink(in: firstLink.document, fromId: b.newNodeId, toId: a.newNodeId))
     }
+
+    func testAccessibleNodeLabelAndTooltipSplitMatchWeb() throws {
+        var doc = MindmapOperations.createMindmap(id: "m1", title: "Mechanik")
+        let branch = try XCTUnwrap(MindmapOperations.addChild(in: doc, parentId: doc.rootId, text: "Kraft $F = m \\cdot a$"))
+        doc = MindmapOperations.toggleNodeTask(in: branch.document, nodeId: branch.newNodeId)
+        doc = MindmapOperations.setNodeNote(in: doc, nodeId: branch.newNodeId, note: "Wichtig")
+
+        let c1 = try XCTUnwrap(MindmapOperations.addChild(in: doc, parentId: branch.newNodeId, text: "Reibung"))
+        doc = MindmapOperations.toggleNodeTask(in: c1.document, nodeId: c1.newNodeId)
+        doc = MindmapOperations.toggleTaskChecked(in: doc, nodeId: c1.newNodeId)
+
+        let c2 = try XCTUnwrap(MindmapOperations.addChild(in: doc, parentId: branch.newNodeId, text: "Federkraft"))
+        doc = MindmapOperations.toggleNodeTask(in: c2.document, nodeId: c2.newNodeId)
+
+        let c3 = try XCTUnwrap(MindmapOperations.addChild(in: doc, parentId: c2.newNodeId, text: "Hooke"))
+        doc = MindmapOperations.setCollapsed(in: c3.document, nodeId: branch.newNodeId, collapsed: true)
+
+        XCTAssertEqual(
+            MindmapOperations.accessibleNodeLabel(in: doc, nodeId: branch.newNodeId),
+            "Kraft F = m \\cdot a, Aufgabe offen, 1 von 2 erledigt, Notiz, eingeklappt, 3 verborgen"
+        )
+        XCTAssertEqual(
+            MindmapOperations.accessibleNodeLabel(in: doc, nodeId: c1.newNodeId),
+            "Reibung, Aufgabe erledigt"
+        )
+
+        let split = MindmapOperations.splitTooltip("Rückgängig (⌘Z)")
+        XCTAssertEqual(split.label, "Rückgängig")
+        XCTAssertEqual(split.shortcut, "⌘Z")
+
+        let plain = MindmapOperations.splitTooltip("Verlauf")
+        XCTAssertEqual(plain.label, "Verlauf")
+        XCTAssertNil(plain.shortcut)
+    }
 }

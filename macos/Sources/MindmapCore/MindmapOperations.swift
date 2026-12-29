@@ -1298,4 +1298,82 @@ public enum MindmapOperations {
         updated = refreshAncestorSizes(in: updated, startingFrom: parentId)
         return (LayoutEngine.computeLayout(updated), insertedIds.count, insertedIds.first)
     }
+
+    // MARK: - Accessibility Labels & Tooltips (S7-03 / S7-04)
+
+    /// Strips LaTeX `$` / `$$` delimiters so formulas read cleanly via their LaTeX text.
+    public static func readableNodeText(_ text: String) -> String {
+        var result = ""
+        let chars = Array(text)
+        var i = 0
+        while i < chars.count {
+            if chars[i] == "\\" && i + 1 < chars.count && chars[i + 1] == "$" {
+                result.append("$")
+                i += 2
+            } else if chars[i] == "$" {
+                if i + 1 < chars.count && chars[i + 1] == "$" {
+                    result.append(" ")
+                    i += 2
+                } else {
+                    i += 1
+                }
+            } else {
+                result.append(chars[i])
+                i += 1
+            }
+        }
+        let collapsed = result
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        return collapsed.isEmpty ? "Leerer Knoten" : collapsed
+    }
+
+    /// Spoken label for VoiceOver, identical to `formatNodeAccessibleLabel` in `@mindmap/core` (S7-03 / S7-04):
+    /// "Kraft 1, Aufgabe offen, 1 von 2 erledigt, Notiz, eingeklappt, 3 verborgen".
+    public static func accessibleNodeLabel(in doc: MindmapDocument, nodeId: String) -> String {
+        guard let node = doc.nodes[nodeId] else { return "" }
+        var parts: [String] = [readableNodeText(node.text)]
+
+        if let task = node.task {
+            parts.append(task.checked ? "Aufgabe erledigt" : "Aufgabe offen")
+        }
+
+        let progress = taskProgress(in: doc, for: nodeId)
+        if progress.total > 0 {
+            parts.append("\(progress.done) von \(progress.total) erledigt")
+        }
+
+        if let note = node.note, !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            parts.append("Notiz")
+        }
+
+        if node.collapsed && !node.childIds.isEmpty {
+            parts.append("eingeklappt")
+            let hidden = hiddenDescendantCount(in: doc, for: nodeId)
+            if hidden > 0 {
+                parts.append("\(hidden) verborgen")
+            }
+        }
+
+        return parts.joined(separator: ", ")
+    }
+
+    /// Splits a tooltip like "Rückgängig (⌘Z)" into clean VoiceOver label "Rückgängig" and help "⌘Z" (S7-04).
+    public static func splitTooltip(_ tooltip: String) -> (label: String, shortcut: String?) {
+        let trimmed = tooltip.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasSuffix(")"),
+              let openIdx = trimmed.lastIndex(of: "("),
+              openIdx > trimmed.startIndex else {
+            return (trimmed, nil)
+        }
+        let before = trimmed[..<openIdx].trimmingCharacters(in: .whitespacesAndNewlines)
+        let innerStart = trimmed.index(after: openIdx)
+        let innerEnd = trimmed.index(before: trimmed.endIndex)
+        let inside = String(trimmed[innerStart..<innerEnd]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !before.isEmpty, !inside.isEmpty else {
+            return (trimmed, nil)
+        }
+        return (before, inside)
+    }
 }

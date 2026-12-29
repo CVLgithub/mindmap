@@ -57,14 +57,24 @@ final class CustomButton: NSView {
 
     var isEnabled: Bool = true {
         didSet {
-            alphaValue = isEnabled ? 1.0 : 0.42
+            alphaValue = isEnabled ? 1.0 : 0.38
+            setAccessibilityEnabled(isEnabled)
             applyColors()
         }
     }
 
     var isActive: Bool = false {
         didSet {
-            if isActive != oldValue { applyColors() }
+            if isActive != oldValue {
+                setAccessibilityValue(NSNumber(value: isActive ? 1 : 0))
+                applyColors()
+            }
+        }
+    }
+
+    override var toolTip: String? {
+        didSet {
+            applyTooltipAccessibility(toolTip)
         }
     }
 
@@ -146,8 +156,20 @@ final class CustomButton: NSView {
 
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
-        setAccessibilityLabel(tooltip ?? title ?? icon?.rawValue ?? "Schaltfläche")
+        setAccessibilityEnabled(isEnabled)
+        if let tooltip = tooltip {
+            applyTooltipAccessibility(tooltip)
+        } else {
+            setAccessibilityLabel(title ?? icon?.rawValue ?? "Schaltfläche")
+        }
         applyColors()
+    }
+
+    private func applyTooltipAccessibility(_ tooltip: String?) {
+        guard let tooltip = tooltip, !tooltip.isEmpty else { return }
+        let parts = MindmapOperations.splitTooltip(tooltip)
+        setAccessibilityLabel(parts.label)
+        setAccessibilityHelp(parts.shortcut)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
@@ -460,7 +482,8 @@ final class CustomToggleSwitch: NSView {
 
     var isEnabled: Bool = true {
         didSet {
-            alphaValue = isEnabled ? 1.0 : 0.45
+            alphaValue = isEnabled ? 1.0 : 0.38
+            setAccessibilityEnabled(isEnabled)
         }
     }
 
@@ -799,6 +822,7 @@ final class ColorSwatchView: NSView {
     var isEnabled: Bool = true {
         didSet {
             alphaValue = isEnabled ? 1.0 : 0.38
+            setAccessibilityEnabled(isEnabled)
         }
     }
     var onSelect: ((NodeColorId?) -> Void)?
