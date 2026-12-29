@@ -16,7 +16,7 @@ Alle Kontrastwerte in dieser Datei sind nach WCAG 2.x (relative Luminanz) berech
 
 **Ziel:** Ein ruhiger Lernplatz. Der Inhalt (Knoten, Formeln, Äste) ist das Einzige, was Farbe tragen darf. Alles andere tritt zurück.
 
-1. **Glas nur für Schwebendes, das man bedient.** Topbar, Aktionsleiste, Editor-Leiste, Seitenleiste (Desktop), Kontextleiste, Menüs, Sheets. Knoten, Listen, Karten, Papierkorb-Zeilen und Dialoginhalte sind deckend.
+1. **Glas nur für Schwebendes, das man bedient.** Topbar, Aktionsleiste, Editor-Leiste, Seitenleiste (Desktop), Kontextleiste, Sheets. Menüs sind deckend. Knoten, Listen, Karten, Papierkorb-Zeilen und Dialoginhalte sind deckend.
 2. **Kein Glas auf Glas.** Knöpfe auf einer Glasfläche bekommen eine Tönung (`--mm-glass-btn-*`), nie ein eigenes Material. Ein Menü, das aus einer Glasleiste aufgeht, ist eine eigene Fläche *neben* der Leiste, nicht in ihr.
 3. **Keine Verläufe, kein Schmuck.** Keine bunten Verläufe, keine Glanz-Texturen, keine Illustrationen, keine Emojis in der Oberfläche. Einzige erlaubte Verläufe: der Auslauf des Inhalts unter der Topbar (Abschnitt 4.7) und Schatten.
 4. **Keine Apple-Marken-Assets.** Keine SF Symbols, keine Apple-Icons, kein SF-Pro-Webfont. Icons: eigene Strich-Icons (24er-Raster, 1,5 px Strich, runde Enden). Im Web dürfen lokal mitgelieferte Lucide-SVGs (ISC-Lizenz) als Vorlage dienen. Schrift: `system-ui` und lokal mitgeliefertes Inter Variable.
@@ -25,6 +25,30 @@ Alle Kontrastwerte in dieser Datei sind nach WCAG 2.x (relative Luminanz) berech
 7. **Sprache:** Deutsch, Du-Form, kurze Beschriftungen (ein bis zwei Wörter), Verben im Infinitiv für Aktionen („Löschen“, „Wiederherstellen“), keine Ausrufezeichen. Zahlen deutsch formatiert („100 %“, „29.12.2026“).
 8. **Kontrast:** Jeder Text ≥ 4,5:1 auf seinem tatsächlichen Grund, in Hell und Dunkel. Äste, Rahmen von Bedienelementen und Fokusringe ≥ 3:1 gegen den Canvas. Dekorative Haarlinien sind ausgenommen.
 9. **Daumen zuerst:** Auf dem iPhone liegt alles Häufige im unteren Drittel. Jede Trefferfläche ist mindestens 44 × 44 px, auch wenn das sichtbare Element kleiner ist.
+
+### 1.1 Begriffe
+
+Kurze Form auf Knöpfen, lange Form in Menüs, Tooltips und Namen für VoiceOver. Gilt für Web und macOS.
+
+| Sache | Kurz / lang |
+|---|---|
+| Kind | „Kind“ / „Kind anlegen“ |
+| Alle Knoten darunter | „Unterknoten“, nur zum Zählen: „4 Unterknoten gelöscht“ |
+| Geschwister | „Daneben“ / „Daneben anlegen“; in der Hilfe „Daneben anlegen, darunter“ und „…, darüber“ |
+| Hauptast | „+ Ast“ / „Hauptast anlegen“ |
+| Verbindung | „Verbindung“ / „Querverbindung anlegen“ |
+| Kästchen | „Checkbox hinzufügen“ / „Checkbox entfernen“ |
+| Haken | „Erledigt“ / „Als erledigt markieren“, „Als offen markieren“ |
+| Einklappen | „Einklappen“ / „Ausklappen“ |
+| Verlauf | Befehl „Verlauf…“, Eintrag „Stand von 14:32“ |
+| Fassungen | „Dieses Gerät“ / „Andere Fassung“; „Diese behalten“, „Andere übernehmen“ |
+| Rechte Leiste | „Details“ |
+| Suche über alles | „In allen Mindmaps suchen“ |
+| Bild | „Bild hinzufügen“, Toast „Bild hinzugefügt“ |
+| Skizze | „Skizze zeichnen“, Toast „Skizze gespeichert“ |
+| Wegnehmen | „Löschen“ für Knoten und Bilder, „Entfernen“ für Verknüpfungen und Verbindungen |
+| Sicherung | „Sicherung aller Mindmaps“ |
+| Sammelname | „Mindmap“ |
 
 ---
 
@@ -95,7 +119,7 @@ Die `--rd-*`-Palette wird als `--mm-*` übernommen und für eine Zeichenfläche 
   --mm-topbar-height-touch: 44px;
   --mm-actionbar-height: 60px;   /* iPhone, Icon + Beschriftung */
   --mm-editorbar-height: 48px;
-  --mm-ctxbar-height: 36px;      /* Desktop-Kontextleiste am Knoten */
+  --mm-ctxbar-height: 36px;      /* Desktop-Kontextleiste, unten angedockt */
 
   /* ---------- Glas-Material (Web) ---------- */
   --mm-blur-bar: blur(20px) saturate(170%);
@@ -424,7 +448,7 @@ Herleitung (für spätere Farben gleich anwenden): Hell Fill = 9 % Farbe über W
 | Text | `--mm-node-root-text` | `--mm-branch-text` | `--mm-node-text` |
 | Schatten | `--mm-shadow-node` | `--mm-shadow-node` | `--mm-shadow-node` (Hover: `-hover`) |
 
-- **16 px ist die kleinste Knoten-Schrift.** Darunter zoomt iOS beim Fokus ins Feld. Der Editor hat exakt dieselbe Schriftgröße und Zeilenhöhe wie der Knoten, damit beim Wechsel nichts springt. Er übernimmt auch Breite und Umbruch vom angezeigten Text (unsichtbarer Spiegeltext in derselben Rasterzelle) und wächst nur mit dem Text. Die elternseitige Kante und die Formelleiste am Desktop bleiben beim Tippen stehen. Ausnahme: Formelknoten zeigen beim Bearbeiten den Quelltext und können ihre Größe dabei ändern.
+- **16 px ist die kleinste Knoten-Schrift.** Darunter zoomt iOS beim Fokus ins Feld. Der Editor hat exakt dieselbe Schriftgröße und Zeilenhöhe wie der Knoten, damit beim Wechsel nichts springt. Er übernimmt auch Breite und Umbruch vom angezeigten Text (unsichtbarer Spiegeltext in derselben Rasterzelle) und wächst nur mit dem Text. Die elternseitige Kante bleibt beim Tippen stehen. Formel-Bausteine und Live-Vorschau liegen am Desktop über der Kontextleiste (6.3), nie am Knoten. Ausnahme: Formelknoten zeigen beim Bearbeiten den Quelltext und können ihre Größe dabei ändern.
 - **Dynamisches Wachstum:** Breite = Inhalt + Padding, gedeckelt auf „Max. Breite Text“; darüber bricht Text um, die Höhe wächst. Enthält der Knoten eine Display-Formel (Etappe 2, KaTeX), gilt die größere Max-Breite; noch breitere Formeln scrollen im Knoten horizontal (`overflow-x: auto`, 4 px Scrollbar, kein Umbruch). Inline-Formeln verhalten sich wie Text. Größe per `ResizeObserver` messen; das Layout verschiebt die Geschwister mit `--mm-dur-normal` (`transform`, nicht `top/left`).
 - KaTeX-Vorbereitung: Formeln erben `color: currentColor`, Schriftgröße 1,05 em des Knotentexts, `line-height` für Display-Formeln 1,3, vertikales Padding im Knoten dann 10 px.
 - **Selektiert:** `box-shadow: 0 0 0 2px var(--mm-canvas), 0 0 0 4px var(--mm-node-selected-ring), <Knotenschatten>`. Unterknoten zusätzlich `--mm-node-selected-bg`. Mehrfachauswahl: gleicher Ring, ohne Fläche.
@@ -597,9 +621,9 @@ Beim Bearbeiten (Tastatur offen, `keyboardInset() > 80`):
 ││          │                                                                 │
 ││ ● Mech…  │                ( Canvas, volle Fensterfläche )                  │
 ││ ● Analy… │                      ┌──────────┐                                │
-││          │       [+ ⊕ ☐ ● ⌄ ⤳ ⋯]│  Knoten  │   ← Kontextleiste 36 hoch     │
+││          │                      │  Knoten  │                                │
 ││          │                      └──────────┘                                │
-││ 🗑 Papierkorb 3                                                            │
+││ 🗑 Papierkorb 3       [+ ⊕ ☐ ● ⌄ ⤳ fx ⋯]  ← Kontextleiste, fest            │
 │└──────────┘                                                                 │
 └────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -622,11 +646,15 @@ Zwei Glas-Kapseln `bar`, Höhe 40, Radius Pill, oben 12 px, Knöpfe 32 × 32, Ra
 
 ### 6.3 Kontextaktionen
 
-- **Kontextleiste** am gewählten Knoten: Glas `bar`, Höhe 36, Radius Pill, 10 px über dem Knoten (bei Platzmangel darunter), horizontal zentriert, Knöpfe 28 × 28 mit Tooltip (Name + Kürzel): Kind, Daneben, Erledigt, Farbe (öffnet Farbpopover mit 8 Tupfern 24 px + „Keine“), Einklappen, Verbindung, Mehr. Erscheint 120 ms nach der Auswahl, verschwindet beim Pan/Zoom und kommt 200 ms nach Ende wieder.
-- **Rechtsklick** auf Knoten: Kontextmenü (Glas `sheet`, Radius 12, Zeilen 28 px, 13 px, Kürzel rechts in `--mm-text-on-glass-secondary`) mit allen Aktionen, gruppiert: Bearbeiten / Struktur / Darstellung / Löschen.
-- **Inspektor** (optional, ⌥⌘I): Glas `panel`, rechts schwebend, 320 px, Radius 22, 12 px Rand. Inhalt: Notiz zum Knoten (deckendes Textfeld), Farbe, Checkbox, Erstellt/Geändert. Bei offenem Inspektor ist die Kontextleiste aus (Glaszahl).
+- **Kontextleiste**, fest unten mittig angedockt: Glas `bar`, Höhe 36, Radius Pill, 12 px über dem Fensterrand. Knöpfe 28 × 28 mit Tooltip (Name + Kürzel): Kind, Daneben, Erledigt, Farbe (Popover mit 8 Tupfern 24 px + „Keine“, öffnet nach oben), Einklappen, Verbindung, fx, Mehr (Menü nach oben).
+  - **Jeder Knopf behält seinen Platz.** Die Leiste steht immer da: ohne Auswahl, beim Bearbeiten, beim Verschieben und Zoomen, mit offenem Inspektor. Was gerade nicht geht, ist ausgegraut (Deckkraft 0,38, `aria-disabled` statt `disabled`, damit der Tastaturfokus bleibt), nie entfernt.
+  - **Beim Bearbeiten** nehmen Klicks in der Leiste dem Editor den Fokus nicht. „Kind“ und „Daneben“ übernehmen zuerst den Text; solange ein neuer Knoten leer ist, sind sie ausgegraut. „fx“ öffnet die Formel-Bausteine; Bausteine und Live-Vorschau erscheinen als deckende Fläche 8 px über der Leiste. Verdecken sie den bearbeiteten Knoten, rückt die Karte.
+  - **Lage:** Fenstermitte. Sie weicht nur so weit aus, dass sie Seitenleiste und Inspektor nicht berührt. Ist das Fenster dafür zu schmal, endet der Inspektor über der Leiste.
+  - „Einpassen“ und Sprünge zu Knoten rechnen die Leiste als belegte Fläche ein.
+- **Rechtsklick** auf Knoten: Kontextmenü (deckend, Radius 12, Zeilen 28 px, 13 px, Kürzel rechts in `--mm-text-on-glass-secondary`) mit allen Aktionen, gruppiert: Bearbeiten / Struktur / Darstellung / Löschen.
+- **Inspektor** (optional, ⌥⌘I): Glas `panel`, rechts schwebend, 320 px, Radius 22, 12 px Rand. Inhalt: Notiz zum Knoten (deckendes Textfeld), Farbe, Checkbox, Erstellt/Geändert.
 
-Glaszahl Desktop: Seitenleiste + Topbar (beide Kapseln = 1 Gruppe) + Kontextleiste = 3; mit Toast 4; mit Menü/Popover 5. Inspektor ersetzt die Kontextleiste.
+Glaszahl Desktop: Seitenleiste + Topbar (beide Kapseln = 1 Gruppe) + Kontextleiste = 3; mit Inspektor 4; mit Toast 5. Menüs, Popover, Suchleiste und die Formelfläche sind deshalb deckend (`--mm-glass-solid`), kein Glas.
 
 ### 6.4 Tastenkürzel
 
@@ -781,7 +809,7 @@ Glas `sheet`, Scrim `--mm-scrim`. Desktop: 760 × max. 640 px, Radius 24, Paddin
 
 ### 8.4 Toasts
 
-Glas `bar`, Kapsel 36 hoch (iPhone 44), Padding 0 / 16 px, Text 13/500 `--mm-text-on-glass`, Aktion als Textknopf 13/600 in `--mm-text-on-glass` mit Unterstreichung 1 px. iPhone: 8 px über der Aktionsleiste. Desktop: unten mittig, 16 px über dem Rand (Mac: über der Werkzeugleiste). Erscheinen: 94 → 100 %, 14 px Weg, 140 ms Blende. Dauer 4 s, mit Aktion 5 s, bei Hover/Fokus angehalten.
+Glas `bar`, Kapsel 36 hoch (iPhone 44), Padding 0 / 16 px, Text 13/500 `--mm-text-on-glass`, Aktion als Textknopf 13/600 in `--mm-text-on-glass` mit Unterstreichung 1 px. iPhone: 8 px über der Aktionsleiste. Desktop: mittig 10 px über der Kontextleiste, auch wenn sie ausgegraut ist; ohne Leiste (Startseite, Gliederung) 16 px über dem Rand (Mac: über der Werkzeugleiste). Höchstens zwei Zeilen. Erscheinen: 94 → 100 %, 14 px Weg, 140 ms Blende. Dauer 4 s, mit Aktion 5 s, bei Hover/Fokus angehalten. „Rückgängig“ im Toast gilt nur für die gemeldete Änderung: Bei der nächsten Änderung schließt er. Hinweise nach § 8.1 bleiben stehen.
 
 ---
 
@@ -793,7 +821,8 @@ Glas `bar`, Kapsel 36 hoch (iPhone 44), Padding 0 / 16 px, Text 13/500 `--mm-tex
 | Neuer Knoten | wächst aus dem Elternanschluss: Skalierung 0,85 → 1, Deckkraft 0 → 1, 260 ms `--mm-ease-spring` |
 | Umlayout der Geschwister | 260 ms `--mm-ease-out`, nur `transform` |
 | Einklappen | Kinder gleiten in den Elternknoten (Skalierung 0,6, Deckkraft 0), 260 ms; Badge blendet ein |
-| Leisten erscheinen / gehen | 180 ms, 12 px Weg |
+| Leisten erscheinen / gehen (iPhone) | 180 ms, 12 px Weg |
+| Kontextleiste am Desktop | steht fest, keine Bewegung |
 | Seitenleiste, Inspektor | 360 ms `--mm-ease-out` |
 | Knöpfe | Druck: Skalierung 0,96, 100 ms |
 

@@ -97,7 +97,9 @@ export interface MindmapCanvasProps {
   onNodeContextMenu: (nodeId: string, x: number, y: number) => void;
   onMeasuredSizes: (updates: Array<{ id: string; size: Size }>) => void;
   onZoomChange: (zoom: number) => void;
-  onInteractingChange: (interacting: boolean) => void;
+  onInteractingChange?: (interacting: boolean) => void;
+  /** Height of the bar docked at the bottom on desktop. */
+  getDockHeight: () => number;
   onCameraChange?: (camera: CameraState) => void;
 }
 
@@ -604,6 +606,7 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
       onMeasuredSizes,
       onZoomChange,
       onInteractingChange,
+      getDockHeight,
       onCameraChange,
     },
     ref,
@@ -669,11 +672,11 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
           interactEndTimerRef.current = null;
         }
         if (active) {
-          onInteractingChange(true);
+          onInteractingChange?.(true);
         } else {
           interactEndTimerRef.current = window.setTimeout(() => {
             interactEndTimerRef.current = null;
-            onInteractingChange(false);
+            onInteractingChange?.(false);
           }, 200);
         }
       },
@@ -689,9 +692,9 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
         left: sidebarOpen ? 240 + 24 + 48 : 48,
         right: inspectorOpen ? 316 + 48 : 48,
         top: 84,
-        bottom: 48,
+        bottom: 12 + getDockHeight() + 24,
       };
-    }, [inspectorOpen, isMobile, sidebarOpen]);
+    }, [getDockHeight, inspectorOpen, isMobile, sidebarOpen]);
 
     const fitView = useCallback(
       (animate = true, mode: 'fit-all' | 'initial' = 'fit-all') => {

@@ -340,7 +340,7 @@ export function CanvasSearchBar({
   if (!open) return null;
 
   return (
-    <div className="mm-canvas-search mm-glass" role="search">
+    <div className="mm-canvas-search mm-menu-surface" role="search">
       <IconSearch size={16} className="mm-canvas-search-icon" />
       <input
         ref={inputRef}

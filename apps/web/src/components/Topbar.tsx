@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { needsDecision, type SaveStatus } from '../state/mapSaver';
 import { SAVE_STATUS_LABEL, saveStatusHint } from '../state/saveStatusText';
 import type { ThemePreference } from '../state/storage';
+import { softDisabled } from '../utils/softDisabled';
 import { formatZoomPercent } from '../utils/format';
 import {
   IconChevronLeft,
@@ -517,8 +518,7 @@ export function Topbar({
           type="button"
           className="mm-glass-btn mm-glass-btn--circle"
           onMouseDown={keepEditorFocus}
-          onClick={onUndo}
-          disabled={!canUndo}
+          {...softDisabled(!canUndo, onUndo)}
           aria-label="Rückgängig"
           title="Rückgängig (⌘Z)"
         >
@@ -528,8 +528,7 @@ export function Topbar({
           type="button"
           className="mm-glass-btn mm-glass-btn--circle"
           onMouseDown={keepEditorFocus}
-          onClick={onRedo}
-          disabled={!canRedo}
+          {...softDisabled(!canRedo, onRedo)}
           aria-label="Wiederholen"
           title="Wiederholen (⇧⌘Z)"
         >
@@ -565,7 +564,7 @@ export function Topbar({
           </button>
           {zoomMenuOpen && (
             <div
-              className="mm-popover mm-glass--sheet mm-zoom-menu"
+              className="mm-popover mm-menu-surface mm-zoom-menu"
               role="menu"
               onClick={(e) => e.stopPropagation()}
             >
@@ -637,7 +636,7 @@ export function Topbar({
           </button>
           {themeMenuOpen && (
             <div
-              className="mm-popover mm-glass--sheet mm-theme-menu"
+              className="mm-popover mm-menu-surface mm-theme-menu"
               role="menu"
               onClick={(e) => e.stopPropagation()}
             >
@@ -690,7 +689,7 @@ export function Topbar({
           </button>
           {desktopMoreOpen && (
             <div
-              className="mm-popover mm-glass--sheet mm-desktop-more-menu"
+              className="mm-popover mm-menu-surface mm-desktop-more-menu"
               role="menu"
               onClick={(e) => e.stopPropagation()}
             >

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import type { MindmapNode, NodeColorId } from '@mindmap/core';
 import { BRANCH_COLORS, getBranchDotVar } from '../utils/format';
+import { softDisabled } from '../utils/softDisabled';
 import {
   IconAddChild,
   IconAddSibling,
@@ -20,65 +21,76 @@ import {
 } from './Icons';
 
 interface DesktopContextBarProps {
-  visible: boolean;
-  node: MindmapNode;
+  /** null: nothing is selected, the bar stays and is greyed out. */
+  node: MindmapNode | null;
   effectiveColor: NodeColorId | null;
   isRoot: boolean;
-  screenX: number;
-  screenY: number;
-  placeBelow: boolean;
+  /** False while a new node is still empty. */
+  canAdd: boolean;
+  /** A node is being edited, formula snippets can be inserted. */
+  editing: boolean;
+  formulaOpen: boolean;
   onAddChild: () => void;
   onAddSibling: () => void;
   onToggleChecked: () => void;
   onSetColor: (color: NodeColorId | null) => void;
   onToggleCollapse: () => void;
   onStartConnect: () => void;
+  onToggleFormula: () => void;
+  /** Bottom left corner of the menu in window coordinates. */
   onOpenContextMenu: (x: number, y: number) => void;
 }
 
+/** Docked at the bottom. Every button keeps its place, whatever is selected (DESIGN.md §6.3). */
 export function DesktopContextBar({
-  visible,
   node,
   effectiveColor,
   isRoot,
-  screenX,
-  screenY,
-  placeBelow,
+  canAdd,
+  editing,
+  formulaOpen,
   onAddChild,
   onAddSibling,
   onToggleChecked,
   onSetColor,
   onToggleCollapse,
   onStartConnect,
+  onToggleFormula,
   onOpenContextMenu,
-}: DesktopContextBarProps): React.ReactElement | null {
+}: DesktopContextBarProps): React.ReactElement {
   const [colorOpen, setColorOpen] = useState(false);
+  const nodeId = node?.id ?? null;
 
   useEffect(() => {
     setColorOpen(false);
-  }, [node.id, visible]);
+  }, [nodeId]);
 
-  if (!visible) return null;
+  useEffect(() => {
+    if (!colorOpen) return;
+    const close = () => setColorOpen(false);
+    window.addEventListener('click', close);
+    return () => window.removeEventListener('click', close);
+  }, [colorOpen]);
 
-  const isChecked = Boolean(node.task?.checked);
-  const hasChildren = node.childIds.length > 0;
+  const none = node === null;
+  const isChecked = Boolean(node?.task?.checked);
+  const hasChildren = Boolean(node && node.childIds.length > 0);
+  const collapsed = Boolean(node?.collapsed);
+  const checkedLabel = isChecked ? 'Als offen markieren' : 'Als erledigt markieren';
+  const collapseLabel = collapsed ? 'Ausklappen' : 'Einklappen';
 
   return (
     <div
       className="mm-ctxbar mm-glass"
-      style={{
-        left: `${screenX}px`,
-        top: `${screenY}px`,
-        transform: placeBelow ? 'translate(-50%, 0)' : 'translate(-50%, -100%)',
-      }}
       role="toolbar"
       aria-label="Knoten-Aktionen"
-      onPointerDown={(e) => e.stopPropagation()}
+      // Keeps the focus where it is: an open editor stays open, shortcuts keep working
+      onMouseDown={(e) => e.preventDefault()}
     >
       <button
         type="button"
         className="mm-ctxbar-btn"
-        onClick={onAddChild}
+        {...softDisabled(none || !canAdd, onAddChild)}
         aria-label="Kind anlegen"
         title="Kind anlegen (Tab)"
       >
@@ -87,18 +99,18 @@ export function DesktopContextBar({
       <button
         type="button"
         className="mm-ctxbar-btn"
-        onClick={onAddSibling}
+        {...softDisabled(none || !canAdd, onAddSibling)}
         aria-label="Daneben anlegen"
-        title="Geschwister anlegen (↵)"
+        title="Daneben anlegen (↵)"
       >
         <IconAddSibling size={16} />
       </button>
       <button
         type="button"
         className={`mm-ctxbar-btn${isChecked ? ' is-active' : ''}`}
-        onClick={onToggleChecked}
-        aria-label="Erledigt umschalten"
-        title="Erledigt umschalten (⌘↵)"
+        {...softDisabled(none, onToggleChecked)}
+        aria-label={checkedLabel}
+        title={`${checkedLabel} (⌘↵)`}
       >
         <IconCheckCircle size={16} />
       </button>
@@ -107,25 +119,23 @@ export function DesktopContextBar({
         <button
           type="button"
           className="mm-ctxbar-btn"
-          disabled={isRoot}
-          onClick={(e) => {
+          {...softDisabled(none || isRoot, (e) => {
             e.stopPropagation();
-            if (isRoot) return;
             setColorOpen((v) => !v);
-          }}
+          })}
           aria-label="Astfarbe wählen"
           aria-expanded={colorOpen}
-          title={isRoot ? 'Astfarbe (für Äste)' : 'Astfarbe (1–8, 0)'}
+          title={isRoot ? 'Astfarbe (nur für Äste)' : 'Astfarbe (1–8, 0)'}
         >
           <span
             className="mm-ctxbar-color-dot"
-            style={{ backgroundColor: getBranchDotVar(node.color ?? effectiveColor) }}
+            style={{ backgroundColor: getBranchDotVar(node?.color ?? effectiveColor) }}
           />
         </button>
 
-        {colorOpen && !isRoot && (
+        {colorOpen && node && !isRoot && (
           <div
-            className="mm-popover mm-glass--sheet mm-color-popover"
+            className="mm-popover mm-menu-surface mm-color-popover"
             role="radiogroup"
             aria-label="Astfarbe"
             onClick={(e) => e.stopPropagation()}
@@ -144,10 +154,7 @@ export function DesktopContextBar({
                   setColorOpen(false);
                 }}
               >
-                <span
-                  className="mm-color-dot-inner"
-                  style={{ backgroundColor: c.dotVar }}
-                />
+                <span className="mm-color-dot-inner" style={{ backgroundColor: c.dotVar }} />
               </button>
             ))}
             <button
@@ -171,37 +178,43 @@ export function DesktopContextBar({
       <button
         type="button"
         className="mm-ctxbar-btn"
-        disabled={!hasChildren}
-        onClick={onToggleCollapse}
-        aria-label={node.collapsed ? 'Ausklappen' : 'Einklappen'}
-        title={
-          !hasChildren
-            ? 'Keine Unterknoten'
-            : node.collapsed
-              ? 'Ausklappen (⌘→)'
-              : 'Einklappen (⌘←)'
-        }
+        {...softDisabled(!hasChildren, onToggleCollapse)}
+        aria-label={collapseLabel}
+        title={hasChildren ? `${collapseLabel} (${collapsed ? '⌘→' : '⌘←'})` : 'Keine Unterknoten'}
       >
-        {node.collapsed ? <IconExpand size={16} /> : <IconCollapse size={16} />}
+        {collapsed ? <IconExpand size={16} /> : <IconCollapse size={16} />}
       </button>
 
       <button
         type="button"
         className="mm-ctxbar-btn"
-        onClick={onStartConnect}
+        {...softDisabled(none, onStartConnect)}
         aria-label="Querverbindung anlegen"
-        title="Verbindung anlegen (⌘L)"
+        title="Querverbindung anlegen (⌘L)"
       >
         <IconLink size={16} />
       </button>
 
       <button
         type="button"
+        className={`mm-ctxbar-btn mm-ctxbar-btn--fx${editing && formulaOpen ? ' is-active' : ''}`}
+        {...softDisabled(!editing, onToggleFormula)}
+        aria-label="Formel-Bausteine"
+        aria-expanded={editing && formulaOpen}
+        title={editing ? 'Formel-Bausteine' : 'Formel-Bausteine (beim Bearbeiten)'}
+      >
+        fx
+      </button>
+
+      <button
+        type="button"
         className="mm-ctxbar-btn"
-        onClick={(e) => {
-          const rect = e.currentTarget.getBoundingClientRect();
-          onOpenContextMenu(rect.left, rect.bottom + 6);
-        }}
+        {...softDisabled(none, (e) => {
+          e.stopPropagation(); // this click would close the menu again
+          setColorOpen(false);
+          const bar = e.currentTarget.parentElement!.getBoundingClientRect();
+          onOpenContextMenu(e.currentTarget.getBoundingClientRect().left, bar.top - 8);
+        })}
         aria-label="Weitere Aktionen"
         title="Mehr"
       >
@@ -215,6 +228,8 @@ export function DesktopContextBar({
 export interface NodeContextMenuProps {
   x: number;
   y: number;
+  /** Opens upwards, y is its bottom edge. */
+  above: boolean;
   node: MindmapNode;
   isRoot: boolean;
   onClose: () => void;
@@ -236,6 +251,7 @@ export interface NodeContextMenuProps {
 export function NodeContextMenu({
   x,
   y,
+  above,
   node,
   isRoot,
   onClose,
@@ -272,8 +288,12 @@ export function NodeContextMenu({
 
   return (
     <div
-      className="mm-context-menu mm-glass--sheet"
-      style={{ left: `${clampedX}px`, top: `${clampedY}px` }}
+      className="mm-context-menu mm-menu-surface"
+      style={
+        above
+          ? { left: `${clampedX}px`, bottom: `${window.innerHeight - y}px`, maxHeight: `${y - 12}px` }
+          : { left: `${clampedX}px`, top: `${clampedY}px` }
+      }
       role="menu"
       onClick={(e) => e.stopPropagation()}
     >
@@ -346,7 +366,7 @@ export function NodeContextMenu({
         }}
       >
         <IconLink size={15} />
-        <span className="mm-menu-item-label">Verbindung</span>
+        <span className="mm-menu-item-label">Querverbindung anlegen</span>
         <span className="mm-menu-shortcut">⌘L</span>
       </button>
 
@@ -363,7 +383,7 @@ export function NodeContextMenu({
       >
         <IconCheckCircle size={15} />
         <span className="mm-menu-item-label">
-          {node.task?.checked ? 'Unerledigt' : 'Erledigt'}
+          {node.task?.checked ? 'Als offen markieren' : 'Als erledigt markieren'}
         </span>
         <span className="mm-menu-shortcut">⌘↵</span>
       </button>
@@ -391,7 +411,7 @@ export function NodeContextMenu({
         }}
       >
         <IconInspector size={15} />
-        <span className="mm-menu-item-label">Details & Notiz</span>
+        <span className="mm-menu-item-label">Details</span>
         <span className="mm-menu-shortcut">⌥⌘I</span>
       </button>
 
@@ -407,7 +427,7 @@ export function NodeContextMenu({
         }}
       >
         <IconImage size={15} />
-        <span className="mm-menu-item-label">Bild anhängen</span>
+        <span className="mm-menu-item-label">Bild hinzufügen</span>
       </button>
       <button
         type="button"

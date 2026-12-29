@@ -52,6 +52,7 @@ import {
   outlineArrowKey,
 } from './state/treeSelection';
 import { JUMP_MIN_ZOOM } from './utils/camera';
+import { DOCK_BAR_HEIGHT, placeDock } from './utils/dock';
 import { StartScreen } from './components/StartScreen';
 import { TrashView } from './components/TrashView';
 import { Sidebar } from './components/Sidebar';
@@ -181,12 +182,9 @@ export function App(): React.ReactElement {
     nodeId: string;
     x: number;
     y: number;
+    above?: boolean;
   } | null>(null);
   const [zoom, setZoom] = useState<number>(1);
-  const [canvasInteracting, setCanvasInteracting] = useState<boolean>(false);
-  const [ctxBarDelayedVisible, setCtxBarDelayedVisible] = useState<boolean>(false);
-  const [cameraTick, setCameraTick] = useState<number>(0);
-  const handleCameraChange = useCallback(() => setCameraTick((t) => t + 1), []);
   const [openFocusNodeId, setOpenFocusNodeId] = useState<string | null>(null);
 
   // In-map Search state (⌘F)
@@ -908,32 +906,6 @@ export function App(): React.ReactElement {
     [connectFromId, dismissToast, session, showToast],
   );
 
-  // Delayed appearance (120ms) for Desktop Context Bar (DESIGN.md §6.3)
-  useEffect(() => {
-    if (
-      isMobile ||
-      !selectedNode ||
-      editingNodeId !== null ||
-      canvasInteracting ||
-      inspectorOpen ||
-      connectFromId !== null
-    ) {
-      setCtxBarDelayedVisible(false);
-      return;
-    }
-    const t = window.setTimeout(() => {
-      setCtxBarDelayedVisible(true);
-    }, 120);
-    return () => window.clearTimeout(t);
-  }, [
-    canvasInteracting,
-    connectFromId,
-    editingNodeId,
-    inspectorOpen,
-    isMobile,
-    selectedNode,
-  ]);
-
   // Search matches inside active map
   const searchMatches = useMemo(
     () => (activeDoc ? findNodes(activeDoc, searchQuery) : []),
@@ -1352,55 +1324,47 @@ export function App(): React.ReactElement {
     viewMode,
   ]);
 
-  // Compute screen coordinates for Desktop Context Bar
-  const contextBarPos = useMemo(() => {
-    void cameraTick;
-    if (!ctxBarDelayedVisible || !selectedNode || !canvasRef.current) return null;
-    const rect = canvasRef.current.getNodeScreenRect(selectedNode.id);
-    if (!rect) return null;
-    const placeBelow = rect.top < 112;
-    return {
-      x: Math.max(140, Math.min(window.innerWidth - 140, rect.centerX)),
-      y: placeBelow ? rect.bottom + 10 : rect.top - 10,
-      placeBelow,
-    };
-  }, [cameraTick, ctxBarDelayedVisible, selectedNode]);
+  // ---------- Bar docked at the bottom on desktop (DESIGN.md §6.3) ----------
+  const dock = placeDock(viewportWidth, sidebarOpen, inspectorOpen);
+  const dockVisible = !isMobile && view === 'map' && viewMode === 'mindmap' && activeDoc !== null;
+  const formulaPreviewOpen = editingNodeId !== null && hasUnescapedDollar(editingDraft);
+  const formulaPanelOpen = formulaPreviewOpen || (editingNodeId !== null && desktopFormulaBarOpen);
+  const dockElementRef = useRef<HTMLDivElement | null>(null);
+  const getDockHeight = useCallback(
+    () => dockElementRef.current?.offsetHeight ?? DOCK_BAR_HEIGHT,
+    [],
+  );
 
-  // Compute screen coordinates for Desktop Formula Dock while editing
-  const editorDockStartRef = useRef<{ nodeId: string; halfWidth: number } | null>(null);
-  const desktopEditorDockPos = useMemo(() => {
-    void cameraTick;
-    if (isMobile || !editingNodeId || !activeDoc || !canvasRef.current) return null;
-    const rect = canvasRef.current.getNodeScreenRect(editingNodeId, activeDoc);
-    if (!rect) return null;
-    // The node grows away from its parent while typing. Keep the dock where it was when editing started.
-    if (editorDockStartRef.current?.nodeId !== editingNodeId) {
-      editorDockStartRef.current = {
-        nodeId: editingNodeId,
-        halfWidth: rect.centerX - rect.left,
-      };
-    }
-    const { halfWidth } = editorDockStartRef.current;
-    const node = activeDoc.nodes[editingNodeId];
-    const x = !node?.parentId
-      ? rect.centerX
-      : node.side === 'left'
-        ? rect.right - halfWidth
-        : rect.left + halfWidth;
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const placeAbove = spaceBelow < 170 && rect.top > 180;
-    return {
-      x: Math.max(220, Math.min(window.innerWidth - 220, x)),
-      y: placeAbove ? rect.top - 12 : rect.bottom + 12,
-      placeAbove,
+  useEffect(() => {
+    const el = dockElementRef.current;
+    const root = document.documentElement;
+    if (!dockVisible || !el) return;
+    const observer = new ResizeObserver(() => {
+      root.style.setProperty('--mm-dock-height', `${el.offsetHeight}px`);
+      // The formula panel must not cover the node it belongs to
+      const nodeId = editingNodeIdRef.current;
+      if (nodeId && el.offsetHeight > DOCK_BAR_HEIGHT) canvasRef.current?.panToNode(nodeId);
+    });
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty('--mm-dock-height');
     };
-  }, [activeDoc, cameraTick, editingNodeId, isMobile]);
+  }, [dockVisible]);
 
   const contextMenuNode =
     contextMenu && activeDoc ? activeDoc.nodes[contextMenu.nodeId] ?? null : null;
 
   return (
-    <div className="mm-app">
+    <div
+      className={`mm-app${dockVisible ? ' has-dock' : ''}${dock.inspectorAbove ? ' is-dock-below-inspector' : ''}`}
+      style={
+        {
+          '--mm-dock-x': `${dock.centerX}px`,
+          '--mm-dock-max-width': `${dock.maxWidth}px`,
+        } as React.CSSProperties
+      }
+    >
       {view === 'home' && (
         <StartScreen
           maps={maps}
@@ -1532,8 +1496,7 @@ export function App(): React.ReactElement {
                   }}
                   onMeasuredSizes={session.applyMeasuredSizes}
                   onZoomChange={setZoom}
-                  onInteractingChange={setCanvasInteracting}
-                  onCameraChange={handleCameraChange}
+                  getDockHeight={getDockHeight}
                 />
               ) : (
                 <OutlineView
@@ -1665,26 +1628,53 @@ export function App(): React.ReactElement {
                 }}
               />
 
-              {/* Desktop Context Bar above selected node (hidden when Inspector open -> <= 5 glass) */}
-              {!isMobile && viewMode === 'mindmap' && selectedNode && contextBarPos && (
-                <DesktopContextBar
-                  visible={ctxBarDelayedVisible}
-                  node={selectedNode}
-                  effectiveColor={selectedEffectiveColor}
-                  isRoot={isRootSelected}
-                  screenX={contextBarPos.x}
-                  screenY={contextBarPos.y}
-                  placeBelow={contextBarPos.placeBelow}
-                  onAddChild={() => handleAddChild(selectedNode.id)}
-                  onAddSibling={() => handleAddSibling('after')}
-                  onToggleChecked={() => session.toggleTaskCheckedFlag(selectedNode.id)}
-                  onSetColor={(c) => handleSetColor(selectedNode.id, c)}
-                  onToggleCollapse={() => session.toggleCollapseNode(selectedNode.id)}
-                  onStartConnect={() => handleStartConnect(selectedNode.id)}
-                  onOpenContextMenu={(x, y) =>
-                    setContextMenu({ nodeId: selectedNode.id, x, y })
-                  }
-                />
+              {/* Desktop: bar docked at the bottom, formula snippets and preview right above it */}
+              {dockVisible && (
+                <div ref={dockElementRef} className="mm-dock">
+                  {formulaPanelOpen && (
+                    <div
+                      className="mm-dock-panel mm-menu-surface"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onPointerDown={(e) => e.preventDefault()}
+                    >
+                      {formulaPreviewOpen && <FormulaLivePreview draft={editingDraft} compact />}
+                      {desktopFormulaBarOpen && (
+                        <FormulaToolbar
+                          compact
+                          onInsert={(snippet) => canvasRef.current?.insertFormulaSnippet(snippet)}
+                        />
+                      )}
+                    </div>
+                  )}
+                  <DesktopContextBar
+                    node={selectedNode}
+                    effectiveColor={selectedEffectiveColor}
+                    isRoot={isRootSelected}
+                    canAdd={
+                      editingNodeId === null || newNodeRef.current === null || editingDraft.trim() !== ''
+                    }
+                    editing={editingNodeId !== null}
+                    formulaOpen={desktopFormulaBarOpen}
+                    onAddChild={() => handleAddChild()}
+                    onAddSibling={() => handleAddSibling('after')}
+                    onToggleChecked={() => {
+                      if (selectedNode) session.toggleTaskCheckedFlag(selectedNode.id);
+                    }}
+                    onSetColor={(c) => {
+                      if (selectedNode) handleSetColor(selectedNode.id, c);
+                    }}
+                    onToggleCollapse={() => {
+                      if (selectedNode) session.toggleCollapseNode(selectedNode.id);
+                    }}
+                    onStartConnect={() => {
+                      if (selectedNode && commitActiveEditIfAny()) handleStartConnect(selectedNode.id);
+                    }}
+                    onToggleFormula={() => setDesktopFormulaBarOpen((v) => !v)}
+                    onOpenContextMenu={(x, y) => {
+                      if (selectedNode) setContextMenu({ nodeId: selectedNode.id, x, y, above: true });
+                    }}
+                  />
+                </div>
               )}
 
               {/* Desktop Right-click Context Menu */}
@@ -1692,6 +1682,7 @@ export function App(): React.ReactElement {
                 <NodeContextMenu
                   x={contextMenu.x}
                   y={contextMenu.y}
+                  above={contextMenu.above ?? false}
                   node={contextMenuNode}
                   isRoot={contextMenuNode.id === activeDoc.rootId}
                   onClose={() => setContextMenu(null)}
@@ -1699,7 +1690,7 @@ export function App(): React.ReactElement {
                   onAddChild={() => handleAddChild(contextMenuNode.id)}
                   onAddSibling={() => {
                     setSelectedNodeId(contextMenuNode.id);
-                    handleAddSibling('after');
+                    handleAddSibling('after', contextMenuNode.id);
                   }}
                   onToggleTask={() => session.toggleNodeTaskFlag(contextMenuNode.id)}
                   onToggleChecked={() =>
@@ -1811,47 +1802,6 @@ export function App(): React.ReactElement {
                   onOpenSearch={() => setSearchOpen(true)}
                 />
               )}
-
-              {/* Desktop Floating Formula Dock & Live Preview while editing */}
-              {!isMobile &&
-                viewMode === 'mindmap' &&
-                editingNodeId !== null &&
-                desktopEditorDockPos && (
-                  <div
-                    className={`mm-desktop-editor-dock${desktopEditorDockPos.placeAbove ? ' is-above' : ''}`}
-                    style={{
-                      left: `${desktopEditorDockPos.x}px`,
-                      top: `${desktopEditorDockPos.y}px`,
-                    }}
-                    onMouseDown={(e) => e.preventDefault()}
-                    onPointerDown={(e) => e.preventDefault()}
-                  >
-                    {hasUnescapedDollar(editingDraft) && (
-                      <FormulaLivePreview draft={editingDraft} />
-                    )}
-                    <div className="mm-desktop-formula-bar mm-glass">
-                      <button
-                        type="button"
-                        className={`mm-formula-fx-toggle${desktopFormulaBarOpen ? ' is-active' : ''}`}
-                        onMouseDown={(e) => e.preventDefault()}
-                        onPointerDown={(e) => e.preventDefault()}
-                        onClick={() => setDesktopFormulaBarOpen((v) => !v)}
-                        aria-expanded={desktopFormulaBarOpen}
-                        title="Formel-Bausteine ein-/ausblenden"
-                      >
-                        fx
-                      </button>
-                      {desktopFormulaBarOpen && (
-                        <FormulaToolbar
-                          compact
-                          onInsert={(snippet) =>
-                            canvasRef.current?.insertFormulaSnippet(snippet)
-                          }
-                        />
-                      )}
-                    </div>
-                  </div>
-                )}
 
               {/* Mobile Floating Editor Bar above Virtual Keyboard */}
               {isMobile && viewMode === 'mindmap' && (

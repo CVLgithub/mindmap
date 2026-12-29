@@ -153,7 +153,7 @@ export function StartScreen({
           </button>
 
           {rowMenuActive && (
-            <div className="mm-popover mm-glass--sheet mm-list-row-menu" role="menu">
+            <div className="mm-popover mm-menu-surface mm-list-row-menu" role="menu">
               <button
                 type="button"
                 role="menuitem"
@@ -229,7 +229,7 @@ export function StartScreen({
               </button>
               {menuOpen && (
                 <div
-                  className="mm-popover mm-glass--sheet mm-home-menu"
+                  className="mm-popover mm-menu-surface mm-home-menu"
                   role="menu"
                   onClick={(e) => e.stopPropagation()}
                 >

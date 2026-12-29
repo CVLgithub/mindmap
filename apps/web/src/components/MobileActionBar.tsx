@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import type { MindmapNode, NodeColorId } from '@mindmap/core';
 import { BRANCH_COLORS } from '../utils/format';
+import { softDisabled } from '../utils/softDisabled';
 import {
   IconAddChild,
   IconAddSibling,
@@ -116,8 +117,7 @@ export function MobileActionBar({
           <button
             type="button"
             className="mm-actionbar-icon-only"
-            onClick={onUndo}
-            disabled={!canUndo}
+            {...softDisabled(!canUndo, onUndo)}
             aria-label="Rückgängig"
           >
             <IconUndo size={20} />
@@ -125,8 +125,7 @@ export function MobileActionBar({
           <button
             type="button"
             className="mm-actionbar-icon-only"
-            onClick={onRedo}
-            disabled={!canRedo}
+            {...softDisabled(!canRedo, onRedo)}
             aria-label="Wiederholen"
           >
             <IconRedo size={20} />
