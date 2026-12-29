@@ -1148,18 +1148,19 @@ final class MainWindowController: NSWindowController,
         commitPendingEdits()
         guard let win = window else { return }
         let panel = NSOpenPanel()
-        panel.title = "Markdown-Liste importieren"
+        panel.message = "Markdown- oder Textdatei importieren"
         panel.allowedFileTypes = ["md", "markdown", "txt"]
         panel.beginSheetModal(for: win) { [weak self] response in
-            guard response == .OK, let url = panel.url, let text = try? String(contentsOf: url, encoding: .utf8) else { return }
-            let fallbackTitle = url.deletingPathExtension().lastPathComponent
-            let doc = ImportExport.parseMarkdownToMindmap(text, title: nil)
-            var finalDoc = doc
-            if finalDoc.title == "Importierte Mindmap" && !fallbackTitle.isEmpty {
-                finalDoc.title = fallbackTitle
+            guard let self = self, response == .OK, let url = panel.url else { return }
+            guard let data = try? Data(contentsOf: url),
+                  let text = ImportExport.decodeTextData(data) else {
+                self.toastView.show(message: ImportExport.ImportError.unreadableText.localizedDescription)
+                return
             }
-            self?.state.importDocument(finalDoc) { [weak self] _ in
-                self?.fitCanvasToVisibleArea()
+            let fallbackTitle = url.deletingPathExtension().lastPathComponent
+            let doc = ImportExport.parseMarkdownToMindmap(text, title: fallbackTitle.isEmpty ? nil : fallbackTitle)
+            self.state.importDocument(doc) { [weak self] _ in
+                self?.canvasView.applyInitialView(insets: self?.visibleCanvasInsets() ?? NSEdgeInsets())
             }
         }
     }
@@ -1168,17 +1169,26 @@ final class MainWindowController: NSWindowController,
         commitPendingEdits()
         guard let win = window else { return }
         let panel = NSOpenPanel()
-        panel.title = "Freeplane-Mindmap (.mm) importieren"
+        panel.message = "Freeplane-Mindmap (.mm) importieren"
         panel.allowedFileTypes = ["mm", "xml"]
         panel.beginSheetModal(for: win) { [weak self] response in
-            guard response == .OK, let url = panel.url, let xml = try? String(contentsOf: url, encoding: .utf8) else { return }
+            guard let self = self, response == .OK, let url = panel.url else { return }
+            guard let data = try? Data(contentsOf: url),
+                  let xml = ImportExport.decodeTextData(data) else {
+                self.toastView.show(message: ImportExport.ImportError.unreadableText.localizedDescription)
+                return
+            }
+            let fallbackTitle = url.deletingPathExtension().lastPathComponent
             do {
-                let doc = try ImportExport.importFromFreeplaneXml(xml)
-                self?.state.importDocument(doc) { [weak self] _ in
-                    self?.fitCanvasToVisibleArea()
+                let result = try ImportExport.importFromFreeplaneXmlWithReport(
+                    xml,
+                    title: fallbackTitle.isEmpty ? nil : fallbackTitle
+                )
+                self.state.importDocument(result.document, skippedCount: result.skippedLinks) { [weak self] _ in
+                    self?.canvasView.applyInitialView(insets: self?.visibleCanvasInsets() ?? NSEdgeInsets())
                 }
             } catch {
-                self?.toastView.show(message: error.localizedDescription)
+                self.toastView.show(message: error.localizedDescription)
             }
         }
     }

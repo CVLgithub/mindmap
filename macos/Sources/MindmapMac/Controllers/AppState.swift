@@ -1368,16 +1368,25 @@ final class AppState {
         }
     }
 
-    func importDocument(_ doc: MindmapDocument, completion: ((MindmapDocument) -> Void)? = nil) {
+    func importDocument(_ doc: MindmapDocument, skippedCount: Int = 0, completion: ((MindmapDocument) -> Void)? = nil) {
         sendOpenChanges()
         openRequest += 1
         openingMapId = nil
         let request = openRequest
+        let toastText: (MindmapDocument) -> String = { created in
+            let count = created.nodes.count
+            let base = "„\(created.title)“ importiert, \(count) Knoten"
+            if skippedCount > 0 {
+                let what = skippedCount == 1 ? "1 Querverbindung übersprungen" : "\(skippedCount) Querverbindungen übersprungen"
+                return "\(base) (\(what))"
+            }
+            return base
+        }
         if isDemoMode {
             let stored = demoStore.importMap(doc)
             mapSummaries = demoStore.listMaps()
             setCurrentDocument(stored, resetHistory: true)
-            postToast(message: "„\(stored.title)“ importiert", actionTitle: nil, action: nil)
+            postToast(message: toastText(stored), actionTitle: nil, action: nil)
             notifyChange()
             completion?(stored)
             return
@@ -1388,7 +1397,7 @@ final class AppState {
             case .success(let created):
                 if self.openRequest == request { self.showFromServer(created) }
                 self.loadLists()
-                self.postToast(message: "„\(created.title)“ importiert", actionTitle: nil, action: nil)
+                self.postToast(message: toastText(created), actionTitle: nil, action: nil)
                 self.notifyChange()
                 completion?(created)
             case .failure(let error):
