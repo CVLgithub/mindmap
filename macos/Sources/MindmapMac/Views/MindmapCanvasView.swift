@@ -92,6 +92,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     private var paperlessChipRects: [(link: PaperlessLink, rect: CGRect)] = []
 
     private var trackingArea: NSTrackingArea?
+    private var glassObserver: GlassObserver?
     /// Built lazily on demand for VoiceOver and cleared on state/camera changes (zero cost when off, S7-04).
     private var cachedAccessibilityRows: [CanvasNodeAccessibilityElement]?
 
@@ -99,6 +100,9 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         super.init(frame: frameRect)
         wantsLayer = true
         layerContentsRedrawPolicy = .onSetNeedsDisplay
+        glassObserver = GlassObserver { [weak self] in
+            self?.needsDisplay = true
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
@@ -503,7 +507,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             let completed = MindmapOperations.isSubtreeCompleted(in: document, nodeId: id)
             let highContrast = GlassEnvironment.shared.isHighContrast
             let isDarkCanvas = MindmapTheme.isDark(effectiveAppearance)
-            let doneAlpha: CGFloat = highContrast ? 1.0 : (isDarkCanvas ? 0.70 : 0.85)
+            let doneAlpha: Double = highContrast ? 1.0 : (isDarkCanvas ? 0.70 : 0.85)
             let strokeColor = completed ? branchTokens.line.withAlpha(doneAlpha) : branchTokens.line
 
             let baseWidth: CGFloat = (depth == 1) ? 3.0 : (depth == 2 ? 2.0 : 1.5)
@@ -1927,11 +1931,11 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         buildAccessibilityRowsIfNeeded()
     }
 
-    override func accessibilityRows() -> [NSAccessibilityElement]? {
+    override func accessibilityRows() -> [Any]? {
         buildAccessibilityRowsIfNeeded()
     }
 
-    override func accessibilitySelectedRows() -> [NSAccessibilityElement]? {
+    override func accessibilitySelectedRows() -> [Any]? {
         guard let selId = selectedNodeId else { return [] }
         return buildAccessibilityRowsIfNeeded().filter { $0.nodeId == selId }
     }

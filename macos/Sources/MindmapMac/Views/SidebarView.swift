@@ -468,7 +468,7 @@ private final class SidebarEmptyTrashRowView: NSView {
     private let button: CustomButton
 
     init(onEmpty: @escaping () -> Void) {
-        button = CustomButton(title: "Papierkorb leeren…", style: .danger, cornerRadius: 9, onClick: onEmpty)
+        button = CustomButton(title: "Papierkorb leeren…", style: .pillDanger, cornerRadius: 9, onClick: onEmpty)
         super.init(frame: .zero)
         button.horizontalPadding = 10
         addSubview(button)

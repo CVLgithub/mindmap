@@ -164,6 +164,7 @@ final class GlassEnvironment: NSObject {
     private static let glassWantedKey = "de.cvl.mindmap-mac.glassWanted"
 
     private(set) var mode: GlassMode = .glass
+    var isHighContrast: Bool { mode == .highContrast }
 
     var isWanted: Bool {
         didSet {

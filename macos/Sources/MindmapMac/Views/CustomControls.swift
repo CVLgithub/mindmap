@@ -991,28 +991,6 @@ private final class TrafficLightDot: NSView {
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override var acceptsFirstResponder: Bool { isEnabled && NSApp.isFullKeyboardAccessEnabled }
-    override var canBecomeKeyView: Bool { isEnabled && NSApp.isFullKeyboardAccessEnabled }
-
-    override func becomeFirstResponder() -> Bool {
-        isKeyboardFocused = true
-        applyColors()
-        return true
-    }
-
-    override func resignFirstResponder() -> Bool {
-        isKeyboardFocused = false
-        applyColors()
-        return true
-    }
-
-    override func keyDown(with event: NSEvent) {
-        if isEnabled && event.keyCode == 49 { // Space activates focused button (S6-05)
-            triggerAction()
-            return
-        }
-        super.keyDown(with: event)
-    }
 
     override func mouseDown(with event: NSEvent) {
         isPressed = true

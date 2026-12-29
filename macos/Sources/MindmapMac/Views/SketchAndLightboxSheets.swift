@@ -464,7 +464,7 @@ final class SketchSheetController: NSWindowController {
             btn.heightAnchor.constraint(equalToConstant: 28).isActive = true
         }
 
-        drawingView.layer?.borderColor = palette.borderMedium.cgColor
+        drawingView.layer?.borderColor = MindmapTheme.palette(for: panel.effectiveAppearance).borderMedium.cgColor
         drawingView.translatesAutoresizingMaskIntoConstraints = false
         drawingView.onStrokesChanged = { [weak self] in self?.refreshToolStates() }
 
@@ -472,7 +472,7 @@ final class SketchSheetController: NSWindowController {
         saveBtn.toolTip = "Skizze speichern (⌘↩)"
         saveBtn.onClick = { [weak self] in self?.save() }
         problemLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
-        problemLabel.textColor = palette.textOnGlass.nsColor
+        problemLabel.textColor = MindmapTheme.textOnGlass
         problemLabel.yieldToLayout()
         problemLabel.isSelectable = false
         problemLabel.translatesAutoresizingMaskIntoConstraints = false
