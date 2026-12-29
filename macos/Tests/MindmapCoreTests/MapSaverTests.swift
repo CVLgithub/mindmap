@@ -821,3 +821,56 @@ final class MapListTests: XCTestCase {
         XCTAssertEqual(ImportExport.fileName(for: "Mechanik", extension: "mm") { taken.contains($0) }, "Mechanik 3.mm")
     }
 }
+
+// MARK: - Copies for reading without connection
+
+final class MapCacheTests: XCTestCase {
+    private var folder: URL!
+
+    override func setUp() {
+        super.setUp()
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("cache-\(UUID().uuidString)")
+    }
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: folder)
+        super.tearDown()
+    }
+
+    func testMapsAndListSurviveARestartPerServer() {
+        let cache = MapCache(directoryURL: folder, server: "https://eins.example")
+        XCTAssertNil(cache.loadList())
+        let doc = MindmapOperations.createMindmap(id: "a", title: "Mechanik")
+        cache.save(doc)
+        cache.saveList([MapSummary(doc)])
+        cache.waitUntilWritten()
+
+        let next = MapCache(directoryURL: folder, server: "https://eins.example/")
+        XCTAssertEqual(next.load(mapId: "a"), doc)
+        XCTAssertEqual(next.loadList()?.map { $0.title }, ["Mechanik"])
+        XCTAssertNil(MapCache(directoryURL: folder, server: "https://zwei.example").load(mapId: "a"))
+    }
+
+    func testMapsThatAreGoneAreForgotten() {
+        let cache = MapCache(directoryURL: folder, server: "https://eins.example")
+        let a = MindmapOperations.createMindmap(id: "a", title: "A")
+        let b = MindmapOperations.createMindmap(id: "b", title: "B")
+        cache.save(a)
+        cache.save(b)
+        cache.saveList([MapSummary(b)])
+        XCTAssertEqual(cache.mapIds, ["b"])
+        XCTAssertNil(cache.load(mapId: "a"))
+        cache.waitUntilWritten()
+        XCTAssertEqual(MapCache(directoryURL: folder, server: "https://eins.example").mapIds, ["b"])
+    }
+
+    func testDamagedCopyIsIgnored() throws {
+        let cache = MapCache(directoryURL: folder, server: "https://eins.example")
+        cache.save(MindmapOperations.createMindmap(id: "a", title: "A"))
+        cache.waitUntilWritten()
+        let file = folder.appendingPathComponent(LocalStorage.folderName(server: "https://eins.example"))
+            .appendingPathComponent("a.map.json")
+        try Data("{".utf8).write(to: file)
+        XCTAssertNil(cache.load(mapId: "a"))
+    }
+}
