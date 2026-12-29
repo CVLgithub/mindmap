@@ -792,6 +792,14 @@ export function addCrossLink(
   if (fromId === toId) {
     throw new Error('Cannot create a cross-link from a node to itself.');
   }
+  const duplicate = doc.crossLinks.some(
+    (l) =>
+      (l.fromId === fromId && l.toId === toId) ||
+      (l.fromId === toId && l.toId === fromId),
+  );
+  if (duplicate) {
+    throw new Error('A cross-link between these nodes already exists.');
+  }
 
   const timestamp = nowIso(options.now);
   let linkId = options.id ?? generateId('link');

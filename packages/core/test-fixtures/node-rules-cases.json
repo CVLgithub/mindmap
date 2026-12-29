@@ -1,0 +1,107 @@
+{
+  "description": "Shared node-rule fixtures verified identically by packages/core (TypeScript) and MindmapCore (Swift).",
+  "cases": [
+    {
+      "name": "root_collapse_and_reopen",
+      "initialTitle": "Mechanik",
+      "steps": [
+        { "op": "addChild", "parent": "root", "id": "a", "text": "Kinematik" },
+        { "op": "addChild", "parent": "a", "id": "a1", "text": "Geschwindigkeit" },
+        { "op": "setCollapsed", "node": "root", "collapsed": true }
+      ],
+      "expect": {
+        "visibleIds": ["root"],
+        "rootCollapsed": true
+      },
+      "after": [
+        { "op": "toggleCollapse", "node": "root" }
+      ],
+      "expectAfter": {
+        "visibleIds": ["root", "a", "a1"],
+        "rootCollapsed": false
+      }
+    },
+    {
+      "name": "root_rename_preserves_custom_map_title",
+      "initialTitle": "Experimentalphysik I",
+      "steps": [
+        { "op": "setMapTitle", "title": "Prüfungsvorbereitung" },
+        { "op": "renameNode", "node": "root", "text": "Mechanik" }
+      ],
+      "expect": {
+        "mapTitle": "Prüfungsvorbereitung",
+        "nodeTexts": { "root": "Mechanik" }
+      }
+    },
+    {
+      "name": "color_allowed_on_root_and_clearable",
+      "initialTitle": "Optik",
+      "steps": [
+        { "op": "setNodeColor", "node": "root", "color": "blue" }
+      ],
+      "expect": {
+        "nodeColors": { "root": "blue" }
+      },
+      "after": [
+        { "op": "setNodeColor", "node": "root", "color": null }
+      ],
+      "expectAfter": {
+        "nodeColors": { "root": null }
+      }
+    },
+    {
+      "name": "duplicate_crosslink_rejected_both_directions",
+      "initialTitle": "Thermodynamik",
+      "steps": [
+        { "op": "addChild", "parent": "root", "id": "a", "text": "Entropie" },
+        { "op": "addChild", "parent": "root", "id": "b", "text": "Enthalpie" },
+        { "op": "addCrossLink", "from": "a", "to": "b", "label": "zusammen", "expectSuccess": true },
+        { "op": "addCrossLink", "from": "a", "to": "b", "label": "doppelt", "expectSuccess": false },
+        { "op": "addCrossLink", "from": "b", "to": "a", "label": "rückwärts", "expectSuccess": false }
+      ],
+      "expect": {
+        "crossLinkCount": 1
+      }
+    },
+    {
+      "name": "delete_subtree_cleans_crosslinks_and_protects_root",
+      "initialTitle": "Elektrodynamik",
+      "steps": [
+        { "op": "addChild", "parent": "root", "id": "a", "text": "Feld" },
+        { "op": "addChild", "parent": "a", "id": "a1", "text": "Lorentzkraft" },
+        { "op": "addChild", "parent": "root", "id": "b", "text": "Induktion" },
+        { "op": "addCrossLink", "from": "a1", "to": "b", "label": "", "expectSuccess": true },
+        { "op": "deleteNode", "node": "root" },
+        { "op": "deleteNode", "node": "a" }
+      ],
+      "expect": {
+        "visibleIds": ["root", "b"],
+        "crossLinkCount": 0
+      }
+    },
+    {
+      "name": "accessible_node_labels_match_across_platforms",
+      "initialTitle": "Mechanik",
+      "steps": [
+        { "op": "addChild", "parent": "root", "id": "b1", "text": "Kraft $F = m \\cdot a$" },
+        { "op": "toggleNodeTask", "node": "b1" },
+        { "op": "setNodeNote", "node": "b1", "note": "Prüfungsrelevant" },
+        { "op": "addChild", "parent": "b1", "id": "c1", "text": "Reibung" },
+        { "op": "toggleNodeTask", "node": "c1" },
+        { "op": "toggleTaskChecked", "node": "c1" },
+        { "op": "addChild", "parent": "b1", "id": "c2", "text": "Federkraft" },
+        { "op": "toggleNodeTask", "node": "c2" },
+        { "op": "addChild", "parent": "c2", "id": "c3", "text": "Hooke" },
+        { "op": "setCollapsed", "node": "b1", "collapsed": true },
+        { "op": "addChild", "parent": "root", "id": "empty", "text": "   " }
+      ],
+      "expect": {
+        "accessibleLabels": {
+          "b1": "Kraft F = m \\cdot a, Aufgabe offen, 1 von 2 erledigt, Notiz, eingeklappt, 3 verborgen",
+          "c1": "Reibung, Aufgabe erledigt",
+          "empty": "Leerer Knoten"
+        }
+      }
+    }
+  ]
+}
