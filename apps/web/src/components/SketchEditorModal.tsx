@@ -1,21 +1,16 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  VIEW_H,
+  VIEW_W,
+  buildSmoothPath,
+  parseSvgStrokes,
+  serializeStrokesToSvg,
+  type SketchPoint,
+  type SketchStroke,
+} from '../utils/sketch';
+import { ConfirmDialog } from './Dialogs';
 import { DialogShell } from './DialogShell';
 import { IconBrush, IconClose, IconEraser, IconTrash, IconUndo } from './Icons';
-
-const VIEW_W = 800;
-const VIEW_H = 520;
-
-interface SketchPoint {
-  x: number;
-  y: number;
-}
-
-interface SketchStroke {
-  id: string;
-  color: string;
-  width: number;
-  points: SketchPoint[];
-}
 
 interface SketchColorOption {
   id: string;
@@ -39,102 +34,6 @@ const STROKE_WIDTHS: readonly { id: string; label: string; value: number }[] = [
   { id: 'medium', label: 'Mittel', value: 4.5 },
   { id: 'thick', label: 'Dick', value: 8 },
 ];
-
-function buildSmoothPath(points: SketchPoint[]): string {
-  if (points.length === 0) return '';
-  const first = points[0]!;
-  if (points.length === 1) {
-    return `M ${first.x.toFixed(1)} ${first.y.toFixed(1)} L ${(first.x + 0.1).toFixed(1)} ${first.y.toFixed(1)}`;
-  }
-  if (points.length === 2) {
-    const second = points[1]!;
-    return `M ${first.x.toFixed(1)} ${first.y.toFixed(1)} L ${second.x.toFixed(1)} ${second.y.toFixed(1)}`;
-  }
-
-  let d = `M ${first.x.toFixed(1)} ${first.y.toFixed(1)}`;
-  for (let i = 1; i < points.length - 1; i++) {
-    const curr = points[i]!;
-    const next = points[i + 1]!;
-    const midX = (curr.x + next.x) / 2;
-    const midY = (curr.y + next.y) / 2;
-    d += ` Q ${curr.x.toFixed(1)} ${curr.y.toFixed(1)} ${midX.toFixed(1)} ${midY.toFixed(1)}`;
-  }
-  const last = points[points.length - 1]!;
-  d += ` L ${last.x.toFixed(1)} ${last.y.toFixed(1)}`;
-  return d;
-}
-
-function escapeXmlAttr(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/"/g, '&quot;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-}
-
-function serializeStrokesToSvg(strokes: SketchStroke[]): string {
-  const pathLines = strokes.map((s) => {
-    const d = buildSmoothPath(s.points);
-    const ptsAttr = s.points
-      .map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`)
-      .join(' ');
-    return `  <path data-stroke-id="${escapeXmlAttr(s.id)}" data-color="${escapeXmlAttr(s.color)}" data-width="${s.width}" data-points="${escapeXmlAttr(ptsAttr)}" d="${d}" fill="none" stroke="${escapeXmlAttr(s.color)}" stroke-width="${s.width}" stroke-linecap="round" stroke-linejoin="round" />`;
-  });
-
-  return [
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${VIEW_W} ${VIEW_H}" width="${VIEW_W}" height="${VIEW_H}">`,
-    ...pathLines,
-    '</svg>',
-    '',
-  ].join('\n');
-}
-
-function parseSvgStrokes(svgText: string): SketchStroke[] {
-  const strokes: SketchStroke[] = [];
-  const pathRegex = /<path\b([^>]*)\/?>/gi;
-  let match: RegExpExecArray | null = pathRegex.exec(svgText);
-  let idx = 0;
-
-  const readAttr = (attrs: string, name: string): string | null => {
-    const re = new RegExp(`${name}\\s*=\\s*"([^"]*)"`, 'i');
-    const m = re.exec(attrs);
-    return m && m[1] !== undefined ? m[1] : null;
-  };
-
-  while (match !== null) {
-    const attrs = match[1] ?? '';
-    const pointsAttr = readAttr(attrs, 'data-points');
-    if (pointsAttr) {
-      const pts: SketchPoint[] = [];
-      const pairs = pointsAttr.trim().split(/\s+/);
-      for (const pair of pairs) {
-        const parts = pair.split(',');
-        if (parts.length === 2) {
-          const x = Number(parts[0]);
-          const y = Number(parts[1]);
-          if (Number.isFinite(x) && Number.isFinite(y)) {
-            pts.push({ x, y });
-          }
-        }
-      }
-      if (pts.length > 0) {
-        const id = readAttr(attrs, 'data-stroke-id') || `s-${idx}`;
-        const color = readAttr(attrs, 'data-color') || readAttr(attrs, 'stroke') || '#1c1c1e';
-        const width = Number(readAttr(attrs, 'data-width') || readAttr(attrs, 'stroke-width') || '4.5');
-        strokes.push({
-          id,
-          color,
-          width: Number.isFinite(width) && width > 0 ? width : 4.5,
-          points: pts,
-        });
-      }
-    }
-    idx += 1;
-    match = pathRegex.exec(svgText);
-  }
-
-  return strokes;
-}
 
 function pointNearStroke(pt: SketchPoint, stroke: SketchStroke, radius: number): boolean {
   const r2 = (radius + stroke.width / 2) * (radius + stroke.width / 2);
@@ -163,26 +62,31 @@ function pointNearStroke(pt: SketchPoint, stroke: SketchStroke, radius: number):
 }
 
 export interface SketchEditorModalProps {
-  open: boolean;
-  /** Optional URL to load an existing SVG sketch for further editing */
-  existingSvgUrl?: string | null;
+  /** Existing drawing to go on with, null for a new one */
+  existingSvgUrl: string | null;
   onSave: (svg: string, width: number, height: number) => Promise<void>;
   onClose: () => void;
 }
 
+/** Render it only while it is open. */
 export function SketchEditorModal({
-  open,
   existingSvgUrl,
   onSave,
   onClose,
-}: SketchEditorModalProps): React.ReactElement | null {
+}: SketchEditorModalProps): React.ReactElement {
   const [strokes, setStrokes] = useState<SketchStroke[]>([]);
   const [undoStack, setUndoStack] = useState<SketchStroke[][]>([]);
   const [activeStroke, setActiveStroke] = useState<SketchStroke | null>(null);
   const [tool, setTool] = useState<'pen' | 'eraser'>('pen');
   const [colorIdx, setColorIdx] = useState<number>(0);
   const [widthIdx, setWidthIdx] = useState<number>(1);
-  const [loading, setLoading] = useState<boolean>(false);
+  const [stage, setStage] = useState<'loading' | 'ready' | 'failed' | 'foreign'>(
+    existingSvgUrl ? 'loading' : 'ready',
+  );
+  const [loadAttempt, setLoadAttempt] = useState<number>(0);
+  /** The version that is stored, to know whether there is something to lose. */
+  const [savedStrokes, setSavedStrokes] = useState<SketchStroke[]>(strokes);
+  const [discardOpen, setDiscardOpen] = useState<boolean>(false);
   const [saving, setSaving] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -195,55 +99,62 @@ export function SketchEditorModal({
 
   strokesRef.current = strokes;
 
-  useEffect(() => {
-    if (!open) return;
-    setError(null);
-    setSaving(false);
-    setUndoStack([]);
-    setActiveStroke(null);
-    activeStrokeRef.current = null;
-
-    if (existingSvgUrl) {
-      let cancelled = false;
-      setLoading(true);
-      void fetch(existingSvgUrl, { cache: 'no-store' })
-        .then((res) => (res.ok ? res.text() : ''))
-        .then((svgText) => {
-          if (cancelled) return;
-          setStrokes(parseSvgStrokes(svgText));
-        })
-        .catch(() => {
-          if (!cancelled) setStrokes([]);
-        })
-        .finally(() => {
-          if (!cancelled) setLoading(false);
-        });
-      return () => {
-        cancelled = true;
-      };
-    } else {
-      setStrokes([]);
-      setLoading(false);
-      return undefined;
-    }
-  }, [open, existingSvgUrl]);
+  const dirty =
+    activeStroke !== null ||
+    (strokes !== savedStrokes && (strokes.length > 0 || savedStrokes.length > 0));
 
   useEffect(() => {
-    if (!open) return;
+    if (!existingSvgUrl) return;
+    let cancelled = false;
+    setStage('loading');
+    fetch(existingSvgUrl, { cache: 'no-store' })
+      .then((res) => (res.ok ? res.text() : Promise.reject(new Error(String(res.status)))))
+      .then((svgText) => {
+        if (cancelled) return;
+        const loaded = parseSvgStrokes(svgText);
+        setStrokes(loaded ?? []);
+        setSavedStrokes(loaded ?? []);
+        setStage(loaded ? 'ready' : 'foreign');
+      })
+      .catch(() => {
+        if (!cancelled) setStage('failed');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [existingSvgUrl, loadAttempt]);
+
+  const handleUndo = useCallback(() => {
+    const last = undoStack[undoStack.length - 1];
+    if (!last) return;
+    setStrokes(last);
+    setUndoStack(undoStack.slice(0, -1));
+  }, [undoStack]);
+
+  useEffect(() => {
+    if (discardOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
-        setUndoStack((prev) => {
-          if (prev.length === 0) return prev;
-          const last = prev[prev.length - 1]!;
-          setStrokes(last);
-          return prev.slice(0, -1);
-        });
+        handleUndo();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open]);
+  }, [discardOpen, handleUndo]);
+
+  // Closing the tab would lose the drawing as well
+  useEffect(() => {
+    if (!dirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [dirty]);
+
+  const requestClose = () => {
+    if (dirty) setDiscardOpen(true);
+    else onClose();
+  };
 
   const toViewPoint = useCallback((clientX: number, clientY: number): SketchPoint => {
     const svg = svgRef.current;
@@ -265,7 +176,8 @@ export function SketchEditorModal({
   }, []);
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (e.button === 2) return;
+    // A second finger or the palm must not replace the stroke being drawn
+    if (e.button === 2 || saving || drawingPointerRef.current !== null) return;
     e.preventDefault();
     drawingPointerRef.current = e.pointerId;
     try {
@@ -349,15 +261,6 @@ export function SketchEditorModal({
     }
   };
 
-  const handleUndo = () => {
-    setUndoStack((prev) => {
-      if (prev.length === 0) return prev;
-      const last = prev[prev.length - 1]!;
-      setStrokes(last);
-      return prev.slice(0, -1);
-    });
-  };
-
   const handleClear = () => {
     if (strokes.length === 0) return;
     pushUndoSnapshot(strokes);
@@ -378,188 +281,214 @@ export function SketchEditorModal({
     }
   };
 
-  if (!open) return null;
-
   return (
-    <DialogShell
-      className="mm-sketch-modal"
-      labelledBy="mm-sketch-title"
-      onClose={onClose}
-      canClose={!saving}
-    >
-      <div className="mm-sketch-head">
-        <h2 id="mm-sketch-title" className="mm-dialog-title">
-          {existingSvgUrl ? 'Skizze bearbeiten' : 'Neue Skizze'}
-        </h2>
-        <button
-          type="button"
-          className="mm-icon-btn"
-          onClick={onClose}
-          disabled={saving}
-          aria-label="Schließen"
-        >
-          <IconClose size={18} />
-        </button>
-      </div>
-
-      {/* Drawing Toolbar */}
-      <div className="mm-sketch-toolbar" role="toolbar" aria-label="Zeichenwerkzeuge">
-        <div className="mm-sketch-tool-group">
+    <>
+      <DialogShell
+        className="mm-sketch-modal"
+        labelledBy="mm-sketch-title"
+        onClose={requestClose}
+        canClose={!saving}
+        closeOnScrim={!dirty}
+      >
+        <div className="mm-sketch-head">
+          <h2 id="mm-sketch-title" className="mm-dialog-title">
+            {existingSvgUrl ? 'Skizze bearbeiten' : 'Neue Skizze'}
+          </h2>
           <button
             type="button"
-            className={`mm-sketch-tool-btn${tool === 'pen' ? ' is-active' : ''}`}
-            onClick={() => setTool('pen')}
-            aria-label="Stift"
-            aria-pressed={tool === 'pen'}
-            title="Stift"
+            className="mm-icon-btn"
+            onClick={requestClose}
+            disabled={saving}
+            aria-label="Schließen"
           >
-            <IconBrush size={18} />
-          </button>
-          <button
-            type="button"
-            className={`mm-sketch-tool-btn${tool === 'eraser' ? ' is-active' : ''}`}
-            onClick={() => setTool('eraser')}
-            aria-label="Radierer"
-            aria-pressed={tool === 'eraser'}
-            title="Radierer (Strich berühren)"
-          >
-            <IconEraser size={18} />
+            <IconClose size={18} />
           </button>
         </div>
 
-        <div className="mm-sketch-colors" role="radiogroup" aria-label="Stiftfarbe">
-          {SKETCH_COLORS.map((c, idx) => (
+        {/* Drawing Toolbar */}
+        <div className="mm-sketch-toolbar" role="toolbar" aria-label="Zeichenwerkzeuge">
+          <div className="mm-sketch-tool-group">
             <button
-              key={c.id}
               type="button"
-              role="radio"
-              aria-checked={tool === 'pen' && colorIdx === idx}
-              aria-label={c.label}
-              title={c.label}
-              className={`mm-color-dot-btn${tool === 'pen' && colorIdx === idx ? ' is-selected' : ''}`}
-              onClick={() => {
-                setColorIdx(idx);
-                setTool('pen');
-              }}
+              className={`mm-sketch-tool-btn${tool === 'pen' ? ' is-active' : ''}`}
+              onClick={() => setTool('pen')}
+              aria-label="Stift"
+              aria-pressed={tool === 'pen'}
+              title="Stift"
             >
-              <span
-                className="mm-color-dot-inner"
-                style={{ backgroundColor: c.cssVar }}
-              />
+              <IconBrush size={18} />
             </button>
-          ))}
-        </div>
-
-        <div className="mm-sketch-widths" role="radiogroup" aria-label="Strichstärke">
-          {STROKE_WIDTHS.map((w, idx) => (
             <button
-              key={w.id}
               type="button"
-              role="radio"
-              aria-checked={widthIdx === idx}
-              aria-label={w.label}
-              title={w.label}
-              className={`mm-sketch-width-btn${widthIdx === idx ? ' is-active' : ''}`}
-              onClick={() => {
-                setWidthIdx(idx);
-                setTool('pen');
-              }}
+              className={`mm-sketch-tool-btn${tool === 'eraser' ? ' is-active' : ''}`}
+              onClick={() => setTool('eraser')}
+              aria-label="Radierer"
+              aria-pressed={tool === 'eraser'}
+              title="Radierer (Strich berühren)"
             >
-              <span
-                className="mm-sketch-width-dot"
-                style={{ width: `${w.value + 3}px`, height: `${w.value + 3}px` }}
-              />
+              <IconEraser size={18} />
             </button>
-          ))}
-        </div>
+          </div>
 
-        <div className="mm-sketch-tool-group">
-          <button
-            type="button"
-            className="mm-sketch-tool-btn"
-            onClick={handleUndo}
-            disabled={undoStack.length === 0}
-            aria-label="Rückgängig"
-            title="Rückgängig (⌘Z)"
-          >
-            <IconUndo size={18} />
-          </button>
-          <button
-            type="button"
-            className="mm-sketch-tool-btn"
-            onClick={handleClear}
-            disabled={strokes.length === 0}
-            aria-label="Leeren"
-            title="Alles leeren"
-          >
-            <IconTrash size={17} />
-          </button>
-        </div>
-      </div>
-
-      {/* SVG Drawing Surface */}
-      <div className="mm-sketch-stage">
-        {loading ? (
-          <div className="mm-sketch-loading">Lade Skizze…</div>
-        ) : (
-          <svg
-            ref={svgRef}
-            viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
-            className={`mm-sketch-svg${tool === 'eraser' ? ' is-eraser' : ''}`}
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onPointerCancel={handlePointerUp}
-          >
-            {strokes.map((s) => (
-              <path
-                key={s.id}
-                d={buildSmoothPath(s.points)}
-                fill="none"
-                stroke={s.color}
-                strokeWidth={s.width}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
+          <div className="mm-sketch-colors" role="radiogroup" aria-label="Stiftfarbe">
+            {SKETCH_COLORS.map((c, idx) => (
+              <button
+                key={c.id}
+                type="button"
+                role="radio"
+                aria-checked={tool === 'pen' && colorIdx === idx}
+                aria-label={c.label}
+                title={c.label}
+                className={`mm-color-dot-btn${tool === 'pen' && colorIdx === idx ? ' is-selected' : ''}`}
+                onClick={() => {
+                  setColorIdx(idx);
+                  setTool('pen');
+                }}
+              >
+                <span
+                  className="mm-color-dot-inner"
+                  style={{ backgroundColor: c.cssVar }}
+                />
+              </button>
             ))}
-            {activeStroke && (
-              <path
-                d={buildSmoothPath(activeStroke.points)}
-                fill="none"
-                stroke={activeStroke.color}
-                strokeWidth={activeStroke.width}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            )}
-          </svg>
-        )}
-      </div>
+          </div>
 
-      {error && (
-        <div className="mm-conflict-error" role="alert">
-          {error}
+          <div className="mm-sketch-widths" role="radiogroup" aria-label="Strichstärke">
+            {STROKE_WIDTHS.map((w, idx) => (
+              <button
+                key={w.id}
+                type="button"
+                role="radio"
+                aria-checked={widthIdx === idx}
+                aria-label={w.label}
+                title={w.label}
+                className={`mm-sketch-width-btn${widthIdx === idx ? ' is-active' : ''}`}
+                onClick={() => {
+                  setWidthIdx(idx);
+                  setTool('pen');
+                }}
+              >
+                <span
+                  className="mm-sketch-width-dot"
+                  style={{ width: `${w.value + 3}px`, height: `${w.value + 3}px` }}
+                />
+              </button>
+            ))}
+          </div>
+
+          <div className="mm-sketch-tool-group">
+            <button
+              type="button"
+              className="mm-sketch-tool-btn"
+              onClick={handleUndo}
+              disabled={undoStack.length === 0}
+              aria-label="Rückgängig"
+              title="Rückgängig (⌘Z)"
+            >
+              <IconUndo size={18} />
+            </button>
+            <button
+              type="button"
+              className="mm-sketch-tool-btn"
+              onClick={handleClear}
+              disabled={strokes.length === 0}
+              aria-label="Leeren"
+              title="Alles leeren"
+            >
+              <IconTrash size={17} />
+            </button>
+          </div>
         </div>
-      )}
 
-      <div className="mm-sketch-footer">
-        <button
-          type="button"
-          className="mm-btn mm-btn--tonal"
-          onClick={onClose}
-          disabled={saving}
-        >
-          Abbrechen
-        </button>
-        <button
-          type="button"
-          className="mm-btn mm-btn--primary"
-          onClick={() => void handleSave()}
-          disabled={saving || loading || strokes.length === 0}
-        >
-          {saving ? 'Speichere…' : 'Speichern'}
-        </button>
-      </div>
-    </DialogShell>
+        {/* SVG Drawing Surface */}
+        <div className="mm-sketch-stage">
+          {stage === 'loading' ? (
+            <div className="mm-sketch-loading">Lade Skizze…</div>
+          ) : stage === 'failed' ? (
+            <div className="mm-sketch-loading" role="alert">
+              <span>Die Skizze konnte nicht geladen werden.</span>
+              <button
+                type="button"
+                className="mm-btn mm-btn--tonal"
+                onClick={() => setLoadAttempt((n) => n + 1)}
+              >
+                Erneut versuchen
+              </button>
+            </div>
+          ) : stage === 'foreign' ? (
+            <div className="mm-sketch-loading" role="alert">
+              Diese Grafik stammt nicht aus dem Skizzen-Editor und lässt sich nur ansehen.
+            </div>
+          ) : (
+            <svg
+              ref={svgRef}
+              viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
+              className={`mm-sketch-svg${tool === 'eraser' ? ' is-eraser' : ''}`}
+              onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
+              onPointerUp={handlePointerUp}
+              onPointerCancel={handlePointerUp}
+              onLostPointerCapture={handlePointerUp}
+            >
+              {strokes.map((s) => (
+                <path
+                  key={s.id}
+                  d={buildSmoothPath(s.points)}
+                  fill="none"
+                  stroke={s.color}
+                  strokeWidth={s.width}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              ))}
+              {activeStroke && (
+                <path
+                  d={buildSmoothPath(activeStroke.points)}
+                  fill="none"
+                  stroke={activeStroke.color}
+                  strokeWidth={activeStroke.width}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              )}
+            </svg>
+          )}
+        </div>
+
+        {error && (
+          <div className="mm-conflict-error" role="alert">
+            {error}
+          </div>
+        )}
+
+        <div className="mm-sketch-footer">
+          <button
+            type="button"
+            className="mm-btn mm-btn--tonal"
+            onClick={requestClose}
+            disabled={saving}
+          >
+            Abbrechen
+          </button>
+          <button
+            type="button"
+            className="mm-btn mm-btn--primary"
+            onClick={() => void handleSave()}
+            disabled={saving || stage !== 'ready' || strokes.length === 0}
+          >
+            {saving ? 'Speichere…' : 'Speichern'}
+          </button>
+        </div>
+      </DialogShell>
+      <ConfirmDialog
+        open={discardOpen}
+        title="Skizze verwerfen?"
+        description="Was du gerade gezeichnet hast, geht verloren."
+        cancelLabel="Weiterzeichnen"
+        confirmLabel="Verwerfen"
+        onCancel={() => setDiscardOpen(false)}
+        onConfirm={onClose}
+      />
+    </>
   );
 }

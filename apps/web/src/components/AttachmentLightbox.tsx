@@ -38,7 +38,7 @@ export function AttachmentLightbox({
           {attachment.alt || (isSketch ? 'Skizze' : attachment.filename)}
         </span>
         <div className="mm-lightbox-actions">
-          {isSketch && onEditSketch && (
+          {attachment.type === 'sketch' && onEditSketch && (
             <button
               type="button"
               className="mm-btn mm-btn--sm mm-btn--primary"

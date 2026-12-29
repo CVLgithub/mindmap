@@ -25,7 +25,6 @@ import {
   listMaps,
   listTrash,
   restoreTrash,
-  updateSketchAsset,
   uploadImageAsset,
   type MapSummary,
   type TrashItem,
@@ -52,6 +51,7 @@ import {
   outlineArrowKey,
   visibleNode,
 } from './state/treeSelection';
+import { addAttachment, replaceAttachment } from './state/attachments';
 import { JUMP_MIN_ZOOM } from './utils/camera';
 import { MAX_PASTE_LINES, parsePastedText } from './utils/pasteText';
 import { DOCK_BAR_HEIGHT, placeDock } from './utils/dock';
@@ -160,8 +160,11 @@ export function App(): React.ReactElement {
     attachment: NodeAttachment;
   } | null>(null);
   const [sketchState, setSketchState] = useState<{
+    mapId: string;
     nodeId: string;
-    existingAttachment?: NodeAttachment;
+    existing: NodeAttachment | null;
+    /** Fixed on opening: a new address would load the drawing again and drop the new strokes. */
+    url: string | null;
   } | null>(null);
   const [paperlessNodeId, setPaperlessNodeId] = useState<string | null>(null);
   const [globalSearchOpen, setGlobalSearchOpen] = useState<boolean>(false);
@@ -941,7 +944,7 @@ export function App(): React.ReactElement {
       if (!activeDoc) return;
       try {
         const res = await uploadImageAsset(activeDoc.id, file);
-        session.addNodeAttachment(nodeId, res.attachment);
+        await session.changeMap(activeDoc.id, (doc) => addAttachment(doc, nodeId, res.attachment));
         showToast(sourceLabel);
       } catch (err) {
         showToast(
@@ -951,6 +954,31 @@ export function App(): React.ReactElement {
     },
     [activeDoc, session, showToast],
   );
+
+  const openSketch = useCallback(
+    (nodeId: string, existing: NodeAttachment | null = null) => {
+      const mapId = session.doc?.id;
+      if (!mapId) return;
+      const url = existing && assetUrl(mapId, existing.filename, Date.now());
+      setSketchState({ mapId, nodeId, existing, url });
+    },
+    [session.doc?.id],
+  );
+
+  const handleSaveSketch = async (svg: string, width: number, height: number) => {
+    if (!sketchState) return;
+    const { mapId, nodeId, existing } = sketchState;
+    // Always a new file, so that undo, older versions and copies of the node keep the previous drawing
+    const { attachment } = await createSketchAsset(mapId, svg, width, height);
+    const added = await session.changeMap(mapId, (doc) =>
+      existing
+        ? replaceAttachment(doc, nodeId, existing, attachment)
+        : addAttachment(doc, nodeId, attachment),
+    );
+    if (!added) throw new Error('Den Knoten zu dieser Skizze gibt es nicht mehr.');
+    setSketchState(null);
+    showToast('Skizze gespeichert');
+  };
 
   const triggerImagePicker = useCallback((nodeId: string, useCamera: boolean) => {
     imageUploadNodeIdRef.current = nodeId;
@@ -1728,7 +1756,7 @@ export function App(): React.ReactElement {
                   }
                   onStartConnect={() => handleStartConnect(contextMenuNode.id)}
                   onAttachImage={() => triggerImagePicker(contextMenuNode.id, false)}
-                  onDrawSketch={() => setSketchState({ nodeId: contextMenuNode.id })}
+                  onDrawSketch={() => openSketch(contextMenuNode.id)}
                   onLinkPaperless={() => setPaperlessNodeId(contextMenuNode.id)}
                   onOpenInspector={() => setInspectorOpen(true)}
                   onDuplicate={() => handleDuplicateNode(contextMenuNode.id)}
@@ -1760,13 +1788,11 @@ export function App(): React.ReactElement {
                     onDeleteCrossLink={(linkId) => session.removeCrossLinkEdge(linkId)}
                     onPickImage={(id) => triggerImagePicker(id, false)}
                     onPickCamera={(id) => triggerImagePicker(id, true)}
-                    onNewSketch={(id) => setSketchState({ nodeId: id })}
+                    onNewSketch={(id) => openSketch(id)}
                     onOpenAttachment={(nodeId, attachment) =>
                       setLightboxState({ nodeId, attachment })
                     }
-                    onEditSketch={(nodeId, attachment) =>
-                      setSketchState({ nodeId, existingAttachment: attachment })
-                    }
+                    onEditSketch={openSketch}
                     onDeleteAttachment={(nodeId, attachment) =>
                       void handleDeleteAttachment(nodeId, attachment)
                     }
@@ -1818,7 +1844,7 @@ export function App(): React.ReactElement {
                     if (selectedNode) triggerImagePicker(selectedNode.id, true);
                   }}
                   onDrawSketch={() => {
-                    if (selectedNode) setSketchState({ nodeId: selectedNode.id });
+                    if (selectedNode) openSketch(selectedNode.id);
                   }}
                   onLinkPaperless={() => {
                     if (selectedNode) setPaperlessNodeId(selectedNode.id);
@@ -1859,52 +1885,11 @@ export function App(): React.ReactElement {
                   if (!lightboxState) return;
                   const targetNodeId = lightboxState.nodeId;
                   setLightboxState(null);
-                  setSketchState({ nodeId: targetNodeId, existingAttachment: att });
+                  openSketch(targetNodeId, att);
                 }}
                 onDelete={(att) => {
                   if (!lightboxState) return;
                   void handleDeleteAttachment(lightboxState.nodeId, att);
-                }}
-              />
-
-              {/* Etappe 3: Finger / Apple Pencil SVG Sketch Editor */}
-              <SketchEditorModal
-                open={sketchState !== null}
-                existingSvgUrl={
-                  sketchState?.existingAttachment
-                    ? assetUrl(
-                        activeDoc.id,
-                        sketchState.existingAttachment.filename,
-                        Date.now(),
-                      )
-                    : null
-                }
-                onClose={() => setSketchState(null)}
-                onSave={async (svg, width, height) => {
-                  if (!sketchState) return;
-                  if (sketchState.existingAttachment) {
-                    await updateSketchAsset(
-                      activeDoc.id,
-                      sketchState.existingAttachment.filename,
-                      svg,
-                    );
-                    session.touchNodeAttachment(
-                      sketchState.nodeId,
-                      sketchState.existingAttachment.id,
-                    );
-                    showToast('Skizze aktualisiert');
-                  } else {
-                    const res = await createSketchAsset(
-                      activeDoc.id,
-                      svg,
-                      width,
-                      height,
-                      'Skizze',
-                    );
-                    session.addNodeAttachment(sketchState.nodeId, res.attachment);
-                    showToast('Skizze angehängt');
-                  }
-                  setSketchState(null);
                 }}
               />
 
@@ -2009,6 +1994,16 @@ export function App(): React.ReactElement {
             </>
           )}
         </main>
+      )}
+
+      {/* Not tied to the open map: "back" in the browser must not throw a drawing away */}
+      {sketchState && (
+        <SketchEditorModal
+          key={`${sketchState.mapId}/${sketchState.nodeId}`}
+          existingSvgUrl={sketchState.url}
+          onClose={() => setSketchState(null)}
+          onSave={handleSaveSketch}
+        />
       )}
 
       {/* Etappe 5: Global Search across all mindmaps */}

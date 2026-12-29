@@ -825,6 +825,7 @@ Alle Dialoge und Sheets nutzen `DialogShell`, alle Menüs `Menu`. Keine eigenen 
 - **Dialog:** Der Fokus geht sofort hinein (Eingabefeld, sonst der Dialog selbst), Tab kreist darin, beim Schließen kehrt er zum Auslöser zurück. Esc schließt nur den obersten. Solange einer offen ist, tun alle Kürzel der Seite nichts, auch ⌘K.
 - **Klick daneben** schließt nur, wenn auch das Drücken daneben begann. Wer Text markiert und außerhalb loslässt, behält den Dialog.
 - **Trefferlisten** (Suche, Dokumente): Der Fokus bleibt im Feld, ↑/↓ wählen, ↵ nimmt die Zeile mit Akzentrahmen, sie bleibt im sichtbaren Bereich. Zeilen werden nie zusammengedrückt.
+- **Skizze:** Ist etwas gezeichnet, schließt ein Klick daneben nie, und Esc, ✕ und „Abbrechen“ fragen „Skizze verwerfen?“ mit „Weiterzeichnen“ (Fokus) und „Verwerfen“. Lässt sich eine Skizze nicht laden, sind Zeichnen und Speichern gesperrt („Erneut versuchen“). Weiterbearbeiten legt eine neue Datei an, die alte bleibt für Rückgängig und Verlauf. Grafiken ohne eigene Strichdaten lassen sich nur ansehen.
 - **Menü:** Der erste Eintrag hat den Fokus, ↑/↓ laufen um, Pos1/Ende, ↵. Esc, Tab, ein Klick daneben oder ein zweiter Klick auf den Auslöser schließen. Es ist immer nur eines offen, und keine Taste erreicht die Karte.
 
 ---

@@ -240,7 +240,7 @@ export function InspectorPanel({
                         />
                       </button>
                       <div className="mm-inspector-thumb-actions">
-                        {isSketch && (
+                        {att.type === 'sketch' && (
                           <button
                             type="button"
                             className="mm-icon-btn mm-icon-btn--sm"

@@ -18,7 +18,6 @@ import {
   toggleTaskChecked,
   updateCrossLink,
   type MindmapDocument,
-  type NodeAttachment,
   type NodeColorId,
   type PaperlessLink,
   type Size,
@@ -42,6 +41,7 @@ import {
 } from './storage';
 import { MapSaver, type ConflictState, type SaveState, type SaveStatus } from './mapSaver';
 import { applyNodeText, type OpenEdit } from './nodeText';
+import { removeAttachment } from './attachments';
 import { expandAncestors, nodeAfterDelete } from './treeSelection';
 import { formatDayMonth, pickNextBranchColor } from '../utils/format';
 import { insertPastedLines, type PastedLine } from '../utils/pasteText';
@@ -234,6 +234,9 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
       try {
         const serverDoc = preloaded ?? (await getMap(mapId));
         if (token !== openTokenRef.current) return null;
+        // An upload that belongs to this map may have ended while it was loading
+        const changedMeanwhile = openUnsent();
+        if (changedMeanwhile) return changedMeanwhile;
         saver.track(mapId, serverDoc.revision);
         loadDocumentIntoSession(serverDoc);
         return serverDoc;
@@ -602,77 +605,42 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
   );
 
   // ---------- Etappe 3: Attachments (Images & SVG Sketches) ----------
-  const addNodeAttachment = useCallback(
-    (nodeId: string, attachment: NodeAttachment) => {
-      commitChange((current) => {
-        const node = current.nodes[nodeId];
-        if (!node) return current;
-        const now = new Date().toISOString();
-        const nextNode = {
-          ...node,
-          attachments: [...node.attachments, attachment],
-          updatedAt: now,
-        };
-        return computeLayout({
-          ...current,
-          updatedAt: now,
-          nodes: {
-            ...current.nodes,
-            [nodeId]: nextNode,
-          },
-        });
-      });
+  /**
+   * Changes a map that is not necessarily open, e.g. when an upload ends after switching to another one.
+   * Returns false if `change` had nothing to change. Throws if the map cannot be loaded.
+   */
+  const changeMap = useCallback(
+    async (
+      mapId: string,
+      change: (current: MindmapDocument) => MindmapDocument,
+    ): Promise<boolean> => {
+      const isOpen = () => latestDocRef.current?.id === mapId;
+      if (!isOpen() && !saver.unsent(mapId)) {
+        const loaded = await getMap(mapId);
+        // It may have been opened or changed in the meantime
+        if (!isOpen() && !saver.unsent(mapId)) {
+          const next = change(loaded);
+          if (next === loaded) return false;
+          saver.track(mapId, loaded.revision);
+          saver.change(next);
+          return true;
+        }
+      }
+      if (isOpen()) {
+        const before = latestDocRef.current;
+        return commitChange(change) !== before;
+      }
+      const current = saver.unsent(mapId)!.doc;
+      const next = change(current);
+      if (next !== current) saver.change(next);
+      return next !== current;
     },
-    [commitChange],
-  );
-
-  const touchNodeAttachment = useCallback(
-    (nodeId: string, attachmentId: string) => {
-      commitChange((current) => {
-        const node = current.nodes[nodeId];
-        if (!node) return current;
-        const now = new Date().toISOString();
-        const nextAttachments = node.attachments.map((att) =>
-          att.id === attachmentId ? { ...att, createdAt: now } : att,
-        );
-        return {
-          ...current,
-          updatedAt: now,
-          nodes: {
-            ...current.nodes,
-            [nodeId]: {
-              ...node,
-              attachments: nextAttachments,
-              updatedAt: now,
-            },
-          },
-        };
-      });
-    },
-    [commitChange],
+    [commitChange, saver],
   );
 
   const removeNodeAttachment = useCallback(
     (nodeId: string, attachmentId: string) => {
-      commitChange((current) => {
-        const node = current.nodes[nodeId];
-        if (!node) return current;
-        const now = new Date().toISOString();
-        const nextAttachments = node.attachments.filter((a) => a.id !== attachmentId);
-        if (nextAttachments.length === node.attachments.length) return current;
-        return computeLayout({
-          ...current,
-          updatedAt: now,
-          nodes: {
-            ...current.nodes,
-            [nodeId]: {
-              ...node,
-              attachments: nextAttachments,
-              updatedAt: now,
-            },
-          },
-        });
-      });
+      commitChange((current) => removeAttachment(current, nodeId, attachmentId));
     },
     [commitChange],
   );
@@ -844,8 +812,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     addCrossLinkEdge,
     updateCrossLinkEdge,
     removeCrossLinkEdge,
-    addNodeAttachment,
-    touchNodeAttachment,
+    changeMap,
     removeNodeAttachment,
     addNodePaperlessLink,
     removeNodePaperlessLink,

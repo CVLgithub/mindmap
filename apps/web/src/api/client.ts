@@ -378,21 +378,6 @@ export async function createSketchAsset(
   );
 }
 
-export async function updateSketchAsset(
-  mapId: string,
-  filename: string,
-  svg: string,
-): Promise<{ filename: string; url: string }> {
-  return requestJson<{ filename: string; url: string }>(
-    `/api/maps/${encodeURIComponent(mapId)}/assets/${encodeURIComponent(filename)}`,
-    {
-      method: 'PUT',
-      body: JSON.stringify({ svg }),
-    },
-    LONG_TIMEOUT_MS,
-  );
-}
-
 export async function deleteAsset(mapId: string, filename: string): Promise<void> {
   await requestJson<{ deleted: string }>(
     `/api/maps/${encodeURIComponent(mapId)}/assets/${encodeURIComponent(filename)}`,
