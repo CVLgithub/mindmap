@@ -3680,7 +3680,13 @@ textarea:focus-visible {
   -webkit-overflow-scrolling: touch;
   background: var(--mm-chrome-bg);
   padding: calc(var(--mm-safe-top) + 68px) calc(var(--mm-safe-right) + 12px)
-    calc(var(--mm-safe-bottom) + 40px) calc(var(--mm-safe-left) + 12px);
+    calc(var(--mm-outline-room, var(--mm-outline-end)) + 28px) calc(var(--mm-safe-left) + 12px);
+  /* Height of what covers the end of the list. While text is edited, OutlineView sets --mm-outline-room */
+  --mm-outline-end: calc(var(--mm-safe-bottom) + 12px);
+}
+
+.mm-mobile .mm-outline-page {
+  --mm-outline-end: calc(var(--mm-safe-bottom) + var(--mm-actionbar-height) + 20px);
 }
 
 .mm-outline-page.has-sidebar {
@@ -3703,7 +3709,7 @@ textarea:focus-visible {
 .mm-outline-row {
   position: relative;
   /* Keeps the row clear of the topbar, the search bar and a toast when it is scrolled into view */
-  scroll-margin: calc(var(--mm-safe-top) + 112px) 0 72px;
+  scroll-margin: calc(var(--mm-safe-top) + 112px) 0 max(72px, var(--mm-outline-room, var(--mm-outline-end)));
   padding: 6px 10px;
   transition: background-color 120ms var(--mm-ease-out);
 }
@@ -3772,9 +3778,11 @@ textarea:focus-visible {
 }
 
 .mm-outline-textarea {
-  width: 100%;
+  /* Reaches out of the row, so that the text stays where it was */
+  width: calc(100% + 15px);
+  margin: -5.5px -7.5px;
   min-height: 28px;
-  padding: 4px 8px;
+  padding: 4px 6px;
   border-radius: var(--mm-radius-xs);
   border: 1.5px solid var(--mm-node-selected-ring);
   background: var(--mm-surface);
@@ -3782,6 +3790,10 @@ textarea:focus-visible {
   font-size: 16px;
   line-height: 22px;
   resize: none;
+}
+
+.mm-outline-textarea:focus-visible {
+  outline: none;
 }
 
 .mm-outline-formula-row {
@@ -3805,33 +3817,9 @@ textarea:focus-visible {
   flex-shrink: 0;
 }
 
-.mm-outline-actions--mobile {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-top: 8px;
-  padding-top: 6px;
-  border-top: 0.5px solid var(--mm-border-subtle);
-}
-
-.mm-outline-actions--mobile .mm-outline-act-btn {
-  width: auto;
-  min-width: 36px;
-  height: 36px;
-  padding: 0 8px;
-  gap: 5px;
-  background: var(--mm-pill);
-  font-size: var(--mm-text-meta);
-  font-weight: 500;
-}
-
 :where(.mm-desktop) .mm-outline-actions {
   display: flex;
   gap: 2px;
-}
-
-:where(.mm-desktop) .mm-outline-actions--mobile {
-  display: none;
 }
 
 .mm-outline-act-btn {

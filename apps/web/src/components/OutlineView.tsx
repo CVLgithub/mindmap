@@ -1,4 +1,12 @@
-import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  forwardRef,
+  useCallback,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   getAllTaskProgress,
   type MindmapDocument,
@@ -17,6 +25,7 @@ import {
   hasUnescapedDollar,
   type FormulaSnippet,
 } from '../utils/math';
+import { visibleBottom, watchVisibleArea } from '../utils/screen';
 import { FormulaLivePreview, RichNodeText } from './RichNodeText';
 import { FormulaToolbar } from './FormulaToolbar';
 import {
@@ -37,6 +46,39 @@ interface OutlineRowItem {
   depth: number;
 }
 
+const smoothly = (): ScrollBehavior =>
+  window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+
+function scrollToRow(page: HTMLElement, selector: string): void {
+  page.querySelector(selector)?.scrollIntoView({ block: 'nearest', behavior: smoothly() });
+}
+
+/** Removes the extra room at the end of the list. Rows shown there move down first, without a jump. */
+function giveRoomBack(page: HTMLElement): void {
+  const room = page.style.getPropertyValue('--mm-outline-room');
+  if (!room) return;
+  const { scrollTop, scrollHeight } = page;
+  page.style.removeProperty('--mm-outline-room');
+  const end = page.scrollHeight - page.clientHeight;
+  if (scrollTop <= end || page.scrollHeight === scrollHeight) return;
+  page.style.setProperty('--mm-outline-room', room);
+  page.scrollTop = scrollTop;
+  page.scrollTo({ top: end, behavior: smoothly() });
+  window.setTimeout(() => {
+    // Unless the next row is being edited already
+    if (!page.querySelector('.is-editing')) page.style.removeProperty('--mm-outline-room');
+  }, 450);
+}
+
+/** Until then the on-screen keyboard is there, and the list moves only once. */
+const KEYBOARD_WAIT_MS = 350;
+/** Between the edited row and what is below it. */
+const ROW_GAP = 12;
+
+export interface OutlineViewHandle {
+  insertFormulaSnippet: (snippet: FormulaSnippet) => void;
+}
+
 export interface OutlineViewProps {
   doc: MindmapDocument;
   selectedNodeId: string | null;
@@ -46,6 +88,8 @@ export interface OutlineViewProps {
   sidebarOpen: boolean;
   inspectorOpen: boolean;
   isMobile: boolean;
+  /** Bars above the keyboard on the iPhone. */
+  editorStackRef: React.RefObject<HTMLDivElement>;
   onSelectNode: (nodeId: string) => void;
   onStartEditing: (nodeId: string) => void;
   /** Returns false if the node was new, stayed empty and is gone again. */
@@ -62,7 +106,7 @@ export interface OutlineViewProps {
   onOpenAttachment: (nodeId: string, attachment: NodeAttachment) => void;
 }
 
-export function OutlineView({
+export const OutlineView = forwardRef<OutlineViewHandle, OutlineViewProps>(function OutlineView({
   doc,
   selectedNodeId,
   editingNodeId,
@@ -70,6 +114,7 @@ export function OutlineView({
   sidebarOpen,
   inspectorOpen,
   isMobile,
+  editorStackRef,
   onSelectNode,
   onStartEditing,
   onCommitEdit,
@@ -83,7 +128,7 @@ export function OutlineView({
   onDeleteNode,
   uploads,
   onOpenAttachment,
-}: OutlineViewProps): React.ReactElement {
+}, handleRef) {
   const [draft, setDraft] = useState('');
   const [showFormulaTools, setShowFormulaTools] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -139,7 +184,7 @@ export function OutlineView({
     if (!ta) return;
     // Set the value directly: the state update above only reaches the field after the selection is made
     ta.value = startText;
-    ta.focus();
+    ta.focus({ preventScroll: true });
     if (editingInitialText === null) ta.select();
     ta.style.height = 'auto';
     ta.style.height = `${ta.scrollHeight}px`;
@@ -168,8 +213,50 @@ export function OutlineView({
   // Keep the selected row visible for arrow keys and search hits
   const pageRef = useRef<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
+    if (isMobile && editingNodeId) return;
     pageRef.current?.querySelector('.is-selected')?.scrollIntoView({ block: 'nearest' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedNodeId]);
+
+  // Keyboard and bars cover the end of the list: leave as much room there and bring the row above them
+  const editing = editingNodeId !== null;
+  useLayoutEffect(() => {
+    const page = pageRef.current;
+    if (!page || !editing) return;
+    let settled = false;
+    const makeRoom = () => {
+      if (!settled) return;
+      const covered = editorStackRef.current?.getBoundingClientRect().top ?? visibleBottom();
+      if (!isMobile && covered >= window.innerHeight) return;
+      page.style.setProperty('--mm-outline-room', `${window.innerHeight - covered + ROW_GAP}px`);
+      scrollToRow(page, '.is-editing');
+    };
+    // The row grows with its text, the bars with the formula preview
+    const observer = new ResizeObserver(makeRoom);
+    observer.observe(page.firstElementChild!);
+    const settle = () => {
+      settled = true;
+      // The bars are rendered after this view, so they are not there yet when editing starts
+      if (editorStackRef.current) observer.observe(editorStackRef.current);
+      makeRoom();
+    };
+    const timer = window.setTimeout(settle, KEYBOARD_WAIT_MS);
+    const stopWatching = watchVisibleArea(settle);
+    return () => {
+      window.clearTimeout(timer);
+      stopWatching();
+      observer.disconnect();
+      giveRoomBack(page);
+    };
+  }, [editing, editorStackRef, isMobile]);
+
+  // The next row while the keyboard is open. In a pause of typing, because every letter stops the scroll
+  useLayoutEffect(() => {
+    const page = pageRef.current;
+    if (!editingNodeId || !page?.style.getPropertyValue('--mm-outline-room')) return;
+    const timer = window.setTimeout(() => scrollToRow(page, '.is-editing'), 80);
+    return () => window.clearTimeout(timer);
+  }, [draft, editingNodeId]);
 
   const handleInsertSnippet = useCallback((snippet: FormulaSnippet) => {
     const ta = textareaRef.current;
@@ -186,12 +273,16 @@ export function OutlineView({
     window.requestAnimationFrame(() => {
       const input = textareaRef.current;
       if (!input) return;
-      input.focus();
+      input.focus({ preventScroll: true });
       input.setSelectionRange(nextCursor, nextCursor);
       input.style.height = 'auto';
       input.style.height = `${input.scrollHeight}px`;
     });
   }, [updateDraft]);
+
+  useImperativeHandle(handleRef, () => ({ insertFormulaSnippet: handleInsertSnippet }), [
+    handleInsertSnippet,
+  ]);
 
   const containerClasses = [
     'mm-outline-page',
@@ -230,7 +321,7 @@ export function OutlineView({
           return (
             <div
               key={node.id}
-              className={`mm-outline-row${isSelected ? ' is-selected' : ''}${isRoot ? ' mm-outline-row--root' : ''}${node.task?.checked ? ' is-done' : ''}`}
+              className={`mm-outline-row${isSelected ? ' is-selected' : ''}${isEditing ? ' is-editing' : ''}${isRoot ? ' mm-outline-row--root' : ''}${node.task?.checked ? ' is-done' : ''}`}
               style={{ paddingLeft: `${indentPx + 10}px` }}
               role="treeitem"
               aria-level={depth + 1}
@@ -343,25 +434,28 @@ export function OutlineView({
                           }
                         }}
                       />
-                      {hasUnescapedDollar(draft) && (
+                      {/* On the iPhone both are in the bar above the keyboard */}
+                      {!isMobile && hasUnescapedDollar(draft) && (
                         <FormulaLivePreview draft={draft} compact />
                       )}
-                      <div
-                        className="mm-outline-formula-row"
-                        onMouseDown={(e) => e.preventDefault()}
-                        onPointerDown={(e) => e.preventDefault()}
-                      >
-                        <button
-                          type="button"
-                          className={`mm-formula-fx-toggle${showFormulaTools ? ' is-active' : ''}`}
-                          onClick={() => setShowFormulaTools((v) => !v)}
+                      {!isMobile && (
+                        <div
+                          className="mm-outline-formula-row"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onPointerDown={(e) => e.preventDefault()}
                         >
-                          fx
-                        </button>
-                        {showFormulaTools && (
-                          <FormulaToolbar compact onInsert={handleInsertSnippet} />
-                        )}
-                      </div>
+                          <button
+                            type="button"
+                            className={`mm-formula-fx-toggle${showFormulaTools ? ' is-active' : ''}`}
+                            onClick={() => setShowFormulaTools((v) => !v)}
+                          >
+                            fx
+                          </button>
+                          {showFormulaTools && (
+                            <FormulaToolbar compact onInsert={handleInsertSnippet} />
+                          )}
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <RichNodeText text={node.text} placeholder="Neuer Knoten" />
@@ -421,62 +515,6 @@ export function OutlineView({
                         ))}
                       </div>
                     )}
-                  {/* Mobile-only compact action bar below text on selected row */}
-                  {isMobile && isSelected && !isEditing && (
-                    <div
-                      className="mm-outline-actions--mobile"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <button
-                        type="button"
-                        className="mm-outline-act-btn"
-                        onClick={() => onAddChild(node.id)}
-                        aria-label="Kind hinzufügen"
-                      >
-                        <IconAddChild size={16} />
-                        <span>Kind</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="mm-outline-act-btn"
-                        onClick={() => onToggleChecked(node.id)}
-                        aria-label="Aufgabe umschalten"
-                      >
-                        <IconCheckCircle size={16} />
-                        <span>Erledigt</span>
-                      </button>
-                      {!isRoot && canOutdent && (
-                        <button
-                          type="button"
-                          className="mm-outline-act-btn"
-                          onClick={() => handleOutdent(node)}
-                          aria-label="Ausrücken"
-                        >
-                          <IconOutdent size={15} />
-                        </button>
-                      )}
-                      {!isRoot && canIndent && (
-                        <button
-                          type="button"
-                          className="mm-outline-act-btn"
-                          onClick={() => handleIndent(node)}
-                          aria-label="Einrücken"
-                        >
-                          <IconIndent size={15} />
-                        </button>
-                      )}
-                      {!isRoot && (
-                        <button
-                          type="button"
-                          className="mm-outline-act-btn mm-outline-act-btn--danger"
-                          onClick={() => onDeleteNode(node.id)}
-                          aria-label="Knoten löschen"
-                        >
-                          <IconTrash size={15} />
-                        </button>
-                      )}
-                    </div>
-                  )}
                 </div>
 
                 {/* Progress pill */}
@@ -553,4 +591,4 @@ export function OutlineView({
       </div>
     </div>
   );
-}
+});

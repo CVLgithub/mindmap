@@ -16,8 +16,10 @@ import {
   IconExpand,
   IconFit,
   IconImage,
+  IconIndent,
   IconLink,
   IconMore,
+  IconOutdent,
   IconPlus,
   IconRedo,
   IconSearch,
@@ -43,14 +45,19 @@ interface MobileActionBarProps {
   onToggleTask: () => void;
   onSetColor: (color: NodeColorId | null) => void;
   onToggleCollapse: () => void;
-  onStartConnect: () => void;
+  /** Not in the outline, where there is nothing to connect to. */
+  onStartConnect?: () => void;
   onPickImage: () => void;
   onPickCamera: () => void;
   onDrawSketch: () => void;
   onLinkPaperless: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
-  onFitView: () => void;
+  /** Not in the outline. */
+  onFitView?: () => void;
+  /** Only in the outline, undefined where it is not possible. */
+  onOutdent?: () => void;
+  onIndent?: () => void;
   onOpenSearch: () => void;
 }
 
@@ -79,6 +86,8 @@ export function MobileActionBar({
   onDuplicate,
   onDelete,
   onFitView,
+  onOutdent,
+  onIndent,
   onOpenSearch,
 }: MobileActionBarProps): React.ReactElement {
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -206,15 +215,17 @@ export function MobileActionBar({
               <IconPlus size={21} />
               <span>+ Ast</span>
             </button>
-            <button
-              type="button"
-              className="mm-actionbar-btn mm-actionbar-btn--wide"
-              onClick={onFitView}
-              aria-label="Ansicht einpassen"
-            >
-              <IconFit size={21} />
-              <span>Einpassen</span>
-            </button>
+            {onFitView && (
+              <button
+                type="button"
+                className="mm-actionbar-btn mm-actionbar-btn--wide"
+                onClick={onFitView}
+                aria-label="Ansicht einpassen"
+              >
+                <IconFit size={21} />
+                <span>Einpassen</span>
+              </button>
+            )}
             <button
               type="button"
               className="mm-actionbar-btn mm-actionbar-btn--wide"
@@ -302,17 +313,46 @@ export function MobileActionBar({
               </button>
             )}
 
-            <button
-              type="button"
-              className="mm-sheet-row"
-              onClick={() => {
-                setSheetOpen(false);
-                onStartConnect();
-              }}
-            >
-              <IconLink size={20} />
-              <span>Verbindung</span>
-            </button>
+            {onOutdent && (
+              <button
+                type="button"
+                className="mm-sheet-row"
+                onClick={() => {
+                  onOutdent();
+                  setSheetOpen(false);
+                }}
+              >
+                <IconOutdent size={20} />
+                <span>Ausrücken</span>
+              </button>
+            )}
+            {onIndent && (
+              <button
+                type="button"
+                className="mm-sheet-row"
+                onClick={() => {
+                  onIndent();
+                  setSheetOpen(false);
+                }}
+              >
+                <IconIndent size={20} />
+                <span>Einrücken</span>
+              </button>
+            )}
+
+            {onStartConnect && (
+              <button
+                type="button"
+                className="mm-sheet-row"
+                onClick={() => {
+                  setSheetOpen(false);
+                  onStartConnect();
+                }}
+              >
+                <IconLink size={20} />
+                <span>Verbindung</span>
+              </button>
+            )}
 
             <button
               type="button"

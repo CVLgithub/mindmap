@@ -73,7 +73,7 @@ import {
   MindmapCanvas,
   type MindmapCanvasHandle,
 } from './components/MindmapCanvas';
-import { OutlineView } from './components/OutlineView';
+import { OutlineView, type OutlineViewHandle } from './components/OutlineView';
 import { MobileActionBar } from './components/MobileActionBar';
 import { MobileEditorBar } from './components/MobileEditorBar';
 import { FormulaToolbar } from './components/FormulaToolbar';
@@ -267,6 +267,7 @@ export function App(): React.ReactElement {
   );
 
   const canvasRef = useRef<MindmapCanvasHandle | null>(null);
+  const outlineRef = useRef<OutlineViewHandle | null>(null);
   const editorStackRef = useRef<HTMLDivElement>(null);
   /** On the iPhone the canvas moves only once, when the keyboard is there. */
   const showNewNode = useCallback(
@@ -1497,6 +1498,15 @@ export function App(): React.ReactElement {
   const canAdd =
     editingNodeId === null || newNodeRef.current === null || editingDraft.trim() !== '';
 
+  /** For the outline on the iPhone. Undefined if the selected node cannot go there. */
+  const moveSelectedTo = (getTarget: typeof indentTarget) => {
+    if (viewMode !== 'outline' || !activeDoc || !selectedNode) return undefined;
+    const target = getTarget(activeDoc, selectedNode.id);
+    return target
+      ? () => session.moveNodeTo(selectedNode.id, target.parentId, target.index)
+      : undefined;
+  };
+
   // Another map is loading, the previous one stays on screen without taking input
   const openingTitle =
     view === 'map' && session.openingMapId && activeDoc
@@ -1659,6 +1669,7 @@ export function App(): React.ReactElement {
                 />
               ) : (
                 <OutlineView
+                  ref={outlineRef}
                   doc={activeDoc}
                   selectedNodeId={selectedNodeId}
                   editingNodeId={editingNodeId}
@@ -1666,6 +1677,7 @@ export function App(): React.ReactElement {
                   sidebarOpen={!isMobile && sidebarOpen}
                   inspectorOpen={!isMobile && inspectorOpen}
                   isMobile={isMobile}
+                  editorStackRef={editorStackRef}
                   onSelectNode={(id) => setSelectedNodeId(id)}
                   onStartEditing={(id) => handleStartEditing(id)}
                   onCommitEdit={handleCommitEdit}
@@ -1913,7 +1925,7 @@ export function App(): React.ReactElement {
               )}
 
               {/* Mobile Floating Bottom Action Bar */}
-              {isMobile && viewMode === 'mindmap' && (
+              {isMobile && (
                 <MobileActionBar
                   visible={editingNodeId === null}
                   selectedNode={selectedNode}
@@ -1941,9 +1953,13 @@ export function App(): React.ReactElement {
                   onToggleCollapse={() => {
                     if (selectedNode) session.toggleCollapseNode(selectedNode.id);
                   }}
-                  onStartConnect={() => {
-                    if (selectedNode) handleStartConnect(selectedNode.id);
-                  }}
+                  onStartConnect={
+                    selectedNode && viewMode === 'mindmap'
+                      ? () => handleStartConnect(selectedNode.id)
+                      : undefined
+                  }
+                  onOutdent={moveSelectedTo(outdentTarget)}
+                  onIndent={moveSelectedTo(indentTarget)}
                   onPickImage={() => {
                     if (selectedNode) triggerImagePicker(selectedNode.id, false);
                   }}
@@ -1958,13 +1974,15 @@ export function App(): React.ReactElement {
                   }}
                   onDuplicate={() => handleDuplicateNode()}
                   onDelete={() => handleDeleteNode()}
-                  onFitView={() => canvasRef.current?.fitView(true)}
+                  onFitView={
+                    viewMode === 'mindmap' ? () => canvasRef.current?.fitView(true) : undefined
+                  }
                   onOpenSearch={() => setSearchOpen(true)}
                 />
               )}
 
               {/* Mobile Floating Editor Bar above Virtual Keyboard */}
-              {isMobile && viewMode === 'mindmap' && (
+              {isMobile && (
                 <MobileEditorBar
                   visible={editingNodeId !== null}
                   stackRef={editorStackRef}
@@ -1974,7 +1992,7 @@ export function App(): React.ReactElement {
                   )}
                   editingDraft={editingDraft}
                   onInsertSnippet={(snippet) =>
-                    canvasRef.current?.insertFormulaSnippet(snippet)
+                    (canvasRef.current ?? outlineRef.current)?.insertFormulaSnippet(snippet)
                   }
                   onAddChild={() => handleAddChild(editingNodeId ?? undefined)}
                   onAddSibling={() => handleAddSibling('after')}
