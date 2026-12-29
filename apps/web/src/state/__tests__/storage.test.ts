@@ -3,8 +3,10 @@ import { createMindmap } from '@mindmap/core';
 import {
   clearPending,
   listPendingEntries,
+  loadMapView,
   loadOfflineCache,
   loadPending,
+  saveMapView,
   saveOfflineCache,
   savePending,
   saveSentHashes,
@@ -89,6 +91,21 @@ describe('local storage of maps', () => {
     });
     expect(savePending(pending('m'))).toBe(false);
     expect(listPendingEntries()).toEqual([]);
+  });
+
+  it('remembers how a map was left and ignores what cannot be read', () => {
+    const view = {
+      mode: 'outline' as const,
+      selectedId: 'a',
+      camera: { nodeId: 'a', dx: 1, dy: -2, zoom: 0.8 },
+    };
+    saveMapView('m', view);
+    expect(loadMapView('m')).toEqual(view);
+    expect(loadMapView('other')).toBeNull();
+    storage.items.set('mindmap:view:m', '{"mode":"x","camera":{"nodeId":"a","dx":null}}');
+    expect(loadMapView('m')).toEqual({ mode: 'mindmap', selectedId: null, camera: null });
+    storage.items.set('mindmap:view:m', 'broken');
+    expect(loadMapView('m')).toBeNull();
   });
 
   it('keeps fingerprints of sent versions with the entry until it is cleared', () => {

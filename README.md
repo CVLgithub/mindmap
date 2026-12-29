@@ -96,7 +96,7 @@ curl -sk -o /dev/null -w '%{http_code}\n' https://mindmap.pi/api/health
 
 ## Auf dem iPhone ohne Netz starten
 
-Die Web-App lässt sich in Safari über „Teilen → Zum Home-Bildschirm“ ablegen. Danach startet sie auch ohne Verbindung: Übersicht und schon einmal geöffnete Mindmaps sind da, neue Mindmaps und Schnellnotizen werden später übertragen.
+Die Web-App lässt sich in Safari über „Teilen → Zum Home-Bildschirm“ ablegen. Danach startet sie auch ohne Verbindung: Übersicht und schon einmal geöffnete Mindmaps sind da, neue Mindmaps und Schnellnotizen werden später übertragen. War die App vor weniger als 30 Minuten in einer Mindmap offen, geht es dort weiter.
 
 Safari erlaubt das nur über **HTTPS mit einem Zertifikat, dem das iPhone vertraut**. Mit `tls internal` stellt Caddy das Zertifikat selbst aus. Dafür einmal je Gerät:
 

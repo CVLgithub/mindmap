@@ -8,6 +8,7 @@ import React, {
 import {
   NODE_COLOR_IDS,
   findNextNodeByDirection,
+  getVisibleNodeIds,
   type CrossLink,
   type MindmapDocument,
   type NodeAttachment,
@@ -33,12 +34,16 @@ import {
   isOnDevice,
   loadMapList,
   loadMapMeta,
+  loadMapView,
   saveMapList,
   saveMapMetaFromDoc,
+  saveMapView,
+  saveResume,
   setLastOpenedMapId,
   setLastUsedColor,
   setSidebarPreference,
   type MapMetaCache,
+  type MapViewMode,
 } from './state/storage';
 import { computeEffectiveColors } from './utils/format';
 import { useTheme } from './state/useTheme';
@@ -66,12 +71,13 @@ import { backStack } from './utils/backStack';
 import { holdKeyboard, type HeldKeyboard } from './utils/keyboard';
 import { ignoreSecondTap } from './utils/doubleTap';
 import { useIsMobile } from './utils/screen';
+import { pageOf, parseHashRoute, type AppView } from './utils/routes';
 import { MAX_PASTE_LINES, parsePastedText } from './utils/pasteText';
 import { DOCK_BAR_HEIGHT, placeDock } from './utils/dock';
 import { StartScreen } from './components/StartScreen';
 import { TrashView } from './components/TrashView';
 import { Sidebar } from './components/Sidebar';
-import { Topbar, type MapViewMode } from './components/Topbar';
+import { Topbar } from './components/Topbar';
 import {
   MindmapCanvas,
   type MindmapCanvasHandle,
@@ -108,8 +114,6 @@ import {
 } from './components/Dialogs';
 import { Toast, type ToastItem } from './components/Toast';
 
-type AppView = 'home' | 'map' | 'trash';
-
 /** Longer than React needs to render the editor that takes the focus. */
 const KEYBOARD_HANDOVER_MS = 300;
 
@@ -133,23 +137,6 @@ async function loadQuickNotesMap(knownId: string | undefined): Promise<MindmapDo
     // It may exist although the list does not show it yet
     return getMap(QUICK_NOTES_ID);
   }
-}
-
-function parseHashRoute(): { view: AppView; mapId: string | null } {
-  const hash = window.location.hash || '';
-  if (hash === '#/trash') {
-    return { view: 'trash', mapId: null };
-  }
-  const mapMatch = /^#\/map\/([^/?#]+)/.exec(hash);
-  if (mapMatch && mapMatch[1]) {
-    return { view: 'map', mapId: decodeURIComponent(mapMatch[1]) };
-  }
-  return { view: 'home', mapId: null };
-}
-
-function pageOf(view: AppView, mapId?: string | null): string {
-  if (view === 'trash') return '#/trash';
-  return view === 'map' && mapId ? `#/map/${encodeURIComponent(mapId)}` : '#/';
 }
 
 export function App(): React.ReactElement {
@@ -189,7 +176,6 @@ export function App(): React.ReactElement {
   );
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(false);
   const [shortcutsOpen, setShortcutsOpen] = useState<boolean>(false);
-  const [viewMode, setViewMode] = useState<MapViewMode>('mindmap');
 
   // Etappen 3, 4, 5 modals & upload targets
   const [lightboxState, setLightboxState] = useState<{
@@ -346,8 +332,41 @@ export function App(): React.ReactElement {
         session.saveNodeDraft(editingNodeIdRef.current, editDraftRef.current);
       }
       saveNoteRef.current();
+      rememberViewRef.current();
+      if (openMapId !== null) saveResume({ mapId: openMapId, at: Date.now() });
     },
   });
+
+  // ---------- Each map opens the way it was left (DESIGN.md §8.7) ----------
+  const openMapId = view === 'map' ? session.doc?.id ?? null : null;
+  /** Changed since the app was started, everything else is read from the device. */
+  const [chosenModes, setChosenModes] = useState<Record<string, MapViewMode>>({});
+  const storedMode = useMemo(
+    () => (openMapId === null ? undefined : loadMapView(openMapId)?.mode),
+    [openMapId],
+  );
+  const viewMode: MapViewMode =
+    (openMapId === null ? undefined : chosenModes[openMapId]) ?? storedMode ?? 'mindmap';
+
+  const rememberView = (mode = viewMode) => {
+    if (openMapId === null) return;
+    const newNode = newNodeRef.current;
+    saveMapView(openMapId, {
+      mode,
+      selectedId: newNode ? newNode.previousId : selectedNodeId,
+      camera: canvasRef.current?.getView() ?? loadMapView(openMapId)?.camera ?? null,
+    });
+  };
+  const rememberViewRef = useRef(rememberView);
+  rememberViewRef.current = rememberView;
+
+  const changeViewMode = (mode: MapViewMode) => {
+    commitActiveEditIfAny();
+    if (openMapId === null) return;
+    rememberView(mode);
+    setOpenFocusNodeId(null);
+    setChosenModes((prev) => ({ ...prev, [openMapId]: mode }));
+  };
 
   const { waitingMaps } = session;
   const maps = useMemo(() => withWaitingMaps(serverMaps, waitingMaps), [serverMaps, waitingMaps]);
@@ -521,6 +540,7 @@ export function App(): React.ReactElement {
 
   /** Before another page or map is shown: finishes what is being written, closes what is about the map. */
   const leavePage = useCallback((): number => {
+    rememberViewRef.current();
     commitActiveEditIfAny();
     closeNote();
     // The title is saved when its field loses the focus
@@ -542,6 +562,7 @@ export function App(): React.ReactElement {
     backStack.open(pageOf('map', mapId));
     setLastOpenedMapId(mapId);
     setLastOpenedMapIdState(mapId);
+    saveResume({ mapId, at: Date.now() });
   }, []);
 
   // Open a map by id
@@ -575,8 +596,15 @@ export function App(): React.ReactElement {
             setSelectedNodeId(options.selectNodeId);
           }
         } else {
-          // On mobile, leave unselected on initial open so bottom bar shows "+ Ast / Einpassen / Suchen"
-          setSelectedNodeId(isMobile ? null : loaded.rootId);
+          const remembered = loadMapView(mapId);
+          const selectedId = remembered?.selectedId ?? null;
+          if (remembered) {
+            const isThere = selectedId !== null && getVisibleNodeIds(loaded).includes(selectedId);
+            setSelectedNodeId(isThere ? selectedId : null);
+          } else {
+            // Nothing selected on the iPhone, so that the bar shows "+ Ast / Einpassen / Suchen"
+            setSelectedNodeId(isMobile ? null : loaded.rootId);
+          }
           endEdit();
         }
       }
@@ -599,6 +627,7 @@ export function App(): React.ReactElement {
 
   const showHome = useCallback(() => {
     leavePage();
+    saveResume(null);
     session.closeMap();
     setView('home');
     void refreshLists();
@@ -609,6 +638,7 @@ export function App(): React.ReactElement {
 
   const handleOpenTrash = useCallback(() => {
     leavePage();
+    saveResume(null);
     session.closeMap();
     setView('trash');
     backStack.open(pageOf('trash'));
@@ -849,7 +879,6 @@ export function App(): React.ReactElement {
     setSeenNotices((prev) => (prev.every((k) => keys.includes(k)) ? prev : prev.filter((k) => keys.includes(k))));
   }, [needingDecision]);
 
-  const openMapId = view === 'map' ? session.doc?.id ?? null : null;
   const openMapProblem = needingDecision.find((m) => m.mapId === openMapId) ?? null;
   const saveProblem: SaveProblem | null =
     openMapProblem && openMapProblem.status !== 'conflict'
@@ -1799,10 +1828,7 @@ export function App(): React.ReactElement {
                   });
                 }}
                 onToggleInspector={() => setInspectorOpen((v) => !v)}
-                onChangeViewMode={(mode) => {
-                  commitActiveEditIfAny();
-                  setViewMode(mode);
-                }}
+                onChangeViewMode={changeViewMode}
                 onRenameTitle={session.renameMapTitle}
                 onUndo={handleUndo}
                 onRedo={handleRedo}

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { needsDecision, type SaveStatus } from '../state/mapSaver';
 import { SAVE_STATUS_LABEL, saveStatusHint } from '../state/saveStatusText';
-import type { ThemePreference } from '../state/storage';
+import type { MapViewMode, ThemePreference } from '../state/storage';
 import { softDisabled } from '../utils/softDisabled';
 import { Sheet } from './Sheet';
 import { Menu, MenuItem } from './Menu';
@@ -26,7 +26,6 @@ import {
   IconUndo,
 } from './Icons';
 
-export type MapViewMode = 'mindmap' | 'outline';
 
 const ZOOM_PRESETS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3];
 

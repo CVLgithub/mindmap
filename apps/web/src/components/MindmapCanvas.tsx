@@ -30,11 +30,16 @@ import {
 import {
   MAX_ZOOM,
   MIN_ZOOM,
+  anchorOf,
+  cameraAt,
   clampZoom,
   computeFitCamera,
   revealNode,
   waitForNodeFonts,
   type CameraState,
+  type CanvasInsets,
+  type ScreenArea,
+  type ViewAnchor,
   wheelPixels,
   wheelZoomFactor,
 } from '../utils/camera';
@@ -52,6 +57,7 @@ import {
   visibleBottom,
   watchVisibleArea,
 } from '../utils/screen';
+import { loadMapView } from '../state/storage';
 import type { ImageUpload } from '../state/useImageUploads';
 import { UploadTiles } from './UploadTiles';
 import { RichNodeText } from './RichNodeText';
@@ -64,6 +70,8 @@ export interface MindmapCanvasHandle {
   setZoom: (nextZoom: number) => void;
   panToNode: (nodeId: string, options?: { minZoom?: number }) => void;
   insertFormulaSnippet: (snippet: FormulaSnippet) => void;
+  /** What is visible, to open the map there again. null while the map is still being placed. */
+  getView: () => ViewAnchor | null;
   /** `source`: pass the newest document when calling while rendering, before the canvas has it. */
   getNodeScreenRect: (nodeId: string, source?: MindmapDocument) => {
     left: number;
@@ -623,6 +631,20 @@ const NodeCard = React.memo(function NodeCard({
   );
 });
 
+/** The view in which the map was left on this device, if its place is still there. */
+function leftView(doc: MindmapDocument, visibleIds: string[], viewport: DOMRect) {
+  const view = loadMapView(doc.id);
+  const camera = view?.camera ? cameraAt(view.camera, doc, visibleIds, viewport) : null;
+  return camera && { camera, selectedId: view!.selectedId };
+}
+
+const areaInside = (insets: CanvasInsets, { width, height }: DOMRect): ScreenArea => ({
+  left: insets.left,
+  top: insets.top,
+  right: width - insets.right,
+  bottom: height - insets.bottom,
+});
+
 /* ================= Main Canvas Component ================= */
 export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>(
   function MindmapCanvas(
@@ -669,7 +691,6 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
 
     const [camera, setCamera] = useState<CameraState>({ tx: 0, ty: 0, zoom: 1 });
     const cameraRef = useRef<CameraState>(camera);
-    cameraRef.current = camera;
 
     const [animateCamera, setAnimateCamera] = useState(false);
     const [dragState, setDragState] = useState<DragState | null>(null);
@@ -683,6 +704,8 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
     const pendingSizeUpdatesRef = useRef<Map<string, Size>>(new Map());
     const sizeRafRef = useRef<number | null>(null);
     const interactEndTimerRef = useRef<number | null>(null);
+    /** Set while a node is edited, see below. */
+    const editCameraRef = useRef<{ before: CameraState; own: CameraState } | null>(null);
     const editorActionsRef = useRef<{
       insertSnippet: (snippet: FormulaSnippet) => void;
     } | null>(null);
@@ -738,10 +761,10 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
     searchingRef.current = activeSearchMatchId !== null;
 
     // Compute visible safe insets accounting for sidebar, inspector, topbar & actionbar
-    const getCanvasInsets = useCallback(() => {
+    const getCanvasInsets = useCallback((withKeyboard = true) => {
       if (isMobile) {
         const safe = safeArea();
-        const keyboard = isKeyboardOpen() ? window.innerHeight - visibleBottom() : 0;
+        const keyboard = withKeyboard && isKeyboardOpen() ? window.innerHeight - visibleBottom() : 0;
         return {
           left: safe.left + 20,
           right: safe.right + 20,
@@ -766,19 +789,31 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
         if (rect.width === 0 || rect.height === 0) return;
 
         const isInitial = mode === 'initial';
+        const visibleIds = getVisibleNodeIds(docRef.current);
+        // A map can be opened from a search field, then the keyboard is about to close
+        const insets = getCanvasInsets(!isInitial);
+        const left =
+          isInitial && openFocusNodeId === null ? leftView(docRef.current, visibleIds, rect) : null;
+        if (left) {
+          const selected = selectedNodeId ? docRef.current.nodes[selectedNodeId] : undefined;
+          // Selected in the outline meanwhile
+          const isNew = selected && selectedNodeId !== left.selectedId;
+          commitCamera(isNew ? revealNode(left.camera, selected, areaInside(insets, rect)) : left.camera);
+          return;
+        }
         commitCamera(
           computeFitCamera({
             doc: docRef.current,
-            visibleIds: getVisibleNodeIds(docRef.current),
+            visibleIds,
             viewport: rect,
-            insets: getCanvasInsets(),
+            insets,
             readable: isMobile && isInitial,
             focusNodeId: isInitial ? openFocusNodeId : null,
           }),
           animate,
         );
       },
-      [commitCamera, getCanvasInsets, isMobile, openFocusNodeId],
+      [commitCamera, getCanvasInsets, isMobile, openFocusNodeId, selectedNodeId],
     );
 
     const zoomAroundScreenPoint = useCallback(
@@ -901,8 +936,21 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
           editorActionsRef.current?.insertSnippet(snippet);
         },
         getNodeScreenRect,
+        getView: () => {
+          const el = containerRef.current;
+          const shown = docRef.current;
+          if (!el || settledMapId !== shown.id) return null;
+          return anchorOf(
+            // While a node is edited, the camera is only there for that
+            editCameraRef.current?.before ?? cameraRef.current,
+            shown,
+            // A new node may stay empty and disappear
+            getVisibleNodeIds(shown).filter((id) => id !== editingNodeId || id === shown.rootId),
+            el.getBoundingClientRect(),
+          );
+        },
       }),
-      [fitView, getNodeScreenRect, panToNode, zoomAroundScreenPoint],
+      [editingNodeId, fitView, getNodeScreenRect, panToNode, settledMapId, zoomAroundScreenPoint],
     );
 
     // Turning the phone keeps the middle of the map in the middle
@@ -958,7 +1006,6 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
     // ---------- Camera while a node is edited (DESIGN.md §5.3) ----------
     // One drive when the keyboard is there, small corrections only if the node would be covered, and one
     // drive back. `own` is what was set here last: anything else means that the user moved the map.
-    const editCameraRef = useRef<{ before: CameraState; own: CameraState } | null>(null);
     const editWaitRef = useRef<number | null>(null);
 
     const keepEditedNodeVisible = useCallback((firstDrive: boolean) => {
@@ -1052,16 +1099,8 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
       editCameraRef.current = null;
       if (!edit || edit.own !== cameraRef.current || (!isMobile && edit.own === edit.before)) return;
       const node = docRef.current.nodes[lastEditedIdRef.current ?? ''];
-      const insets = getCanvasInsets();
-      const { width, height } = containerRef.current!.getBoundingClientRect();
-      const back = node
-        ? revealNode(edit.before, node, {
-            left: insets.left,
-            top: insets.top,
-            right: width - insets.right,
-            bottom: height - insets.bottom,
-          })
-        : edit.before;
+      const area = areaInside(getCanvasInsets(), containerRef.current!.getBoundingClientRect());
+      const back = node ? revealNode(edit.before, node, area) : edit.before;
       if (back !== cameraRef.current) commitCamera(back, true);
     }, [commitCamera, editingNodeId, getCanvasInsets, isMobile]);
 

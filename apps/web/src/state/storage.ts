@@ -1,6 +1,7 @@
 import type { MindmapDocument, NodeColorId } from '@mindmap/core';
 import type { MapSummary } from '../api/client';
 import type { QuickNote } from './quickNotes';
+import type { ViewAnchor } from '../utils/camera';
 import { computeTotalTaskProgress, extractFirstBranchColors } from '../utils/format';
 
 const PENDING_PREFIX = 'mindmap:pending:';
@@ -13,7 +14,9 @@ const CACHE_PREFIX = 'mindmap:cache:';
 const KEY_CACHE_ORDER = 'mm.cacheOrder';
 const MAX_CACHED_MAPS = 30;
 const META_PREFIX = 'mindmap:meta:';
+const VIEW_PREFIX = 'mindmap:view:';
 const KEY_MAP_LIST = 'mindmap:list';
+const KEY_RESUME = 'mm.resume';
 const KEY_THEME = 'mm.theme';
 const KEY_SIDEBAR = 'mm.sidebar';
 const KEY_LAST_MAP = 'mm.lastMapId';
@@ -32,6 +35,21 @@ export interface PendingSaveEntry {
   stamp?: string;
   /** Fingerprints of versions that were sent since the last confirmed save, see contentHash. */
   sent?: string[];
+}
+
+export type MapViewMode = 'mindmap' | 'outline';
+
+/** How a map was left, so that it opens the same way again. */
+export interface MapView {
+  mode: MapViewMode;
+  selectedId: string | null;
+  camera: ViewAnchor | null;
+}
+
+/** The app was last seen in this map. */
+export interface ResumePoint {
+  mapId: string;
+  at: number;
 }
 
 export interface MapMetaCache {
@@ -229,6 +247,45 @@ export function loadMapMeta(mapId: string): MapMetaCache | null {
       return parsed as MapMetaCache;
     }
     return null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveMapView(mapId: string, view: MapView): void {
+  safeSet(`${VIEW_PREFIX}${mapId}`, JSON.stringify(view));
+}
+
+export function loadMapView(mapId: string): MapView | null {
+  try {
+    const view = JSON.parse(safeGet(`${VIEW_PREFIX}${mapId}`) ?? 'null') as Partial<MapView> | null;
+    if (!view) return null;
+    const { camera } = view;
+    const cameraIsValid =
+      typeof camera?.nodeId === 'string' &&
+      [camera.dx, camera.dy, camera.zoom].every((value) => Number.isFinite(value)) &&
+      camera.zoom > 0;
+    return {
+      mode: view.mode === 'outline' ? 'outline' : 'mindmap',
+      selectedId: typeof view.selectedId === 'string' ? view.selectedId : null,
+      camera: cameraIsValid ? camera : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** null: the app was not left in a map. */
+export function saveResume(point: ResumePoint | null): void {
+  if (point) safeSet(KEY_RESUME, JSON.stringify(point));
+  else safeRemove(KEY_RESUME);
+}
+
+export function loadResume(): ResumePoint | null {
+  try {
+    const point = JSON.parse(safeGet(KEY_RESUME) ?? 'null') as Partial<ResumePoint> | null;
+    if (typeof point?.mapId !== 'string' || typeof point.at !== 'number') return null;
+    return { mapId: point.mapId, at: point.at };
   } catch {
     return null;
   }

@@ -24,8 +24,9 @@ function subscribe(onChange: () => void): () => void {
   return () => mobile?.removeEventListener('change', onChange);
 }
 
-export const useIsMobile = (): boolean =>
-  useSyncExternalStore(subscribe, () => mobile?.matches ?? false);
+export const isMobileLayout = (): boolean => mobile?.matches ?? false;
+
+export const useIsMobile = (): boolean => useSyncExternalStore(subscribe, isMobileLayout);
 
 export interface SafeArea {
   top: number;

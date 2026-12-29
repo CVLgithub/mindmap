@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addChild, createMindmap, getVisibleNodeIds, type MindmapDocument } from '@mindmap/core';
 import {
+  anchorOf,
+  cameraAt,
   computeFitCamera,
   revealNode,
   waitForNodeFonts,
@@ -56,15 +58,46 @@ describe('computeFitCamera', () => {
     expect(computeFitCamera({ doc: huge, visibleIds: getVisibleNodeIds(huge), ...DESKTOP }).zoom).toBe(0.25);
   });
 
-  it('stays readable and centers the root on the first iPhone view', () => {
-    const doc = buildMap(8, 6);
-    const cam = computeFitCamera({
-      doc,
-      visibleIds: getVisibleNodeIds(doc),
-      ...IPHONE,
-      readable: true,
-    });
-    expect(cam.zoom).toBe(0.72);
+  it('shows the root and the right main branches on the first iPhone view', () => {
+    const doc = buildMap(4, 0);
+    const root = doc.nodes[doc.rootId]!;
+    const branches = Object.values(doc.nodes).filter(
+      (n) => n.parentId === doc.rootId && n.side === 'right',
+    );
+    const first = (rootWidth: number, branchWidth: number) => {
+      root.size.width = rootWidth;
+      for (const branch of branches) {
+        branch.size.width = branchWidth;
+        branch.position.x = root.position.x + rootWidth / 2 + 72 + branchWidth / 2;
+      }
+      return computeFitCamera({ doc, visibleIds: getVisibleNodeIds(doc), ...IPHONE, readable: true });
+    };
+    const left = (cam: CameraState) =>
+      onScreen(doc, doc.rootId, cam).x - (root.size.width * cam.zoom) / 2;
+
+    const fits = first(200, 150);
+    expect(fits.zoom).toBeCloseTo(335 / (200 + 72 + 150));
+    expect(left(fits)).toBeCloseTo(20);
+    const branch = branches[0]!;
+    expect(onScreen(doc, branch.id, fits).x + (150 * fits.zoom) / 2).toBeCloseTo(355);
+    expect(onScreen(doc, doc.rootId, fits).y).toBeCloseTo(396);
+
+    const wide = first(320, 300);
+    expect(wide.zoom).toBe(0.6);
+    expect(left(wide)).toBeCloseTo(20);
+    expect(first(80, 60).zoom).toBe(1);
+
+    // Branches far apart: smaller while that is readable, otherwise only the width counts
+    branch.position.y = root.position.y - 400;
+    expect(first(80, 60).zoom).toBeCloseTo(640 / (2 * (400 + branch.size.height / 2)));
+    branch.position.y = root.position.y - 900;
+    expect(first(80, 60).zoom).toBe(1);
+  });
+
+  it('centers a map without branches on the first iPhone view', () => {
+    const doc = createMindmap({ id: 'test', title: 'Leer' });
+    const cam = computeFitCamera({ doc, visibleIds: [doc.rootId], ...IPHONE, readable: true });
+    expect(cam.zoom).toBe(1);
     expect(onScreen(doc, doc.rootId, cam)).toEqual({ x: 187.5, y: 396 });
   });
 
@@ -83,6 +116,35 @@ describe('computeFitCamera', () => {
     expect(
       computeFitCamera({ ...base, visibleIds: withoutTarget, focusNodeId: 'b7l5' }),
     ).toEqual(computeFitCamera({ ...base, visibleIds: withoutTarget }));
+  });
+});
+
+describe('camera of a map that was left', () => {
+  const doc = buildMap(4, 3);
+  const ids = getVisibleNodeIds(doc);
+  const view = { width: 375, height: 812 };
+  const camera = { tx: -140, ty: 90, zoom: 0.85 };
+
+  it('comes back to the same place', () => {
+    const back = cameraAt(anchorOf(camera, doc, ids, view)!, doc, ids, view)!;
+    expect(back.tx).toBeCloseTo(camera.tx);
+    expect(back.ty).toBeCloseTo(camera.ty);
+    expect(back.zoom).toBe(0.85);
+  });
+
+  it('follows its node to a new position and keeps the middle in another window', () => {
+    const anchor = anchorOf(camera, doc, ids, view)!;
+    const moved = structuredClone(doc);
+    moved.nodes[anchor.nodeId]!.position.y += 300;
+    const wide = { width: 812, height: 375 };
+    const p = onScreen(moved, anchor.nodeId, cameraAt(anchor, moved, ids, wide)!);
+    expect(p.x).toBeCloseTo(406 + anchor.dx);
+    expect(p.y).toBeCloseTo(187.5 + anchor.dy);
+  });
+
+  it('is not used when its node is gone or hidden', () => {
+    const anchor = anchorOf(camera, doc, ids, view)!;
+    expect(cameraAt(anchor, doc, ids.filter((id) => id !== anchor.nodeId), view)).toBeNull();
   });
 });
 

@@ -40,10 +40,56 @@ export interface FitCameraOptions {
   visibleIds: string[];
   viewport: { width: number; height: number };
   insets: CanvasInsets;
-  /** iPhone, first view of a map: keep a readable zoom centered on the root instead of fitting everything. */
+  /** iPhone, first view of a map: the root and its main branches in a readable size instead of everything. */
   readable?: boolean;
   /** Center this node (e.g. a search hit) instead of the root / the whole map. */
   focusNodeId?: string | null;
+}
+
+/** Smallest zoom of the first view on the iPhone. */
+const READABLE_MIN_ZOOM = 0.6;
+
+/**
+ * The first view on the iPhone: root at the left edge, the whole width of the main branches next to it.
+ * Mirrored if all of them are on the left.
+ */
+function computeReadableCamera(
+  doc: MindmapDocument,
+  visibleIds: string[],
+  area: { left: number; top: number; width: number; height: number },
+): CameraState | null {
+  const root = doc.nodes[doc.rootId];
+  if (!root) return null;
+  const branches = visibleIds.flatMap((id) => {
+    const node = doc.nodes[id];
+    return node?.parentId === doc.rootId ? node : [];
+  });
+  const right = branches.filter((n) => n.side !== 'left');
+  const shown = right.length > 0 ? right : branches;
+  const centerY = area.top + area.height / 2;
+  if (shown.length === 0) {
+    const zoom = Math.max(READABLE_MIN_ZOOM, Math.min(1, area.width / root.size.width));
+    return {
+      zoom,
+      tx: area.left + area.width / 2 - root.position.x * zoom,
+      ty: centerY - root.position.y * zoom,
+    };
+  }
+
+  const direction = right.length > 0 ? 1 : -1;
+  const rootEdge = root.position.x - (direction * root.size.width) / 2;
+  const reach = (n: NodeBox) => direction * (n.position.x - rootEdge) + n.size.width / 2;
+  const width = Math.max(...[root, ...shown].map(reach));
+  const halfHeight = Math.max(
+    ...[root, ...shown].map((n) => Math.abs(n.position.y - root.position.y) + n.size.height / 2),
+  );
+  const forWidth = area.width / width;
+  const forAll = Math.min(forWidth, area.height / (2 * halfHeight));
+  // Many branches do not fit in height. Then they are not made smaller for it, there is more to scroll
+  const wanted = forAll >= READABLE_MIN_ZOOM ? forAll : forWidth;
+  const zoom = Math.max(READABLE_MIN_ZOOM, Math.min(1, wanted));
+  const screenEdge = direction === 1 ? area.left : area.left + area.width;
+  return { zoom, tx: screenEdge - rootEdge * zoom, ty: centerY - root.position.y * zoom };
 }
 
 /** Camera that shows the map inside the area not covered by floating bars. */
@@ -86,16 +132,19 @@ export function computeFitCamera({
   );
   const focusNode =
     focusNodeId && visibleIds.includes(focusNodeId) ? doc.nodes[focusNodeId] : undefined;
-  const fitZoom = readable
-    ? Math.max(0.72, Math.min(1.0, rawZoom))
-    : clampZoom(Math.min(1, rawZoom));
+  const readableCamera = readable
+    ? computeReadableCamera(doc, visibleIds, {
+        left: insets.left,
+        top: insets.top,
+        width: availW,
+        height: availH,
+      })
+    : null;
+  if (readableCamera && !focusNode) return readableCamera;
+  const fitZoom = readableCamera?.zoom ?? clampZoom(Math.min(1, rawZoom));
   const zoom = focusNode ? Math.max(JUMP_MIN_ZOOM, fitZoom) : fitZoom;
 
-  const anchor =
-    focusNode?.position ??
-    (readable
-      ? doc.nodes[doc.rootId]?.position ?? { x: 0, y: 0 }
-      : { x: (minX + maxX) / 2, y: (minY + maxY) / 2 });
+  const anchor = focusNode?.position ?? { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
 
   return {
     zoom,
@@ -175,4 +224,55 @@ export function revealNode(
   const dy = shiftInto(y - halfH, y + halfH, area.top, area.bottom, showEnd);
   if (zoom === camera.zoom && dx === 0 && dy === 0) return camera;
   return { zoom, tx: x + dx - node.position.x * zoom, ty: y + dy - node.position.y * zoom };
+}
+
+/** A camera described by a node, so it still fits after a new layout or in another window size. */
+export interface ViewAnchor {
+  nodeId: string;
+  /** Middle of the node on the screen, measured from the middle of the canvas. */
+  dx: number;
+  dy: number;
+  zoom: number;
+}
+
+interface Viewport {
+  width: number;
+  height: number;
+}
+
+/** Describes the camera by the node closest to the middle of the canvas. */
+export function anchorOf(
+  camera: CameraState,
+  doc: MindmapDocument,
+  nodeIds: string[],
+  { width, height }: Viewport,
+): ViewAnchor | null {
+  let closest: ViewAnchor | null = null;
+  for (const nodeId of nodeIds) {
+    const node = doc.nodes[nodeId];
+    if (!node) continue;
+    const dx = node.position.x * camera.zoom + camera.tx - width / 2;
+    const dy = node.position.y * camera.zoom + camera.ty - height / 2;
+    if (!closest || Math.hypot(dx, dy) < Math.hypot(closest.dx, closest.dy)) {
+      closest = { nodeId, dx, dy, zoom: camera.zoom };
+    }
+  }
+  return closest;
+}
+
+/** The camera for an anchor, null if its node is not there any more. */
+export function cameraAt(
+  anchor: ViewAnchor,
+  doc: MindmapDocument,
+  visibleIds: string[],
+  { width, height }: Viewport,
+): CameraState | null {
+  const node = visibleIds.includes(anchor.nodeId) ? doc.nodes[anchor.nodeId] : undefined;
+  if (!node) return null;
+  const zoom = clampZoom(anchor.zoom);
+  return {
+    zoom,
+    tx: width / 2 + anchor.dx - node.position.x * zoom,
+    ty: height / 2 + anchor.dy - node.position.y * zoom,
+  };
 }
