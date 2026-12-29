@@ -48,6 +48,7 @@ Kurze Form auf Knöpfen, lange Form in Menüs, Tooltips und Namen für VoiceOver
 | Skizze | „Skizze zeichnen“, Toast „Skizze gespeichert“ |
 | Wegnehmen | „Löschen“ für Knoten und Bilder, „Entfernen“ für Verknüpfungen und Verbindungen |
 | Sicherung | „Sicherung aller Mindmaps“ |
+| Oben festhalten | „Anpinnen“ / „Nicht mehr anpinnen“; Abschnitt „Angepinnt“ |
 | Sammelname | „Mindmap“ |
 
 ---
@@ -529,15 +530,15 @@ Viewport: `<meta name="viewport" content="width=device-width, initial-scale=1, v
 │ Mindmaps                 [⋯] │  Large Title 28/34, linker Rand 16 px; ⋯ = Glas-Kreis 44 (Theme, Papierkorb, Hilfe)
 │ [ Suchen                    ] │  Suchfeld 36 hoch, Radius 10, Grund --mm-pill
 │                               │
-│  ZULETZT                      │  Meta 12, 600, --mm-text-secondary, Versalien +0,04 em
+│  ANGEPINNT                    │  Meta 12, 600, --mm-text-secondary, Versalien +0,04 em
 │ ┌───────────────────────────┐ │
 │ │● Mechanik I         3/12 │ │  Zeile 64 hoch, Grund --mm-surface, Gruppe Radius 14
 │ │  vor 2 Std. · 24 Knoten   │ │  Titel 17/600, Meta 12 --mm-text-secondary
 │ ├───────────────────────────┤ │  Trennlinie 0,5 px --mm-border-subtle, ab 44 px Einzug
 │ │● Analysis – Folgen        │ │  ● = Farbpunkte der ersten 3 Hauptäste (8 px, 3 px Abstand)
 │ └───────────────────────────┘ │
-│  SCHNELLNOTIZEN               │  eigene Map „Schnellnotizen“, immer oben angepinnt
-│  …                            │
+│  ZULETZT                      │  die 5 zuletzt geöffneten
+│  ALLE                         │  alphabetisch
 │  [🗑 Papierkorb · 3        ›] │  letzte Zeile der Liste, 48 hoch, Text --mm-text-secondary
 │                               │
 │ ┌──────────────┬────────────┐ │  Glas-Leiste unten, 64 hoch, Radius 22, Rand 8 px
@@ -547,10 +548,16 @@ Viewport: `<meta name="viewport" content="width=device-width, initial-scale=1, v
 ```
 
 - **„Neue Mindmap“** (gefüllt, `--mm-accent`, Text Weiß 17/600): legt eine Map auf dem Gerät an, öffnet den Canvas, Zentralknoten steht im Bearbeiten-Modus mit Tastatur. **1 Tap bis zum Tippen**, ohne auf den Server zu warten und auch ohne Netz. Die Map geht im Hintergrund an den Server.
-- **„Schnellnotiz“** (Tönung `--mm-glass-btn`, Text `--mm-text-on-glass`): hängt einen neuen Hauptast an die Map „Schnellnotizen“ und öffnet direkt den Editor. **1 Tap bis zum Tippen.** Dauert das Laden, steht auf dem Knopf „Öffnet…“ (gleiche Größe), und was schon getippt wird, landet im Knoten. Ist der Server nicht erreichbar oder antwortet er 4 s nicht, öffnet sich stattdessen der Dialog „Schnellnotiz“: ein Textfeld je Notiz, jeder Buchstabe wird sofort auf dem Gerät gesichert, „Weitere Notiz“, „Fertig“. Unter SCHNELLNOTIZEN steht dann „2 Notizen warten auf Übertragung“, antippbar und bearbeitbar. Sie werden von selbst als Hauptäste angehängt, nie doppelt.
+- **„Schnellnotiz“** (Tönung `--mm-glass-btn`, Text `--mm-text-on-glass`): hängt einen neuen Hauptast an die Map „Schnellnotizen“ und öffnet direkt den Editor. **1 Tap bis zum Tippen.** Dauert das Laden, steht auf dem Knopf „Öffnet…“ (gleiche Größe), und was schon getippt wird, landet im Knoten. Ist der Server nicht erreichbar oder antwortet er 4 s nicht, öffnet sich stattdessen der Dialog „Schnellnotiz“: ein Textfeld je Notiz, jeder Buchstabe wird sofort auf dem Gerät gesichert, „Weitere Notiz“, „Fertig“. Unter ANGEPINNT steht dann „2 Notizen warten auf Übertragung“, antippbar und bearbeitbar. Sie werden von selbst als Hauptäste angehängt, nie doppelt.
 - Kaltstart: iOS beendet Apps im Hintergrund. Die installierte App öffnet auf dem iPhone wieder die Map, in der sie verlassen wurde, wenn das keine 30 Minuten her ist. „Zurück“ führt dann zum Startbildschirm. Wer zuletzt auf dem Startbildschirm war, landet dort. Im Browser gilt das nicht.
-- Zeile antippen öffnet die Map. Wischen nach links: „Papierkorb“ (rot, 88 px breit). Tippen auf die Zeile oder daneben deckt ihn wieder zu. „⋯“ und langes Drücken (500 ms) öffnen ein Sheet mit dem Titel der Map: Umbenennen, Duplizieren, In den Papierkorb. Am Desktop dieselben Einträge als Menü.
-- Oben steht unter WEITERARBEITEN die zuletzt geöffnete Map. Jede Map steht nur einmal in der Liste.
+- Zeile antippen öffnet die Map. Wischen nach links: „Papierkorb“ (rot, 88 px breit). Tippen auf die Zeile oder daneben deckt ihn wieder zu. „⋯“ und langes Drücken (500 ms) öffnen ein Sheet mit dem Titel der Map: Anpinnen, Umbenennen, Duplizieren, In den Papierkorb. Am Desktop dieselben Einträge als Menü.
+- **Abschnitte**, gleich auf Startseite und in der Seitenleiste:
+  - ANGEPINNT: alphabetisch. „Schnellnotizen“ steht dort immer, als erste Zeile und ohne „Anpinnen“ im Menü.
+  - ZULETZT: die 5 auf diesem Gerät zuletzt geöffneten Maps, neueste oben, ohne angepinnte. Erst ab 6 Maps.
+  - ALLE: jede Map, alphabetisch, Zahlen nach Wert („Kapitel 2“ vor „Kapitel 10“).
+- **Listen stehen still.** Schreiben und Speichern sortieren nichts um, nur Öffnen ändert ZULETZT. Beim Anpinnen bleibt die benutzte Zeile an ihrer Stelle auf dem Bildschirm.
+- Anpinnen ändert weder Revision noch Änderungsdatum der Map und gilt auf allen Geräten. Es braucht Verbindung: Ohne sie springt der Eintrag zurück, „Anpinnen geht nur mit Verbindung.“
+- Zurück aus einer Map stehen Suchtext und Rollposition noch so da.
 - Änderungen, die noch nicht beim Server sind: Meta beginnt mit „Noch nicht übertragen“ statt der Zeit, bei einem Konflikt mit „Auch woanders geändert“; in der Seitenleiste steht dafür ein Punkt `--mm-warn`. Eine neue Map, die der Server noch gar nicht kennt, erklärt bei Bild, Skizze, Duplizieren und Löschen: „Geht erst mit Verbindung. Diese Mindmap ist noch nicht übertragen.“
 - Ohne Verbindung zeigt die Seite sofort die zuletzt bekannte Liste. Maps, die nie auf diesem Gerät offen waren, sind abgeblendet, Meta „Nur mit Verbindung“. Wurde noch nie eine Liste geladen: „Keine Verbindung“ statt „Noch keine Mindmap“.
 - Ist der Server nicht erreichbar, steht neben dem Titel ein Punkt `--mm-warn` mit „Offline“, bei einem Fehler „Serverfehler“. Der Platz ist dort immer frei, die Liste verschiebt sich nicht.
@@ -649,7 +656,7 @@ Beim Bearbeiten (Tastatur offen, `keyboardInset() > 80`):
 
 - Glas `panel`, schwebend: links/oben/unten 12 px Abstand, Breite 240 px, Radius 22. Der Canvas liegt **unter** ihr (deshalb Glas).
 - Kopf 44 px: „Mindmaps“ 13/600 + Knopf „Neu“ (28 × 28, Radius 8, `--mm-glass-btn`, ⌘⌥N). Suchfeld 32 hoch, Radius 10 (= 22 − 12), `--mm-glass-btn`.
-- Zeilen 32 px, Radius 11, Padding 0 / 10 px: Farbpunkt 8 px (erste Hauptast-Farbe), Titel 13/400 einzeilig, rechts Meta „3/12“ in `--mm-text-on-glass-secondary`. Aktive Zeile: `--mm-glass-btn-active`, Titel 600. Abschnitte: „Angepinnt“, „Zuletzt“, „Alle“ (Meta 11/600, Versalien).
+- Zeilen 32 px, Radius 11, Padding 0 / 10 px: Farbpunkt 8 px (erste Hauptast-Farbe), Titel 13/400 einzeilig, rechts Meta „3/12“ in `--mm-text-on-glass-secondary`. Aktive Zeile: `--mm-glass-btn-active`, Titel 600; beim Öffnen einer Map kommt sie ins Bild. Abschnitte wie auf dem Startbildschirm (§ 5.1), Meta 11/600, Versalien. Bei Hover und Fokus steht rechts „⋯“ mit demselben Zeilenmenü, statt der Meta an derselben Stelle. Abgeschnittene Titel zeigt der Tooltip ganz.
 - Fußzeile: „Papierkorb“ mit Anzahl, „Einstellungen“.
 - Einklappen (⌥⌘S oder Knopf ▤ ganz links in der Topbar): Leiste gleitet nach links aus dem Bild (360 ms `--mm-ease-out`, nur `transform`), Topbar-Gruppe links rückt nach. Zustand in `localStorage` (`mm.sidebar`). Unter 1100 px Fensterbreite startet sie eingeklappt.
 - „Einpassen“ und das Zentrieren rechnen die Seitenleiste als belegte Fläche ein.

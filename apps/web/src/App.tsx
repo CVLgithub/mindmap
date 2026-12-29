@@ -26,25 +26,23 @@ import {
   listMaps,
   listTrash,
   restoreTrash,
+  setMapPinned,
   type MapSummary,
   type TrashItem,
 } from './api/client';
 import {
-  getLastOpenedMapId,
   getLastUsedColor,
   getSidebarPreference,
   isOnDevice,
   loadMapList,
-  loadMapMeta,
   loadMapView,
+  loadOpenedMaps,
   saveMapList,
-  saveMapMetaFromDoc,
   saveMapView,
+  saveOpenedMaps,
   saveResume,
-  setLastOpenedMapId,
   setLastUsedColor,
   setSidebarPreference,
-  type MapMetaCache,
   type MapViewMode,
 } from './state/storage';
 import { UserError } from './utils/errorText';
@@ -79,7 +77,8 @@ import { useIsMobile } from './utils/screen';
 import { pageOf, parseHashRoute, type AppView } from './utils/routes';
 import { MAX_PASTE_LINES } from './utils/pasteText';
 import { DOCK_BAR_HEIGHT, placeDock } from './utils/dock';
-import { StartScreen } from './components/StartScreen';
+import type { MapActionHandlers } from './components/mapActions';
+import { StartScreen, type HomeState } from './components/StartScreen';
 import { TrashView } from './components/TrashView';
 import { Sidebar } from './components/Sidebar';
 import { Topbar } from './components/Topbar';
@@ -164,15 +163,9 @@ export function App(): React.ReactElement {
   const [trashItems, setTrashItems] = useState<TrashItem[]>([]);
   const [trashLoading, setTrashLoading] = useState<boolean>(false);
   const [trashFailed, setTrashFailed] = useState<boolean>(false);
-  const [metaById, setMetaById] = useState<Record<string, MapMetaCache>>(() =>
-    Object.fromEntries((loadMapList() ?? []).flatMap(({ id }) => {
-      const meta = loadMapMeta(id);
-      return meta ? [[id, meta]] : [];
-    })),
-  );
-  const [lastOpenedMapId, setLastOpenedMapIdState] = useState<string | null>(() =>
-    getLastOpenedMapId(),
-  );
+  /** Maps opened on this device, the last one first. */
+  const [openedIds, setOpenedIds] = useState<string[]>(loadOpenedMaps);
+  const homeStateRef = useRef<HomeState>({ query: '', scrollTop: 0 });
   const [lastUsedColor, setLastUsedColorState] = useState<NodeColorId | null>(() =>
     getLastUsedColor(),
   );
@@ -307,18 +300,9 @@ export function App(): React.ReactElement {
   const undoToastIdRef = useRef<number | null>(null);
 
   const updateMapSummaryFromDoc = useCallback((saved: MindmapDocument) => {
-    const meta = saveMapMetaFromDoc(saved);
-    setMetaById((prev) => ({ ...prev, [saved.id]: meta }));
     setMaps((prev) => {
-      const summary = summaryOf(saved);
-      const idx = prev.findIndex((m) => m.id === saved.id);
-      if (idx === -1) {
-        return [summary, ...prev];
-      }
-      const next = [...prev];
-      next[idx] = summary;
-      next.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-      return next;
+      const pinned = prev.find((m) => m.id === saved.id)?.pinned;
+      return [summaryOf(saved, pinned), ...prev.filter((m) => m.id !== saved.id)];
     });
   }, []);
 
@@ -484,40 +468,9 @@ export function App(): React.ReactElement {
     setMapsLoading(true);
     void refreshTrash();
     try {
-      const fetchedMaps = await listMaps();
-      setMaps(fetchedMaps);
+      setMaps(await listMaps());
       setMapsKnown(true);
       setMapsProblem(null);
-
-      // Load cached metadata and refresh stale entries in background
-      const cachedMeta: Record<string, MapMetaCache> = {};
-      const staleIds: string[] = [];
-      for (const m of fetchedMaps) {
-        const cached = loadMapMeta(m.id);
-        if (cached) {
-          cachedMeta[m.id] = cached;
-        }
-        if (!cached || cached.revision !== m.revision) {
-          staleIds.push(m.id);
-        }
-      }
-      setMetaById((prev) => ({ ...prev, ...cachedMeta }));
-
-      // Refresh up to 12 stale maps lazily in background for task progress & branch color dots
-      if (staleIds.length > 0) {
-        const batch = staleIds.slice(0, 12);
-        void Promise.all(
-          batch.map(async (id) => {
-            try {
-              const full = await getMap(id);
-              const meta = saveMapMetaFromDoc(full);
-              setMetaById((prev) => ({ ...prev, [id]: meta }));
-            } catch {
-              /* ignore individual background fetch failure */
-            }
-          }),
-        );
-      }
     } catch (err) {
       const offline = err instanceof ApiNetworkError && err.status === null;
       setMapsProblem(offline ? 'offline' : 'error');
@@ -529,6 +482,8 @@ export function App(): React.ReactElement {
   useEffect(() => {
     if (mapsKnown) saveMapList(serverMaps);
   }, [mapsKnown, serverMaps]);
+
+  useEffect(() => saveOpenedMaps(openedIds), [openedIds]);
 
   const wasOfflineRef = useRef(mapsOffline);
   wasOfflineRef.current = mapsOffline;
@@ -579,8 +534,7 @@ export function App(): React.ReactElement {
   const enterMap = useCallback((mapId: string) => {
     setView('map');
     backStack.open(pageOf('map', mapId));
-    setLastOpenedMapId(mapId);
-    setLastOpenedMapIdState(mapId);
+    setOpenedIds((prev) => [mapId, ...prev.filter((id) => id !== mapId)]);
     saveResume({ mapId, at: Date.now() });
   }, []);
 
@@ -784,11 +738,6 @@ export function App(): React.ReactElement {
         setMaps((prev) => prev.filter((m) => m.id !== map.id));
         setTrashItems((prev) => [trashed, ...prev]);
 
-        if (lastOpenedMapId === map.id) {
-          setLastOpenedMapId(null);
-          setLastOpenedMapIdState(null);
-        }
-
         if (session.doc?.id === map.id) {
           handleGoHome();
         }
@@ -797,9 +746,8 @@ export function App(): React.ReactElement {
           actionLabel: 'Rückgängig',
           onAction: async () => {
             try {
-              const restored = await restoreTrash(trashed.id);
-              updateMapSummaryFromDoc(restored.map);
-              setTrashItems((prev) => prev.filter((t) => t.id !== trashed.id));
+              await restoreTrash(trashed.id);
+              void refreshLists();
               showToast('Mindmap wiederhergestellt');
             } catch {
               showToast('Wiederherstellen fehlgeschlagen.');
@@ -814,10 +762,9 @@ export function App(): React.ReactElement {
       commitActiveEditIfAny,
       handleGoHome,
       isOnlyHere,
-      lastOpenedMapId,
+      refreshLists,
       session,
       showToast,
-      updateMapSummaryFromDoc,
     ],
   );
 
@@ -843,6 +790,23 @@ export function App(): React.ReactElement {
     [isOnlyHere, session, showToast, updateMapSummaryFromDoc],
   );
 
+  const showPinned = (mapId: string, pinned: boolean) =>
+    setMaps((prev) => prev.map((m) => (m.id === mapId ? { ...m, pinned } : m)));
+  const handleTogglePin = async (map: MapSummary) => {
+    if (isOnlyHere(map.id)) return;
+    const pinned = !map.pinned;
+    showPinned(map.id, pinned);
+    try {
+      await setMapPinned(map.id, pinned);
+      // A list that was already on its way may have brought the old state meanwhile
+      showPinned(map.id, pinned);
+      showToast(pinned ? 'Angepinnt' : 'Nicht mehr angepinnt');
+    } catch {
+      showPinned(map.id, !pinned);
+      showToast('Anpinnen geht nur mit Verbindung.');
+    }
+  };
+
   /** The map that gets a new title from the list. */
   const [renamedMap, setRenamedMap] = useState<MapSummary | null>(null);
   const openRename = (map: MapSummary) => {
@@ -860,12 +824,19 @@ export function App(): React.ReactElement {
     }
   };
 
+  const mapHandlers: MapActionHandlers = {
+    onTogglePin: (map) => void handleTogglePin(map),
+    onRename: openRename,
+    onDuplicate: (map) => void handleDuplicateMap(map),
+    onDelete: (map) => void handleDeleteMapFromList(map),
+  };
+
   const handleRestoreTrashItem = useCallback(
     async (item: TrashItem) => {
       try {
         const res = await restoreTrash(item.id);
         setTrashItems((prev) => prev.filter((t) => t.id !== item.id));
-        updateMapSummaryFromDoc(res.map);
+        void refreshLists();
         showToast('Mindmap wiederhergestellt', {
           actionLabel: 'Öffnen',
           onAction: () => {
@@ -876,7 +847,7 @@ export function App(): React.ReactElement {
         showToast('Wiederherstellen fehlgeschlagen.');
       }
     },
-    [handleOpenMap, showToast, updateMapSummaryFromDoc],
+    [handleOpenMap, refreshLists, showToast],
   );
 
   const handleDeleteTrashItemPermanent = useCallback(
@@ -1660,15 +1631,15 @@ export function App(): React.ReactElement {
     >
       {view === 'home' && (
         <StartScreen
+          homeStateRef={homeStateRef}
           maps={maps}
-          metaById={metaById}
+          openedIds={openedIds}
           trashCount={trashItems.length}
           stuckMapIds={stuckMapIds}
           conflictMapIds={conflictMapIds}
           waitingNotes={quickNotes.notes.length}
           quickNoteOpening={quickNoteOpening}
           onOpenWaitingNotes={() => quickNotes.openDialog()}
-          lastOpenedMapId={lastOpenedMapId}
           loading={mapsLoading}
           problem={mapsProblem}
           onRetry={() => void refreshLists()}
@@ -1678,9 +1649,7 @@ export function App(): React.ReactElement {
           onOpenMap={(id) => void handleOpenMap(id)}
           onCreateMap={() => handleCreateMap()}
           onQuickNote={() => void handleQuickNote()}
-          onDeleteMap={(m) => void handleDeleteMapFromList(m)}
-          onDuplicateMap={(m) => void handleDuplicateMap(m)}
-          onRenameMap={openRename}
+          mapHandlers={mapHandlers}
           onOpenTrash={handleOpenTrash}
           onOpenShortcuts={() => setShortcutsOpen(true)}
           onOpenGlobalSearch={(q) => {
@@ -1859,14 +1828,14 @@ export function App(): React.ReactElement {
                 <Sidebar
                   open={sidebarOpen}
                   maps={maps}
-                  metaById={metaById}
+                  openedIds={openedIds}
                   stuckMapIds={stuckMapIds}
                   activeMapId={session.openingMapId ?? activeDoc.id}
                   trashCount={trashItems.length}
                   onSelectMap={(id) => void handleOpenMap(id)}
                   onCreateMap={() => handleCreateMap()}
                   onQuickNote={() => void handleQuickNote()}
-                  onDeleteMap={(m) => void handleDeleteMapFromList(m)}
+                  mapHandlers={mapHandlers}
                   onOpenTrash={handleOpenTrash}
                   onOpenHome={handleGoHome}
                   onOpenGlobalSearch={(q) => {

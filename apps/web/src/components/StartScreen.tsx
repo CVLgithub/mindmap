@@ -1,13 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { MapSummary } from '../api/client';
-import type { MapMetaCache, ThemePreference } from '../state/storage';
+import type { ThemePreference } from '../state/storage';
 import { formatRelativeTime, getBranchDotVar } from '../utils/format';
+import { keepInPlace } from '../utils/keepInPlace';
 import {
   IconCheck,
   IconChevronRight,
   IconDownload,
-  IconDuplicate,
-  IconEdit,
   IconHelp,
   IconMore,
   IconPlus,
@@ -15,15 +14,24 @@ import {
   IconSearch,
   IconTrash,
 } from './Icons';
-import { isQuickNotesMap, type ListProblem } from '../state/mapList';
+import { mapSections, mapsByTitle, type ListProblem } from '../state/mapList';
 import { useIsMobile } from '../utils/screen';
+import { mapActions, type MapActionHandlers } from './mapActions';
 import { Menu, MenuItem } from './Menu';
 import { Sheet } from './Sheet';
 import { SwipeRow } from './SwipeRow';
 
+/** How the page was left, so that it looks the same after a map. */
+export interface HomeState {
+  query: string;
+  scrollTop: number;
+}
+
 export interface StartScreenProps {
+  homeStateRef: React.MutableRefObject<HomeState>;
   maps: MapSummary[];
-  metaById: Record<string, MapMetaCache>;
+  /** Maps opened on this device, the last one first. */
+  openedIds: string[];
   /** Maps with changes that could not be sent yet. */
   stuckMapIds: ReadonlySet<string>;
   /** Maps changed here and on another device, someone has to decide. */
@@ -34,7 +42,6 @@ export interface StartScreenProps {
   onOpenWaitingNotes: () => void;
   /** The map for a quick note is being loaded. */
   quickNoteOpening: boolean;
-  lastOpenedMapId: string | null;
   loading: boolean;
   problem: ListProblem | null;
   onRetry: () => void;
@@ -45,9 +52,7 @@ export interface StartScreenProps {
   onOpenMap: (id: string) => void;
   onCreateMap: () => void;
   onQuickNote: () => void;
-  onDeleteMap: (map: MapSummary) => void;
-  onDuplicateMap: (map: MapSummary) => void;
-  onRenameMap: (map: MapSummary) => void;
+  mapHandlers: MapActionHandlers;
   onOpenTrash: () => void;
   onOpenShortcuts: () => void;
   onOpenGlobalSearch: (initialQuery?: string) => void;
@@ -55,15 +60,15 @@ export interface StartScreenProps {
 }
 
 export function StartScreen({
+  homeStateRef,
   maps,
-  metaById,
+  openedIds,
   stuckMapIds,
   conflictMapIds,
   trashCount,
   waitingNotes,
   onOpenWaitingNotes,
   quickNoteOpening,
-  lastOpenedMapId,
   loading,
   problem,
   onRetry,
@@ -73,61 +78,40 @@ export function StartScreen({
   onOpenMap,
   onCreateMap,
   onQuickNote,
-  onDeleteMap,
-  onDuplicateMap,
-  onRenameMap,
+  mapHandlers,
   onOpenTrash,
   onOpenShortcuts,
   onOpenGlobalSearch,
   onOpenImportExport,
 }: StartScreenProps): React.ReactElement {
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(homeStateRef.current.query);
+  homeStateRef.current.query = query;
   const [menuOpen, setMenuOpen] = useState(false);
   const isMobile = useIsMobile();
-  /** The map whose menu is open. */
-  const [menuMapId, setMenuMapId] = useState<string | null>(null);
+  /** The row whose menu is open. A map can have several rows. */
+  const [menuRow, setMenuRow] = useState<string | null>(null);
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return maps;
-    return maps.filter((m) => m.title.toLowerCase().includes(q));
-  }, [maps, query]);
+  const pageRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    pageRef.current!.scrollTop = homeStateRef.current.scrollTop;
+  }, [homeStateRef]);
 
-  const quickNotesMap = useMemo(() => filtered.find(isQuickNotesMap) ?? null, [filtered]);
+  const isSearching = query.trim() !== '';
+  const hits = useMemo(() => mapsByTitle(maps, query), [maps, query]);
+  const { pinned, recent, all } = useMemo(() => mapSections(maps, openedIds), [maps, openedIds]);
 
-  // Every map is listed once
-  const lastOpenedMap = useMemo(() => {
-    if (!lastOpenedMapId || lastOpenedMapId === quickNotesMap?.id || query.trim()) return null;
-    return maps.find((m) => m.id === lastOpenedMapId) ?? null;
-  }, [lastOpenedMapId, maps, query, quickNotesMap]);
+  const actionsFor = (map: MapSummary, row: string) =>
+    mapActions(map, mapHandlers, () => {
+      const element = pageRef.current!.querySelector(`[data-row="${row}"]`);
+      keepInPlace(element, pageRef.current, () => mapHandlers.onTogglePin(map));
+    });
+  const menuMap = isMobile && menuRow ? maps.find((m) => m.id === menuRow.split('/')[1]) : undefined;
 
-  const regularMaps = useMemo(
-    () => filtered.filter((m) => m.id !== quickNotesMap?.id && m.id !== lastOpenedMap?.id),
-    [filtered, lastOpenedMap, quickNotesMap],
-  );
-
-  const mapActions = (map: MapSummary) => [
-    { label: 'Umbenennen', Icon: IconEdit, run: () => onRenameMap(map) },
-    {
-      label: 'Duplizieren',
-      Icon: IconDuplicate,
-      run: () => onDuplicateMap(map),
-    },
-    {
-      label: 'In den Papierkorb',
-      Icon: IconTrash,
-      run: () => onDeleteMap(map),
-      danger: true,
-    },
-  ];
-  const menuMap = isMobile ? maps.find((m) => m.id === menuMapId) : undefined;
-
-  const renderMapRow = (map: MapSummary, isLast: boolean) => {
-    const meta = metaById[map.id];
-    const dots = meta?.branchColors ?? [];
-    const hasTasks = Boolean(meta && meta.taskTotal > 0);
-    const allDone = Boolean(meta && meta.taskTotal > 0 && meta.taskDone === meta.taskTotal);
-    const rowMenuActive = menuMapId === map.id;
+  const renderMapRow = (section: string, map: MapSummary, isLast: boolean) => {
+    const row = `${section}/${map.id}`;
+    const dots = map.branchColors;
+    const allDone = map.taskDone === map.taskTotal;
+    const rowMenuActive = menuRow === row;
     const available = isAvailable(map.id);
     const className = `mm-list-row${isLast ? ' mm-list-row--last' : ''}${available ? '' : ' is-unavailable'}`;
 
@@ -148,7 +132,9 @@ export function StartScreen({
             )}
           </span>
           <span className="mm-list-row-text">
-            <span className="mm-list-row-title">{map.title}</span>
+            <span className="mm-list-row-title" title={map.title}>
+              {map.title}
+            </span>
             <span className="mm-list-row-meta">
               {conflictMapIds.has(map.id)
                 ? 'Auch woanders geändert'
@@ -160,14 +146,14 @@ export function StartScreen({
               · {map.nodeCount} Knoten
             </span>
           </span>
-          {hasTasks && meta && (
+          {map.taskTotal > 0 && (
             <span
               className={`mm-progress-pill${allDone ? ' mm-progress-pill--done' : ''}`}
-              aria-label={`${meta.taskDone} von ${meta.taskTotal} erledigt`}
+              aria-label={`${map.taskDone} von ${map.taskTotal} erledigt`}
             >
               {allDone && <IconCheck size={10} />}
               <span>
-                {meta.taskDone}/{meta.taskTotal}
+                {map.taskDone}/{map.taskTotal}
               </span>
             </span>
           )}
@@ -181,15 +167,15 @@ export function StartScreen({
             aria-expanded={rowMenuActive}
             onClick={(e) => {
               e.stopPropagation();
-              setMenuMapId((prev) => (prev === map.id ? null : map.id));
+              setMenuRow((prev) => (prev === row ? null : row));
             }}
           >
             <IconMore size={18} />
           </button>
 
           {rowMenuActive && !isMobile && (
-            <Menu className="mm-popover mm-list-row-menu" onClose={() => setMenuMapId(null)}>
-              {mapActions(map).map(({ label, Icon, run, danger }) => (
+            <Menu className="mm-popover mm-list-row-menu" onClose={() => setMenuRow(null)}>
+              {actionsFor(map, row).map(({ label, Icon, run, danger }) => (
                 <MenuItem
                   key={label}
                   icon={<Icon size={16} />}
@@ -206,19 +192,23 @@ export function StartScreen({
     return isMobile ? (
       <SwipeRow
         key={map.id}
+        rowId={row}
         className={className}
         actionLabel="Papierkorb"
-        onAction={() => onDeleteMap(map)}
-        onLongPress={() => setMenuMapId(map.id)}
+        onAction={() => mapHandlers.onDelete(map)}
+        onLongPress={() => setMenuRow(row)}
       >
         {content}
       </SwipeRow>
     ) : (
-      <div key={map.id} className={className}>
+      <div key={map.id} data-row={row} className={className}>
         {content}
       </div>
     );
   };
+
+  const renderRows = (section: string, rows: MapSummary[]) =>
+    rows.map((map, i) => renderMapRow(section, map, i === rows.length - 1));
 
   // Both texts share one place, so the button keeps its size
   const quickNoteLabel = (
@@ -229,7 +219,13 @@ export function StartScreen({
   );
 
   return (
-    <div className="mm-chrome-page">
+    <div
+      ref={pageRef}
+      className="mm-chrome-page"
+      onScroll={(e) => {
+        homeStateRef.current.scrollTop = e.currentTarget.scrollTop;
+      }}
+    >
       <div className="mm-chrome-fade" aria-hidden="true" />
       <div className="mm-chrome-container">
         <header className="mm-home-header">
@@ -343,18 +339,10 @@ export function StartScreen({
           </button>
         </div>
 
-        {lastOpenedMap && (
-          <section className="mm-list-section" aria-label="Weiterarbeiten">
-            <h2 className="mm-section-heading">Weiterarbeiten</h2>
-            <div className="mm-list-group">{renderMapRow(lastOpenedMap, true)}</div>
-          </section>
-        )}
-
-        {(quickNotesMap || waitingNotes > 0) && (
-          <section className="mm-list-section" aria-label="Schnellnotizen">
-            <h2 className="mm-section-heading">Schnellnotizen</h2>
+        {!isSearching && (pinned.length > 0 || waitingNotes > 0) && (
+          <section className="mm-list-section" aria-label="Angepinnt">
+            <h2 className="mm-section-heading">Angepinnt</h2>
             <div className="mm-list-group">
-              {quickNotesMap && renderMapRow(quickNotesMap, waitingNotes === 0)}
               {waitingNotes > 0 && (
                 <button type="button" className="mm-trash-link-row" onClick={onOpenWaitingNotes}>
                   <span className="mm-trash-link-left">
@@ -368,13 +356,26 @@ export function StartScreen({
                   <IconChevronRight size={18} />
                 </button>
               )}
+              {renderRows('pinned', pinned)}
             </div>
           </section>
         )}
 
-        {(regularMaps.length > 0 || !lastOpenedMap) && (
+        {!isSearching && recent.length > 0 && (
           <section className="mm-list-section" aria-label="Zuletzt">
             <h2 className="mm-section-heading">Zuletzt</h2>
+            <div className="mm-list-group">{renderRows('recent', recent)}</div>
+          </section>
+        )}
+
+        {isSearching && hits.length > 0 ? (
+          <section className="mm-list-section" aria-label="Treffer">
+            <h2 className="mm-section-heading">Treffer</h2>
+            <div className="mm-list-group">{renderRows('hits', hits)}</div>
+          </section>
+        ) : (
+          <section className="mm-list-section" aria-label={isSearching ? 'Treffer' : 'Alle'}>
+            <h2 className="mm-section-heading">{isSearching ? 'Treffer' : 'Alle'}</h2>
             {loading && maps.length === 0 ? (
               <div className="mm-empty-state">
                 <p className="mm-empty-desc">Lade Mindmaps…</p>
@@ -391,12 +392,12 @@ export function StartScreen({
                   Erneut versuchen
                 </button>
               </div>
-            ) : regularMaps.length === 0 && !quickNotesMap ? (
+            ) : isSearching || maps.length === 0 ? (
               <div className="mm-empty-state">
                 <p className="mm-empty-title">
-                  {query.trim() ? 'Keine Treffer' : 'Noch keine Mindmap'}
+                  {isSearching ? 'Keine Treffer' : 'Noch keine Mindmap'}
                 </p>
-                {query.trim() ? (
+                {isSearching ? (
                   <p className="mm-empty-desc">Versuche einen anderen Suchbegriff.</p>
                 ) : (
                   <button type="button" className="mm-btn mm-btn--tonal" onClick={onCreateMap}>
@@ -406,11 +407,7 @@ export function StartScreen({
                 )}
               </div>
             ) : (
-              regularMaps.length > 0 && (
-                <div className="mm-list-group">
-                  {regularMaps.map((m, i) => renderMapRow(m, i === regularMaps.length - 1))}
-                </div>
-              )
+              <div className="mm-list-group">{renderRows('all', all)}</div>
             )}
           </section>
         )}
@@ -440,16 +437,16 @@ export function StartScreen({
         </button>
       </div>
 
-      {menuMap && (
-        <Sheet title={menuMap.title} label="Mindmap-Optionen" onClose={() => setMenuMapId(null)}>
+      {menuMap && menuRow && (
+        <Sheet title={menuMap.title} label="Mindmap-Optionen" onClose={() => setMenuRow(null)}>
           <div className="mm-sheet-list">
-            {mapActions(menuMap).map(({ label, Icon, run, danger }) => (
+            {actionsFor(menuMap, menuRow).map(({ label, Icon, run, danger }) => (
               <button
                 key={label}
                 type="button"
                 className="mm-sheet-row"
                 onClick={() => {
-                  setMenuMapId(null);
+                  setMenuRow(null);
                   run();
                 }}
               >

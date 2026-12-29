@@ -7,6 +7,8 @@ const START_PX = 10;
 const LONG_PRESS_MS = 500;
 
 interface SwipeRowProps {
+  /** Becomes `data-row`. */
+  rowId: string;
   className: string;
   actionLabel: string;
   onAction: () => void;
@@ -16,6 +18,7 @@ interface SwipeRowProps {
 
 /** List row on the iPhone: swiping left uncovers a red button, a long press opens the menu (DESIGN.md §5.1). */
 export function SwipeRow({
+  rowId,
   className,
   actionLabel,
   onAction,
@@ -97,7 +100,7 @@ export function SwipeRow({
 
   const x = offset ?? (open ? -ACTION_PX : 0);
   return (
-    <div ref={rowRef} className={`${className} mm-swipe-row`}>
+    <div ref={rowRef} data-row={rowId} className={`${className} mm-swipe-row`}>
       {x !== 0 && (
         <button
           type="button"

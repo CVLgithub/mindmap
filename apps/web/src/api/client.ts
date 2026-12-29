@@ -1,12 +1,7 @@
-import type { MindmapDocument, NodeAttachment } from '@mindmap/core';
+import type { DocumentSummary, MindmapDocument, NodeAttachment } from '@mindmap/core';
 
-export interface MapSummary {
-  id: string;
-  title: string;
-  createdAt: string;
-  updatedAt: string;
-  revision: number;
-  nodeCount: number;
+export interface MapSummary extends DocumentSummary {
+  pinned: boolean;
 }
 
 export interface TrashItem {
@@ -214,6 +209,13 @@ export async function getHealth(): Promise<{ status: string; formatVersion: numb
 export async function listMaps(): Promise<MapSummary[]> {
   const data = await requestJson<{ maps: MapSummary[] }>('/api/maps');
   return data.maps;
+}
+
+export async function setMapPinned(id: string, pinned: boolean): Promise<void> {
+  await requestJson(`/api/maps/${encodeURIComponent(id)}/pin`, {
+    method: 'PUT',
+    body: JSON.stringify({ pinned }),
+  });
 }
 
 export async function createMap(

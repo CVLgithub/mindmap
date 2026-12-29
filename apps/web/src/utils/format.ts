@@ -118,32 +118,6 @@ export function pickNextBranchColor(doc: MindmapDocument): NodeColorId {
   return bestColor;
 }
 
-export function extractFirstBranchColors(doc: MindmapDocument, max = 3): NodeColorId[] {
-  const root = doc.nodes[doc.rootId];
-  if (!root) return [];
-  const colors: NodeColorId[] = [];
-  for (const cid of root.childIds) {
-    const child = doc.nodes[cid];
-    if (child && child.color && colors.indexOf(child.color) === -1) {
-      colors.push(child.color);
-      if (colors.length >= max) break;
-    }
-  }
-  return colors;
-}
-
-export function computeTotalTaskProgress(doc: MindmapDocument): { done: number; total: number } {
-  let done = 0;
-  let total = 0;
-  for (const node of Object.values(doc.nodes)) {
-    if (node.task !== null) {
-      total += 1;
-      if (node.task.checked) done += 1;
-    }
-  }
-  return { done, total };
-}
-
 export function formatRelativeTime(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';

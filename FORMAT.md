@@ -17,6 +17,7 @@ Innerhalb des konfigurierten Datenverzeichnisses (`DATA_DIR`, Standard `./daten`
     assets/            # Lokale Anhänge (Bilder, Skizzen) zu Knoten dieser Map
     .history/          # Automatische Versionsstände (ausgedünnt, siehe § 5)
       rev-000001-<timestamp>-<seq>-<rand>.json
+  pins.json            # Angepinnte Mindmaps, für alle Geräte gleich
   .trash/              # Papierkorb für gelöschte Mindmaps
     <trashId>/
       map.json
@@ -25,6 +26,18 @@ Innerhalb des konfigurierten Datenverzeichnisses (`DATA_DIR`, Standard `./daten`
       .history/
       .trash-meta.json # Metadaten zum Löschzeitpunkt & ursprünglicher ID
 ```
+
+### Angepinnte Mindmaps (`pins.json`)
+
+```json
+{ "formatVersion": 1, "pinned": ["mechanik", "analysis"] }
+```
+
+- Anpinnen gehört nicht zum Inhalt einer Map und steht deshalb nicht in `map.json`: `revision`, `updatedAt` und Verlauf bleiben gleich.
+- `PUT /api/maps/:id/pin` mit `{ "pinned": true | false }` schreibt die Datei atomar. Gibt es die Map nicht: 404.
+- Fehlt die Datei oder ist ihr Inhalt defekt, ist nichts angepinnt; das nächste Anpinnen schreibt sie neu. IDs ohne Map werden ignoriert und beim nächsten Schreiben entfernt.
+- Beim Verschieben in den Papierkorb merkt sich `.trash-meta.json` das Anpinnen (`"pinned": true`), Wiederherstellen setzt es wieder.
+- `GET /api/maps` liefert je Map zusätzlich `pinned`, `branchColors` (Farben der ersten drei Hauptäste), `taskDone` und `taskTotal`. Ältere Clients ignorieren diese Felder.
 
 ### ID-Regeln & Pfadsicherheit
 
@@ -190,7 +203,7 @@ Bei `PUT /api/maps/:id` übermittelt der Client `{ map, expectedRevision }`. Sti
 ## 6. Papierkorb (`.trash/`)
 
 - `DELETE /api/maps/:id` löscht keine Daten sofort, sondern verschiebt den gesamten Map-Ordner (`map.json`, `map.md`, `assets/`, `.history/`) atomar nach `<DATA_DIR>/.trash/<trashId>/`.
-- Im verschobenen Ordner wird atomar `.trash-meta.json` mit `id`, `originalId`, `title`, `deletedAt`, `revision` und `nodeCount` abgelegt.
+- Im verschobenen Ordner wird atomar `.trash-meta.json` mit `id`, `originalId`, `title`, `deletedAt`, `revision` und `nodeCount` abgelegt, bei angepinnten Maps auch `pinned`.
 - `GET /api/trash` listet alle Einträge im Papierkorb.
 - `GET /api/trash/:id` liefert den Inhalt eines Eintrags (`{ map }`), ohne ihn wiederherzustellen.
 - `POST /api/trash/:id/restore` verschiebt den Ordner zurück nach `<DATA_DIR>/`. Ist die ursprüngliche ID zwischenzeitlich neu vergeben worden, wird automatisch ein freier Suffix (`-2`, `-3`, …) angehängt, `map.json` entsprechend aktualisiert, `.trash-meta.json` entfernt und `map.md` neu erzeugt.
@@ -232,6 +245,6 @@ Bei `PUT /api/maps/:id` übermittelt der Client `{ map, expectedRevision }`. Sti
   - Ohne Überschrift und Liste wird jede Zeile ein Knoten, die Einrückung ergibt die Ebene.
   - Querverbindungen, deren Knoten fehlen, bleiben als Text im Ast „Querverbindungen“.
 - **Globaler In-Memory-Suchindex** (keine Datenbank): `GET /api/search?q=...` durchsucht Titel, Knotentexte, Notizen, Querverbindungen und Paperless-Verknüpfungen über alle aktiven Mindmaps; `POST /api/search/rebuild` baut den Index jederzeit aus `daten/*/map.json` neu auf.
-- **ZIP-Gesamtexport**: `GET /api/export/zip` liefert alle aktiven Mindmaps (`<id>/map.json`, `<id>/map.md`, `<id>/assets/*`) als `mindmaps-backup.zip`.
+- **ZIP-Gesamtexport**: `GET /api/export/zip` liefert alle aktiven Mindmaps (`<id>/map.json`, `<id>/map.md`, `<id>/assets/*`) und `pins.json` als `mindmaps-backup.zip`.
 - **Versionsvorschau**: `GET /api/maps/:id/history/:versionId` liefert den vollständigen historischen `MindmapDocument`-Stand zur Vorschau vor einem `restore`.
 

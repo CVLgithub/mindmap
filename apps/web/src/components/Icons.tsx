@@ -445,3 +445,11 @@ export function IconOutdent({ size = 18, className }: IconProps): React.ReactEle
     </svg>
   );
 }
+
+export function IconPin({ size = 20, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M9 4h6l-1 6 3 3v2H7v-2l3-3-1-6zM12 15v5" />
+    </svg>
+  );
+}

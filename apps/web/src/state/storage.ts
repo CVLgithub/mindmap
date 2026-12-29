@@ -2,7 +2,6 @@ import type { MindmapDocument, NodeColorId } from '@mindmap/core';
 import type { MapSummary } from '../api/client';
 import type { QuickNote } from './quickNotes';
 import type { ViewAnchor } from '../utils/camera';
-import { computeTotalTaskProgress, extractFirstBranchColors } from '../utils/format';
 
 const PENDING_PREFIX = 'mindmap:pending:';
 /** Kept apart from the pending entry because it changes without the document changing. */
@@ -13,13 +12,13 @@ const CACHE_PREFIX = 'mindmap:cache:';
 /** Ids of the cached maps, last opened at the end. */
 const KEY_CACHE_ORDER = 'mm.cacheOrder';
 const MAX_CACHED_MAPS = 30;
-const META_PREFIX = 'mindmap:meta:';
 const VIEW_PREFIX = 'mindmap:view:';
 const KEY_MAP_LIST = 'mindmap:list';
 const KEY_RESUME = 'mm.resume';
 const KEY_THEME = 'mm.theme';
 const KEY_SIDEBAR = 'mm.sidebar';
-const KEY_LAST_MAP = 'mm.lastMapId';
+const KEY_OPENED = 'mm.openedMaps';
+const MAX_OPENED = 50;
 const KEY_LAST_COLOR = 'mm.lastColor';
 
 export type ThemePreference = 'system' | 'light' | 'dark';
@@ -50,13 +49,6 @@ export interface MapView {
 export interface ResumePoint {
   mapId: string;
   at: number;
-}
-
-export interface MapMetaCache {
-  revision: number;
-  taskDone: number;
-  taskTotal: number;
-  branchColors: NodeColorId[];
 }
 
 function safeGet(key: string): string | null {
@@ -127,7 +119,6 @@ export function savePending(entry: PendingSaveEntry): boolean {
   const { sent, ...rest } = entry;
   const stored = setMakingRoom(`${PENDING_PREFIX}${entry.mapId}`, JSON.stringify(rest));
   saveSentHashes(entry.mapId, sent ?? []);
-  saveMapMetaFromDoc(entry.doc);
   return stored;
 }
 
@@ -203,7 +194,6 @@ export function saveOfflineCache(doc: MindmapDocument): void {
   while (ids.length > MAX_CACHED_MAPS) safeRemove(`${CACHE_PREFIX}${ids.shift()}`);
   setMakingRoom(`${CACHE_PREFIX}${doc.id}`, JSON.stringify(doc));
   safeSet(KEY_CACHE_ORDER, JSON.stringify(ids));
-  saveMapMetaFromDoc(doc);
 }
 
 export function loadOfflineCache(mapId: string): MindmapDocument | null {
@@ -220,36 +210,9 @@ export function loadOfflineCache(mapId: string): MindmapDocument | null {
   }
 }
 
-export function saveMapMetaFromDoc(doc: MindmapDocument): MapMetaCache {
-  const progress = computeTotalTaskProgress(doc);
-  const meta: MapMetaCache = {
-    revision: doc.revision,
-    taskDone: progress.done,
-    taskTotal: progress.total,
-    branchColors: extractFirstBranchColors(doc, 3),
-  };
-  safeSet(`${META_PREFIX}${doc.id}`, JSON.stringify(meta));
-  return meta;
-}
-
-export function loadMapMeta(mapId: string): MapMetaCache | null {
-  const raw = safeGet(`${META_PREFIX}${mapId}`);
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as Partial<MapMetaCache>;
-    if (
-      parsed &&
-      typeof parsed.revision === 'number' &&
-      typeof parsed.taskDone === 'number' &&
-      typeof parsed.taskTotal === 'number' &&
-      Array.isArray(parsed.branchColors)
-    ) {
-      return parsed as MapMetaCache;
-    }
-    return null;
-  } catch {
-    return null;
-  }
+/** Colors and progress of each map, which the list of the server brings along now. */
+export function removeOldEntries(): void {
+  for (const id of listKeys('mindmap:meta:')) safeRemove(`mindmap:meta:${id}`);
 }
 
 export function saveMapView(mapId: string, view: MapView): void {
@@ -291,11 +254,15 @@ export function loadResume(): ResumePoint | null {
   }
 }
 
+const NO_EXTRAS = { branchColors: [], taskDone: 0, taskTotal: 0, pinned: false };
+
 /** The list of maps as the server had it last, null if it was never loaded. */
 export function loadMapList(): MapSummary[] | null {
   try {
     const parsed: unknown = JSON.parse(safeGet(KEY_MAP_LIST) ?? 'null');
-    return Array.isArray(parsed) ? (parsed as MapSummary[]) : null;
+    if (!Array.isArray(parsed)) return null;
+    // A list stored by an older version has only the first six fields
+    return (parsed as MapSummary[]).map((map) => ({ ...NO_EXTRAS, ...map }));
   } catch {
     return null;
   }
@@ -331,16 +298,19 @@ export function setSidebarPreference(open: boolean): void {
   safeSet(KEY_SIDEBAR, open ? '1' : '0');
 }
 
-export function getLastOpenedMapId(): string | null {
-  return safeGet(KEY_LAST_MAP);
+/** Ids of the maps opened on this device, the last one first. */
+export function loadOpenedMaps(): string[] {
+  try {
+    const parsed: unknown = JSON.parse(safeGet(KEY_OPENED) ?? 'null');
+    if (Array.isArray(parsed)) return parsed.filter((id): id is string => typeof id === 'string');
+  } catch {
+    /* start with what is cached */
+  }
+  return listCachedMapIds().reverse();
 }
 
-export function setLastOpenedMapId(id: string | null): void {
-  if (id) {
-    safeSet(KEY_LAST_MAP, id);
-  } else {
-    safeRemove(KEY_LAST_MAP);
-  }
+export function saveOpenedMaps(ids: string[]): void {
+  safeSet(KEY_OPENED, JSON.stringify(ids.slice(0, MAX_OPENED)));
 }
 
 export function getLastUsedColor(): NodeColorId | null {

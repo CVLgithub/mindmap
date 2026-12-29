@@ -16,7 +16,7 @@ class FakeApi implements QuickNotesApi {
   before: (() => void) | null = null;
   loseNextAnswer = false;
 
-  listMaps = async () => [...this.maps.values()].map(summaryOf);
+  listMaps = async () => [...this.maps.values()].map((doc) => summaryOf(doc));
   getMap = async (id: string) => {
     const doc = this.maps.get(id);
     if (!doc) throw new ApiError(404, 'not_found', 'missing');
@@ -102,7 +102,10 @@ describe('map list', () => {
     const waiting = [at('a', 'Neu', '2026-01-04'), at('n', 'Nur hier', '2026-01-03')].map(
       (summary) => ({ summary, isNew: false, stuck: true }),
     );
-    expect(withWaitingMaps(server, waiting).map((m) => m.title)).toEqual(['Neu', 'Nur hier', 'B']);
+    server[0]!.pinned = true; // only the server knows that
+    const shown = withWaitingMaps(server, waiting);
+    expect(shown.map((m) => m.title)).toEqual(['Neu', 'Nur hier', 'B']);
+    expect(shown.map((m) => m.pinned)).toEqual([true, false, false]);
   });
 
   it('makes valid ids', () => {

@@ -224,6 +224,18 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     return { map };
   });
 
+  app.put<{ Params: { id: string }; Body?: { pinned?: unknown } }>(
+    '/api/maps/:id/pin',
+    async (request) => {
+      const pinned = request.body?.pinned;
+      if (typeof pinned !== 'boolean') {
+        throw new ValidationError('Request body must contain { pinned: boolean }.');
+      }
+      await storage.setPinned(request.params.id, pinned);
+      return { id: request.params.id, pinned };
+    },
+  );
+
   app.delete<{ Params: { id: string } }>('/api/maps/:id', async (request) => {
     const trashed = await storage.moveToTrash(request.params.id);
     searchIndex.removeMap(request.params.id);

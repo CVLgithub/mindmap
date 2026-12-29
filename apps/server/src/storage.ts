@@ -8,7 +8,9 @@ import {
   generateMarkdown,
   isValidId,
   slugifyTitle,
+  summarizeDocument,
   validateDocument,
+  type DocumentSummary,
   type MindmapDocument,
   type NodeAttachment,
 } from '@mindmap/core';
@@ -36,6 +38,8 @@ const HISTORY_DIR_NAME = '.history';
 const ASSETS_DIR_NAME = 'assets';
 const MAP_JSON_FILE = 'map.json';
 const MAP_MD_FILE = 'map.md';
+/** Has a dot, so it can never be the folder of a map. */
+const PINS_FILE = 'pins.json';
 
 const SAFE_ASSET_FILENAME_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 
@@ -56,13 +60,8 @@ const EXT_TO_MIME: Record<string, string> = {
   '.svg': 'image/svg+xml',
 };
 
-export interface MapSummary {
-  id: string;
-  title: string;
-  createdAt: string;
-  updatedAt: string;
-  revision: number;
-  nodeCount: number;
+export interface MapSummary extends DocumentSummary {
+  pinned: boolean;
 }
 
 export interface TrashItem {
@@ -427,6 +426,7 @@ export class FileSystemStorage {
   async listMaps(): Promise<MapSummary[]> {
     await this.init();
     const entries = await fs.readdir(this.dataDir, { withFileTypes: true });
+    const pinned = new Set(await this.knownPins());
     const summaries: MapSummary[] = [];
 
     for (const entry of entries) {
@@ -442,14 +442,7 @@ export class FileSystemStorage {
       }
       try {
         const doc = await this.readMapJson(mapFile);
-        summaries.push({
-          id: doc.id,
-          title: doc.title,
-          createdAt: doc.createdAt,
-          updatedAt: doc.updatedAt,
-          revision: doc.revision,
-          nodeCount: Object.keys(doc.nodes).length,
-        });
+        summaries.push({ ...summarizeDocument(doc), pinned: pinned.has(entry.name) });
       } catch {
         // Ignore unreadable or corrupted directories when listing
       }
@@ -457,6 +450,49 @@ export class FileSystemStorage {
 
     summaries.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     return summaries;
+  }
+
+  // ---------- Pinned maps (FORMAT.md §1.1) ----------
+
+  /** A missing or damaged file means that nothing is pinned. Fails if the file cannot be read at all. */
+  private async readPins(): Promise<string[]> {
+    let raw: string;
+    try {
+      raw = await fs.readFile(path.join(this.dataDir, PINS_FILE), 'utf8');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw err;
+    }
+    try {
+      const { pinned } = JSON.parse(raw) as { pinned?: unknown };
+      if (!Array.isArray(pinned)) return [];
+      return [...new Set(pinned.filter((id): id is string => typeof id === 'string' && isValidId(id)))];
+    } catch {
+      return [];
+    }
+  }
+
+  private async knownPins(): Promise<string[]> {
+    try {
+      return await this.readPins();
+    } catch {
+      return [];
+    }
+  }
+
+  /** Changes nothing about the map itself: neither its revision nor the time of its last change. */
+  async setPinned(id: string, pinned: boolean): Promise<void> {
+    const isMap = (mapId: string) => pathExists(path.join(this.resolveMapDir(mapId), MAP_JSON_FILE));
+    if (!(await isMap(id))) throw new NotFoundError('Map not found.');
+    await this.withLock('pins', async () => {
+      const before = await this.readPins();
+      if (before.includes(id) === pinned) return;
+      const next = pinned ? [...before, id] : before.filter((other) => other !== id);
+      // Forgets maps whose folder somebody has removed
+      const exists = await Promise.all(next.map(isMap));
+      const content = { formatVersion: 1, pinned: next.filter((_, i) => exists[i]) };
+      await writeFileAtomic(path.join(this.dataDir, PINS_FILE), formatJson(content));
+    });
   }
 
   async createMap(input: CreateMapInput = {}): Promise<MindmapDocument> {
@@ -611,6 +647,8 @@ export class FileSystemStorage {
 
       const trashId = await this.pickUniqueTrashId(id);
       const destination = this.resolveTrashDir(trashId);
+      const wasPinned = (await this.knownPins()).includes(id);
+      if (wasPinned) await this.setPinned(id, false);
 
       await fs.rename(mapDir, destination);
 
@@ -623,7 +661,10 @@ export class FileSystemStorage {
         nodeCount: Object.keys(current.nodes).length,
       };
 
-      await writeFileAtomic(path.join(destination, TRASH_META_FILE), formatJson(meta));
+      await writeFileAtomic(
+        path.join(destination, TRASH_META_FILE),
+        formatJson(wasPinned ? { ...meta, pinned: true } : meta),
+      );
       return meta;
     });
   }
@@ -705,11 +746,15 @@ export class FileSystemStorage {
 
       const doc = await this.readMapJson(path.join(sourceDir, MAP_JSON_FILE));
       let originalId = doc.id;
+      let wasPinned = false;
 
       const metaPath = path.join(sourceDir, TRASH_META_FILE);
       if (await pathExists(metaPath)) {
         try {
-          const parsed = JSON.parse(await fs.readFile(metaPath, 'utf8')) as Partial<TrashItem>;
+          const parsed = JSON.parse(await fs.readFile(metaPath, 'utf8')) as Partial<TrashItem> & {
+            pinned?: unknown;
+          };
+          wasPinned = parsed.pinned === true;
           if (typeof parsed.originalId === 'string' && isValidId(parsed.originalId)) {
             originalId = parsed.originalId;
           }
@@ -731,6 +776,8 @@ export class FileSystemStorage {
       };
 
       await this.writeMapFiles(targetDir, restoredDoc);
+      // The map is back in any case, the pin is not worth an error
+      if (wasPinned) await this.setPinned(targetId, true).catch(() => {});
 
       return {
         map: restoredDoc,
@@ -1013,6 +1060,11 @@ export class FileSystemStorage {
   async collectZipEntries(): Promise<Record<string, Uint8Array>> {
     const summaries = await this.listMaps();
     const zipEntries: Record<string, Uint8Array> = {};
+
+    const pinsPath = path.join(this.dataDir, PINS_FILE);
+    if (await pathExists(pinsPath)) {
+      zipEntries[PINS_FILE] = new Uint8Array(await fs.readFile(pinsPath));
+    }
 
     for (const summary of summaries) {
       const mapDir = this.resolveMapDir(summary.id);

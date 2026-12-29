@@ -404,6 +404,7 @@ textarea:focus-visible {
   bottom: 0;
   height: 0.5px;
   background: var(--mm-border-subtle);
+  z-index: 1; /* above the opaque content of a SwipeRow */
 }
 
 .mm-list-row-main {
@@ -1836,7 +1837,7 @@ button.mm-node-note-icon::after {
   flex-shrink: 0;
 }
 
-.mm-sidebar-row-del {
+.mm-sidebar-row-more {
   width: 26px;
   height: 26px;
   margin-right: 3px;
@@ -1849,12 +1850,13 @@ button.mm-node-note-icon::after {
   transition: opacity 120ms var(--mm-ease-out);
 }
 
-.mm-sidebar-row:hover .mm-sidebar-row-del,
-.mm-sidebar-row-del:focus-visible {
+.mm-sidebar-row:hover .mm-sidebar-row-more,
+.mm-sidebar-row.is-menu-open .mm-sidebar-row-more,
+.mm-sidebar-row-more:focus-visible {
   opacity: 1;
 }
 
-.mm-sidebar-row-del:hover {
+.mm-sidebar-row-more:hover {
   background: var(--mm-glass-btn-active);
   color: var(--mm-text-on-glass);
 }

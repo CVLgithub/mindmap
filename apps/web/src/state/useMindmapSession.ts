@@ -37,7 +37,6 @@ import {
   listPendingEntries,
   loadOfflineCache,
   loadPending,
-  saveMapMetaFromDoc,
   saveOfflineCache,
   savePending,
   saveSentHashes,
@@ -277,8 +276,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
       setLastSavedAt(laidOut.updatedAt);
       syncUndoFlags();
       // The copy stands for this revision of the server, so it must not contain unsent changes
-      if (saver.unsent(loaded.id)) saveMapMetaFromDoc(laidOut);
-      else saveOfflineCache(laidOut);
+      if (!saver.unsent(loaded.id)) saveOfflineCache(laidOut);
       showSaveState(saver.state(loaded.id));
       setOpeningMapId(null);
       callbacksRef.current.onDocumentChange?.();
