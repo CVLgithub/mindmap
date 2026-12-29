@@ -15,6 +15,8 @@ export interface CanvasInsets {
 
 export const MIN_ZOOM = 0.25;
 export const MAX_ZOOM = 3.0;
+/** Jumping to a node (search, link) raises a smaller zoom to this, so its text can be read. */
+export const JUMP_MIN_ZOOM = 0.75;
 
 export function clampZoom(z: number): number {
   return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z));
@@ -69,12 +71,13 @@ export function computeFitCamera({
     availW / Math.max(160, maxX - minX),
     availH / Math.max(80, maxY - minY),
   );
-  const zoom = readable
-    ? Math.max(0.72, Math.min(1.0, rawZoom))
-    : clampZoom(Math.min(1, rawZoom));
-
   const focusNode =
     focusNodeId && visibleIds.includes(focusNodeId) ? doc.nodes[focusNodeId] : undefined;
+  const fitZoom = readable
+    ? Math.max(0.72, Math.min(1.0, rawZoom))
+    : clampZoom(Math.min(1, rawZoom));
+  const zoom = focusNode ? Math.max(JUMP_MIN_ZOOM, fitZoom) : fitZoom;
+
   const anchor =
     focusNode?.position ??
     (readable

@@ -1,4 +1,9 @@
-import { getSubtreeIds, type MindmapDocument, type MindmapNode } from '@mindmap/core';
+import {
+  computeLayout,
+  getSubtreeIds,
+  type MindmapDocument,
+  type MindmapNode,
+} from '@mindmap/core';
 
 /** The node to select after deleting: the next one at this place, else the previous one, else the parent. */
 export function nodeAfterDelete(doc: MindmapDocument, nodeId: string): string {
@@ -20,15 +25,39 @@ export function visibleNode(doc: MindmapDocument, nodeId: string): string {
   return visible;
 }
 
-/** What the user changed about a node, without values derived by the layout. */
+/** Opens all collapsed branches the node is hidden in. Returns the same document if it is visible. */
+export function expandAncestors(doc: MindmapDocument, nodeId: string): MindmapDocument {
+  const nodes = { ...doc.nodes };
+  let changed = false;
+  for (let id = doc.nodes[nodeId]?.parentId; id; id = doc.nodes[id]?.parentId) {
+    const ancestor = doc.nodes[id];
+    if (!ancestor?.collapsed) continue;
+    nodes[id] = { ...ancestor, collapsed: false };
+    changed = true;
+  }
+  return changed ? computeLayout({ ...doc, nodes }) : doc;
+}
+
+/** Nodes whose text or note contains the query, in tree order, also inside collapsed branches. */
+export function findNodes(doc: MindmapDocument, query: string): string[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  return getSubtreeIds(doc, doc.rootId).filter((id) => {
+    const node = doc.nodes[id]!;
+    return node.text.toLowerCase().includes(q) || (node.note?.toLowerCase().includes(q) ?? false);
+  });
+}
+
+/** What the user changed about a node, without values derived by the layout and without folding. */
 function contentOf(node: MindmapNode): string {
-  const { position: _p, size: _s, updatedAt: _u, childIds: _c, ...content } = node;
+  const { position: _p, size: _s, updatedAt: _u, childIds: _c, collapsed: _f, ...content } = node;
   return JSON.stringify(content);
 }
 
 /**
  * The node to select after undo or redo: where something came back or changed. If nodes only
- * disappeared, the selection stays, or moves to the closest remaining ancestor.
+ * disappeared, the selection stays, or moves to the closest remaining ancestor. The result may be hidden
+ * in a branch that was opened for a search in between.
  */
 export function nodeAfterHistoryStep(
   before: MindmapDocument,
@@ -37,16 +66,14 @@ export function nodeAfterHistoryStep(
 ): string | null {
   const ids = getSubtreeIds(after, after.rootId);
   const restored = ids.find((id) => !before.nodes[id]);
-  if (restored) return visibleNode(after, restored);
+  if (restored) return restored;
 
-  const changed = ids.filter((id) => {
-    const old = before.nodes[id]!;
-    const now = after.nodes[id]!;
-    return old !== now && contentOf(old) !== contentOf(now);
-  });
+  let changed = ids.filter((id) => contentOf(before.nodes[id]!) !== contentOf(after.nodes[id]!));
+  if (changed.length === 0) {
+    changed = ids.filter((id) => before.nodes[id]!.collapsed !== after.nodes[id]!.collapsed);
+  }
   if (changed.length > 0) {
-    const target = selectedId && changed.includes(selectedId) ? selectedId : changed[0]!;
-    return visibleNode(after, target);
+    return selectedId && changed.includes(selectedId) ? selectedId : changed[0]!;
   }
 
   let id = selectedId;

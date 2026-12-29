@@ -647,7 +647,7 @@ Glaszahl Desktop: Seitenleiste + Topbar (beide Kapseln = 1 Gruppe) + Kontextleis
 | Rückgängig / Wiederholen | ⌘Z / ⇧⌘Z |
 | Vergrößern / Verkleinern / 100 % | ⌘+ / ⌘− / ⌘0 |
 | Einpassen | ⇧1 |
-| Suchen | ⌘F |
+| In dieser Mindmap suchen | ⌘F |
 | Neue Mindmap / Schnellnotiz | ⌥⌘N / ⇧⌥⌘N (⌘N gehört im Browser dem Browser) |
 | Seitenleiste / Inspektor | ⌥⌘S / ⌥⌘I |
 | Tastenkürzel zeigen | ? |
@@ -659,6 +659,10 @@ Glaszahl Desktop: Seitenleiste + Topbar (beide Kapseln = 1 Gruppe) + Kontextleis
 - Anlegen und erster Text sind ein Undo-Schritt.
 - Tab, „Kind“ und „Daneben“ tun nichts, solange der neue Knoten noch leer ist: Der Editor bleibt offen.
 - Gliederung: ↵ übernimmt und legt die nächste Zeile an. Tab / ⇧Tab rückt ein / aus, der Editor bleibt dabei offen; beim ersten Kind legt Tab ein Kind an.
+
+**Suche und Sprünge:** ⌘F durchsucht alle Knoten in Baumreihenfolge, auch in eingeklappten Ästen. Beim Anspringen (⌘F, ⌘K, Öffnen mit Ziel) klappen die Äste darüber auf; das ist kein Undo-Schritt. Der Knoten wird gewählt und ins Bild geholt. Ein Zoom unter 75 % steigt dabei auf 75 %, sonst bleibt er. Beim Tippen in der Suche springt die Karte erst nach 250 ms Pause.
+
+**Auswahl nach Änderungen:** Löschen wählt den nächsten Knoten an derselben Stelle, sonst den vorigen, sonst den Elternknoten. Rückgängig und Wiederholen wählen den betroffenen Knoten und holen ihn ins Bild.
 
 Unter Windows/Linux: ⌘ → Strg, ⌥ → Alt. **Tastenkürzel-Hilfe:** Glas-`sheet`-Dialog 600 px breit, Radius 24, Titel „Tastenkürzel“ (17/600), zwei Spalten, Tasten als `<kbd>`: Höhe 22, Padding 0 / 6 px, Radius 6, Grund `--mm-surface`, 1 px `--mm-border-medium`, Unterkante 2 px `--mm-border-medium`, 12/600.
 

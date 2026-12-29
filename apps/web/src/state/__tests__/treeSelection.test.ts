@@ -3,13 +3,20 @@ import {
   addChild,
   createMindmap,
   deleteNode,
+  getVisibleNodeIds,
   moveNode,
   renameNode,
   setNodeSize,
   toggleCollapse,
   type MindmapDocument,
 } from '@mindmap/core';
-import { nodeAfterDelete, nodeAfterHistoryStep, visibleNode } from '../treeSelection';
+import {
+  expandAncestors,
+  findNodes,
+  nodeAfterDelete,
+  nodeAfterHistoryStep,
+  visibleNode,
+} from '../treeSelection';
 
 /** root > a > (a1, a2, a3), root > b > b1 */
 function map(): MindmapDocument {
@@ -39,6 +46,26 @@ describe('nodeAfterDelete', () => {
     }
     expect(nodeAfterDelete(doc, 'r1')).toBe('r2');
     expect(nodeAfterDelete(doc, 'l1')).toBe(doc.rootId);
+  });
+});
+
+describe('finding hidden nodes', () => {
+  const withHit = addChild(map(), 'a1', 'Snellius', { id: 'x' }).doc;
+  const nested = toggleCollapse(toggleCollapse(withHit, 'a1', true), 'a', true);
+
+  it('finds nodes in collapsed branches, in tree order', () => {
+    expect(findNodes(nested, ' snell ')).toEqual(['x']);
+    expect(findNodes(nested, 'a')).toEqual([nested.rootId, 'a', 'a1', 'a2', 'a3']);
+    expect(findNodes(nested, '  ')).toEqual([]);
+  });
+
+  it('opens every collapsed ancestor and nothing else', () => {
+    const open = expandAncestors(nested, 'x');
+    expect(getVisibleNodeIds(open)).toContain('x');
+    const other = toggleCollapse(nested, 'b', true);
+    expect(expandAncestors(other, 'x').nodes['b']!.collapsed).toBe(true);
+    expect(expandAncestors(open, 'x')).toBe(open);
+    expect(expandAncestors(nested, 'a')).toBe(nested); // a itself stays collapsed
   });
 });
 
@@ -73,9 +100,11 @@ describe('nodeAfterHistoryStep', () => {
     expect(nodeAfterHistoryStep(measured, doc, 'b')).toBe('b');
   });
 
-  it('never selects a node hidden in a collapsed branch', () => {
+  it('finds the changed node even if a search opened its branch in between', () => {
     const collapsed = toggleCollapse(doc, 'a', true);
-    expect(nodeAfterHistoryStep(renameNode(collapsed, 'a1', 'neu'), collapsed, null)).toBe('a');
+    const edited = renameNode(expandAncestors(collapsed, 'a1'), 'a1', 'neu');
+    expect(nodeAfterHistoryStep(edited, collapsed, null)).toBe('a1');
+    expect(nodeAfterHistoryStep(collapsed, doc, 'b')).toBe('a'); // folding itself undone
     expect(visibleNode(collapsed, 'a1')).toBe('a');
     expect(visibleNode(collapsed, 'b1')).toBe('b1');
   });

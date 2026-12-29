@@ -8,7 +8,6 @@ import React, {
 import {
   NODE_COLOR_IDS,
   findNextNodeByDirection,
-  getVisibleNodeIds,
   type CrossLink,
   type MindmapDocument,
   type NodeAttachment,
@@ -45,7 +44,8 @@ import {
 import { computeEffectiveColors } from './utils/format';
 import { useTheme } from './state/useTheme';
 import { useMindmapSession, type HistoryStep, type SaveStatus } from './state/useMindmapSession';
-import { nodeAfterHistoryStep } from './state/treeSelection';
+import { findNodes, nodeAfterHistoryStep } from './state/treeSelection';
+import { JUMP_MIN_ZOOM } from './utils/camera';
 import { StartScreen } from './components/StartScreen';
 import { TrashView } from './components/TrashView';
 import { Sidebar } from './components/Sidebar';
@@ -187,6 +187,7 @@ export function App(): React.ReactElement {
   const [searchOpen, setSearchOpen] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [searchMatchIndex, setSearchMatchIndex] = useState<number>(0);
+  const searchTypedAtRef = useRef<number>(0);
 
   // Toast state
   const [toast, setToast] = useState<ToastItem | null>(null);
@@ -379,6 +380,20 @@ export function App(): React.ReactElement {
     }
   }, []);
 
+  /** Jumps to a node, for search results and links: opens collapsed branches, selects it, brings it into view. */
+  const { expandToNode } = session;
+  const revealNode = useCallback(
+    (nodeId: string) => {
+      if (!expandToNode(nodeId)) return;
+      setSelectedNodeId(nodeId);
+      // After the opened branch is rendered and measured
+      window.setTimeout(() => {
+        canvasRef.current?.panToNode(nodeId, { minZoom: JUMP_MIN_ZOOM });
+      }, 60);
+    },
+    [expandToNode],
+  );
+
   // Open a map by id
   const handleOpenMap = useCallback(
     async (
@@ -409,13 +424,13 @@ export function App(): React.ReactElement {
           const targetNode = options.selectNodeId ?? loaded.rootId;
           beginEdit(targetNode, loaded.nodes[targetNode]?.text ?? '');
         } else if (options?.selectNodeId !== undefined) {
-          setSelectedNodeId(options.selectNodeId);
           endEdit();
-          // A newly opened map is placed on this node by the canvas itself
           if (wasOpen) {
-            window.setTimeout(() => {
-              canvasRef.current?.panToNode(options.selectNodeId!);
-            }, 90);
+            revealNode(options.selectNodeId);
+          } else {
+            // A newly opened map is placed on this node by the canvas itself
+            session.expandToNode(options.selectNodeId);
+            setSelectedNodeId(options.selectNodeId);
           }
         } else {
           // On mobile, leave unselected on initial open so bottom bar shows "+ Ast / Einpassen / Suchen"
@@ -425,7 +440,7 @@ export function App(): React.ReactElement {
         }
       }
     },
-    [beginEdit, commitActiveEditIfAny, endEdit, session],
+    [beginEdit, commitActiveEditIfAny, endEdit, revealNode, session],
   );
 
   // Initial load + URL hash restore
@@ -768,10 +783,11 @@ export function App(): React.ReactElement {
     (step: HistoryStep | null) => {
       if (!step) return;
       const nodeId = nodeAfterHistoryStep(step.before, step.after, selectedNodeId);
+      if (nodeId) expandToNode(nodeId);
       setSelectedNodeId(nodeId);
       if (nodeId) window.setTimeout(() => canvasRef.current?.panToNode(nodeId), 40);
     },
-    [selectedNodeId],
+    [expandToNode, selectedNodeId],
   );
 
   const handleUndo = useCallback(() => {
@@ -913,19 +929,10 @@ export function App(): React.ReactElement {
   ]);
 
   // Search matches inside active map
-  const searchMatches = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!activeDoc || !q) return [];
-    const vis = getVisibleNodeIds(activeDoc);
-    return vis.filter((id) => {
-      const n = activeDoc.nodes[id];
-      if (!n) return false;
-      return (
-        n.text.toLowerCase().includes(q) ||
-        (n.note ? n.note.toLowerCase().includes(q) : false)
-      );
-    });
-  }, [activeDoc, searchQuery]);
+  const searchMatches = useMemo(
+    () => (activeDoc ? findNodes(activeDoc, searchQuery) : []),
+    [activeDoc, searchQuery],
+  );
 
   const searchMatchSet = useMemo(() => new Set(searchMatches), [searchMatches]);
   const activeSearchMatchId =
@@ -938,11 +945,12 @@ export function App(): React.ReactElement {
   }, [searchQuery]);
 
   useEffect(() => {
-    if (activeSearchMatchId && searchOpen) {
-      setSelectedNodeId(activeSearchMatchId);
-      canvasRef.current?.panToNode(activeSearchMatchId);
-    }
-  }, [activeSearchMatchId, searchOpen]);
+    if (!activeSearchMatchId || !searchOpen) return;
+    // Wait for a pause in typing, otherwise every letter would open other branches
+    const pause = Math.max(0, searchTypedAtRef.current + 250 - performance.now());
+    const timer = window.setTimeout(() => revealNode(activeSearchMatchId), pause);
+    return () => window.clearTimeout(timer);
+  }, [activeSearchMatchId, revealNode, searchOpen]);
 
   // ---------- Etappe 3: Image Upload, Clipboard Paste & Sketch Handlers ----------
   const handleUploadImageFile = useCallback(
@@ -1612,7 +1620,10 @@ export function App(): React.ReactElement {
                     ? searchMatchIndex % searchMatches.length
                     : 0
                 }
-                onChange={setSearchQuery}
+                onChange={(q) => {
+                  searchTypedAtRef.current = performance.now();
+                  setSearchQuery(q);
+                }}
                 onPrev={() =>
                   setSearchMatchIndex((i) =>
                     searchMatches.length > 0
@@ -2010,10 +2021,8 @@ export function App(): React.ReactElement {
         initialQuery={globalSearchInitialQuery}
         onSelectResult={(mapId, nodeId) => {
           if (activeDoc?.id === mapId && view === 'map') {
-            setSelectedNodeId(nodeId);
-            if (viewMode === 'mindmap') {
-              canvasRef.current?.panToNode(nodeId);
-            }
+            commitActiveEditIfAny();
+            revealNode(nodeId);
           } else {
             void handleOpenMap(mapId, { selectNodeId: nodeId });
           }

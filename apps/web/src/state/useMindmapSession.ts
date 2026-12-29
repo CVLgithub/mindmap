@@ -42,7 +42,7 @@ import {
 } from './storage';
 import { MapSaver, type ConflictState, type SaveState, type SaveStatus } from './mapSaver';
 import { applyNodeText, type OpenEdit } from './nodeText';
-import { nodeAfterDelete } from './treeSelection';
+import { expandAncestors, nodeAfterDelete } from './treeSelection';
 import { formatDayMonth, pickNextBranchColor } from '../utils/format';
 
 export type { ConflictState, SaveStatus } from './mapSaver';
@@ -306,6 +306,23 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     },
     [saver, syncUndoFlags],
   );
+  /** Opens the collapsed branches around a node. Not an undo step. Returns false if there is no such node. */
+  const expandToNode = useCallback(
+    (nodeId: string): boolean => {
+      const current = latestDocRef.current;
+      if (!current?.nodes[nodeId]) return false;
+      const next = expandAncestors(current, nodeId);
+      if (next !== current) {
+        historyRef.current?.replacePresent(next);
+        latestDocRef.current = next;
+        setDoc(next);
+        saver.change(next);
+      }
+      return true;
+    },
+    [saver],
+  );
+
   const undo = useCallback(() => stepHistory('undo'), [stepHistory]);
   const redo = useCallback(() => stepHistory('redo'), [stepHistory]);
 
@@ -799,6 +816,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     closeMap,
     undo,
     redo,
+    expandToNode,
     applyMeasuredSizes,
     addChildNode,
     addSiblingNode,

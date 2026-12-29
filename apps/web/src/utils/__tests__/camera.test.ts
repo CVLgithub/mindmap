@@ -68,6 +68,9 @@ describe('computeFitCamera', () => {
     const p = onScreen(doc, 'b7l5', computeFitCamera({ ...base, visibleIds, focusNodeId: 'b7l5' }));
     expect(p.x).toBeCloseTo(187.5);
     expect(p.y).toBeCloseTo(396);
+    const large = buildMap(8, 40);
+    const all = { doc: large, visibleIds: getVisibleNodeIds(large), ...DESKTOP };
+    expect(computeFitCamera({ ...all, focusNodeId: 'b7l5' }).zoom).toBe(0.75);
 
     const withoutTarget = visibleIds.filter((id) => id !== 'b7l5');
     expect(
