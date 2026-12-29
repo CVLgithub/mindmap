@@ -21,7 +21,8 @@ final class MainWindowController: NSWindowController,
     private let canvasView = MindmapCanvasView()
     private let outlineView = OutlineView()
     private let topDragStrip = WindowDragView()
-    private let collapsedWindowButtons = WindowButtonsView()
+    private let windowButtons = WindowButtonsView()
+    private let sidebarToggleCapsule = TopbarCapsuleView()
     private let topbarBackdrop = GlassBackdropView()
     private let leadingCapsule = TopbarCapsuleView()
     private let trailingCapsule = TopbarCapsuleView()
@@ -47,6 +48,7 @@ final class MainWindowController: NSWindowController,
     private let inspectorToggleButton: CustomButton
 
     // Dynamic layout constraints
+    private var sidebarToggleLeftConstraint: NSLayoutConstraint?
     private var leadingCapsuleLeftConstraint: NSLayoutConstraint?
     private var mapTitleWidthConstraint: NSLayoutConstraint?
     private var isInspectorVisible = false
@@ -123,7 +125,11 @@ final class MainWindowController: NSWindowController,
         outlineView.translatesAutoresizingMaskIntoConstraints = false
 
         topDragStrip.translatesAutoresizingMaskIntoConstraints = false
-        collapsedWindowButtons.translatesAutoresizingMaskIntoConstraints = false
+        windowButtons.translatesAutoresizingMaskIntoConstraints = false
+        sidebarToggleCapsule.translatesAutoresizingMaskIntoConstraints = false
+        sidebarToggleButton.fixedSize = NSSize(width: 26, height: 26)
+        sidebarToggleButton.onClick = { [weak self] in self?.toggleSidebar() }
+        sidebarToggleButton.translatesAutoresizingMaskIntoConstraints = false
 
         sidebarView.delegate = self
         sidebarView.isHidden = !state.isSidebarVisible
@@ -141,13 +147,15 @@ final class MainWindowController: NSWindowController,
         trailingCapsule.translatesAutoresizingMaskIntoConstraints = false
         toastView.translatesAutoresizingMaskIntoConstraints = false
 
-        // Z-order: Canvas & Outline -> Top Drag Strip -> Topbar Backdrop -> Sidebar -> WindowButtons (collapsed) -> Topbar Capsules -> Bottom Toolbar -> Inspector -> Toast
+        // Z-order: Canvas & Outline -> Top Drag Strip -> Topbar Backdrop -> Sidebar -> Fixed WindowButtons & Fixed SidebarToggle -> Topbar Capsules -> Bottom Toolbar -> Inspector -> Toast
         root.addSubview(canvasView)
         root.addSubview(outlineView)
         root.addSubview(topDragStrip)
         root.addSubview(topbarBackdrop)
         root.addSubview(sidebarView)
-        root.addSubview(collapsedWindowButtons)
+        root.addSubview(windowButtons)
+        root.addSubview(sidebarToggleCapsule)
+        root.addSubview(sidebarToggleButton)
         root.addSubview(leadingCapsule)
         root.addSubview(trailingCapsule)
         root.addSubview(bottomToolbar)
@@ -158,6 +166,12 @@ final class MainWindowController: NSWindowController,
         setupTrailingCapsule()
 
         let gap = DesignMetrics.shellGap
+        let toggleLeft = sidebarToggleCapsule.leadingAnchor.constraint(
+            equalTo: root.leadingAnchor,
+            constant: sidebarToggleLeftOffset()
+        )
+        sidebarToggleLeftConstraint = toggleLeft
+
         let leadingLeft = leadingCapsule.leadingAnchor.constraint(
             equalTo: root.leadingAnchor,
             constant: leadingCapsuleLeftOffset()
@@ -190,10 +204,20 @@ final class MainWindowController: NSWindowController,
             sidebarView.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -gap),
             sidebarView.widthAnchor.constraint(equalToConstant: DesignMetrics.sidebarWidth),
 
-            collapsedWindowButtons.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
-            collapsedWindowButtons.centerYAnchor.constraint(equalTo: leadingCapsule.centerYAnchor),
-            collapsedWindowButtons.widthAnchor.constraint(equalToConstant: WindowButtonsView.size.width),
-            collapsedWindowButtons.heightAnchor.constraint(equalToConstant: WindowButtonsView.size.height),
+            windowButtons.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: gap + 14),
+            windowButtons.centerYAnchor.constraint(equalTo: leadingCapsule.centerYAnchor),
+            windowButtons.widthAnchor.constraint(equalToConstant: WindowButtonsView.size.width),
+            windowButtons.heightAnchor.constraint(equalToConstant: WindowButtonsView.size.height),
+
+            toggleLeft,
+            sidebarToggleCapsule.topAnchor.constraint(equalTo: root.topAnchor, constant: gap),
+            sidebarToggleCapsule.widthAnchor.constraint(equalToConstant: DesignMetrics.topbarHeight),
+            sidebarToggleCapsule.heightAnchor.constraint(equalToConstant: DesignMetrics.topbarHeight),
+
+            sidebarToggleButton.centerXAnchor.constraint(equalTo: sidebarToggleCapsule.centerXAnchor),
+            sidebarToggleButton.centerYAnchor.constraint(equalTo: sidebarToggleCapsule.centerYAnchor),
+            sidebarToggleButton.widthAnchor.constraint(equalToConstant: 26),
+            sidebarToggleButton.heightAnchor.constraint(equalToConstant: 26),
 
             leadingLeft,
             leadingCapsule.topAnchor.constraint(equalTo: root.topAnchor, constant: gap),
@@ -219,26 +243,28 @@ final class MainWindowController: NSWindowController,
         updateWindowButtonPlacement()
     }
 
+    private func sidebarToggleLeftOffset() -> CGFloat {
+        let gap = DesignMetrics.shellGap
+        return isInFullScreen ? gap : (gap + 14 + WindowButtonsView.size.width + 8)
+    }
+
     private func leadingCapsuleLeftOffset() -> CGFloat {
         let gap = DesignMetrics.shellGap
         if state.isSidebarVisible {
             return gap + DesignMetrics.sidebarWidth + gap
         }
-        return isInFullScreen ? gap : 82
+        return sidebarToggleLeftOffset() + DesignMetrics.topbarHeight + 10
     }
 
     private func updateWindowButtonPlacement() {
         window?.hideSystemButtons(!isInFullScreen)
-        sidebarView.setShowsWindowButtons(!isInFullScreen)
-        collapsedWindowButtons.isHidden = isInFullScreen || state.isSidebarVisible
+        windowButtons.isHidden = isInFullScreen
+        sidebarToggleCapsule.isHidden = state.isSidebarVisible
+        sidebarToggleLeftConstraint?.constant = sidebarToggleLeftOffset()
         leadingCapsuleLeftConstraint?.constant = leadingCapsuleLeftOffset()
     }
 
     private func setupLeadingCapsule() {
-        sidebarToggleButton.fixedSize = NSSize(width: 26, height: 26)
-        sidebarToggleButton.onClick = { [weak self] in self?.toggleSidebar() }
-        sidebarToggleButton.translatesAutoresizingMaskIntoConstraints = false
-
         mapTitleField.isBordered = false
         mapTitleField.isBezeled = false
         mapTitleField.drawsBackground = false
@@ -266,17 +292,11 @@ final class MainWindowController: NSWindowController,
         titleWidth.isActive = true
         mapTitleWidthConstraint = titleWidth
 
-        leadingCapsule.addSubview(sidebarToggleButton)
         leadingCapsule.addSubview(mapTitleField)
         leadingCapsule.addSubview(saveStatusView)
 
         NSLayoutConstraint.activate([
-            sidebarToggleButton.leadingAnchor.constraint(equalTo: leadingCapsule.leadingAnchor, constant: 4),
-            sidebarToggleButton.centerYAnchor.constraint(equalTo: leadingCapsule.centerYAnchor),
-            sidebarToggleButton.widthAnchor.constraint(equalToConstant: 26),
-            sidebarToggleButton.heightAnchor.constraint(equalToConstant: 26),
-
-            mapTitleField.leadingAnchor.constraint(equalTo: sidebarToggleButton.trailingAnchor, constant: 6),
+            mapTitleField.leadingAnchor.constraint(equalTo: leadingCapsule.leadingAnchor, constant: 14),
             mapTitleField.centerYAnchor.constraint(equalTo: leadingCapsule.centerYAnchor),
             mapTitleField.widthAnchor.constraint(greaterThanOrEqualToConstant: 80),
             mapTitleField.widthAnchor.constraint(lessThanOrEqualToConstant: 200),
@@ -446,9 +466,13 @@ final class MainWindowController: NSWindowController,
     private func updateTopbarBackdropCapsules() {
         guard let root = window?.contentView else { return }
         root.layoutSubtreeIfNeeded()
-        let leadFrame = topbarBackdrop.convert(leadingCapsule.bounds, from: leadingCapsule)
-        let trailFrame = topbarBackdrop.convert(trailingCapsule.bounds, from: trailingCapsule)
-        topbarBackdrop.setCapsules([leadFrame, trailFrame])
+        var rects: [NSRect] = []
+        if !sidebarToggleCapsule.isHidden {
+            rects.append(topbarBackdrop.convert(sidebarToggleCapsule.bounds, from: sidebarToggleCapsule))
+        }
+        rects.append(topbarBackdrop.convert(leadingCapsule.bounds, from: leadingCapsule))
+        rects.append(topbarBackdrop.convert(trailingCapsule.bounds, from: trailingCapsule))
+        topbarBackdrop.setCapsules(rects)
     }
 
     private func visibleCanvasInsets() -> NSEdgeInsets {

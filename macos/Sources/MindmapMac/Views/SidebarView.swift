@@ -16,7 +16,6 @@ final class SidebarView: NSView {
     weak var delegate: SidebarViewDelegate?
 
     private let glass = GlassSurfaceView(kind: .panel, shadow: .panel, cornerRadius: DesignMetrics.radiusPanel)
-    let windowButtons = WindowButtonsView()
     private let dragStrip = WindowDragView()
 
     private let titleLabel = NSTextField(labelWithString: "Mindmaps")
@@ -76,10 +75,6 @@ final class SidebarView: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
 
-    func setShowsWindowButtons(_ visible: Bool) {
-        windowButtons.isHidden = !visible
-    }
-
     override func layout() {
         super.layout()
         letOverflow()
@@ -113,7 +108,6 @@ final class SidebarView: NSView {
         let host = glass.contentContainer
 
         dragStrip.translatesAutoresizingMaskIntoConstraints = false
-        windowButtons.translatesAutoresizingMaskIntoConstraints = false
 
         titleLabel.font = NSFont.systemFont(ofSize: 13.5, weight: .semibold)
         titleLabel.isSelectable = false
@@ -135,7 +129,7 @@ final class SidebarView: NSView {
         trashToggleButton.translatesAutoresizingMaskIntoConstraints = false
         modeButton.translatesAutoresizingMaskIntoConstraints = false
 
-        for view in [dragStrip, windowButtons, titleLabel, newButton, searchBox, listScrollView, footerDivider, trashToggleButton, modeButton] {
+        for view in [dragStrip, titleLabel, newButton, searchBox, listScrollView, footerDivider, trashToggleButton, modeButton] {
             host.addSubview(view)
         }
 
@@ -143,15 +137,11 @@ final class SidebarView: NSView {
             dragStrip.leadingAnchor.constraint(equalTo: host.leadingAnchor),
             dragStrip.trailingAnchor.constraint(equalTo: host.trailingAnchor),
             dragStrip.topAnchor.constraint(equalTo: host.topAnchor),
-            dragStrip.heightAnchor.constraint(equalToConstant: 36),
+            dragStrip.heightAnchor.constraint(equalToConstant: 42),
 
-            windowButtons.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 14),
-            windowButtons.topAnchor.constraint(equalTo: host.topAnchor, constant: 14),
-            windowButtons.widthAnchor.constraint(equalToConstant: WindowButtonsView.size.width),
-            windowButtons.heightAnchor.constraint(equalToConstant: WindowButtonsView.size.height),
-
+            // Fixed top clearance for the window-level traffic lights and sidebar toggle button
             titleLabel.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 14),
-            titleLabel.topAnchor.constraint(equalTo: windowButtons.bottomAnchor, constant: 14),
+            titleLabel.topAnchor.constraint(equalTo: host.topAnchor, constant: 46),
 
             newButton.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -10),
             newButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
