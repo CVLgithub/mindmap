@@ -284,6 +284,25 @@ final class MindmapCoreTests: XCTestCase {
         XCTAssertEqual(history.current, 999)
     }
 
+    func testExtendLastStepKeepsOneStep() {
+        var history = UndoHistory(initial: "")
+        // Nothing to extend yet, so this becomes the first step.
+        history.extendLastStep(to: "Ast")
+        XCTAssertEqual(history.undoCount, 1)
+        history.push("N")
+        history.extendLastStep(to: "No")
+        history.extendLastStep(to: "Notiz")
+        XCTAssertFalse(history.extendLastStep(to: "Notiz"))
+        XCTAssertEqual(history.undoCount, 2)
+        XCTAssertEqual(history.undo(), "Ast")
+        XCTAssertEqual(history.redo(), "Notiz")
+        // Typing on after undo drops the redo steps.
+        _ = history.undo()
+        history.extendLastStep(to: "Zweig")
+        XCTAssertFalse(history.canRedo)
+        XCTAssertEqual(history.undo(), "")
+    }
+
     // MARK: - 6. Conflict Parsing & German TLS Error Message
 
     func testConflictParsingAndTLSErrorMessage() throws {

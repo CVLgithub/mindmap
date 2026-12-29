@@ -624,6 +624,7 @@ final class PaddedTextFieldBox: NSView, NSTextFieldDelegate {
         textField.font = NSFont.systemFont(ofSize: 13)
         textField.lineBreakMode = .byTruncatingTail
         textField.usesSingleLineMode = true
+        textField.cell?.allowsUndo = true
         textField.delegate = self
         addSubview(textField)
 
@@ -707,6 +708,8 @@ final class PaddedTextFieldBox: NSView, NSTextFieldDelegate {
     func controlTextDidEndEditing(_ obj: Notification) {
         isFocused = false
         applyColors()
+        // All fields of a window share one undo manager. The next one starts from scratch.
+        window?.undoManager?.removeAllActions()
         onCommit?(textField.stringValue)
     }
 }

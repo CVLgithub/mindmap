@@ -296,6 +296,7 @@ final class MainWindowController: NSWindowController,
         mapTitleField.font = NSFont.systemFont(ofSize: 13.5, weight: .semibold)
         mapTitleField.lineBreakMode = .byTruncatingTail
         mapTitleField.usesSingleLineMode = true
+        mapTitleField.cell?.allowsUndo = true
         mapTitleField.delegate = self
         mapTitleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         mapTitleField.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -341,8 +342,15 @@ final class MainWindowController: NSWindowController,
 
         searchButton.onClick = { [weak self] in self?.openGlobalSearch() }
         historyButton.onClick = { [weak self] in self?.openHistorySheet() }
-        undoButton.onClick = { [weak self] in self?.performUndo() }
-        redoButton.onClick = { [weak self] in self?.performRedo() }
+        undoButton.onClick = { [weak self] in
+            // The buttons always mean the map. Text that is still open becomes the last step.
+            self?.commitPendingEdits()
+            self?.state.undo()
+        }
+        redoButton.onClick = { [weak self] in
+            self?.commitPendingEdits()
+            self?.state.redo()
+        }
         themeButton.onClick = { [weak self] in self?.showThemeMenu() }
         helpButton.onClick = { [weak self] in self?.showShortcutsHelp() }
         inspectorToggleButton.onClick = { [weak self] in self?.toggleInspector() }
@@ -744,14 +752,24 @@ final class MainWindowController: NSWindowController,
         }
     }
 
+    /// While text is being typed, undo means the text, even if there is nothing left to undo in it.
+    private func inEditedText(_ step: (UndoManager) -> Void) -> Bool {
+        guard let editor = NSApp.keyWindow?.firstResponder as? NSTextView, editor.isEditable else { return false }
+        if let undoManager = editor.undoManager { step(undoManager) }
+        return true
+    }
+
     @objc func performUndo() {
         if let sketch = activeSketchSheet { return sketch.undo() }
-        state.undo()
+        if inEditedText({ if $0.canUndo { $0.undo() } }) { return }
+        // Never change the map behind a dialog.
+        if window?.attachedSheet == nil { state.undo() }
     }
 
     @objc func performRedo() {
         if let sketch = activeSketchSheet { return sketch.redo() }
-        state.redo()
+        if inEditedText({ if $0.canRedo { $0.redo() } }) { return }
+        if window?.attachedSheet == nil { state.redo() }
     }
 
     @objc func addChildToSelected() {
@@ -1303,6 +1321,7 @@ final class MainWindowController: NSWindowController,
 
     func controlTextDidEndEditing(_ obj: Notification) {
         guard let field = obj.object as? NSTextField, field === mapTitleField else { return }
+        window?.undoManager?.removeAllActions()
         let trimmed = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
             state.renameCurrentMap(title: trimmed)
@@ -1408,6 +1427,7 @@ final class MainWindowController: NSWindowController,
     func inspectorDidToggleTaskChecked(_ nodeId: String) { state.toggleTaskChecked(nodeId) }
     func inspectorDidToggleCollapse(_ nodeId: String) { state.toggleCollapse(nodeId) }
     func inspectorDidUpdateNote(_ nodeId: String, note: String) { state.setNodeNote(nodeId, note: note) }
+    func inspectorDidEndNote() { state.endNoteStep() }
     func inspectorDidRequestAddCrossLink(from nodeId: String) { canvasDidRequestStartCrossLink(from: nodeId) }
     func inspectorDidRemoveCrossLink(id linkId: String) { state.removeCrossLink(id: linkId) }
     func inspectorDidRequestAttachImage(to nodeId: String) { attachImage(to: nodeId) }

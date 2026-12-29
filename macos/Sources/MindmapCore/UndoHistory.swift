@@ -32,6 +32,16 @@ public struct UndoHistory<Value: Equatable> {
         return true
     }
 
+    /// Makes `next` part of the last step instead of a new one, for text that is still being typed.
+    @discardableResult
+    public mutating func extendLastStep(to next: Value) -> Bool {
+        guard canUndo else { return push(next) }
+        guard next != current else { return false }
+        current = next
+        future.removeAll(keepingCapacity: true)
+        return true
+    }
+
     /// Replaces `current` without adding a history step (e.g., server revision update after save).
     public mutating func replaceCurrent(_ updated: Value) {
         current = updated

@@ -797,8 +797,12 @@ final class AppState {
     }
 
     func applyDocumentEdit(_ next: MindmapDocument, select newSelection: String? = nil) {
+        applyDocumentEdit(next, select: newSelection, extendingLastStep: false)
+    }
+
+    private func applyDocumentEdit(_ next: MindmapDocument, select newSelection: String?, extendingLastStep: Bool) {
         guard isMapOpen, next != currentDocument else { return }
-        history.push(next)
+        if extendingLastStep { history.extendLastStep(to: next) } else { history.push(next) }
         currentDocument = next
         changeCount += 1
         if let sel = newSelection {
@@ -874,9 +878,22 @@ final class AppState {
         applyDocumentEdit(next)
     }
 
+    /// The step the note is being typed into. Every letter is saved, but only a pause of two seconds,
+    /// leaving the field or any other change starts a new step for undo.
+    private var noteStep: (nodeId: String, change: Int, at: Date)?
+
     func setNodeNote(_ nodeId: String, note: String?) {
         let next = MindmapOperations.setNodeNote(in: currentDocument, nodeId: nodeId, note: note)
-        applyDocumentEdit(next)
+        guard next.nodes[nodeId]?.note != currentDocument.nodes[nodeId]?.note else { return }
+        let continues = noteStep.map {
+            $0.nodeId == nodeId && $0.change == changeCount && Date().timeIntervalSince($0.at) < 2
+        } ?? false
+        applyDocumentEdit(next, select: nil, extendingLastStep: continues)
+        noteStep = (nodeId, changeCount, Date())
+    }
+
+    func endNoteStep() {
+        noteStep = nil
     }
 
     func toggleNodeTask(_ nodeId: String) {

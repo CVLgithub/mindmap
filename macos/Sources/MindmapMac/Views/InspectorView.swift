@@ -8,6 +8,8 @@ protocol InspectorViewDelegate: AnyObject {
     func inspectorDidToggleTaskChecked(_ nodeId: String)
     func inspectorDidToggleCollapse(_ nodeId: String)
     func inspectorDidUpdateNote(_ nodeId: String, note: String)
+    /// The note has lost the keyboard.
+    func inspectorDidEndNote()
     func inspectorDidRequestAddCrossLink(from nodeId: String)
     func inspectorDidRemoveCrossLink(id linkId: String)
     func inspectorDidRequestAttachImage(to nodeId: String)
@@ -72,6 +74,7 @@ final class InspectorView: NSView, NSTextViewDelegate {
     private let noteContainer = NSView()
     private let noteScroll = OverlayScrollView()
     private let noteTextView = NSTextView()
+    private let noteUndoManager = UndoManager()
 
     private let metaLabel = NSTextField(labelWithString: "")
 
@@ -189,7 +192,7 @@ final class InspectorView: NSView, NSTextViewDelegate {
             doneToggle.isOn = false
             collapseToggle.isEnabled = false
             collapseToggle.isOn = false
-            noteTextView.string = ""
+            setNoteText("")
             noteTextView.isEditable = false
             addImageButton.isEnabled = false
             addSketchButton.isEnabled = false
@@ -222,7 +225,7 @@ final class InspectorView: NSView, NSTextViewDelegate {
 
         noteTextView.isEditable = true
         if nodeChanged || window?.firstResponder !== noteTextView {
-            noteTextView.string = node.note ?? ""
+            setNoteText(node.note ?? "")
         }
 
         addImageButton.isEnabled = true
@@ -356,6 +359,7 @@ final class InspectorView: NSView, NSTextViewDelegate {
         noteTextView.font = NSFont.systemFont(ofSize: 13)
         noteTextView.textContainerInset = NSSize(width: 6, height: 6)
         noteTextView.drawsBackground = false
+        noteTextView.allowsUndo = true
         noteTextView.delegate = self
         noteScroll.documentView = noteTextView
         noteContainer.addSubview(noteScroll)
@@ -662,6 +666,21 @@ final class InspectorView: NSView, NSTextViewDelegate {
         noteTextView.textColor = palette.text.nsColor
         noteTextView.insertionPointColor = palette.accentText.nsColor
         for swatch in colorSwatches { swatch.needsDisplay = true }
+    }
+
+    /// Text from outside starts a new text history. Old steps would hit the wrong places in it.
+    private func setNoteText(_ text: String) {
+        noteTextView.breakUndoCoalescing()
+        noteTextView.string = text
+        noteUndoManager.removeAllActions()
+    }
+
+    func undoManager(for view: NSTextView) -> UndoManager? {
+        return noteUndoManager
+    }
+
+    func textDidEndEditing(_ notification: Notification) {
+        delegate?.inspectorDidEndNote()
     }
 
     func textDidChange(_ notification: Notification) {

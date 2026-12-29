@@ -56,6 +56,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     private var editorContainer: NSView?
     private var editorScrollView: NSScrollView?
     private var editorTextView: InlineEditorTextView?
+    private let editorUndoManager = UndoManager()
 
     // Cached hit-test rects in view coordinates (recomputed during draw)
     private var nodeViewRects: [String: CGRect] = [:]
@@ -1341,6 +1342,8 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         tv.isAutomaticDashSubstitutionEnabled = false
         tv.string = node.text
         tv.textContainerInset = NSSize(width: 2, height: 2)
+        editorUndoManager.removeAllActions()
+        tv.allowsUndo = true
         tv.delegate = self
         tv.onCommit = { [weak self] in self?.finishInlineEditing(commit: true) }
         tv.onCancel = { [weak self] in self?.finishInlineEditing(commit: false) }
@@ -1389,6 +1392,11 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             width: editorWidth,
             height: editorHeight
         )
+    }
+
+    /// Only for the open editor. Undo in the text never touches the map.
+    func undoManager(for view: NSTextView) -> UndoManager? {
+        return editorUndoManager
     }
 
     func textDidEndEditing(_ notification: Notification) {
