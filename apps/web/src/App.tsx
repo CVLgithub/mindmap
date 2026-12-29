@@ -2183,11 +2183,15 @@ export function App(): React.ReactElement {
               {historyOpen && (
                 <HistoryModal
                   key={activeDoc.id}
-                  mapId={activeDoc.id}
-                  mapTitle={activeDoc.title}
+                  doc={activeDoc}
                   isMobile={isMobile}
                   unsent={stuckMapIds.has(activeDoc.id)}
                   onRestore={handleRestoreVersion}
+                  onBringBack={(version, nodeId) => {
+                    session.bringBackBranch(version, nodeId);
+                    revealNode(nodeId);
+                    showUndoToast('Ast zurückgeholt');
+                  }}
                   onClose={() => setHistoryOpen(false)}
                 />
               )}

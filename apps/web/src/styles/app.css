@@ -4255,6 +4255,7 @@ button.mm-node-note-icon::after {
 }
 
 .mm-tree-row {
+  position: relative;
   display: flex;
   align-items: baseline;
   gap: 6px;
@@ -4270,6 +4271,54 @@ button.mm-node-note-icon::after {
 .mm-tree-bullet {
   color: var(--mm-text-secondary);
   flex-shrink: 0;
+}
+
+.mm-tree-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mm-tree-row.is-missing .mm-tree-text {
+  color: var(--mm-danger);
+}
+
+/* Only for screen readers */
+.mm-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.mm-tree-action::after {
+  content: '';
+  position: absolute;
+  inset: -6px 0;
+}
+
+.mm-tree-action {
+  position: relative;
+  flex-shrink: 0;
+  height: 32px;
+  margin: -7px 0;
+  padding: 0 10px;
+  font-size: var(--mm-text-callout);
+}
+
+.mm-tree-legend {
+  font-size: var(--mm-text-meta);
+  color: var(--mm-danger);
+}
+
+.mm-history-preview-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 4px;
 }
 
 .mm-tree-more {

@@ -45,6 +45,7 @@ import { MapSaver, type ConflictState, type SaveState, type SaveStatus } from '.
 import { newMapId, summaryOf, type WaitingMap } from './mapList';
 import { applyNodeText, retitle, type OpenEdit } from './nodeText';
 import { removeAttachment } from './attachments';
+import { restoreBranch } from './restoreBranch';
 import { expandAncestors, nodeAfterDelete } from './treeSelection';
 import { contentHash } from '../utils/contentHash';
 import { formatDayMonth, pickNextBranchColor } from '../utils/format';
@@ -857,6 +858,13 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     [commitChange],
   );
 
+  const bringBackBranch = useCallback(
+    (version: MindmapDocument, nodeId: string) => {
+      commitChange((current) => restoreBranch(current, version, nodeId));
+    },
+    [commitChange],
+  );
+
   /**
    * Brings back an older version as a normal change, so that undo works. What is unsent goes out first:
    * the server then has the present state as a version too. Returns false if that was not possible.
@@ -1047,6 +1055,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     addNodePaperlessLink,
     removeNodePaperlessLink,
     restoreVersion,
+    bringBackBranch,
     refreshConflict,
     resolveConflictKeepBoth,
     resolveConflictKeepLocal,

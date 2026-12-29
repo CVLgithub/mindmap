@@ -1,19 +1,21 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import type { MindmapDocument } from '@mindmap/core';
 import { getHistoryVersion, listMapHistory, type HistoryVersionInfo } from '../api/client';
+import { missingNodes } from '../state/restoreBranch';
 import { formatDateTime, formatDay, formatTime } from '../utils/format';
 import { DialogShell } from './DialogShell';
 import { IconClose, IconRestore } from './Icons';
 import { TreePreview } from './TreePreview';
 
 interface HistoryModalProps {
-  mapId: string;
-  mapTitle: string;
+  /** The map as it is now. */
+  doc: MindmapDocument;
   isMobile: boolean;
   /** Changes of this map cannot reach the server right now. */
   unsent: boolean;
   /** Returns false if something unsent could not be saved first. */
   onRestore: (version: MindmapDocument) => Promise<boolean>;
+  onBringBack: (version: MindmapDocument, nodeId: string) => void;
   onClose: () => void;
 }
 
@@ -39,13 +41,14 @@ function byDay(versions: HistoryVersionInfo[]): Array<{ day: string; versions: H
 
 /** Older versions of a map (DESIGN.md §8.2a). Render it only while it is open. */
 export function HistoryModal({
-  mapId,
-  mapTitle,
+  doc,
   isMobile,
   unsent,
   onRestore,
+  onBringBack,
   onClose,
 }: HistoryModalProps): React.ReactElement {
+  const mapId = doc.id;
   /** Null while loading. */
   const [versions, setVersions] = useState<HistoryVersionInfo[] | null>(null);
   const [selected, setSelected] = useState<HistoryVersionInfo | null>(null);
@@ -75,7 +78,7 @@ export function HistoryModal({
     let cancelled = false;
     setFailed(null);
     getHistoryVersion(mapId, versionId).then(
-      (doc) => !cancelled && setPreview({ versionId, doc }),
+      (loaded) => !cancelled && setPreview({ versionId, doc: loaded }),
       () => !cancelled && setFailed('preview'),
     );
     return () => {
@@ -84,6 +87,11 @@ export function HistoryModal({
   }, [attempt, mapId, versionId]);
 
   const shownDoc = preview?.versionId === versionId ? preview?.doc ?? null : null;
+
+  const missing = useMemo(
+    () => (shownDoc ? missingNodes(shownDoc, doc) : undefined),
+    [doc, shownDoc],
+  );
 
   const handleRestore = async () => {
     if (!shownDoc) return;
@@ -142,7 +150,7 @@ export function HistoryModal({
     >
       <div className="mm-shortcuts-header">
         <h2 id="mm-history-title" className="mm-dialog-title">
-          Verlauf · {mapTitle}
+          Verlauf · {doc.title}
         </h2>
         <button
           type="button"
@@ -172,11 +180,21 @@ export function HistoryModal({
               <span className="mm-sheet-label">
                 {selected ? `Stand von ${formatDateTime(selected.savedAt)}` : ''}
               </span>
+              {missing && missing.all.size > 0 && (
+                <span className="mm-tree-legend">{missing.all.size} fehlen heute</span>
+              )}
             </div>
             {failed === 'preview' ? (
               failure('Dieser Stand konnte nicht geladen werden.', () => setAttempt((n) => n + 1))
             ) : shownDoc ? (
-              <TreePreview doc={shownDoc} />
+              <TreePreview
+                doc={shownDoc}
+                missing={missing}
+                onBringBack={(nodeId) => {
+                  onBringBack(shownDoc, nodeId);
+                  onClose();
+                }}
+              />
             ) : (
               <div className="mm-modal-empty">Lade Vorschau…</div>
             )}
