@@ -50,6 +50,8 @@ final class AppState {
     private var assetDataCache: [String: Data] = [:]
     private var assetImageCache: [String: NSImage] = [:]
     private var inFlightAssetKeys: Set<String> = []
+    /// Node IDs currently uploading an image, for "Lädt hoch…" in the inspector (runde-6 kleine Punkte).
+    private(set) var uploadingNodeCounts: [String: Int] = [:]
     private(set) var paperlessBaseURLString: String = "https://paperless.pi"
 
     private(set) var serverURLString: String
@@ -1184,9 +1186,13 @@ final class AppState {
             return
         }
 
+        uploadingNodeCounts[nodeId, default: 0] += 1
+        notifyChange()
         whenOnServer(mapId: mapId) { [weak self] client, problem in
+            guard let self = self else { return }
             guard let client = client else {
-                self?.postToast(message: problem ?? "", actionTitle: nil, action: nil)
+                self.finishImageUploadTracking(nodeId: nodeId)
+                self.postToast(message: problem ?? "", actionTitle: nil, action: nil)
                 return
             }
             client.uploadImageAsset(
@@ -1199,10 +1205,18 @@ final class AppState {
                 alt: filename
             ) { [weak self] result in
                 DispatchQueue.main.async {
+                    self?.finishImageUploadTracking(nodeId: nodeId)
                     self?.handleUploadedImage(result, data: data, mapId: mapId, nodeId: nodeId)
                 }
             }
         }
+    }
+
+    private func finishImageUploadTracking(nodeId: String) {
+        if let count = uploadingNodeCounts[nodeId] {
+            if count <= 1 { uploadingNodeCounts.removeValue(forKey: nodeId) } else { uploadingNodeCounts[nodeId] = count - 1 }
+        }
+        notifyChange()
     }
 
     private func handleUploadedImage(

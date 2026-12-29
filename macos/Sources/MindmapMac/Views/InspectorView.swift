@@ -11,6 +11,8 @@ protocol InspectorViewDelegate: AnyObject {
     /// The note has lost the keyboard.
     func inspectorDidEndNote()
     func inspectorDidRequestAddCrossLink(from nodeId: String)
+    func inspectorDidSelectCrossLinkTarget(nodeId: String)
+    func inspectorDidUpdateCrossLink(id linkId: String, label: String, color: NodeColorId?)
     func inspectorDidRemoveCrossLink(id linkId: String)
     func inspectorDidRequestAttachImage(to nodeId: String)
     func inspectorDidRequestDrawSketch(to nodeId: String)
@@ -23,8 +25,8 @@ protocol InspectorViewDelegate: AnyObject {
 }
 
 /// Optional floating glass inspector panel on the right (300 pt wide, 22 pt radius).
-/// Preserves OverlayScrollView.onResize + cancelEditing + classic FlippedDocumentView layout.
-/// Includes Etappe 2 (Live Formula Preview + Physics Snippet Bar), Etappe 3 (Attachments), Etappe 4 (Paperless).
+/// Section order (S6-08 / Auftrag 9): Text -> Note -> Color & Tasks -> Formula -> Attachments -> Paperless -> Cross-Links -> Meta.
+/// Fixed-height fields stay at the top so nothing jumps when switching nodes; variable-height sections sit below.
 final class InspectorView: NSView, NSTextViewDelegate {
     weak var delegate: InspectorViewDelegate?
 
@@ -35,46 +37,53 @@ final class InspectorView: NSView, NSTextViewDelegate {
     private let scrollView = OverlayScrollView()
     private let docView = FlippedDocumentView()
 
+    // 1. Node text (fixed two-line editable field, Enter commits, Shift+Enter inserts newline, S6-08)
     private let textLabel = NSTextField(labelWithString: "Knotentext")
-    private let textBox = PaddedTextFieldBox(placeholder: "Knotentext (Formeln mit $…$)", showSearchIcon: false, isOnGlass: false)
+    private let textContainer = NSView()
+    private let textScroll = OverlayScrollView()
+    private let textView = InspectorNodeTextView()
+    private let textUndoManager = UndoManager()
 
-    // Etappe 2: Live Formula Preview & Physics Formula Snippet Bar
-    private let formulaPreviewBox = NSView()
-    private let formulaPreviewLabel = NSTextField(wrappingLabelWithString: "")
-    private let formulaBarContainer = NSView()
-    private var primarySnippetButtons: [CustomButton] = []
-    private let greekToggleButton: CustomButton
-    private let greekRowContainer = NSView()
-    private var greekSnippetButtons: [CustomButton] = []
-    private var showGreekPalette = false
-
-    private let colorLabel = NSTextField(labelWithString: "Astfarbe")
-    private var colorSwatches: [ColorSwatchView] = []
-
-    private let taskToggle = CustomToggleSwitch(title: "Als Aufgabe anzeigen")
-    private let doneToggle = CustomToggleSwitch(title: "Erledigt")
-    private let collapseToggle = CustomToggleSwitch(title: "Teilbaum eingeklappt")
-
-    // Etappe 3: Attachments (Images & Editable Sketches)
-    private let attachmentsLabel = NSTextField(labelWithString: "Anhänge")
-    private let addImageButton: CustomButton
-    private let addSketchButton: CustomButton
-    private var attachmentRowViews: [NSView] = []
-
-    // Etappe 4: Paperless-ngx Links
-    private let paperlessLabel = NSTextField(labelWithString: "Paperless")
-    private let addPaperlessButton: CustomButton
-    private var paperlessRowViews: [NSView] = []
-
-    private let linksLabel = NSTextField(labelWithString: "Querverbindungen")
-    private let addLinkButton: CustomButton
-    private var linkRowViews: [NSView] = []
-
+    // 2. Note (directly below text, 160..320 pt tall growing with window height, S6-08)
     private let noteLabel = NSTextField(labelWithString: "Notiz")
     private let noteContainer = NSView()
     private let noteScroll = OverlayScrollView()
     private let noteTextView = NSTextView()
     private let noteUndoManager = UndoManager()
+
+    // 3. Color & Tasks (fixed positions above variable sections)
+    private let colorLabel = NSTextField(labelWithString: "Astfarbe")
+    private var colorSwatches: [ColorSwatchView] = []
+    private let taskToggle = CustomToggleSwitch(title: "Als Aufgabe anzeigen")
+    private let doneToggle = CustomToggleSwitch(title: "Erledigt")
+    private let collapseToggle = CustomToggleSwitch(title: "Teilbaum eingeklappt")
+
+    // 4. Formula (always-reserved preview box + FlippedDocumentView containers so primary row sits on top, S6-08)
+    private let formulaLabel = NSTextField(labelWithString: "Formel")
+    private let formulaPreviewBox = NSView()
+    private let formulaPreviewLabel = NSTextField(wrappingLabelWithString: "")
+    private let formulaBarContainer = FlippedDocumentView()
+    private var primarySnippetButtons: [CustomButton] = []
+    private let greekToggleButton: CustomButton
+    private let greekRowContainer = FlippedDocumentView()
+    private var greekSnippetButtons: [CustomButton] = []
+    private var showGreekPalette = false
+
+    // 5. Attachments
+    private let attachmentsLabel = NSTextField(labelWithString: "Anhänge")
+    private let addImageButton: CustomButton
+    private let addSketchButton: CustomButton
+    private var attachmentRowViews: [NSView] = []
+
+    // 6. Paperless-ngx Links
+    private let paperlessLabel = NSTextField(labelWithString: "Paperless")
+    private let addPaperlessButton: CustomButton
+    private var paperlessRowViews: [NSView] = []
+
+    // 7. Cross-Links
+    private let linksLabel = NSTextField(labelWithString: "Querverbindungen")
+    private let addLinkButton: CustomButton
+    private var linkRowViews: [NSView] = []
 
     private let metaLabel = NSTextField(labelWithString: "")
 
@@ -123,16 +132,8 @@ final class InspectorView: NSView, NSTextViewDelegate {
             if let id = self?.currentNodeId { self?.delegate?.inspectorDidRequestAddCrossLink(from: id) }
         }
 
-        textBox.onChange = { [weak self] text in
-            self?.updateFormulaPreview(for: text)
-        }
-        textBox.onCommit = { [weak self] text in
-            guard let self = self, !self.isUpdatingUI, let id = self.currentNodeId else { return }
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
-                self.delegate?.inspectorDidRenameNode(id, text: trimmed)
-            }
-        }
+        textView.onCommit = { [weak self] in self?.commitNodeText(endFocus: true) }
+        textView.onEscape = { [weak self] in self?.commitNodeText(endFocus: true) }
 
         taskToggle.onToggle = { [weak self] _ in
             guard let self = self, !self.isUpdatingUI, let id = self.currentNodeId else { return }
@@ -172,20 +173,20 @@ final class InspectorView: NSView, NSTextViewDelegate {
         applyColors()
     }
 
-    func update(document: MindmapDocument, selectedNodeId: String?) {
+    func update(document: MindmapDocument, selectedNodeId: String?, isUploadingImage: Bool = false) {
         isUpdatingUI = true
         defer { isUpdatingUI = false }
 
-        // Text typed for another node must never be kept (and later saved) for the new one.
         let nodeChanged = selectedNodeId != currentNodeId || document.id != currentMapId
         currentNodeId = selectedNodeId
         currentMapId = document.id
-        if nodeChanged { textBox.cancelEditing() }
 
         guard let nodeId = selectedNodeId, let node = document.nodes[nodeId] else {
-            textBox.stringValue = ""
-            textBox.isEnabled = false
+            setNodeText("")
+            textView.isEditable = false
+            textContainer.alphaValue = 0.55
             updateFormulaPreview(for: "")
+            for btn in primarySnippetButtons + greekSnippetButtons + [greekToggleButton] { btn.isEnabled = false }
             taskToggle.isEnabled = false
             taskToggle.isOn = false
             doneToggle.isEnabled = false
@@ -194,24 +195,27 @@ final class InspectorView: NSView, NSTextViewDelegate {
             collapseToggle.isOn = false
             setNoteText("")
             noteTextView.isEditable = false
+            noteContainer.alphaValue = 0.55
             addImageButton.isEnabled = false
             addSketchButton.isEnabled = false
             addPaperlessButton.isEnabled = false
             addLinkButton.isEnabled = false
             metaLabel.stringValue = "Kein Knoten ausgewählt"
-            updateSwatchSelection(selected: nil)
-            rebuildAttachments(node: nil)
+            updateSwatchSelection(selected: nil, enabled: false)
+            rebuildAttachments(node: nil, isUploading: false)
             rebuildPaperlessLinks(node: nil)
             rebuildLinks(document: document, nodeId: nil)
             layoutScrollContent()
             return
         }
 
-        textBox.isEnabled = true
-        if nodeChanged || window?.firstResponder !== textBox.textField.currentEditor() {
-            textBox.stringValue = node.text
+        textView.isEditable = true
+        textContainer.alphaValue = 1.0
+        if nodeChanged || window?.firstResponder !== textView {
+            setNodeText(node.text)
         }
-        updateFormulaPreview(for: textBox.stringValue)
+        updateFormulaPreview(for: textView.string)
+        for btn in primarySnippetButtons + greekSnippetButtons + [greekToggleButton] { btn.isEnabled = true }
 
         taskToggle.isEnabled = true
         taskToggle.isOn = (node.task != nil)
@@ -224,6 +228,7 @@ final class InspectorView: NSView, NSTextViewDelegate {
         collapseToggle.isOn = node.collapsed
 
         noteTextView.isEditable = true
+        noteContainer.alphaValue = 1.0
         if nodeChanged || window?.firstResponder !== noteTextView {
             setNoteText(node.note ?? "")
         }
@@ -232,8 +237,8 @@ final class InspectorView: NSView, NSTextViewDelegate {
         addSketchButton.isEnabled = true
         addPaperlessButton.isEnabled = true
         addLinkButton.isEnabled = true
-        updateSwatchSelection(selected: node.color)
-        rebuildAttachments(node: node)
+        updateSwatchSelection(selected: node.color, enabled: true)
+        rebuildAttachments(node: node, isUploading: isUploadingImage)
         rebuildPaperlessLinks(node: node)
         rebuildLinks(document: document, nodeId: nodeId)
 
@@ -280,67 +285,40 @@ final class InspectorView: NSView, NSTextViewDelegate {
         ])
 
         let sectionFont = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
-        for lbl in [textLabel, colorLabel, attachmentsLabel, paperlessLabel, linksLabel, noteLabel] {
+        for lbl in [textLabel, noteLabel, colorLabel, formulaLabel, attachmentsLabel, paperlessLabel, linksLabel] {
             lbl.font = sectionFont
             lbl.isSelectable = false
             docView.addSubview(lbl)
         }
 
-        docView.addSubview(textBox)
+        // Fixed two-line node text field (S6-08 point 5)
+        textContainer.wantsLayer = true
+        textContainer.layer?.cornerRadius = 10
+        textContainer.layer?.cornerCurve = .continuous
+        textContainer.layer?.borderWidth = 1
 
-        // Etappe 2: Formula preview box
-        formulaPreviewBox.wantsLayer = true
-        formulaPreviewBox.layer?.cornerRadius = 8
-        formulaPreviewBox.layer?.cornerCurve = .continuous
-        formulaPreviewBox.layer?.borderWidth = 1
-        formulaPreviewBox.isHidden = true
-        formulaPreviewLabel.font = NSFont.systemFont(ofSize: 13, weight: .medium)
-        formulaPreviewLabel.isSelectable = false
-        formulaPreviewBox.addSubview(formulaPreviewLabel)
-        docView.addSubview(formulaPreviewBox)
+        textScroll.hasVerticalScroller = true
+        textScroll.hasHorizontalScroller = false
+        textScroll.autoresizingMask = [.width, .height]
 
-        // Etappe 2: Physics snippet chips
-        let coreSnippets = MathSupport.physicsSnippets.filter { $0.group != .greek }.prefix(8)
-        for snip in coreSnippets {
-            let chip = CustomButton(title: snip.preview, tooltip: "\(snip.label) (\(snip.latex))", style: .glassSubtle, cornerRadius: 7) { [weak self] in
-                self?.insertFormulaSnippet(snip)
-            }
-            chip.horizontalPadding = 5
-            formulaBarContainer.addSubview(chip)
-            primarySnippetButtons.append(chip)
-        }
-        formulaBarContainer.addSubview(greekToggleButton)
-        docView.addSubview(formulaBarContainer)
+        textView.isRichText = false
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.textContainer?.widthTracksTextView = true
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.font = NSFont.systemFont(ofSize: 13)
+        textView.textContainerInset = NSSize(width: 6, height: 5)
+        textView.drawsBackground = false
+        textView.allowsUndo = true
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.delegate = self
+        textScroll.documentView = textView
+        textContainer.addSubview(textScroll)
+        docView.addSubview(textContainer)
 
-        greekRowContainer.isHidden = true
-        for snip in MathSupport.physicsSnippets.filter({ $0.group == .greek }) {
-            let chip = CustomButton(title: snip.preview, tooltip: "\(snip.label) (\(snip.latex))", style: .glassSubtle, cornerRadius: 7) { [weak self] in
-                self?.insertFormulaSnippet(snip)
-            }
-            chip.horizontalPadding = 5
-            greekRowContainer.addSubview(chip)
-            greekSnippetButtons.append(chip)
-        }
-        docView.addSubview(greekRowContainer)
-
-        let options: [NodeColorId?] = NodeColorId.allCases.map { $0 as NodeColorId? } + [nil]
-        colorSwatches = options.map { colorOpt in
-            let swatch = ColorSwatchView(colorId: colorOpt) { [weak self] chosen in
-                guard let self = self, let id = self.currentNodeId else { return }
-                self.delegate?.inspectorDidSetColor(id, color: chosen)
-            }
-            docView.addSubview(swatch)
-            return swatch
-        }
-
-        docView.addSubview(taskToggle)
-        docView.addSubview(doneToggle)
-        docView.addSubview(collapseToggle)
-        docView.addSubview(addImageButton)
-        docView.addSubview(addSketchButton)
-        docView.addSubview(addPaperlessButton)
-        docView.addSubview(addLinkButton)
-
+        // Note container (S6-08 point 2: 160..320 pt, directly below text)
         noteContainer.wantsLayer = true
         noteContainer.layer?.cornerRadius = 10
         noteContainer.layer?.cornerCurve = .continuous
@@ -365,24 +343,80 @@ final class InspectorView: NSView, NSTextViewDelegate {
         noteContainer.addSubview(noteScroll)
         docView.addSubview(noteContainer)
 
+        // Color swatches
+        let options: [NodeColorId?] = NodeColorId.allCases.map { $0 as NodeColorId? } + [nil]
+        colorSwatches = options.map { colorOpt in
+            let swatch = ColorSwatchView(colorId: colorOpt) { [weak self] chosen in
+                guard let self = self, let id = self.currentNodeId else { return }
+                self.delegate?.inspectorDidSetColor(id, color: chosen)
+            }
+            docView.addSubview(swatch)
+            return swatch
+        }
+
+        docView.addSubview(taskToggle)
+        docView.addSubview(doneToggle)
+        docView.addSubview(collapseToggle)
+
+        // Formula preview box (always visible so nothing jumps, S6-08 point 3)
+        formulaPreviewBox.wantsLayer = true
+        formulaPreviewBox.layer?.cornerRadius = 8
+        formulaPreviewBox.layer?.cornerCurve = .continuous
+        formulaPreviewBox.layer?.borderWidth = 1
+        formulaPreviewLabel.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        formulaPreviewLabel.lineBreakMode = .byTruncatingTail
+        formulaPreviewLabel.maximumNumberOfLines = 1
+        formulaPreviewLabel.isSelectable = false
+        formulaPreviewBox.addSubview(formulaPreviewLabel)
+        docView.addSubview(formulaPreviewBox)
+
+        // Physics snippet chips inside FlippedDocumentView so top row comes first (S6-08 point 4)
+        let coreSnippets = MathSupport.physicsSnippets.filter { $0.group != .greek }.prefix(8)
+        for snip in coreSnippets {
+            let chip = CustomButton(title: snip.preview, tooltip: "\(snip.label) (\(snip.latex))", style: .glassSubtle, cornerRadius: 7) { [weak self] in
+                self?.insertFormulaSnippet(snip)
+            }
+            chip.horizontalPadding = 5
+            formulaBarContainer.addSubview(chip)
+            primarySnippetButtons.append(chip)
+        }
+        formulaBarContainer.addSubview(greekToggleButton)
+        docView.addSubview(formulaBarContainer)
+
+        greekRowContainer.isHidden = true
+        for snip in MathSupport.physicsSnippets.filter({ $0.group == .greek }) {
+            let chip = CustomButton(title: snip.preview, tooltip: "\(snip.label) (\(snip.latex))", style: .glassSubtle, cornerRadius: 7) { [weak self] in
+                self?.insertFormulaSnippet(snip)
+            }
+            chip.horizontalPadding = 5
+            greekRowContainer.addSubview(chip)
+            greekSnippetButtons.append(chip)
+        }
+        docView.addSubview(greekRowContainer)
+
+        docView.addSubview(addImageButton)
+        docView.addSubview(addSketchButton)
+        docView.addSubview(addPaperlessButton)
+        docView.addSubview(addLinkButton)
+
         metaLabel.font = NSFont.systemFont(ofSize: 11)
         metaLabel.maximumNumberOfLines = 2
         metaLabel.isSelectable = false
         docView.addSubview(metaLabel)
     }
 
-    // MARK: - Etappe 2: Formula Preview & Snippet Insertion
+    // MARK: - Formula Preview & Snippet Insertion
 
     private func updateFormulaPreview(for text: String) {
-        let shouldShow = text.contains("$")
-        let visibilityChanged = formulaPreviewBox.isHidden == shouldShow
-        formulaPreviewBox.isHidden = !shouldShow
-        guard shouldShow else {
-            if visibilityChanged { layoutScrollContent() }
+        let palette = MindmapTheme.palette(for: effectiveAppearance)
+        guard text.contains("$") else {
+            formulaPreviewBox.layer?.backgroundColor = palette.surface.cgColor
+            formulaPreviewBox.layer?.borderColor = palette.borderSubtle.cgColor
+            formulaPreviewLabel.textColor = palette.textTertiary.nsColor
+            formulaPreviewLabel.stringValue = "Vorschau"
             return
         }
 
-        let palette = MindmapTheme.palette(for: effectiveAppearance)
         let segments = MathSupport.parseMathSegments(text)
         let errors = segments.compactMap { seg -> String? in
             guard seg.isMath else { return nil }
@@ -398,35 +432,30 @@ final class InspectorView: NSView, NSTextViewDelegate {
             formulaPreviewBox.layer?.backgroundColor = palette.surface.cgColor
             formulaPreviewBox.layer?.borderColor = palette.borderSubtle.cgColor
             formulaPreviewLabel.textColor = palette.text.nsColor
-            formulaPreviewLabel.stringValue = "Vorschau: \(MathSupport.displayText(for: text))"
-        }
-        if visibilityChanged {
-            layoutScrollContent()
+            formulaPreviewLabel.stringValue = MathSupport.displayText(for: text)
         }
     }
 
     private func insertFormulaSnippet(_ snippet: PhysicsFormulaSnippet) {
         guard let nodeId = currentNodeId else { return }
-        let current = textBox.stringValue
-        let editor = textBox.textField.currentEditor() as? NSTextView
+        let current = textView.string
         let ns = current as NSString
-        var range = editor?.selectedRange() ?? NSRange(location: ns.length, length: 0)
+        var range = (window?.firstResponder === textView) ? textView.selectedRange() : NSRange(location: ns.length, length: 0)
         range.location = min(range.location, ns.length)
         range.length = min(range.length, ns.length - range.location)
 
-        // Only the text before the caret decides whether the snippet needs its own `$...$`.
         let insideMath = MathSupport.endsInsideMath(ns.substring(to: range.location))
         let insertion = insideMath ? snippet.latex : "$\(snippet.latex)$"
 
         let updated: String
-        if let editor = editor {
+        if window?.firstResponder === textView {
             updated = ns.replacingCharacters(in: range, with: insertion)
-            editor.insertText(insertion, replacementRange: range)
+            textView.insertText(insertion, replacementRange: range)
             let caret = range.location + (insertion as NSString).length - snippet.cursorBackOffset - (insideMath ? 0 : 1)
-            editor.setSelectedRange(NSRange(location: max(0, min(caret, (updated as NSString).length)), length: 0))
+            textView.setSelectedRange(NSRange(location: max(0, min(caret, (updated as NSString).length)), length: 0))
         } else {
             updated = (current.isEmpty || insideMath) ? current + insertion : "\(current) \(insertion)"
-            textBox.stringValue = updated
+            setNodeText(updated)
         }
 
         updateFormulaPreview(for: updated)
@@ -435,19 +464,27 @@ final class InspectorView: NSView, NSTextViewDelegate {
 
     // MARK: - Section Rebuilders
 
-    private func updateSwatchSelection(selected: NodeColorId?) {
+    private func updateSwatchSelection(selected: NodeColorId?, enabled: Bool) {
         for swatch in colorSwatches {
             swatch.isSelected = (swatch.colorId == selected)
+            swatch.isEnabled = enabled
         }
     }
 
-    private func rebuildAttachments(node: MindmapNode?) {
+    private func rebuildAttachments(node: MindmapNode?, isUploading: Bool) {
         for v in attachmentRowViews { v.removeFromSuperview() }
         attachmentRowViews.removeAll(keepingCapacity: true)
 
         let palette = MindmapTheme.palette(for: effectiveAppearance)
         guard let node = node else { return }
-        if node.attachments.isEmpty {
+
+        if isUploading {
+            let uploading = makeMutedLabel("Lädt hoch…", palette: palette)
+            docView.addSubview(uploading)
+            attachmentRowViews.append(uploading)
+        }
+
+        if node.attachments.isEmpty && !isUploading {
             let none = makeMutedLabel("Keine Bilder oder Skizzen", palette: palette)
             docView.addSubview(none)
             attachmentRowViews.append(none)
@@ -508,12 +545,19 @@ final class InspectorView: NSView, NSTextViewDelegate {
         }
 
         for link in relevant {
-            let otherId = (link.fromId == nodeId) ? link.toId : link.fromId
+            let isOutgoing = (link.fromId == nodeId)
+            let otherId = isOutgoing ? link.toId : link.fromId
             let otherText = document.nodes[otherId]?.text ?? otherId
-            let labelSuffix = link.label.isEmpty ? "" : " (\(link.label))"
-            let row = InspectorItemRow(
-                title: "→ \(MathSupport.displayText(for: otherText))\(labelSuffix)",
-                onClick: nil,
+            let arrow = isOutgoing ? "→ " : "← "
+            let displayOther = MathSupport.displayText(for: otherText).replacingOccurrences(of: "\n", with: " ")
+            let row = InspectorCrossLinkRow(
+                arrowPrefix: arrow,
+                targetText: displayOther,
+                label: link.label,
+                onJump: { [weak self] in self?.delegate?.inspectorDidSelectCrossLinkTarget(nodeId: otherId) },
+                onSaveLabel: { [weak self] newLabel in
+                    self?.delegate?.inspectorDidUpdateCrossLink(id: link.id, label: newLabel, color: link.color)
+                },
                 onRemove: { [weak self] in self?.delegate?.inspectorDidRemoveCrossLink(id: link.id) }
             )
             docView.addSubview(row)
@@ -529,27 +573,63 @@ final class InspectorView: NSView, NSTextViewDelegate {
         return lbl
     }
 
-    // MARK: - Classic Frame Layout inside FlippedDocumentView
+    // MARK: - Classic Frame Layout inside FlippedDocumentView (S6-08)
 
     private func layoutScrollContent() {
         let width = max(200, scrollView.contentView.bounds.width)
+        let visibleH = max(300, scrollView.contentView.bounds.height)
         let pad: CGFloat = 14
         let innerW = width - pad * 2
         var y: CGFloat = 6
 
+        // 1. Node text (fixed 2 lines = 48 pt)
         textLabel.frame = NSRect(x: pad, y: y, width: innerW, height: 16)
         y += 22
-        textBox.frame = NSRect(x: pad, y: y, width: innerW, height: 32)
-        y += 38
+        let textH: CGFloat = 48
+        textContainer.frame = NSRect(x: pad, y: y, width: innerW, height: textH)
+        textScroll.frame = textContainer.bounds.insetBy(dx: 2, dy: 2)
+        let textSize = textScroll.contentSize
+        textView.minSize = NSSize(width: 0, height: textSize.height)
+        textView.setFrameSize(NSSize(width: textSize.width, height: max(textSize.height, textView.frame.height)))
+        y += textH + 14
 
-        if !formulaPreviewBox.isHidden {
-            let previewH: CGFloat = 34
-            formulaPreviewBox.frame = NSRect(x: pad, y: y, width: innerW, height: previewH)
-            formulaPreviewLabel.frame = NSRect(x: 8, y: 7, width: innerW - 16, height: previewH - 14)
-            y += previewH + 8
+        // 2. Note (160..320 pt, grows with window height, never with text length)
+        noteLabel.frame = NSRect(x: pad, y: y, width: innerW, height: 16)
+        y += 22
+        let noteH = max(160, min(320, floor(visibleH * 0.34)))
+        noteContainer.frame = NSRect(x: pad, y: y, width: innerW, height: noteH)
+        noteScroll.frame = noteContainer.bounds.insetBy(dx: 2, dy: 2)
+        let noteSize = noteScroll.contentSize
+        noteTextView.minSize = NSSize(width: 0, height: noteSize.height)
+        noteTextView.setFrameSize(NSSize(width: noteSize.width, height: max(noteSize.height, noteTextView.frame.height)))
+        noteTextView.sizeToFit()
+        y += noteH + 16
+
+        // 3. Color & Tasks (fixed positions)
+        colorLabel.frame = NSRect(x: pad, y: y, width: innerW, height: 16)
+        y += 24
+        var sx = pad
+        for swatch in colorSwatches {
+            swatch.frame = NSRect(x: sx, y: y, width: 22, height: 22)
+            sx += 28
         }
+        y += 34
 
-        // Formula snippet buttons wrapped into rows
+        taskToggle.frame = NSRect(x: pad, y: y, width: innerW, height: 24)
+        y += 30
+        doneToggle.frame = NSRect(x: pad + 18, y: y, width: innerW - 18, height: 24)
+        y += 30
+        collapseToggle.frame = NSRect(x: pad, y: y, width: innerW, height: 24)
+        y += 36
+
+        // 4. Formula (always-reserved preview box + snippet chips)
+        formulaLabel.frame = NSRect(x: pad, y: y, width: innerW, height: 16)
+        y += 22
+        let previewH: CGFloat = 34
+        formulaPreviewBox.frame = NSRect(x: pad, y: y, width: innerW, height: previewH)
+        formulaPreviewLabel.frame = NSRect(x: 8, y: 7, width: innerW - 16, height: previewH - 14)
+        y += previewH + 8
+
         let barHeight = layoutChipWrap(buttons: primarySnippetButtons + [greekToggleButton], in: formulaBarContainer, width: innerW)
         formulaBarContainer.frame = NSRect(x: pad, y: y, width: innerW, height: barHeight)
         y += barHeight + 6
@@ -559,25 +639,9 @@ final class InspectorView: NSView, NSTextViewDelegate {
             greekRowContainer.frame = NSRect(x: pad, y: y, width: innerW, height: greekH)
             y += greekH + 8
         }
+        y += 10
 
-        y += 8
-        colorLabel.frame = NSRect(x: pad, y: y, width: innerW, height: 16)
-        y += 24
-        var sx = pad
-        for swatch in colorSwatches {
-            swatch.frame = NSRect(x: sx, y: y, width: 22, height: 22)
-            sx += 28
-        }
-        y += 36
-
-        taskToggle.frame = NSRect(x: pad, y: y, width: innerW, height: 24)
-        y += 30
-        doneToggle.frame = NSRect(x: pad + 18, y: y, width: innerW - 18, height: 24)
-        y += 30
-        collapseToggle.frame = NSRect(x: pad, y: y, width: innerW, height: 24)
-        y += 36
-
-        // Etappe 3: Attachments (size buttons from their intrinsicContentSize so text never truncates)
+        // 5. Attachments
         let sketchW = ceil(addSketchButton.intrinsicContentSize.width)
         let imageW = ceil(addImageButton.intrinsicContentSize.width)
         let attButtonsW = imageW + 6 + sketchW
@@ -592,7 +656,7 @@ final class InspectorView: NSView, NSTextViewDelegate {
         }
         y += 10
 
-        // Etappe 4: Paperless
+        // 6. Paperless
         let paperlessBtnW = ceil(addPaperlessButton.intrinsicContentSize.width)
         paperlessLabel.frame = NSRect(x: pad, y: y + 4, width: max(40, innerW - paperlessBtnW - 6), height: 16)
         addPaperlessButton.frame = NSRect(x: width - pad - paperlessBtnW, y: y, width: paperlessBtnW, height: 26)
@@ -604,35 +668,22 @@ final class InspectorView: NSView, NSTextViewDelegate {
         }
         y += 10
 
-        // Cross-links
+        // 7. Cross-links
         let linkBtnW = ceil(addLinkButton.intrinsicContentSize.width)
         linksLabel.frame = NSRect(x: pad, y: y + 4, width: max(40, innerW - linkBtnW - 6), height: 16)
         addLinkButton.frame = NSRect(x: width - pad - linkBtnW, y: y, width: linkBtnW, height: 26)
         y += 32
         for row in linkRowViews {
-            let h: CGFloat = (row is InspectorItemRow) ? 30 : 18
+            let h: CGFloat = (row is InspectorCrossLinkRow) ? 34 : 18
             row.frame = NSRect(x: pad, y: y, width: innerW, height: h)
             y += h + 4
         }
-        y += 12
-
-        // Note
-        noteLabel.frame = NSRect(x: pad, y: y, width: innerW, height: 16)
-        y += 22
-        let noteH: CGFloat = 104
-        noteContainer.frame = NSRect(x: pad, y: y, width: innerW, height: noteH)
-        noteScroll.frame = noteContainer.bounds.insetBy(dx: 2, dy: 2)
-        let noteSize = noteScroll.contentSize
-        noteTextView.minSize = NSSize(width: 0, height: noteSize.height)
-        noteTextView.setFrameSize(NSSize(width: noteSize.width, height: max(noteSize.height, noteTextView.frame.height)))
-        noteTextView.sizeToFit()
-        y += noteH + 14
+        y += 14
 
         metaLabel.frame = NSRect(x: pad, y: y, width: innerW, height: 32)
         y += 40
 
-        let minH = scrollView.contentView.bounds.height
-        docView.frame = NSRect(x: 0, y: 0, width: width, height: max(minH, y))
+        docView.frame = NSRect(x: 0, y: 0, width: width, height: max(visibleH, y))
     }
 
     private func layoutChipWrap(buttons: [CustomButton], in container: NSView, width: CGFloat) -> CGFloat {
@@ -656,11 +707,14 @@ final class InspectorView: NSView, NSTextViewDelegate {
     private func applyColors() {
         let palette = MindmapTheme.palette(for: effectiveAppearance)
         headerLabel.textColor = palette.textOnGlass.nsColor
-        for lbl in [textLabel, colorLabel, attachmentsLabel, paperlessLabel, linksLabel, noteLabel, metaLabel] {
+        for lbl in [textLabel, noteLabel, colorLabel, formulaLabel, attachmentsLabel, paperlessLabel, linksLabel, metaLabel] {
             lbl.textColor = palette.textOnGlassSecondary.nsColor
         }
-        textBox.applyColors()
-        updateFormulaPreview(for: textBox.stringValue)
+        textContainer.layer?.backgroundColor = palette.surface.cgColor
+        textContainer.layer?.borderColor = palette.borderSubtle.cgColor
+        textView.textColor = palette.text.nsColor
+        textView.insertionPointColor = palette.accentText.nsColor
+        updateFormulaPreview(for: textView.string)
         noteContainer.layer?.backgroundColor = palette.surface.cgColor
         noteContainer.layer?.borderColor = palette.borderSubtle.cgColor
         noteTextView.textColor = palette.text.nsColor
@@ -668,24 +722,74 @@ final class InspectorView: NSView, NSTextViewDelegate {
         for swatch in colorSwatches { swatch.needsDisplay = true }
     }
 
-    /// Text from outside starts a new text history. Old steps would hit the wrong places in it.
+    private func setNodeText(_ text: String) {
+        textView.breakUndoCoalescing()
+        textView.string = text
+        textUndoManager.removeAllActions()
+    }
+
     private func setNoteText(_ text: String) {
         noteTextView.breakUndoCoalescing()
         noteTextView.string = text
         noteUndoManager.removeAllActions()
     }
 
+    private func commitNodeText(endFocus: Bool) {
+        guard !isUpdatingUI, let id = currentNodeId else { return }
+        let trimmed = textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            delegate?.inspectorDidRenameNode(id, text: trimmed)
+        }
+        if endFocus {
+            window?.makeFirstResponder(nil)
+        }
+    }
+
     func undoManager(for view: NSTextView) -> UndoManager? {
+        if view === textView { return textUndoManager }
         return noteUndoManager
     }
 
     func textDidEndEditing(_ notification: Notification) {
-        delegate?.inspectorDidEndNote()
+        if let tv = notification.object as? NSTextView, tv === textView {
+            commitNodeText(endFocus: false)
+        } else {
+            delegate?.inspectorDidEndNote()
+        }
     }
 
     func textDidChange(_ notification: Notification) {
         guard !isUpdatingUI, let nodeId = currentNodeId else { return }
-        delegate?.inspectorDidUpdateNote(nodeId, note: noteTextView.string)
+        if let tv = notification.object as? NSTextView, tv === textView {
+            updateFormulaPreview(for: tv.string)
+        } else {
+            delegate?.inspectorDidUpdateNote(nodeId, note: noteTextView.string)
+        }
+    }
+}
+
+private final class InspectorNodeTextView: NSTextView {
+    var onCommit: (() -> Void)?
+    var onEscape: (() -> Void)?
+
+    override func keyDown(with event: NSEvent) {
+        if hasMarkedText() {
+            super.keyDown(with: event)
+            return
+        }
+        if event.keyCode == 53 { // Esc commits (DESIGN.md §6.4)
+            onEscape?()
+            return
+        }
+        if event.keyCode == 36 || event.keyCode == 76 {
+            if event.modifierFlags.contains(.shift) {
+                insertNewline(nil)
+            } else {
+                onCommit?()
+            }
+            return
+        }
+        super.keyDown(with: event)
     }
 }
 
@@ -739,6 +843,127 @@ private final class InspectorItemRow: NSView {
         let pt = convert(event.locationInWindow, from: nil)
         if !removeButton.frame.contains(pt) && bounds.contains(pt) {
             onClick?()
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyColors()
+    }
+
+    private func applyColors() {
+        let palette = MindmapTheme.palette(for: effectiveAppearance)
+        layer?.backgroundColor = palette.glassBtn.cgColor
+        titleLabel.textColor = palette.textOnGlass.nsColor
+    }
+}
+
+/// Clickable cross-link row with direction arrow (`→`/`←`), inline label editing and remove button (S6-10).
+private final class InspectorCrossLinkRow: NSView {
+    private let titleLabel: NSTextField
+    private let editBox = PaddedTextFieldBox(placeholder: "Beschriftung…", showSearchIcon: false, isOnGlass: false)
+    private let editButton: CustomButton
+    private let removeButton: CustomButton
+    private let initialLabel: String
+    private let onJump: () -> Void
+    private let onSaveLabel: (String) -> Void
+    private var isEditingLabel = false
+
+    init(
+        arrowPrefix: String,
+        targetText: String,
+        label: String,
+        onJump: @escaping () -> Void,
+        onSaveLabel: @escaping (String) -> Void,
+        onRemove: @escaping () -> Void
+    ) {
+        self.initialLabel = label
+        self.onJump = onJump
+        self.onSaveLabel = onSaveLabel
+        let suffix = label.isEmpty ? "" : " (\(label))"
+        self.titleLabel = NSTextField(labelWithString: "\(arrowPrefix)\(targetText)\(suffix)")
+        self.editButton = CustomButton(icon: .edit, iconSize: 11, tooltip: "Beschriftung bearbeiten", style: .glassSubtle, cornerRadius: 8)
+        self.removeButton = CustomButton(icon: .close, iconSize: 11, tooltip: "Verbindung entfernen", style: .glassSubtle, cornerRadius: 8, onClick: onRemove)
+        super.init(frame: .zero)
+
+        wantsLayer = true
+        layer?.cornerRadius = 8
+        layer?.cornerCurve = .continuous
+
+        titleLabel.font = NSFont.systemFont(ofSize: 12)
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.isSelectable = false
+        toolTip = "Klicken zum Springen zu „\(targetText)“"
+
+        editBox.stringValue = label
+        editBox.isHidden = true
+        editBox.onReturn = { [weak self] in self?.commitLabel(endFocus: true) }
+        editBox.onEscape = { [weak self] in self?.commitLabel(endFocus: true) }
+        editBox.onCommit = { [weak self] _ in self?.commitLabel(endFocus: false) }
+
+        editButton.onClick = { [weak self] in self?.beginEditingLabel() }
+
+        addSubview(titleLabel)
+        addSubview(editBox)
+        addSubview(editButton)
+        addSubview(removeButton)
+        applyColors()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
+
+    override var isFlipped: Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        if isEditingLabel { return hit }
+        if hit === editButton || hit === removeButton { return hit }
+        return self
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        if newSize != frame.size { needsLayout = true }
+        super.setFrameSize(newSize)
+    }
+
+    override func layout() {
+        super.layout()
+        let w = bounds.width
+        let h = bounds.height
+        removeButton.frame = NSRect(x: w - 26, y: floor((h - 22) / 2), width: 22, height: 22)
+        editButton.frame = NSRect(x: w - 50, y: floor((h - 22) / 2), width: 22, height: 22)
+        titleLabel.frame = NSRect(x: 8, y: floor((h - 15) / 2), width: max(20, w - 62), height: 15)
+        editBox.frame = NSRect(x: 4, y: floor((h - 26) / 2), width: max(40, w - 34), height: 26)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard !isEditingLabel else { return }
+        let pt = convert(event.locationInWindow, from: nil)
+        if !removeButton.frame.contains(pt) && !editButton.frame.contains(pt) && bounds.contains(pt) {
+            onJump()
+        }
+    }
+
+    private func beginEditingLabel() {
+        guard !isEditingLabel else { return }
+        isEditingLabel = true
+        titleLabel.isHidden = true
+        editButton.isHidden = true
+        editBox.isHidden = false
+        editBox.stringValue = initialLabel
+        window?.makeFirstResponder(editBox.textField)
+    }
+
+    private func commitLabel(endFocus: Bool) {
+        guard isEditingLabel else { return }
+        isEditingLabel = false
+        let updated = editBox.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        editBox.isHidden = true
+        titleLabel.isHidden = false
+        editButton.isHidden = false
+        if endFocus { window?.makeFirstResponder(nil) }
+        if updated != initialLabel {
+            onSaveLabel(updated)
         }
     }
 

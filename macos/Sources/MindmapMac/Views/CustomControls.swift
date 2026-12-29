@@ -796,6 +796,11 @@ final class ColorSwatchView: NSView {
             if isSelected != oldValue { needsDisplay = true }
         }
     }
+    var isEnabled: Bool = true {
+        didSet {
+            alphaValue = isEnabled ? 1.0 : 0.38
+        }
+    }
     var onSelect: ((NodeColorId?) -> Void)?
 
     init(colorId: NodeColorId?, onSelect: ((NodeColorId?) -> Void)? = nil) {
@@ -814,6 +819,7 @@ final class ColorSwatchView: NSView {
     override var intrinsicContentSize: NSSize { NSSize(width: 22, height: 22) }
 
     override func accessibilityPerformPress() -> Bool {
+        guard isEnabled else { return false }
         onSelect?(colorId)
         return true
     }
@@ -850,6 +856,7 @@ final class ColorSwatchView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        guard isEnabled else { return }
         let pt = convert(event.locationInWindow, from: nil)
         if bounds.contains(pt) {
             onSelect?(colorId)

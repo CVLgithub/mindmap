@@ -525,7 +525,8 @@ final class MainWindowController: NSWindowController,
             selectedMapId: state.openingMapId ?? doc.id,
             modeLabel: state.modeDisplayLabel
         )
-        inspectorView.update(document: doc, selectedNodeId: selId)
+        let isUploading = selId.map { (state.uploadingNodeCounts[$0] ?? 0) > 0 } ?? false
+        inspectorView.update(document: doc, selectedNodeId: selId, isUploadingImage: isUploading)
         bottomToolbar.update(
             zoom: canvasView.zoomScale,
             selectedNode: selNode,
@@ -1482,6 +1483,14 @@ final class MainWindowController: NSWindowController,
 
     /// A hint that stays until it is answered. After that only the status leads to the dialog.
     private func updateNotice() {
+        if canvasView.isInCrossLinkMode {
+            toastView.setNotice(ToastView.Message(
+                text: "Klicke auf den Zielknoten für die Querverbindung",
+                actionTitle: "Abbrechen",
+                action: { [weak self] in self?.canvasView.cancelCrossLinkMode() }
+            ))
+            return
+        }
         guard let problem = openProblem else {
             seenProblem = nil
             toastView.setNotice(nil)
@@ -1641,20 +1650,29 @@ final class MainWindowController: NSWindowController,
     func canvasDidSetColor(_ nodeId: String, color: NodeColorId?) { state.setNodeColor(nodeId, color: color) }
     func canvasDidCreateCrossLink(from fromId: String, to toId: String) {
         state.addCrossLink(from: fromId, to: toId)
+        toastView.setNotice(nil)
+        updateNotice()
         toastView.show(message: "Querverbindung erstellt")
     }
     func canvasDidRequestStartCrossLink(from nodeId: String) {
         setDisplayMode(.mindmap)
         canvasView.startCrossLinkMode(from: nodeId)
-        toastView.setNotice(ToastView.Message(
-            text: "Klicke auf den Zielknoten für die Querverbindung",
-            actionTitle: "Abbrechen",
-            action: { [weak self] in self?.canvasView.cancelCrossLinkMode() }
-        ))
+        window?.makeFirstResponder(canvasView)
+        updateNotice()
     }
     func canvasDidCancelCrossLink() {
         toastView.setNotice(nil)
         updateNotice()
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        if canvasView.isInCrossLinkMode {
+            canvasView.cancelCrossLinkMode()
+            return
+        }
+        if !inMapSearchBar.isHidden {
+            closeInMapSearch()
+        }
     }
     func canvasDidRequestFit() { fitCanvasToVisibleArea() }
     func canvasDidRequestShortcutsHelp() { showShortcutsHelp() }
@@ -1736,6 +1754,10 @@ final class MainWindowController: NSWindowController,
     func inspectorDidUpdateNote(_ nodeId: String, note: String) { state.setNodeNote(nodeId, note: note) }
     func inspectorDidEndNote() { state.endNoteStep() }
     func inspectorDidRequestAddCrossLink(from nodeId: String) { canvasDidRequestStartCrossLink(from: nodeId) }
+    func inspectorDidSelectCrossLinkTarget(nodeId: String) { jumpToNode(nodeId) }
+    func inspectorDidUpdateCrossLink(id linkId: String, label: String, color: NodeColorId?) {
+        state.updateCrossLink(id: linkId, label: label, color: color)
+    }
     func inspectorDidRemoveCrossLink(id linkId: String) { state.removeCrossLink(id: linkId) }
     func inspectorDidRequestAttachImage(to nodeId: String) { attachImage(to: nodeId) }
     func inspectorDidRequestDrawSketch(to nodeId: String) { openSketchEditor(for: nodeId, existing: nil) }

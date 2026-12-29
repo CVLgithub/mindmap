@@ -112,6 +112,8 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         needsDisplay = true
     }
 
+    var isInCrossLinkMode: Bool { linkingFromNodeId != nil }
+
     func startCrossLinkMode(from nodeId: String) {
         guard document.nodes[nodeId] != nil else { return }
         finishInlineEditing(commit: true)
