@@ -49,7 +49,6 @@ export type { ConflictState, SaveStatus } from './mapSaver';
 export interface SessionCallbacks {
   onMapSaved?: (doc: MindmapDocument) => void;
   onMapCreated?: (doc: MindmapDocument) => void;
-  onConflictDetected?: () => void;
   onOnlineRecovered?: () => void;
   /** The page is about to be hidden or closed: last chance to hand over an open draft. */
   onHide?: () => void;
@@ -134,10 +133,6 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
 
     const before = saveStatusRef.current;
     showSaveState(state);
-    if (state.status === 'conflict' && before !== 'conflict') {
-      setConflictDialogOpen(true);
-      callbacksRef.current.onConflictDetected?.();
-    }
     if (state.status === 'saved' && (before === 'offline' || before === 'retrying')) {
       callbacksRef.current.onOnlineRecovered?.();
     }

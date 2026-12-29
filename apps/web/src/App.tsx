@@ -273,12 +273,6 @@ export function App(): React.ReactElement {
   const session = useMindmapSession({
     onMapSaved: updateMapSummaryFromDoc,
     onMapCreated: updateMapSummaryFromDoc,
-    onConflictDetected: () => {
-      showToast('Diese Mindmap wurde woanders geändert.', {
-        actionLabel: 'Ansehen',
-        onAction: () => session.setConflictDialogOpen(true),
-      });
-    },
     onOnlineRecovered: () => {
       showToast('Verbindung wiederhergestellt · Gespeichert');
     },
@@ -705,7 +699,7 @@ export function App(): React.ReactElement {
 
   const saveNotice = useMemo((): ToastItem | null => {
     const waiting = needingDecision.filter(
-      (m) => m.status !== 'conflict' && !seenNotices.includes(`${m.mapId}:${m.status}`),
+      (m) => !seenNotices.includes(`${m.mapId}:${m.status}`),
     );
     const next = waiting.find((m) => m.mapId === openMapId) ?? waiting[0];
     if (!next) return null;
@@ -1980,7 +1974,7 @@ export function App(): React.ReactElement {
                 }}
                 onKeepServer={async () => {
                   await session.resolveConflictKeepServer();
-                  showToast('Server-Fassung übernommen');
+                  showToast('Andere Fassung übernommen. Deine liegt im Papierkorb.');
                 }}
                 onLater={() => session.setConflictDialogOpen(false)}
               />

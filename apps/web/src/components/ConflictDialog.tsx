@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { getVisibleNodeIds, type MindmapDocument } from '@mindmap/core';
 import type { ConflictState } from '../state/useMindmapSession';
 import {
@@ -6,6 +6,7 @@ import {
   formatDateTime,
   type ConflictDiff,
 } from '../utils/format';
+import { useDecisionDialog } from './useDecisionDialog';
 
 interface ConflictDialogProps {
   open: boolean;
@@ -119,27 +120,12 @@ export function ConflictDialog({
   const [busy, setBusy] = useState<'both' | 'local' | 'server' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [mobileTab, setMobileTab] = useState<'local' | 'server'>('local');
-  const keepBothRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setError(null);
     setBusy(null);
-    const t = window.setTimeout(() => {
-      keepBothRef.current?.focus();
-    }, 20);
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onLater();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.clearTimeout(t);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [open, onLater]);
+  }, [open]);
 
   const localDiff = useMemo(() => {
     if (!conflict) return null;
@@ -150,11 +136,6 @@ export function ConflictDialog({
     if (!conflict) return null;
     return computeDocumentDiff(conflict.serverDoc, conflict.localDoc);
   }, [conflict]);
-
-  if (!open || !conflict || !localDiff || !serverDiff) return null;
-
-  const localNodeCount = Object.keys(conflict.localDoc.nodes).length;
-  const serverNodeCount = Object.keys(conflict.serverDoc.nodes).length;
 
   const runAction = async (
     kind: 'both' | 'local' | 'server',
@@ -174,6 +155,20 @@ export function ConflictDialog({
       setBusy(null);
     }
   };
+
+  const { dialogRef, onClickCapture } = useDecisionDialog(open && conflict !== null, {
+    onEnter: () => {
+      if (!busy) void runAction('both', onKeepBoth);
+    },
+    onEscape: () => {
+      if (!busy) onLater();
+    },
+  });
+
+  if (!open || !conflict || !localDiff || !serverDiff) return null;
+
+  const localNodeCount = Object.keys(conflict.localDoc.nodes).length;
+  const serverNodeCount = Object.keys(conflict.serverDoc.nodes).length;
 
   const renderVersionCard = (
     title: string,
@@ -209,8 +204,10 @@ export function ConflictDialog({
   );
 
   return (
-    <div className="mm-scrim" role="presentation">
+    <div className="mm-scrim" role="presentation" onClickCapture={onClickCapture}>
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         className="mm-conflict-dialog mm-glass--sheet"
         role="dialog"
         aria-modal="true"
@@ -243,7 +240,7 @@ export function ConflictDialog({
             className={`mm-segmented-btn${mobileTab === 'server' ? ' is-active' : ''}`}
             onClick={() => setMobileTab('server')}
           >
-            Server-Fassung
+            Andere Fassung
           </button>
         </div>
 
@@ -256,7 +253,7 @@ export function ConflictDialog({
             mobileTab !== 'local',
           )}
           {renderVersionCard(
-            'Server-Fassung',
+            'Andere Fassung',
             conflict.serverDoc,
             serverNodeCount,
             serverDiff,
@@ -286,7 +283,7 @@ export function ConflictDialog({
               disabled={busy !== null}
               onClick={() => void runAction('server', onKeepServer)}
             >
-              {busy === 'server' ? 'Übernehme…' : 'Server übernehmen'}
+              {busy === 'server' ? 'Übernehme…' : 'Andere übernehmen'}
             </button>
             <button
               type="button"
@@ -294,10 +291,9 @@ export function ConflictDialog({
               disabled={busy !== null}
               onClick={() => void runAction('local', onKeepLocal)}
             >
-              {busy === 'local' ? 'Übernehme…' : 'Meine übernehmen'}
+              {busy === 'local' ? 'Übernehme…' : 'Diese behalten'}
             </button>
             <button
-              ref={keepBothRef}
               type="button"
               className="mm-btn mm-btn--primary"
               disabled={busy !== null}

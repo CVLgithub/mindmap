@@ -735,7 +735,7 @@ Punkt 8 px in der Titel-Kapsel (iPhone: nur Punkt, Tippen zeigt einen Toast mit 
 | Speicher des Browsers voll und Server nicht erreichbar | Dreieck `--mm-danger` | „Nicht gesichert“ (als Knopf) | bleibender Hinweis „Nicht gesichert. Speicher voll.“; Verlassen der Seite fragt nach |
 | Vom Server abgelehnt (400, 413) | Dreieck `--mm-danger` | „Nicht gespeichert“ (als Knopf) | kein neuer Versuch bis zur nächsten Änderung; bleibender Hinweis |
 | Mindmap gibt es auf dem Server nicht mehr (404) | Dreieck `--mm-danger` | „Gelöscht“ (als Knopf) | kein neuer Versuch; bleibender Hinweis „Diese Mindmap wurde gelöscht.“ |
-| Konflikt | Dreieck `--mm-danger` | „Konflikt“ (als Knopf) | Klick öffnet den Konflikt-Dialog; zusätzlich einmalig Toast „Diese Mindmap wurde woanders geändert. · Ansehen“ |
+| Konflikt | Dreieck `--mm-danger` | „Konflikt“ (als Knopf) | Klick öffnet den Konflikt-Dialog; zusätzlich der bleibende Hinweis „Diese Mindmap wurde woanders geändert. · Ansehen“, auch beim Öffnen mit einem alten Konflikt |
 
 Grundsatz: Eine Eingabe wird nie still verworfen, und der Status behauptet nie „Gespeichert“ oder „Offline gespeichert“, wenn das nicht stimmt.
 
@@ -760,6 +760,7 @@ Glas `sheet`, Scrim `--mm-scrim`. Desktop: 760 × max. 640 px, Radius 24, Paddin
   2. „Diese behalten“ – Tönung, überschreibt die andere.
   3. „Andere übernehmen“ – Tönung, verwirft lokale Änderungen (die lokale Fassung landet im Papierkorb, also umkehrbar).
 - „Später“ (Text-Knopf links bzw. Esc) schließt; der Status bleibt „Konflikt“, Bearbeiten bleibt möglich.
+- **Nie mitten ins Tippen:** Der Dialog öffnet sich nur auf „Ansehen“ oder über den Status. Offener Text im Knoten wird vorher übernommen. Der Fokus liegt auf dem Dialog selbst, die Leertaste tut dort nichts, Eingaben in den ersten 400 ms werden ignoriert. Das gilt auch für die Dialoge aus § 8.1.
 
 ### 8.3 Papierkorb und Löschabfragen
 
