@@ -4,56 +4,89 @@ import MindmapCore
 // MARK: - Save Status Indicator (Shape + Color + Neutral Text on Glass, ZERO NSButton!)
 
 final class SaveStatusIndicatorView: NSView {
+    private static let dotSize: CGFloat = 9
+    private static let gap: CGFloat = 6
+
     private let dotView = StatusShapeView()
-    private let statusLabel = NSTextField(labelWithString: "Gespeichert")
-    var onConflictClick: (() -> Void)?
+    private let statusLabel = NSTextField(labelWithString: "")
+    private var widthConstraint: NSLayoutConstraint?
+    /// Only for states that need a decision.
+    var onClick: (() -> Void)?
 
     private var currentStatus: SaveStatus = .demo
     private var isClickable = false
+
+    /// Without enough room only the dot stays, the text is in the tooltip.
+    var showsText = true {
+        didSet {
+            guard showsText != oldValue else { return }
+            statusLabel.isHidden = !showsText
+            updateWidth()
+        }
+    }
+
+    /// Always the width of the longest text, so that nothing moves when the status changes.
+    private(set) var textWidth: CGFloat = 0
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         translatesAutoresizingMaskIntoConstraints = false
 
         dotView.translatesAutoresizingMaskIntoConstraints = false
-        statusLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
         statusLabel.isSelectable = false
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
 
         addSubview(dotView)
         addSubview(statusLabel)
 
+        let width = widthAnchor.constraint(equalToConstant: Self.dotSize)
+        widthConstraint = width
         NSLayoutConstraint.activate([
+            width,
             dotView.leadingAnchor.constraint(equalTo: leadingAnchor),
             dotView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            dotView.widthAnchor.constraint(equalToConstant: 9),
-            dotView.heightAnchor.constraint(equalToConstant: 9),
+            dotView.widthAnchor.constraint(equalToConstant: Self.dotSize),
+            dotView.heightAnchor.constraint(equalToConstant: Self.dotSize),
 
-            statusLabel.leadingAnchor.constraint(equalTo: dotView.trailingAnchor, constant: 6),
-            statusLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
+            statusLabel.leadingAnchor.constraint(equalTo: dotView.trailingAnchor, constant: Self.gap),
             statusLabel.centerYAnchor.constraint(equalTo: centerYAnchor)
         ])
+        setAccessibilityElement(true)
         applyStatus()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
 
     func update(status: SaveStatus) {
+        guard status != currentStatus else { return }
         currentStatus = status
         applyStatus()
     }
+
+    override var mouseDownCanMoveWindow: Bool { !isClickable }
 
     /// Labels and icons are plain subviews; without this they would swallow the clicks.
     override func hitTest(_ point: NSPoint) -> NSView? {
         super.hitTest(point) == nil ? nil : self
     }
 
+    /// The capsule moves the window. Taking the click here makes sure that `mouseUp` arrives.
+    override func mouseDown(with event: NSEvent) {
+        if !isClickable { super.mouseDown(with: event) }
+    }
+
     override func mouseUp(with event: NSEvent) {
         guard isClickable else { return }
         let pt = convert(event.locationInWindow, from: nil)
         if bounds.contains(pt) {
-            onConflictClick?()
+            onClick?()
         }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard isClickable else { return false }
+        onClick?()
+        return true
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -64,30 +97,52 @@ final class SaveStatusIndicatorView: NSView {
     private func applyStatus() {
         let palette = MindmapTheme.palette(for: effectiveAppearance)
         let title: String
+        let hint: String
 
         switch currentStatus {
         case .demo:
-            title = "Gespeichert"
+            title = "Demo, wird nicht gespeichert"
+            hint = "Demo-Mindmaps gibt es nur, solange die App läuft."
             isClickable = false
-            dotView.kind = .filledCircle(palette.success)
-            toolTip = nil
+            dotView.kind = .halfCircle(palette.warn)
+            textWidth = Self.width(of: [title])
 
         case .server(let status, let savedAt, let error):
             title = status.label
-            toolTip = status.hint(savedAt: savedAt, error: error)
-            isClickable = status == .conflict
+            hint = status.hint(savedAt: savedAt, error: error)
+            isClickable = status.needsDecision
             switch status {
             case .saved: dotView.kind = .filledCircle(palette.success)
             case .saving: dotView.kind = .ring(palette.accent)
             case .disconnected, .offline, .retrying: dotView.kind = .halfCircle(palette.warn)
             case .unsecured, .failed, .deleted, .conflict: dotView.kind = .triangle(palette.danger)
             }
+            textWidth = Self.longestServerText
         }
 
         // Neutral text on glass (DESIGN.md §2.2: never colored text on glass)
         statusLabel.stringValue = title
-        statusLabel.font = NSFont.systemFont(ofSize: 12, weight: isClickable ? .semibold : .medium)
+        statusLabel.font = Self.font(clickable: isClickable)
         statusLabel.textColor = (isClickable ? palette.textOnGlass : palette.textOnGlassSecondary).nsColor
+        toolTip = showsText ? hint : "\(title). \(hint)"
+        setAccessibilityRole(isClickable ? .button : .staticText)
+        setAccessibilityLabel("\(title). \(hint)")
+        updateWidth()
+    }
+
+    private func updateWidth() {
+        widthConstraint?.constant = showsText ? textWidth : Self.dotSize
+    }
+
+    private static func font(clickable: Bool) -> NSFont {
+        return NSFont.systemFont(ofSize: 12, weight: clickable ? .semibold : .medium)
+    }
+
+    private static let longestServerText = width(of: MapSaveStatus.allCases.map { $0.label })
+
+    private static func width(of texts: [String]) -> CGFloat {
+        let widths = texts.map { ($0 as NSString).size(withAttributes: [.font: font(clickable: true)]).width }
+        return dotSize + gap + ceil(widths.max() ?? 0) + 4
     }
 }
 
@@ -350,11 +405,31 @@ final class FloatingToolbarView: NSView {
 // MARK: - Floating Glass Toast Pill (DESIGN.md §8.4, pure CustomButton!)
 
 final class ToastView: NSView {
+    struct Message {
+        let text: String
+        var actionTitle: String?
+        var action: (() -> Void)?
+        /// False once the action no longer fits, e.g. "Rückgängig" after the next change.
+        var isValid: () -> Bool = { true }
+    }
+
+    private static let maxWidth: CGFloat = 520
+    private static let padding: CGFloat = 16
+    private static let gap: CGFloat = 10
+
     private let glass = GlassSurfaceView(kind: .bar, shadow: .floating, cornerRadius: DesignMetrics.toastHeight / 2)
-    private let messageLabel = NSTextField(labelWithString: "")
+    private let messageLabel = NSTextField(wrappingLabelWithString: "")
     private let actionButton = CustomButton(title: "", style: .glassSubtle, cornerRadius: 12)
-    private var actionHandler: (() -> Void)?
     private var dismissWorkItem: DispatchWorkItem?
+    private var trackingArea: NSTrackingArea?
+    private var isHovered = false
+
+    /// On screen for a few seconds.
+    private var current: Message?
+    /// Plain messages wait until one with an action had its time.
+    private var queue: [Message] = []
+    /// Stays until it is answered or no longer true. Other toasts only cover it for a while.
+    private(set) var notice: Message?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -369,34 +444,35 @@ final class ToastView: NSView {
             glass.trailingAnchor.constraint(equalTo: trailingAnchor),
             glass.topAnchor.constraint(equalTo: topAnchor),
             glass.bottomAnchor.constraint(equalTo: bottomAnchor),
-            heightAnchor.constraint(equalToConstant: DesignMetrics.toastHeight)
+            heightAnchor.constraint(greaterThanOrEqualToConstant: DesignMetrics.toastHeight)
         ])
 
         messageLabel.font = NSFont.systemFont(ofSize: 13, weight: .medium)
         messageLabel.isSelectable = false
+        messageLabel.maximumNumberOfLines = 3
+        messageLabel.cell?.truncatesLastVisibleLine = true
         messageLabel.translatesAutoresizingMaskIntoConstraints = false
 
         actionButton.horizontalPadding = 10
         actionButton.translatesAutoresizingMaskIntoConstraints = false
+        actionButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         actionButton.heightAnchor.constraint(equalToConstant: 24).isActive = true
-        actionButton.onClick = { [weak self] in
-            let handler = self?.actionHandler
-            self?.hide()
-            handler?()
-        }
+        actionButton.onClick = { [weak self] in self?.runAction() }
 
         let stack = NSStackView(views: [messageLabel, actionButton])
         stack.orientation = .horizontal
-        stack.spacing = 10
+        stack.spacing = Self.gap
         stack.alignment = .centerY
         stack.detachesHiddenViews = true
         stack.translatesAutoresizingMaskIntoConstraints = false
 
-        glass.contentContainer.addSubview(stack)
+        let container = glass.contentContainer
+        container.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: glass.contentContainer.leadingAnchor, constant: 16),
-            stack.trailingAnchor.constraint(equalTo: glass.contentContainer.trailingAnchor, constant: -14),
-            stack.centerYAnchor.constraint(equalTo: glass.contentContainer.centerYAnchor)
+            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: Self.padding),
+            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -Self.padding),
+            stack.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+            stack.topAnchor.constraint(greaterThanOrEqualTo: container.topAnchor, constant: 6)
         ])
     }
 
@@ -407,34 +483,105 @@ final class ToastView: NSView {
         letOverflow()
     }
 
-    func show(message: String, actionTitle: String? = nil, action: (() -> Void)? = nil) {
-        dismissWorkItem?.cancel()
-        let palette = MindmapTheme.palette(for: effectiveAppearance)
-        messageLabel.stringValue = message
-        messageLabel.textColor = palette.textOnGlass.nsColor
+    // MARK: - Messages
 
-        if let title = actionTitle, !title.isEmpty {
-            actionButton.setTitle(title, weight: .semibold)
-            actionButton.isHidden = false
-            actionHandler = action
-        } else {
-            actionButton.isHidden = true
-            actionHandler = nil
+    func show(message: String, actionTitle: String? = nil, action: (() -> Void)? = nil, isValid: @escaping () -> Bool = { true }) {
+        let next = Message(text: message, actionTitle: actionTitle, action: action, isValid: isValid)
+        if let shown = current, shown.action != nil, shown.isValid(), action == nil {
+            queue.append(next)
+            return
         }
-
-        isHidden = false
-        alphaValue = 1.0
-
-        let duration: TimeInterval = (actionTitle != nil) ? 5.0 : 4.0
-        let work = DispatchWorkItem { [weak self] in
-            self?.hide()
-        }
-        dismissWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
+        present(next)
     }
 
     func hide() {
+        queue.removeAll()
+        showNext()
+    }
+
+    func setNotice(_ message: Message?) {
+        let changed = notice?.text != message?.text
+        notice = message
+        if current == nil, changed { showNext() }
+    }
+
+    /// Takes away a toast whose action would now do something else.
+    func dropOutdated() {
+        queue.removeAll { !$0.isValid() }
+        if let shown = current, !shown.isValid() { showNext() }
+    }
+
+    private func showNext() {
         dismissWorkItem?.cancel()
-        isHidden = true
+        current = nil
+        if !queue.isEmpty {
+            present(queue.removeFirst())
+        } else if let notice = notice {
+            render(notice)
+        } else {
+            isHidden = true
+        }
+    }
+
+    private func present(_ message: Message) {
+        current = message
+        render(message)
+        startCountdown()
+    }
+
+    private func startCountdown() {
+        dismissWorkItem?.cancel()
+        guard let shown = current, !isHovered else { return }
+        let work = DispatchWorkItem { [weak self] in self?.showNext() }
+        dismissWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + (shown.action != nil ? 5 : 4), execute: work)
+    }
+
+    private func runAction() {
+        let isNotice = current == nil
+        guard let shown = current ?? notice else { return }
+        if isNotice { notice = nil }
+        showNext()
+        if shown.isValid() { shown.action?() }
+    }
+
+    private func render(_ message: Message) {
+        messageLabel.stringValue = message.text
+        messageLabel.textColor = MindmapTheme.palette(for: effectiveAppearance).textOnGlass.nsColor
+
+        var room = Self.maxWidth - 2 * Self.padding
+        actionButton.isHidden = message.actionTitle == nil
+        if let title = message.actionTitle {
+            actionButton.setTitle(title, weight: .semibold)
+            room -= actionButton.intrinsicContentSize.width + Self.gap
+        }
+        messageLabel.preferredMaxLayoutWidth = room
+        isHidden = false
+    }
+
+    // MARK: - Hovering stops the time
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea { removeTrackingArea(existing) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        dismissWorkItem?.cancel()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        startCountdown()
+    }
+
+    /// AppKit sends no `mouseExited` to a view that disappears below the pointer.
+    override func viewDidHide() {
+        super.viewDidHide()
+        isHovered = false
     }
 }

@@ -12,9 +12,12 @@ enum SaveStatus: Equatable {
 /// on Catalina's Swift 5.1 runtime, a bare closure in `Any` might not.
 final class ToastAction {
     let run: () -> Void
+    /// False once the action would no longer do what the toast says.
+    let isValid: () -> Bool
 
-    init(_ run: @escaping () -> Void) {
+    init(_ run: @escaping () -> Void, isValid: @escaping () -> Bool = { true }) {
         self.run = run
+        self.isValid = isValid
     }
 }
 
@@ -25,7 +28,6 @@ final class AppState {
     static let appearanceDidChangeNotification = Notification.Name("MindmapAppearanceDidChange")
     static let toastNotification = Notification.Name("MindmapToastNotification")
     static let saveStatusNotification = Notification.Name("MindmapSaveStatusNotification")
-    static let conflictDetectedNotification = Notification.Name("MindmapConflictDetectedNotification")
 
     private enum Keys {
         static let serverURL = "de.cvl.mindmap-mac.serverURL"
@@ -54,7 +56,10 @@ final class AppState {
     private var session: ServerSession?
     private var apiClient: MindmapAPIClient? { session?.client }
 
+    /// What the sidebar shows, including maps that are only on this Mac so far.
     private(set) var mapSummaries: [MapSummary] = []
+    /// The last answer of the server.
+    private var serverMaps: [MapSummary] = []
     private(set) var trashItems: [TrashItem] = []
     private(set) var currentDocument: MindmapDocument
     private(set) var history: UndoHistory<MindmapDocument>
@@ -65,6 +70,8 @@ final class AppState {
     private var openRequest = 0
     private var listRequest = 0
     private var savedAt: Date?
+    /// Counts what happens to the document on screen.
+    private var changeCount = 0
 
     init() {
         let defaults = UserDefaults.standard
@@ -159,6 +166,7 @@ final class AppState {
     private func startSession() {
         session?.saver.close()
         session = isDemoMode ? nil : ServerSession(address: serverURLString)
+        serverMaps = []
         openRequest += 1
         listRequest += 1
         session?.saver.onChange = { [weak self] state, saved in
@@ -188,6 +196,7 @@ final class AppState {
         }
 
         session.saver.resume()
+        updateMapList()
 
         listRequest += 1
         let request = listRequest
@@ -196,8 +205,9 @@ final class AppState {
                 guard let self = self, self.listRequest == request else { return }
                 switch result {
                 case .success(let maps):
-                    self.mapSummaries = maps
-                    if let first = maps.first {
+                    self.serverMaps = maps
+                    self.updateMapList()
+                    if let first = self.mapSummaries.first {
                         self.openMap(id: first.id)
                     } else {
                         self.createNewMap(title: "Meine erste Mindmap")
@@ -443,11 +453,28 @@ final class AppState {
             DispatchQueue.main.async {
                 guard let self = self, self.listRequest == request else { return }
                 if case .success(let maps) = result {
-                    self.mapSummaries = maps
+                    self.serverMaps = maps
+                    self.updateMapList()
                     self.notifyChange()
                 }
             }
         }
+    }
+
+    private func updateMapList() {
+        guard let session = session else { return }
+        mapSummaries = MapList.merged(serverMaps, waiting: session.saver.waiting())
+    }
+
+    // MARK: - Demo Mode
+
+    /// Maps that are lost when the app quits.
+    var changedDemoMaps: [MindmapDocument] {
+        return demoStore.changedMaps
+    }
+
+    func forgetDemoChanges() {
+        demoStore.forgetChanges()
     }
 
     // MARK: - Editing & Undo/Redo
@@ -468,6 +495,7 @@ final class AppState {
         willReplaceDocument?()
         if doc.id != currentDocument.id { sendOpenChanges() }
         currentDocument = doc
+        changeCount += 1
         saveStatus = currentSaveStatus()
         if resetHistory {
             history.reset(to: doc)
@@ -479,6 +507,7 @@ final class AppState {
         guard next != currentDocument else { return }
         history.push(next)
         currentDocument = next
+        changeCount += 1
         if let sel = newSelection {
             selectedNodeId = sel
         } else if let sel = selectedNodeId, next.nodes[sel] == nil {
@@ -525,10 +554,7 @@ final class AppState {
         applyDocumentEdit(result.document, select: result.nextSelectionId)
         if result.deletedCount > 1 {
             let childrenCount = result.deletedCount - 1
-            let plural = childrenCount == 1 ? "Unterknoten" : "Unterknoten"
-            postToast(message: "Knoten und \(childrenCount) \(plural) gelöscht", actionTitle: "Rückgängig") { [weak self] in
-                self?.undo()
-            }
+            postUndoToast(message: "Knoten und \(childrenCount) Unterknoten gelöscht")
         }
     }
 
@@ -993,6 +1019,7 @@ final class AppState {
 
     func undo() {
         guard let previous = history.undo() else { return }
+        changeCount += 1
         currentDocument = previous
         if let sel = selectedNodeId, previous.nodes[sel] == nil {
             selectedNodeId = previous.rootId
@@ -1003,6 +1030,7 @@ final class AppState {
 
     func redo() {
         guard let next = history.redo() else { return }
+        changeCount += 1
         currentDocument = next
         if let sel = selectedNodeId, next.nodes[sel] == nil {
             selectedNodeId = next.rootId
@@ -1060,14 +1088,19 @@ final class AppState {
                 currentDocument.revision = saved.revision
                 history.replaceCurrent(currentDocument)
             }
-            refreshMapListOnly()
+            serverMaps = MapList.updating(serverMaps, with: saved)
+        }
+        let listed = mapSummaries
+        updateMapList()
+        // While typing, the change of the document updates everything anyway.
+        if saved != nil, !listed.elementsEqual(mapSummaries, by: { $0.id == $1.id && $0.title == $1.title && $0.nodeCount == $1.nodeCount }) {
+            notifyChange()
         }
         guard state.mapId == currentDocument.id else { return }
         let before = saveStatus
         saveStatus = currentSaveStatus()
         guard saveStatus != before else { return }
         NotificationCenter.default.post(name: Self.saveStatusNotification, object: self)
-        if let conflict = state.conflict { notifyConflict(conflict) }
     }
 
     /// The conflict of the open map.
@@ -1112,18 +1145,24 @@ final class AppState {
         NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
     }
 
-    private func notifyConflict(_ conflict: MapConflict) {
-        NotificationCenter.default.post(
-            name: Self.conflictDetectedNotification,
-            object: self,
-            userInfo: ["conflict": conflict]
-        )
-    }
-
     func postToast(message: String, actionTitle: String?, action: (() -> Void)?) {
         var info: [String: Any] = ["message": message]
         if let title = actionTitle { info["actionTitle"] = title }
         if let action = action { info["action"] = ToastAction(action) }
         NotificationCenter.default.post(name: Self.toastNotification, object: self, userInfo: info)
+    }
+
+    /// "Rückgängig" in a toast only means the change it reports, so it ends with the next one.
+    private func postUndoToast(message: String) {
+        let reported = changeCount
+        let action = ToastAction(
+            { [weak self] in self?.undo() },
+            isValid: { [weak self] in self?.changeCount == reported }
+        )
+        NotificationCenter.default.post(name: Self.toastNotification, object: self, userInfo: [
+            "message": message,
+            "actionTitle": "Rückgängig",
+            "action": action
+        ])
     }
 }

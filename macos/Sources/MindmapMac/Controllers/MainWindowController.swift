@@ -52,6 +52,7 @@ final class MainWindowController: NSWindowController,
     private var leadingCapsuleLeftConstraint: NSLayoutConstraint?
     private var mapTitleWidthConstraint: NSLayoutConstraint?
     private var isInspectorVisible = false
+    private var seenProblem: SeenProblem?
     private var isInFullScreen = false
     private var displayMode: DisplayMode = .mindmap
 
@@ -60,6 +61,7 @@ final class MainWindowController: NSWindowController,
     private var activeSettingsSheet: ServerSettingsSheetController?
     private var activeShortcutsSheet: ShortcutsHelpSheetController?
     private var activeConfirmSheet: ConfirmDialogController?
+    private var activeDecisionSheet: DecisionSheetController?
     private var activeSketchSheet: SketchSheetController?
     private var activeLightboxSheet: AttachmentLightboxSheetController?
     private var activePaperlessSheet: PaperlessSearchSheetController?
@@ -282,10 +284,7 @@ final class MainWindowController: NSWindowController,
         mapTitleField.setContentHuggingPriority(.defaultLow, for: .horizontal)
         mapTitleField.translatesAutoresizingMaskIntoConstraints = false
 
-        saveStatusView.setContentCompressionResistancePriority(.required, for: .horizontal)
-        saveStatusView.onConflictClick = { [weak self] in
-            self?.presentConflictSheet()
-        }
+        saveStatusView.onClick = { [weak self] in self?.presentDecision() }
 
         // An editable text field has no intrinsic width, so the title sets it (between 80 and 200 pt),
         // with low compression resistance so the trailing capsule never gets squeezed.
@@ -305,8 +304,16 @@ final class MainWindowController: NSWindowController,
 
             saveStatusView.leadingAnchor.constraint(equalTo: mapTitleField.trailingAnchor, constant: 10),
             saveStatusView.trailingAnchor.constraint(equalTo: leadingCapsule.trailingAnchor, constant: -12),
-            saveStatusView.centerYAnchor.constraint(equalTo: leadingCapsule.centerYAnchor)
+            saveStatusView.topAnchor.constraint(equalTo: leadingCapsule.topAnchor),
+            saveStatusView.bottomAnchor.constraint(equalTo: leadingCapsule.bottomAnchor)
         ])
+    }
+
+    /// Title and status share what the capsule on the right leaves over.
+    private func updateStatusRoom() {
+        let titleAndMargins: CGFloat = 100 + 14 + 10 + 12
+        let room = trailingCapsule.frame.minX - 12 - leadingCapsuleLeftOffset() - titleAndMargins
+        saveStatusView.showsText = room >= saveStatusView.textWidth
     }
 
     private func setupTrailingCapsule() {
@@ -375,12 +382,6 @@ final class MainWindowController: NSWindowController,
             name: AppState.toastNotification,
             object: state
         )
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleConflictNotification(_:)),
-            name: AppState.conflictDetectedNotification,
-            object: state
-        )
     }
 
     // MARK: - Window Delegate
@@ -416,6 +417,7 @@ final class MainWindowController: NSWindowController,
     /// Much more frequent than other changes, and nothing else on screen depends on it.
     @objc private func handleSaveStatusDidChange() {
         saveStatusView.update(status: state.saveStatus)
+        updateNotice()
     }
 
     private func syncAllViews() {
@@ -446,6 +448,8 @@ final class MainWindowController: NSWindowController,
             mapTitleWidthConstraint?.constant = ceil(width) + 8
         }
         saveStatusView.update(status: state.saveStatus)
+        updateNotice()
+        toastView.dropOutdated()
 
         modeMindmapButton.isActive = (displayMode == .mindmap)
         modeOutlineButton.isActive = (displayMode == .outline)
@@ -478,6 +482,8 @@ final class MainWindowController: NSWindowController,
 
     private func updateTopbarBackdropCapsules() {
         guard let root = window?.contentView else { return }
+        root.layoutSubtreeIfNeeded()
+        updateStatusRoom()
         root.layoutSubtreeIfNeeded()
         var rects: [NSRect] = []
         if !sidebarToggleCapsule.isHidden {
@@ -524,6 +530,17 @@ final class MainWindowController: NSWindowController,
             return
         }
         commitPendingEdits()
+        if !state.changedDemoMaps.isEmpty {
+            offerDemoExport(when: "Beim Beenden") { [weak self] mayLeave in
+                guard let self = self, mayLeave else { return completion(false) }
+                self.finishAndQuit(completion: completion)
+            }
+            return
+        }
+        finishAndQuit(completion: completion)
+    }
+
+    private func finishAndQuit(completion: @escaping (_ mayQuit: Bool) -> Void) {
         if !isInFullScreen { window?.orderOut(nil) }
         state.finishBeforeQuitting { [weak self] isSafe in
             guard let self = self, !isSafe else {
@@ -537,6 +554,64 @@ final class MainWindowController: NSWindowController,
                 confirmTitle: "Beenden",
                 completion: completion
             )
+        }
+    }
+
+    /// Demo maps are never stored. Calls back with false if the user wants to go on with them.
+    private func offerDemoExport(when occasion: String, completion: @escaping (_ mayLeave: Bool) -> Void) {
+        guard let win = window, activeDecisionSheet == nil else {
+            completion(false)
+            return
+        }
+        let count = state.changedDemoMaps.count
+        let what = count == 1 ? "geht deine geänderte Mindmap" : "gehen deine \(count) geänderten Mindmaps"
+        let sheet = DecisionSheetController(
+            title: "Demo-Mindmaps exportieren?",
+            message: "Im Demo-Modus wird nichts gespeichert. \(occasion) \(what) verloren.",
+            laterTitle: "Abbrechen",
+            choices: [
+                DecisionSheetController.Choice(title: "Nicht exportieren") { [weak self] sheet in
+                    sheet.close()
+                    self?.state.forgetDemoChanges()
+                    completion(true)
+                },
+                DecisionSheetController.Choice(title: "Exportieren…", style: .pillPrimary) { [weak self] sheet in
+                    sheet.close()
+                    self?.exportDemoMaps(completion: completion)
+                }
+            ],
+            onLater: { completion(false) },
+            onClose: { [weak self] in self?.activeDecisionSheet = nil }
+        )
+        activeDecisionSheet = sheet
+        sheet.present(from: win)
+    }
+
+    /// One Freeplane file per map, in a folder of the user's choice.
+    private func exportDemoMaps(completion: @escaping (_ done: Bool) -> Void) {
+        guard let win = window else { return completion(false) }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Exportieren"
+        panel.message = "Ordner für die Freeplane-Dateien wählen"
+        panel.beginSheetModal(for: win) { [weak self] response in
+            guard let self = self, response == .OK, let folder = panel.url else { return completion(false) }
+            do {
+                for map in self.state.changedDemoMaps {
+                    let name = ImportExport.fileName(for: map.title, extension: "mm") {
+                        FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path)
+                    }
+                    try ImportExport.exportToFreeplaneXml(map)
+                        .write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8)
+                }
+                self.state.forgetDemoChanges()
+                completion(true)
+            } catch {
+                self.toastView.show(message: "Der Export hat nicht geklappt. Bitte wähle einen anderen Ordner.")
+                completion(false)
+            }
         }
     }
 
@@ -978,11 +1053,24 @@ final class MainWindowController: NSWindowController,
     @objc func openServerSettings() {
         commitPendingEdits()
         guard let win = window, activeSettingsSheet == nil else { return }
-        let sheet = ServerSettingsSheetController(state: state) { [weak self] in
-            self?.activeSettingsSheet = nil
-        }
+        let sheet = ServerSettingsSheetController(
+            state: state,
+            onSave: { [weak self] address, demoMode in self?.changeConnection(address: address, demoMode: demoMode) },
+            onDismiss: { [weak self] in self?.activeSettingsSheet = nil }
+        )
         activeSettingsSheet = sheet
         sheet.present(from: win)
+    }
+
+    private func changeConnection(address: String, demoMode: Bool) {
+        let apply = { [weak self] in
+            guard let self = self else { return }
+            self.state.updateConnectionSettings(serverURL: address, demoMode: demoMode)
+        }
+        guard state.isDemoMode, !demoMode, !state.changedDemoMaps.isEmpty else { return apply() }
+        offerDemoExport(when: "Beim Wechsel zum Server") { mayLeave in
+            if mayLeave { apply() }
+        }
     }
 
     @objc func showShortcutsHelp() {
@@ -1012,6 +1100,44 @@ final class MainWindowController: NSWindowController,
         }
     }
 
+    // MARK: - Decisions (DESIGN.md §8.1, §8.2)
+
+    /// The open map and its state, for which the user has already seen the way out.
+    private struct SeenProblem: Equatable {
+        let mapId: String
+        let status: MapSaveStatus
+    }
+
+    private var openProblem: SeenProblem? {
+        guard case .server(let status, _, _) = state.saveStatus, status.needsDecision else { return nil }
+        return SeenProblem(mapId: state.currentDocument.id, status: status)
+    }
+
+    /// A hint that stays until it is answered. After that only the status leads to the dialog.
+    private func updateNotice() {
+        guard let problem = openProblem else {
+            seenProblem = nil
+            toastView.setNotice(nil)
+            return
+        }
+        guard problem != seenProblem else {
+            toastView.setNotice(nil)
+            return
+        }
+        toastView.setNotice(ToastView.Message(
+            text: problem.status.hint(savedAt: nil),
+            actionTitle: "Ansehen",
+            action: { [weak self] in self?.presentDecision() }
+        ))
+    }
+
+    private func presentDecision() {
+        guard let problem = openProblem else { return }
+        seenProblem = problem
+        updateNotice()
+        if problem.status == .conflict { presentConflictSheet() }
+    }
+
     private func presentConflictSheet() {
         commitPendingEdits()
         guard let win = window, activeConflictSheet == nil, let conflict = state.currentConflict else { return }
@@ -1028,16 +1154,11 @@ final class MainWindowController: NSWindowController,
     @objc private func handleToastNotification(_ note: Notification) {
         guard let message = note.userInfo?["message"] as? String else { return }
         let actionTitle = note.userInfo?["actionTitle"] as? String
-        let action = (note.userInfo?["action"] as? ToastAction)?.run
-        toastView.show(message: message, actionTitle: actionTitle, action: action)
-    }
-
-    @objc private func handleConflictNotification(_ note: Notification) {
-        guard let conflict = note.userInfo?["conflict"] as? MapConflict else { return }
-        toastView.show(message: "Diese Mindmap wurde woanders geändert.", actionTitle: "Ansehen") { [weak self] in
-            // Meanwhile another map may be open.
-            if self?.state.currentDocument.id == conflict.mapId { self?.presentConflictSheet() }
+        guard let action = note.userInfo?["action"] as? ToastAction else {
+            toastView.show(message: message)
+            return
         }
+        toastView.show(message: message, actionTitle: actionTitle, action: action.run, isValid: action.isValid)
     }
 
     // MARK: - NSTextFieldDelegate (Map Title)
