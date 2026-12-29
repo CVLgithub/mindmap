@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createMindmap, slugifyTitle } from '@mindmap/core';
-import { mapSections, mapsByTitle, summaryOf } from '../mapList';
+import { mapSections, mapsByTitle, recentMapsForSwitcher, summaryOf } from '../mapList';
 
 const idOf = (title: string) => slugifyTitle(title);
 const map = (title: string, pinned = false) =>
@@ -40,5 +40,18 @@ describe('mapsByTitle', () => {
     const maps = ['Halgebra', 'Lineare Algebra', 'Algebra II', 'Optik', 'algebra'].map((t) => map(t));
     expect(titles(mapsByTitle(maps, ' ALG '))).toEqual(['algebra', 'Algebra II', 'Lineare Algebra', 'Halgebra']);
     expect(mapsByTitle(maps, '  ')).toEqual([]);
+  });
+});
+
+describe('recentMapsForSwitcher (S3-05)', () => {
+  it('lists up to 8 recently opened maps and pre-selects the previous map when current is first', () => {
+    const opened = ['optik', 'chemie', 'zellen'];
+    const { maps, defaultIndex } = recentMapsForSwitcher(MANY, opened, 'optik', 8);
+    expect(maps.length).toBe(MANY.length);
+    expect(maps.slice(0, 3).map((m) => m.id)).toEqual(['optik', 'chemie', 'zellen']);
+    expect(defaultIndex).toBe(1);
+
+    const fromStart = recentMapsForSwitcher(MANY, opened, null, 8);
+    expect(fromStart.defaultIndex).toBe(0);
   });
 });

@@ -2346,6 +2346,14 @@ export function App(): React.ReactElement {
       {globalSearchOpen && (
         <GlobalSearchModal
           initialQuery={globalSearchInitialQuery}
+          maps={maps}
+          openedIds={openedIds}
+          currentMapId={view === 'map' ? activeDoc?.id ?? null : null}
+          onOpenMap={(mapId) => {
+            if (activeDoc?.id === mapId && view === 'map') return;
+            commitActiveEditIfAny();
+            void handleOpenMap(mapId);
+          }}
           onSelectResult={(mapId, nodeId) => {
             if (activeDoc?.id === mapId && view === 'map') {
               commitActiveEditIfAny();

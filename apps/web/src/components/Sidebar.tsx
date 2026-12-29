@@ -192,7 +192,14 @@ export function Sidebar({
           onKeyDown={(e) => {
             if (e.key === 'Enter' && query.trim().length > 0) {
               e.preventDefault();
-              onOpenGlobalSearch(query);
+              if (hits.length > 0) {
+                onSelectMap(hits[0]!.id);
+              } else {
+                onOpenGlobalSearch(query);
+              }
+            } else if (e.key === 'Escape' && query.length > 0) {
+              e.preventDefault();
+              setQuery('');
             }
           }}
           placeholder={isTouchDevice() ? 'Suchen' : `Suchen (${kuerzel('mod+K')})`}
@@ -213,7 +220,17 @@ export function Sidebar({
 
       <div ref={listRef} className="mm-sidebar-scroll">
         {isSearching ? (
-          renderGroup('hits', 'Treffer', hits, 'Keine Treffer')
+          <>
+            {renderGroup('hits', 'Treffer', hits, 'Keine Treffer')}
+            <button
+              type="button"
+              className="mm-list-content-search-btn"
+              onClick={() => onOpenGlobalSearch(query)}
+            >
+              <IconSearch size={14} />
+              <span>In Inhalten suchen</span>
+            </button>
+          </>
         ) : (
           <>
             {renderGroup('pinned', 'Angepinnt', pinned)}

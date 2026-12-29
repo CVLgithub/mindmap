@@ -81,6 +81,41 @@ export function mapsByTitle(maps: MapSummary[], text: string): MapSummary[] {
     .sort((a, b) => rank(a) - rank(b) || alphabetical(a, b));
 }
 
+/**
+ * Recent maps for Ctrl/Cmd+K when the query is empty (S3-05): up to 8 maps in open order,
+ * with the previous map pre-selected so Ctrl/Cmd+K + Enter toggles between the last two maps.
+ */
+export function recentMapsForSwitcher(
+  maps: MapSummary[],
+  openedIds: string[],
+  currentMapId: string | null,
+  limit = 8,
+): { maps: MapSummary[]; defaultIndex: number } {
+  const byId = new Map(maps.map((m) => [m.id, m]));
+  const result: MapSummary[] = [];
+  const seen = new Set<string>();
+  for (const id of openedIds) {
+    const map = byId.get(id);
+    if (map && !seen.has(id)) {
+      seen.add(id);
+      result.push(map);
+      if (result.length >= limit) break;
+    }
+  }
+  if (result.length < limit) {
+    const rest = [...maps]
+      .filter((m) => !seen.has(m.id))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || alphabetical(a, b));
+    for (const map of rest) {
+      result.push(map);
+      if (result.length >= limit) break;
+    }
+  }
+  const defaultIndex =
+    currentMapId && result[0]?.id === currentMapId && result.length >= 2 ? 1 : 0;
+  return { maps: result, defaultIndex };
+}
+
 /** 12 random characters. Random, because two devices without connection must not choose the same id. */
 export function newMapId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(12));

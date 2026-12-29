@@ -322,7 +322,14 @@ export function StartScreen({
             onKeyDown={(e) => {
               if (e.key === 'Enter' && query.trim().length > 0) {
                 e.preventDefault();
-                onOpenGlobalSearch(query);
+                if (hits.length > 0) {
+                  onOpenMap(hits[0]!.id);
+                } else {
+                  onOpenGlobalSearch(query);
+                }
+              } else if (e.key === 'Escape' && query.length > 0) {
+                e.preventDefault();
+                setQuery('');
               }
             }}
             placeholder="Suchen"
@@ -372,6 +379,14 @@ export function StartScreen({
           <section className="mm-list-section" aria-label="Treffer">
             <h2 className="mm-section-heading">Treffer</h2>
             <div className="mm-list-group">{renderRows('hits', hits)}</div>
+            <button
+              type="button"
+              className="mm-list-content-search-btn"
+              onClick={() => onOpenGlobalSearch(query)}
+            >
+              <IconSearch size={15} />
+              <span>In Inhalten suchen</span>
+            </button>
           </section>
         ) : (
           <section className="mm-list-section" aria-label={isSearching ? 'Treffer' : 'Alle'}>
@@ -398,7 +413,17 @@ export function StartScreen({
                   {isSearching ? 'Keine Treffer' : 'Noch keine Mindmap'}
                 </p>
                 {isSearching ? (
-                  <p className="mm-empty-desc">Versuche einen anderen Suchbegriff.</p>
+                  <>
+                    <p className="mm-empty-desc">Versuche einen anderen Suchbegriff.</p>
+                    <button
+                      type="button"
+                      className="mm-btn mm-btn--tonal"
+                      onClick={() => onOpenGlobalSearch(query)}
+                    >
+                      <IconSearch size={15} />
+                      <span>In Inhalten suchen</span>
+                    </button>
+                  </>
                 ) : (
                   <button type="button" className="mm-btn mm-btn--tonal" onClick={onCreateMap}>
                     <IconPlus size={16} />

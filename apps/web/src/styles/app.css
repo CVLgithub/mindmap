@@ -2730,9 +2730,18 @@ button.mm-node-note-icon::after {
   padding: 0 0 var(--mm-keyboard, 0px);
 }
 
-/* The search field stays in its place when the keyboard opens */
-.mm-mobile .mm-scrim--search {
+/* The search field stays in its place when the keyboard opens or results load (S3-05) */
+.mm-scrim--search {
   align-items: flex-start;
+  padding-top: max(16px, var(--mm-safe-top), min(12vh, 110px));
+}
+
+.mm-mobile .mm-scrim--search {
+  padding-top: max(16px, var(--mm-safe-top));
+}
+
+:where(.mm-desktop) .mm-scrim--search .mm-modal-lg {
+  height: min(560px, calc(100vh - 20vh));
 }
 
 .mm-sheet {
@@ -4175,6 +4184,42 @@ button.mm-node-note-icon::after {
   color: var(--mm-text);
   border-radius: 3px;
   padding: 0 2px;
+}
+
+.mm-modal-section-label {
+  padding: 6px 4px 2px;
+  font-size: var(--mm-text-micro);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--mm-text-on-glass-secondary);
+}
+
+.mm-modal-limit-hint {
+  padding: 8px 6px 2px;
+  text-align: center;
+  font-size: var(--mm-text-meta);
+  color: var(--mm-text-on-glass-secondary);
+}
+
+.mm-list-content-search-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 34px;
+  margin-top: 8px;
+  padding: 0 12px;
+  border-radius: var(--mm-radius-sm);
+  background: var(--mm-glass-btn);
+  color: var(--mm-text-on-glass);
+  font-size: var(--mm-text-callout);
+  font-weight: 500;
+}
+
+.mm-list-content-search-btn:hover {
+  background: var(--mm-glass-btn-hover);
 }
 
 @media (prefers-contrast: more) {
