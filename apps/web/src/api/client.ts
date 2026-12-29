@@ -307,19 +307,6 @@ export async function getHistoryVersion(
   return data.map;
 }
 
-export async function restoreHistoryVersion(
-  id: string,
-  versionId: string,
-): Promise<MindmapDocument> {
-  const data = await requestJson<{ map: MindmapDocument }>(
-    `/api/maps/${encodeURIComponent(id)}/history/${encodeURIComponent(versionId)}/restore`,
-    {
-      method: 'POST',
-    },
-  );
-  return data.map;
-}
-
 // ---------- Assets: Images & SVG Sketches (Etappe 3) ----------
 export function assetUrl(
   mapId: string,

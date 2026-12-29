@@ -45,7 +45,7 @@ import {
   type MapMetaCache,
   type MapViewMode,
 } from './state/storage';
-import { computeEffectiveColors } from './utils/format';
+import { computeEffectiveColors, formatDateTime } from './utils/format';
 import { useTheme } from './state/useTheme';
 import { useMindmapSession, type HistoryStep, type SaveStatus } from './state/useMindmapSession';
 import {
@@ -1040,6 +1040,13 @@ export function App(): React.ReactElement {
     [session, showHistoryStep, showToast],
   );
 
+  const handleRestoreVersion = async (version: MindmapDocument): Promise<boolean> => {
+    if (!(await session.restoreVersion(version))) return false;
+    if (selectedNodeId && !version.nodes[selectedNodeId]) setSelectedNodeId(null);
+    showUndoToast(`Stand von ${formatDateTime(version.updatedAt)} wiederhergestellt`);
+    return true;
+  };
+
   const handleDeleteNode = useCallback(
     (nodeId?: string) => {
       if (!activeDoc) return;
@@ -1873,7 +1880,10 @@ export function App(): React.ReactElement {
                   setGlobalSearchOpen(true);
                 }}
                 onOpenImportExport={() => setImportExportOpen(true)}
-                onOpenHistory={() => setHistoryOpen(true)}
+                onOpenHistory={() => {
+                  commitActiveEditIfAny();
+                  setHistoryOpen(true);
+                }}
                 onOpenTrash={handleOpenTrash}
                 onOpenSaveProblem={() => void showSaveProblem(activeDoc.id, session.saveStatus)}
                 onStatusTap={(msg) => showToast(msg)}
@@ -2163,10 +2173,8 @@ export function App(): React.ReactElement {
                 open={historyOpen}
                 mapId={activeDoc.id}
                 mapTitle={activeDoc.title}
-                onRestored={(restored) => {
-                  session.replaceFromServer(restored);
-                  showToast(`Stand #${restored.revision} wiederhergestellt`);
-                }}
+                unsent={stuckMapIds.has(activeDoc.id)}
+                onRestore={handleRestoreVersion}
                 onClose={() => setHistoryOpen(false)}
               />
 

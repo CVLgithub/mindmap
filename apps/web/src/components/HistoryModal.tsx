@@ -3,7 +3,6 @@ import type { MindmapDocument } from '@mindmap/core';
 import {
   getHistoryVersion,
   listMapHistory,
-  restoreHistoryVersion,
   type HistoryVersionInfo,
 } from '../api/client';
 import { formatDateTime } from '../utils/format';
@@ -14,7 +13,10 @@ interface HistoryModalProps {
   open: boolean;
   mapId: string;
   mapTitle: string;
-  onRestored: (doc: MindmapDocument) => void;
+  /** Changes of this map cannot reach the server right now. */
+  unsent: boolean;
+  /** Returns false if something unsent could not be saved first. */
+  onRestore: (version: MindmapDocument) => Promise<boolean>;
   onClose: () => void;
 }
 
@@ -70,7 +72,8 @@ export function HistoryModal({
   open,
   mapId,
   mapTitle,
-  onRestored,
+  unsent,
+  onRestore,
   onClose,
 }: HistoryModalProps): React.ReactElement | null {
   const [versions, setVersions] = useState<HistoryVersionInfo[]>([]);
@@ -138,20 +141,11 @@ export function HistoryModal({
   const selectedVersion = versions.find((v) => v.versionId === selectedId) ?? null;
 
   const handleRestore = async () => {
-    if (!selectedId) return;
+    if (!previewDoc) return;
     setRestoring(true);
-    setError(null);
-    try {
-      const restored = await restoreHistoryVersion(mapId, selectedId);
-      onRestored(restored);
-      onClose();
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Wiederherstellen fehlgeschlagen.',
-      );
-    } finally {
-      setRestoring(false);
-    }
+    const restored = await onRestore(previewDoc);
+    setRestoring(false);
+    if (restored) onClose();
   };
 
   return (
@@ -163,7 +157,7 @@ export function HistoryModal({
     >
       <div className="mm-shortcuts-header">
         <h2 id="mm-history-title" className="mm-dialog-title">
-          Ältere Stände · {mapTitle}
+          Verlauf · {mapTitle}
         </h2>
         <button
           type="button"
@@ -230,7 +224,12 @@ export function HistoryModal({
         </div>
       )}
 
-      <div className="mm-dialog-actions">
+      <div className="mm-dialog-actions mm-history-actions">
+        {unsent && versions.length > 0 && (
+          <span className="mm-history-hint" role="status">
+            Erst möglich, wenn alles übertragen ist.
+          </span>
+        )}
         <button
           type="button"
           className="mm-btn mm-btn--tonal"
@@ -243,7 +242,7 @@ export function HistoryModal({
           <button
             type="button"
             className="mm-btn mm-btn--primary"
-            disabled={!selectedId || restoring}
+            disabled={!previewDoc || loadingPreview || restoring || unsent}
             onClick={() => void handleRestore()}
           >
             <IconRestore size={16} />

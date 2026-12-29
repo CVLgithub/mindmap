@@ -352,7 +352,7 @@ export function Topbar({
                 }}
               >
                 <IconHistory size={20} />
-                <span>Ältere Stände</span>
+                <span>Verlauf…</span>
               </button>
               <button
                 type="button"
@@ -634,7 +634,7 @@ export function Topbar({
                 shortcut="⌘K"
                 onSelect={onOpenGlobalSearch}
               />
-              <MenuItem icon={<IconHistory size={15} />} label="Ältere Stände" onSelect={onOpenHistory} />
+              <MenuItem icon={<IconHistory size={15} />} label="Verlauf…" onSelect={onOpenHistory} />
               <MenuItem
                 icon={<IconDownload size={15} />}
                 label="Import & Export"

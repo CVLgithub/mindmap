@@ -787,7 +787,28 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     [commitChange],
   );
 
-  // ---------- Etappe 5: History Restore Replace ----------
+  /**
+   * Brings back an older version as a normal change, so that undo works. What is unsent goes out first:
+   * the server then has the present state as a version too. Returns false if that was not possible.
+   */
+  const restoreVersion = useCallback(
+    async (version: MindmapDocument): Promise<boolean> => {
+      if (!(await saver.flush(version.id))) return false;
+      if (latestDocRef.current?.id !== version.id) return false;
+      openEditRef.current = null;
+      commitChange((current) =>
+        computeLayout({
+          ...version,
+          revision: current.revision,
+          createdAt: current.createdAt,
+          updatedAt: new Date().toISOString(),
+        }),
+      );
+      return true;
+    },
+    [commitChange, saver],
+  );
+
   /** Shows a document that is already on the server and drops everything unsent. */
   const replaceFromServer = useCallback(
     (serverDoc: MindmapDocument) => {
@@ -955,7 +976,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     removeNodeAttachment,
     addNodePaperlessLink,
     removeNodePaperlessLink,
-    replaceFromServer,
+    restoreVersion,
     refreshConflict,
     resolveConflictKeepBoth,
     resolveConflictKeepLocal,

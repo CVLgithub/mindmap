@@ -4155,6 +4155,17 @@ button.mm-node-note-icon::after {
   overflow: hidden;
 }
 
+.mm-history-actions {
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.mm-history-hint {
+  flex: 1 1 200px;
+  font-size: var(--mm-text-callout);
+  color: var(--mm-text-on-glass-secondary);
+}
+
 .mm-history-layout {
   display: grid;
   grid-template-columns: 1fr;

@@ -820,6 +820,11 @@ Glas `sheet`, Scrim `--mm-scrim`. Desktop: 760 × max. 640 px, Radius 24, Paddin
 - „Später“ (Text-Knopf links bzw. Esc) schließt; der Status bleibt „Konflikt“, Bearbeiten bleibt möglich.
 - **Nie mitten ins Tippen:** Der Dialog öffnet sich nur auf „Ansehen“ oder über den Status. Offener Text im Knoten wird vorher übernommen. Der Fokus liegt auf dem Dialog selbst, die Leertaste tut dort nichts, Eingaben in den ersten 400 ms werden ignoriert. Das gilt auch für die Dialoge aus § 8.1.
 
+### 8.2a Verlauf (Web)
+
+- Befehl „Verlauf…“ im Menü der Mindmap, Titel „Verlauf · Titel“.
+- **„Diesen Stand wiederherstellen“** ist eine normale Änderung: Rückgängig (⌘Z) führt zurück. Toast „Stand von heute, 14:32 wiederhergestellt · Rückgängig“. Vorher wird alles Ungesendete übertragen, damit der jetzige Stand auch im Verlauf liegt. Geht das nicht, ist der Knopf gesperrt, daneben steht „Erst möglich, wenn alles übertragen ist.“
+
 ### 8.3 Papierkorb und Löschabfragen
 
 - **Map in den Papierkorb:** ohne Abfrage; Toast „In den Papierkorb gelegt · Rückgängig“ (5 s).
