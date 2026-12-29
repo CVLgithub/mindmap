@@ -7,7 +7,7 @@ import type {
   NodeColorId,
 } from '@mindmap/core';
 import { assetUrl } from '../api/client';
-import { BRANCH_COLORS, extractNoteLinks, formatDateTime } from '../utils/format';
+import { BRANCH_COLORS, extractNoteLinks, formatDateTime, isTouchDevice } from '../utils/format';
 import { hasUnescapedDollar } from '../utils/math';
 import { softDisabled } from '../utils/softDisabled';
 import { RichNodeText } from './RichNodeText';
@@ -234,14 +234,16 @@ export function InspectorPanel({
                 <IconImage size={14} />
                 <span>Bild</span>
               </button>
-              <button
-                type="button"
-                className="mm-btn mm-btn--sm mm-btn--tonal"
-                onClick={() => onPickCamera(node.id)}
-              >
-                <IconCamera size={14} />
-                <span>Kamera</span>
-              </button>
+              {isTouchDevice() && (
+                <button
+                  type="button"
+                  className="mm-btn mm-btn--sm mm-btn--tonal"
+                  onClick={() => onPickCamera(node.id)}
+                >
+                  <IconCamera size={14} />
+                  <span>Kamera</span>
+                </button>
+              )}
               <button
                 type="button"
                 className="mm-btn mm-btn--sm mm-btn--tonal"

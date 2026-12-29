@@ -794,12 +794,17 @@ export function App(): React.ReactElement {
           map: source,
         });
         updateMapSummaryFromDoc(copy);
-        showToast('Mindmap dupliziert');
+        showToast('Mindmap dupliziert', {
+          actionLabel: 'Öffnen',
+          onAction: () => {
+            void handleOpenMap(copy.id, { preloaded: copy });
+          },
+        });
       } catch {
         showToast('Duplizieren fehlgeschlagen.');
       }
     },
-    [isOnlyHere, session, showToast, updateMapSummaryFromDoc],
+    [handleOpenMap, isOnlyHere, session, showToast, updateMapSummaryFromDoc],
   );
 
   const showPinned = (mapId: string, pinned: boolean) =>
@@ -1305,19 +1310,42 @@ export function App(): React.ReactElement {
     }
   }, [session.saveStatus]);
 
-  // Global Cmd/Ctrl+K shortcut for global search from any view
+  // Global shortcuts available in all views: Cmd/Ctrl+K, Cmd/Ctrl+Alt+N, '?'
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      if (isDialogOpen()) return;
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        if (isDialogOpen()) return;
         setGlobalSearchInitialQuery('');
         setGlobalSearchOpen(true);
+        return;
+      }
+      if (mod && e.altKey && e.key.toLowerCase() === 'n') {
+        if (session.openingMapId) return;
+        e.preventDefault();
+        if (e.shiftKey) {
+          void handleQuickNote();
+        } else {
+          handleCreateMap();
+        }
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable);
+      if (inInput || editingNodeId !== null) return;
+      if (!mod && !e.altKey && (e.key === '?' || (e.shiftKey && e.key === '/'))) {
+        e.preventDefault();
+        setShortcutsOpen(true);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [editingNodeId, handleCreateMap, handleQuickNote, session.openingMapId]);
 
   // Focus the map/outline after loading a map or switching view mode (S7-02)
   useEffect(() => {
@@ -1372,16 +1400,6 @@ export function App(): React.ReactElement {
         return;
       }
 
-      if (mod && e.altKey && e.key.toLowerCase() === 'n') {
-        e.preventDefault();
-        if (e.shiftKey) {
-          void handleQuickNote();
-        } else {
-          handleCreateMap();
-        }
-        return;
-      }
-
       if (mod && e.key.toLowerCase() === 'f') {
         e.preventDefault();
         setSearchOpen(true);
@@ -1397,12 +1415,6 @@ export function App(): React.ReactElement {
       if (inInput || editingNodeId !== null) return;
 
       const onMap = isMapShortcutTarget(e.target);
-
-      if (e.key === '?' || (e.shiftKey && e.key === '/')) {
-        e.preventDefault();
-        setShortcutsOpen(true);
-        return;
-      }
 
       if (e.key === 'Escape') {
         if (connectFromId) {
@@ -1681,6 +1693,17 @@ export function App(): React.ReactElement {
       ? maps.find((m) => m.id === session.openingMapId)?.title ?? 'Mindmap'
       : null;
 
+  // Keep browser tab title synced with the open view / map
+  useEffect(() => {
+    if (view === 'map' && (openingTitle || activeDoc)) {
+      document.title = `${openingTitle ?? activeDoc!.title} – Mindmap`;
+    } else if (view === 'trash') {
+      document.title = 'Papierkorb – Mindmap';
+    } else {
+      document.title = 'Mindmap';
+    }
+  }, [activeDoc, openingTitle, view]);
+
   const contextMenuNode =
     contextMenu && activeDoc ? activeDoc.nodes[contextMenu.nodeId] ?? null : null;
 
@@ -1790,12 +1813,17 @@ export function App(): React.ReactElement {
                 ref={imageInputRef}
                 type="file"
                 accept="image/*"
+                multiple
                 hidden
                 onChange={(e) => {
-                  const file = e.target.files?.[0];
+                  const files = e.target.files ? Array.from(e.target.files) : [];
                   e.target.value = '';
                   const target = imageTargetRef.current;
-                  if (file && target) uploadImage(target.mapId, target.nodeId, file);
+                  if (target) {
+                    for (const file of files) {
+                      uploadImage(target.mapId, target.nodeId, file);
+                    }
+                  }
                 }}
               />
               <input
@@ -2226,7 +2254,16 @@ export function App(): React.ReactElement {
               {/* Etappe 3: Attachment Lightbox */}
               <AttachmentLightbox
                 mapId={activeDoc.id}
-                attachment={lightboxState?.attachment ?? null}
+                attachments={
+                  lightboxState
+                    ? activeDoc.nodes[lightboxState.nodeId]?.attachments ?? [lightboxState.attachment]
+                    : []
+                }
+                activeId={lightboxState?.attachment.id ?? null}
+                onSelectAttachment={(att) => {
+                  if (!lightboxState) return;
+                  setLightboxState({ nodeId: lightboxState.nodeId, attachment: att });
+                }}
                 onClose={() => setLightboxState(null)}
                 onEditSketch={(att) => {
                   if (!lightboxState) return;
