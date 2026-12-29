@@ -279,6 +279,12 @@ export function App(): React.ReactElement {
     onOnlineRecovered: () => {
       showToast('Verbindung wiederhergestellt · Gespeichert');
     },
+    onHide: () => {
+      // The editor stays open, the text must not depend on the page coming back
+      if (editingNodeIdRef.current) {
+        session.saveNodeDraft(editingNodeIdRef.current, editDraftRef.current);
+      }
+    },
   });
 
   /** Returns false if the edited node was new, stayed empty and is gone again. */
@@ -550,8 +556,14 @@ export function App(): React.ReactElement {
 
   const handleDeleteMapFromList = useCallback(
     async (map: MapSummary) => {
+      commitActiveEditIfAny();
+      if (!(await session.flushMap(map.id))) {
+        showToast('Noch nicht übertragene Änderungen. Bitte öffne die Mindmap zuerst.');
+        return;
+      }
       try {
         const trashed = await deleteMap(map.id);
+        session.forgetMap(map.id);
         setMaps((prev) => prev.filter((m) => m.id !== map.id));
         setTrashItems((prev) => [trashed, ...prev]);
 
@@ -581,12 +593,20 @@ export function App(): React.ReactElement {
         showToast('Mindmap konnte nicht gelöscht werden.');
       }
     },
-    [handleGoHome, lastOpenedMapId, session.doc?.id, showToast, updateMapSummaryFromDoc],
+    [
+      commitActiveEditIfAny,
+      handleGoHome,
+      lastOpenedMapId,
+      session,
+      showToast,
+      updateMapSummaryFromDoc,
+    ],
   );
 
   const handleDuplicateMap = useCallback(
     async (map: MapSummary) => {
       try {
+        await session.flushMap(map.id);
         const source = await getMap(map.id);
         const copy = await createMap({
           title: `${source.title} (Kopie)`,
@@ -598,7 +618,7 @@ export function App(): React.ReactElement {
         showToast('Duplizieren fehlgeschlagen.');
       }
     },
-    [showToast, updateMapSummaryFromDoc],
+    [session, showToast, updateMapSummaryFromDoc],
   );
 
   const handleRestoreTrashItem = useCallback(
@@ -1875,8 +1895,12 @@ export function App(): React.ReactElement {
                   }
                 }}
                 onKeepLocal={async () => {
-                  await session.resolveConflictKeepLocal();
-                  showToast('Deine Fassung übernommen');
+                  const saved = await session.resolveConflictKeepLocal();
+                  showToast(
+                    saved
+                      ? 'Deine Fassung übernommen'
+                      : 'Deine Fassung wird übertragen, sobald der Server erreichbar ist',
+                  );
                 }}
                 onKeepServer={async () => {
                   await session.resolveConflictKeepServer();

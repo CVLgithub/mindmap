@@ -16,6 +16,8 @@ export interface PendingSaveEntry {
   doc: MindmapDocument;
   expectedRevision: number;
   savedLocallyAt: string;
+  /** Changes with every write, so one tab never removes what another tab stored. */
+  stamp?: string;
 }
 
 export interface MapMetaCache {
@@ -49,19 +51,9 @@ function safeRemove(key: string): void {
   }
 }
 
-export function savePending(
-  mapId: string,
-  doc: MindmapDocument,
-  expectedRevision: number,
-): void {
-  const entry: PendingSaveEntry = {
-    mapId,
-    doc,
-    expectedRevision,
-    savedLocallyAt: new Date().toISOString(),
-  };
-  safeSet(`${PENDING_PREFIX}${mapId}`, JSON.stringify(entry));
-  saveMapMetaFromDoc(doc);
+export function savePending(entry: PendingSaveEntry): void {
+  safeSet(`${PENDING_PREFIX}${entry.mapId}`, JSON.stringify(entry));
+  saveMapMetaFromDoc(entry.doc);
 }
 
 export function loadPending(mapId: string): PendingSaveEntry | null {

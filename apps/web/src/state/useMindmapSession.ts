@@ -24,8 +24,6 @@ import {
   type Size,
 } from '@mindmap/core';
 import {
-  ApiConflictError,
-  ApiNetworkError,
   createMap,
   deleteMap,
   getMap,
@@ -33,35 +31,26 @@ import {
 } from '../api/client';
 import {
   clearPending,
+  listPendingEntries,
   loadOfflineCache,
   loadPending,
-  saveMapMetaFromDoc,
   saveOfflineCache,
   savePending,
 } from './storage';
+import { MapSaver, type ConflictState, type SaveState, type SaveStatus } from './mapSaver';
 import { applyNodeText, type OpenEdit } from './nodeText';
 import { formatDayMonth, pickNextBranchColor } from '../utils/format';
 
-export type SaveStatus = 'saved' | 'saving' | 'offline' | 'conflict';
-
-export interface ConflictState {
-  mapId: string;
-  localDoc: MindmapDocument;
-  serverDoc: MindmapDocument;
-  expectedRevision: number;
-  serverRevision: number;
-}
+export type { ConflictState, SaveStatus } from './mapSaver';
 
 export interface SessionCallbacks {
   onMapSaved?: (doc: MindmapDocument) => void;
   onMapCreated?: (doc: MindmapDocument) => void;
   onConflictDetected?: () => void;
   onOnlineRecovered?: () => void;
+  /** The page is about to be hidden or closed: last chance to hand over an open draft. */
+  onHide?: () => void;
 }
-
-const DEBOUNCE_MS = 450;
-const SAVING_INDICATOR_DELAY_MS = 400;
-const OFFLINE_RETRY_MS = 2000;
 
 export function useMindmapSession(callbacks: SessionCallbacks) {
   const [doc, setDoc] = useState<MindmapDocument | null>(null);
@@ -78,34 +67,11 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
   const latestDocRef = useRef<MindmapDocument | null>(null);
   const openEditRef = useRef<OpenEdit | null>(null);
   const expectedRevisionRef = useRef<number>(1);
-  const dirtyVersionRef = useRef<number>(0);
-  const syncedVersionRef = useRef<number>(0);
-  const inFlightRef = useRef<boolean>(false);
-  const needsResaveRef = useRef<boolean>(false);
-  const debounceTimerRef = useRef<number | null>(null);
-  const retryTimerRef = useRef<number | null>(null);
-  const savingIndicatorTimerRef = useRef<number | null>(null);
-  const wasOfflineRef = useRef<boolean>(false);
-  const conflictRef = useRef<ConflictState | null>(null);
+  const openTokenRef = useRef<number>(0);
+  const saveStatusRef = useRef<SaveStatus>('saved');
   const callbacksRef = useRef<SessionCallbacks>(callbacks);
 
   callbacksRef.current = callbacks;
-  conflictRef.current = conflict;
-
-  const clearTimers = useCallback(() => {
-    if (debounceTimerRef.current !== null) {
-      window.clearTimeout(debounceTimerRef.current);
-      debounceTimerRef.current = null;
-    }
-    if (retryTimerRef.current !== null) {
-      window.clearTimeout(retryTimerRef.current);
-      retryTimerRef.current = null;
-    }
-    if (savingIndicatorTimerRef.current !== null) {
-      window.clearTimeout(savingIndicatorTimerRef.current);
-      savingIndicatorTimerRef.current = null;
-    }
-  }, []);
 
   const syncUndoFlags = useCallback(() => {
     const h = historyRef.current;
@@ -113,302 +79,131 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     setCanRedo(Boolean(h && h.canRedo));
   }, []);
 
-  const executeSave = useCallback(async () => {
-    const current = latestDocRef.current;
-    if (!current) return;
-    if (conflictRef.current && conflictRef.current.mapId === current.id) {
-      return;
-    }
-    if (inFlightRef.current) {
-      needsResaveRef.current = true;
-      return;
-    }
-    if (dirtyVersionRef.current === syncedVersionRef.current) {
-      return;
-    }
-
-    inFlightRef.current = true;
-    needsResaveRef.current = false;
-    const versionBeingSaved = dirtyVersionRef.current;
-    const mapId = current.id;
-    const expectedRev = expectedRevisionRef.current;
-
-    // Delay showing "Speichert…" by 400ms so fast saves don't flicker (DESIGN.md §8.1)
-    if (savingIndicatorTimerRef.current !== null) {
-      window.clearTimeout(savingIndicatorTimerRef.current);
-    }
-    savingIndicatorTimerRef.current = window.setTimeout(() => {
-      if (inFlightRef.current && !conflictRef.current) {
-        setSaveStatus('saving');
-      }
-    }, SAVING_INDICATOR_DELAY_MS);
-
-    try {
-      const saved = await saveMap(mapId, current, expectedRev);
-
-      if (savingIndicatorTimerRef.current !== null) {
-        window.clearTimeout(savingIndicatorTimerRef.current);
-        savingIndicatorTimerRef.current = null;
-      }
-
-      // If user navigated to a different map while request was in flight, still clear pending for saved map
-      if (latestDocRef.current?.id !== mapId) {
-        clearPending(mapId);
-        saveOfflineCache(saved);
-        inFlightRef.current = false;
-        return;
-      }
-
-      expectedRevisionRef.current = saved.revision;
-      setLastSavedAt(saved.updatedAt);
-
-      const latestNow = latestDocRef.current;
-      if (latestNow) {
-        const updatedPresent: MindmapDocument = {
-          ...latestNow,
-          revision: saved.revision,
-          updatedAt:
-            dirtyVersionRef.current === versionBeingSaved
-              ? saved.updatedAt
-              : latestNow.updatedAt,
-        };
-        latestDocRef.current = updatedPresent;
-        historyRef.current?.replacePresent(updatedPresent);
-        setDoc(updatedPresent);
-      }
-
-      saveOfflineCache(saved);
-      saveMapMetaFromDoc(saved);
-
-      if (dirtyVersionRef.current === versionBeingSaved) {
-        syncedVersionRef.current = versionBeingSaved;
-        clearPending(mapId);
-        setSaveStatus('saved');
-        if (wasOfflineRef.current) {
-          wasOfflineRef.current = false;
-          callbacksRef.current.onOnlineRecovered?.();
-        }
-      } else {
-        // Newer local edits arrived while PUT was in flight -> update pending & save again
-        if (latestDocRef.current) {
-          savePending(mapId, latestDocRef.current, saved.revision);
-        }
-        needsResaveRef.current = true;
-      }
-
-      callbacksRef.current.onMapSaved?.(saved);
-    } catch (err) {
-      if (savingIndicatorTimerRef.current !== null) {
-        window.clearTimeout(savingIndicatorTimerRef.current);
-        savingIndicatorTimerRef.current = null;
-      }
-
-      if (latestDocRef.current?.id !== mapId) {
-        inFlightRef.current = false;
-        return;
-      }
-
-      if (err instanceof ApiConflictError) {
-        const latestLocal = latestDocRef.current ?? current;
-        savePending(mapId, latestLocal, expectedRev);
-        const nextConflict: ConflictState = {
-          mapId,
-          localDoc: latestLocal,
-          serverDoc: err.serverMap,
-          expectedRevision: err.expectedRevision,
-          serverRevision: err.serverRevision,
-        };
-        conflictRef.current = nextConflict;
-        setConflict(nextConflict);
-        setConflictDialogOpen(true);
-        setSaveStatus('conflict');
-        callbacksRef.current.onConflictDetected?.();
-      } else if (err instanceof ApiNetworkError) {
-        wasOfflineRef.current = true;
-        setSaveStatus('offline');
-        if (latestDocRef.current) {
-          savePending(mapId, latestDocRef.current, expectedRev);
-        }
-        if (retryTimerRef.current !== null) {
-          window.clearTimeout(retryTimerRef.current);
-        }
-        retryTimerRef.current = window.setTimeout(() => {
-          retryTimerRef.current = null;
-          void executeSave();
-        }, OFFLINE_RETRY_MS);
-      } else {
-        // Unexpected error: keep pending safely & treat as offline retryable
-        wasOfflineRef.current = true;
-        setSaveStatus('offline');
-        if (retryTimerRef.current !== null) {
-          window.clearTimeout(retryTimerRef.current);
-        }
-        retryTimerRef.current = window.setTimeout(() => {
-          retryTimerRef.current = null;
-          void executeSave();
-        }, OFFLINE_RETRY_MS * 2);
-      }
-    } finally {
-      inFlightRef.current = false;
-      if (
-        needsResaveRef.current &&
-        !conflictRef.current &&
-        latestDocRef.current?.id === mapId
-      ) {
-        needsResaveRef.current = false;
-        void executeSave();
-      }
-    }
+  const showSaveState = useCallback((state: SaveState) => {
+    saveStatusRef.current = state.status;
+    setSaveStatus(state.status);
+    setConflict(state.conflict);
   }, []);
 
-  const scheduleSave = useCallback(
-    (nextDoc: MindmapDocument, immediate = false) => {
-      dirtyVersionRef.current += 1;
-      // CRITICAL: Persist unsaved changes synchronously to localStorage immediately
-      savePending(nextDoc.id, nextDoc, expectedRevisionRef.current);
+  const handleSaveState = (state: SaveState, saved?: MindmapDocument) => {
+    if (saved) {
+      saveOfflineCache(saved);
+      callbacksRef.current.onMapSaved?.(saved);
+    }
 
-      if (conflictRef.current && conflictRef.current.mapId === nextDoc.id) {
-        setConflict((prev) => (prev ? { ...prev, localDoc: nextDoc } : null));
-        return;
-      }
+    // Maps that were left are still being sent, but only the open one shows its status
+    const current = latestDocRef.current;
+    if (current?.id !== state.mapId) return;
 
-      if (debounceTimerRef.current !== null) {
-        window.clearTimeout(debounceTimerRef.current);
-        debounceTimerRef.current = null;
-      }
+    if (saved) {
+      expectedRevisionRef.current = saved.revision;
+      setLastSavedAt(saved.updatedAt);
+      const next: MindmapDocument = {
+        ...current,
+        revision: saved.revision,
+        updatedAt: state.status === 'saved' ? saved.updatedAt : current.updatedAt,
+      };
+      latestDocRef.current = next;
+      historyRef.current?.replacePresent(next);
+      setDoc(next);
+    }
 
-      if (immediate) {
-        void executeSave();
-      } else {
-        debounceTimerRef.current = window.setTimeout(() => {
-          debounceTimerRef.current = null;
-          void executeSave();
-        }, DEBOUNCE_MS);
-      }
-    },
-    [executeSave],
+    const before = saveStatusRef.current;
+    showSaveState(state);
+    if (state.status === 'conflict' && before !== 'conflict') {
+      setConflictDialogOpen(true);
+      callbacksRef.current.onConflictDetected?.();
+    }
+    if (state.status === 'saved' && before === 'offline') {
+      callbacksRef.current.onOnlineRecovered?.();
+    }
+  };
+  const handleSaveStateRef = useRef(handleSaveState);
+  handleSaveStateRef.current = handleSaveState;
+
+  const [saver] = useState(
+    () =>
+      new MapSaver({
+        save: saveMap,
+        store: {
+          save: savePending,
+          load: loadPending,
+          clear: clearPending,
+          list: listPendingEntries,
+        },
+        onChange: (state, saved) => handleSaveStateRef.current(state, saved),
+      }),
   );
 
-  // Online event immediately triggers pending retry
+  // Changes left behind by an earlier session go out on start, on return and with the connection.
   useEffect(() => {
-    const onOnline = () => {
-      if (
-        latestDocRef.current &&
-        dirtyVersionRef.current !== syncedVersionRef.current &&
-        !conflictRef.current
-      ) {
-        if (retryTimerRef.current !== null) {
-          window.clearTimeout(retryTimerRef.current);
-          retryTimerRef.current = null;
-        }
-        void executeSave();
-      }
+    const send = () => saver.resume();
+    const hide = () => {
+      callbacksRef.current.onHide?.();
+      saver.flushAll();
     };
-    window.addEventListener('online', onOnline);
+    const onVisibility = () => (document.visibilityState === 'hidden' ? hide() : send());
+    send();
+    window.addEventListener('online', send);
+    window.addEventListener('pagehide', hide);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
-      window.removeEventListener('online', onOnline);
+      window.removeEventListener('online', send);
+      window.removeEventListener('pagehide', hide);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [executeSave]);
-
-  useEffect(() => {
-    return () => {
-      clearTimers();
-    };
-  }, [clearTimers]);
+  }, [saver]);
 
   const loadDocumentIntoSession = useCallback(
-    (loaded: MindmapDocument, expectedRev: number, markDirty: boolean) => {
-      clearTimers();
+    (loaded: MindmapDocument) => {
       const laidOut = computeLayout(loaded);
       historyRef.current = new HistoryStack<MindmapDocument>(laidOut);
       latestDocRef.current = laidOut;
       openEditRef.current = null;
-      expectedRevisionRef.current = expectedRev;
-      dirtyVersionRef.current = markDirty ? 1 : 0;
-      syncedVersionRef.current = 0;
-      inFlightRef.current = false;
-      needsResaveRef.current = false;
+      expectedRevisionRef.current = loaded.revision;
       setDoc(laidOut);
       setLastSavedAt(laidOut.updatedAt);
       syncUndoFlags();
       saveOfflineCache(laidOut);
+      showSaveState(saver.state(loaded.id));
+      setLoading(false);
     },
-    [clearTimers, syncUndoFlags],
+    [saver, showSaveState, syncUndoFlags],
   );
 
   const openMap = useCallback(
     async (mapId: string, preloaded?: MindmapDocument): Promise<MindmapDocument | null> => {
-      clearTimers();
+      const token = ++openTokenRef.current;
+      const previousId = latestDocRef.current?.id;
+      if (previousId && previousId !== mapId) void saver.flush(previousId);
       setLoading(true);
       setLoadError(null);
-      setConflict(null);
-      conflictRef.current = null;
       setConflictDialogOpen(false);
-      wasOfflineRef.current = false;
 
-      const pending = loadPending(mapId);
-
-      if (preloaded && !pending) {
-        loadDocumentIntoSession(preloaded, preloaded.revision, false);
-        setSaveStatus('saved');
-        setLoading(false);
-        return preloaded;
-      }
+      // Unsent changes come first, also while they are being sent right now. If the map was changed
+      // elsewhere in the meantime, sending them reports the conflict.
+      const openUnsent = (): MindmapDocument | null => {
+        const unsent = saver.unsent(mapId);
+        if (!unsent) return null;
+        loadDocumentIntoSession(unsent.doc);
+        void saver.flush(mapId);
+        return unsent.doc;
+      };
+      const local = openUnsent();
+      if (local) return local;
 
       try {
         const serverDoc = preloaded ?? (await getMap(mapId));
-        if (pending) {
-          if (serverDoc.revision === pending.expectedRevision) {
-            // Local pending edits are cleanly ahead of server -> restore & sync immediately
-            loadDocumentIntoSession(pending.doc, pending.expectedRevision, true);
-            setSaveStatus('offline');
-            wasOfflineRef.current = true;
-            setLoading(false);
-            void executeSave();
-            return pending.doc;
-          } else {
-            // Server changed concurrently while local edits were buffered -> Conflict!
-            loadDocumentIntoSession(pending.doc, pending.expectedRevision, true);
-            const nextConflict: ConflictState = {
-              mapId,
-              localDoc: pending.doc,
-              serverDoc,
-              expectedRevision: pending.expectedRevision,
-              serverRevision: serverDoc.revision,
-            };
-            conflictRef.current = nextConflict;
-            setConflict(nextConflict);
-            setConflictDialogOpen(true);
-            setSaveStatus('conflict');
-            setLoading(false);
-            return pending.doc;
-          }
-        }
-
-        loadDocumentIntoSession(serverDoc, serverDoc.revision, false);
-        setSaveStatus('saved');
-        setLoading(false);
+        if (token !== openTokenRef.current) return null;
+        saver.track(mapId, serverDoc.revision);
+        loadDocumentIntoSession(serverDoc);
         return serverDoc;
       } catch (err) {
-        if (pending) {
-          // Offline after reload: load local pending doc and keep retrying!
-          loadDocumentIntoSession(pending.doc, pending.expectedRevision, true);
-          wasOfflineRef.current = true;
-          setSaveStatus('offline');
-          setLoading(false);
-          retryTimerRef.current = window.setTimeout(() => {
-            retryTimerRef.current = null;
-            void executeSave();
-          }, OFFLINE_RETRY_MS);
-          return pending.doc;
-        }
-
+        if (token !== openTokenRef.current) return null;
         const cached = loadOfflineCache(mapId);
         if (cached) {
-          loadDocumentIntoSession(cached, cached.revision, false);
-          wasOfflineRef.current = true;
-          setSaveStatus('offline');
-          setLoading(false);
+          saver.track(mapId, cached.revision, { offline: true });
+          loadDocumentIntoSession(cached);
           return cached;
         }
 
@@ -419,27 +214,24 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
         return null;
       }
     },
-    [clearTimers, executeSave, loadDocumentIntoSession],
+    [loadDocumentIntoSession, saver],
   );
 
   const closeMap = useCallback(() => {
-    clearTimers();
+    openTokenRef.current += 1;
+    if (latestDocRef.current) void saver.flush(latestDocRef.current.id);
     latestDocRef.current = null;
     historyRef.current = null;
-    conflictRef.current = null;
     setDoc(null);
-    setConflict(null);
+    setLoading(false);
+    showSaveState({ mapId: '', status: 'saved', conflict: null });
     setConflictDialogOpen(false);
-    setSaveStatus('saved');
     setCanUndo(false);
     setCanRedo(false);
-  }, [clearTimers]);
+  }, [saver, showSaveState]);
 
   const commitChange = useCallback(
-    (
-      updater: (current: MindmapDocument) => MindmapDocument,
-      options?: { immediate?: boolean },
-    ): MindmapDocument | null => {
+    (updater: (current: MindmapDocument) => MindmapDocument): MindmapDocument | null => {
       const current = latestDocRef.current;
       if (!current) return null;
       const next = updater(current);
@@ -448,10 +240,10 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
       latestDocRef.current = next;
       setDoc(next);
       syncUndoFlags();
-      scheduleSave(next, options?.immediate ?? false);
+      saver.change(next);
       return next;
     },
-    [scheduleSave, syncUndoFlags],
+    [saver, syncUndoFlags],
   );
 
   const undo = useCallback((): MindmapDocument | null => {
@@ -467,9 +259,9 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     latestDocRef.current = synced;
     setDoc(synced);
     syncUndoFlags();
-    scheduleSave(synced);
+    saver.change(synced);
     return synced;
-  }, [scheduleSave, syncUndoFlags]);
+  }, [saver, syncUndoFlags]);
 
   const redo = useCallback((): MindmapDocument | null => {
     const h = historyRef.current;
@@ -484,9 +276,9 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     latestDocRef.current = synced;
     setDoc(synced);
     syncUndoFlags();
-    scheduleSave(synced);
+    saver.change(synced);
     return synced;
-  }, [scheduleSave, syncUndoFlags]);
+  }, [saver, syncUndoFlags]);
 
   // Measured size feedback from ResizeObserver: updates layout WITHOUT pushing history or dirtying save
   const applyMeasuredSizes = useCallback((updates: Array<{ id: string; size: Size }>) => {
@@ -570,12 +362,12 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
       if (history.present !== before) {
         latestDocRef.current = history.present;
         setDoc(history.present);
-        scheduleSave(history.present);
+        saver.change(history.present);
       }
       syncUndoFlags();
       return kept;
     },
-    [scheduleSave, syncUndoFlags],
+    [saver, syncUndoFlags],
   );
 
   /** Saves the text while the editor stays open. */
@@ -887,85 +679,68 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
   );
 
   // ---------- Etappe 5: History Restore Replace ----------
+  /** Shows a document that is already on the server and drops everything unsent. */
   const replaceFromServer = useCallback(
-    (restoredDoc: MindmapDocument) => {
-      clearPending(restoredDoc.id);
-      conflictRef.current = null;
-      setConflict(null);
+    (serverDoc: MindmapDocument) => {
+      saver.discard(serverDoc.id);
+      saver.track(serverDoc.id, serverDoc.revision);
+      loadDocumentIntoSession(serverDoc);
       setConflictDialogOpen(false);
-      loadDocumentIntoSession(restoredDoc, restoredDoc.revision, false);
-      setSaveStatus('saved');
-      callbacksRef.current.onMapSaved?.(restoredDoc);
+      callbacksRef.current.onMapSaved?.(serverDoc);
     },
-    [loadDocumentIntoSession],
+    [loadDocumentIntoSession, saver],
   );
 
+  /** Sends what is left of a map. Returns false if something could not be saved. */
+  const flushMap = useCallback((mapId: string) => saver.flush(mapId), [saver]);
+
+  /** Forgets a map that was deleted here. */
+  const forgetMap = useCallback((mapId: string) => saver.discard(mapId), [saver]);
+
   // ---------- Conflict Resolution ----------
+  const openConflict = useCallback(
+    () => (latestDocRef.current ? saver.state(latestDocRef.current.id).conflict : null),
+    [saver],
+  );
+
   const resolveConflictKeepBoth = useCallback(async (): Promise<MindmapDocument | null> => {
-    const active = conflictRef.current;
+    const active = openConflict();
     if (!active) return null;
 
-    const copyTitle = `${active.localDoc.title} (lokale Fassung, ${formatDayMonth(new Date())})`;
     const createdCopy = await createMap({
-      title: copyTitle,
+      title: `${active.localDoc.title} (lokale Fassung, ${formatDayMonth(new Date())})`,
       map: active.localDoc,
     });
-
-    clearPending(active.mapId);
-    conflictRef.current = null;
-    setConflict(null);
-    setConflictDialogOpen(false);
-    loadDocumentIntoSession(active.serverDoc, active.serverDoc.revision, false);
-    setSaveStatus('saved');
+    replaceFromServer(active.serverDoc);
     callbacksRef.current.onMapCreated?.(createdCopy);
-    callbacksRef.current.onMapSaved?.(active.serverDoc);
     return createdCopy;
-  }, [loadDocumentIntoSession]);
+  }, [openConflict, replaceFromServer]);
 
+  /** Returns false if this version is chosen but could not be sent yet. */
   const resolveConflictKeepLocal = useCallback(async (): Promise<boolean> => {
-    const active = conflictRef.current;
+    const active = openConflict();
     if (!active) return false;
 
-    const saved = await saveMap(
-      active.mapId,
-      active.localDoc,
-      active.serverRevision,
-    );
-    clearPending(active.mapId);
-    conflictRef.current = null;
-    setConflict(null);
-    setConflictDialogOpen(false);
-    loadDocumentIntoSession(saved, saved.revision, false);
-    setSaveStatus('saved');
-    callbacksRef.current.onMapSaved?.(saved);
-    return true;
-  }, [loadDocumentIntoSession]);
-
-  const resolveConflictKeepServer = useCallback(async (): Promise<boolean> => {
-    const active = conflictRef.current;
-    if (!active) return false;
-
-    // Best-effort backup of local edits into trash so even "Server übernehmen" is reversible
-    try {
-      const backupTitle = `${active.localDoc.title} (verworfen, ${formatDayMonth(new Date())})`;
-      const backup = await createMap({
-        title: backupTitle,
-        map: active.localDoc,
-      });
-      await deleteMap(backup.id);
-    } catch {
-      /* non-fatal */
+    const saved = await saver.keepLocal(active.mapId);
+    if (openConflict()) {
+      throw new Error('Die andere Fassung wurde gerade noch geändert. Bitte noch einmal wählen.');
     }
-
-    clearPending(active.mapId);
-    conflictRef.current = null;
-    setConflict(null);
     setConflictDialogOpen(false);
-    loadDocumentIntoSession(active.serverDoc, active.serverDoc.revision, false);
-    setSaveStatus('saved');
-    callbacksRef.current.onMapSaved?.(active.serverDoc);
-    return true;
-  }, [loadDocumentIntoSession]);
+    return saved;
+  }, [openConflict, saver]);
+
+  const resolveConflictKeepServer = useCallback(async (): Promise<void> => {
+    const active = openConflict();
+    if (!active) return;
+
+    // Without this copy in the trash the local version would be gone, so a failure stops here
+    const backup = await createMap({
+      title: `${active.localDoc.title} (verworfen, ${formatDayMonth(new Date())})`,
+      map: active.localDoc,
+    });
+    await deleteMap(backup.id);
+    replaceFromServer(active.serverDoc);
+  }, [openConflict, replaceFromServer]);
 
   return {
     doc,
@@ -1008,6 +783,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     resolveConflictKeepBoth,
     resolveConflictKeepLocal,
     resolveConflictKeepServer,
-    triggerSyncNow: executeSave,
+    flushMap,
+    forgetMap,
   };
 }

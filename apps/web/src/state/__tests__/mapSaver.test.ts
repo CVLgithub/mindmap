@@ -1,0 +1,324 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createMindmap, renameNode, type MindmapDocument } from '@mindmap/core';
+import { ApiConflictError, ApiNetworkError } from '../../api/client';
+import { MapSaver, type PendingStore } from '../mapSaver';
+import type { PendingSaveEntry } from '../storage';
+
+/** Behaves like the server: checks the revision, counts it up, can be slow, offline or lose answers. */
+class FakeServer {
+  readonly maps = new Map<string, MindmapDocument>();
+  readonly received: string[] = [];
+  offline = false;
+  loseNextAnswer = false;
+  /** While set, answers wait until release() is called. */
+  private gate: { promise: Promise<void>; open: () => void } | null = null;
+
+  add(doc: MindmapDocument): MindmapDocument {
+    this.maps.set(doc.id, doc);
+    return doc;
+  }
+
+  hold(): void {
+    let open = () => {};
+    const promise = new Promise<void>((resolve) => (open = resolve));
+    this.gate = { promise, open };
+  }
+
+  release(): void {
+    this.gate?.open();
+    this.gate = null;
+  }
+
+  save = async (id: string, doc: MindmapDocument, expected: number): Promise<MindmapDocument> => {
+    if (this.offline) throw new ApiNetworkError();
+    this.received.push(text(doc));
+    const gate = this.gate;
+    const answer = this.apply(id, doc, expected);
+    if (gate) await gate.promise;
+    if (this.loseNextAnswer) {
+      this.loseNextAnswer = false;
+      throw new ApiNetworkError();
+    }
+    if (answer instanceof Error) throw answer;
+    return answer;
+  };
+
+  private apply(id: string, doc: MindmapDocument, expected: number): MindmapDocument | Error {
+    const current = this.maps.get(id)!;
+    if (current.revision !== expected) {
+      return new ApiConflictError(current, current.revision, expected);
+    }
+    const next = JSON.parse(
+      JSON.stringify({ ...doc, revision: expected + 1, updatedAt: new Date().toISOString() }),
+    ) as MindmapDocument;
+    this.maps.set(id, next);
+    return next;
+  }
+
+  text(id = 'm'): string {
+    return text(this.maps.get(id)!);
+  }
+}
+
+class MemoryStore implements PendingStore {
+  readonly entries = new Map<string, string>();
+  save(entry: PendingSaveEntry): void {
+    this.entries.set(entry.mapId, JSON.stringify(entry));
+  }
+  load(mapId: string): PendingSaveEntry | null {
+    const raw = this.entries.get(mapId);
+    return raw ? (JSON.parse(raw) as PendingSaveEntry) : null;
+  }
+  clear(mapId: string): void {
+    this.entries.delete(mapId);
+  }
+  list(): PendingSaveEntry[] {
+    return [...this.entries.keys()].map((id) => this.load(id)!);
+  }
+}
+
+const text = (doc: MindmapDocument) => doc.nodes[doc.rootId]!.text;
+const write = (doc: MindmapDocument, value: string) => renameNode(doc, doc.rootId, value);
+
+let server: FakeServer;
+let store: MemoryStore;
+let saver: MapSaver;
+let base: MindmapDocument;
+let statuses: string[];
+
+const start = () =>
+  new MapSaver({
+    save: server.save,
+    store,
+    onChange: (state) => statuses.push(state.status),
+  });
+
+const settle = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  server = new FakeServer();
+  store = new MemoryStore();
+  statuses = [];
+  base = server.add(createMindmap({ id: 'm', title: 'Start' }));
+  saver = start();
+  saver.track('m', base.revision);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('MapSaver: normal saving', () => {
+  it('stores locally at once, sends after a short pause and then clears the local copy', async () => {
+    saver.change(write(base, 'A'));
+    expect(text(store.load('m')!.doc)).toBe('A');
+    expect(server.received).toEqual([]);
+    await settle(500);
+    expect(server.text()).toBe('A');
+    expect(store.load('m')).toBeNull();
+    expect(saver.state('m').status).toBe('saved');
+  });
+
+  it('sends at the latest after two seconds even if changes keep coming', async () => {
+    for (let i = 0; i < 12; i++) {
+      saver.change(write(base, `A${i}`));
+      await settle(200);
+    }
+    expect(server.received.length).toBeGreaterThan(0);
+  });
+
+  it('says "saving" when a change is not on the server after a moment, never "saved"', async () => {
+    server.hold();
+    saver.change(write(base, 'A'));
+    await settle(1000);
+    expect(saver.state('m').status).toBe('saving');
+    server.release();
+    await settle();
+    expect(saver.state('m').status).toBe('saved');
+  });
+});
+
+describe('MapSaver: leaving a map (S2-01)', () => {
+  it('case 1: a change made while saving survives leaving the map', async () => {
+    server.hold();
+    saver.change(write(base, 'A'));
+    await settle(500); // A is on its way
+    saver.change(write(base, 'A+B'));
+    void saver.flush('m'); // back button
+    server.release();
+    await settle();
+    expect(server.received).toEqual(['A', 'A+B']);
+    expect(server.text()).toBe('A+B');
+    expect(store.load('m')).toBeNull();
+  });
+
+  it('case 1, app closed in between: the newer change stays stored with the new revision', async () => {
+    server.hold();
+    saver.change(write(base, 'A'));
+    await settle(500);
+    saver.change(write(base, 'A+B'));
+    void saver.flush('m');
+    server.offline = true; // A arrives, then the connection drops
+    server.release();
+    await settle();
+    expect(text(store.load('m')!.doc)).toBe('A+B');
+    expect(store.load('m')!.expectedRevision).toBe(base.revision + 1);
+
+    server.offline = false;
+    saver = start();
+    saver.resume();
+    await settle();
+    expect(server.text()).toBe('A+B');
+  });
+
+  it('case 2: leaving right after a change sends it at once', async () => {
+    saver.change(write(base, 'A'));
+    await settle(100);
+    void saver.flush('m');
+    await settle();
+    expect(server.text()).toBe('A');
+  });
+
+  it('case 3: a draft handed over while hiding the page is stored and sent', async () => {
+    saver.change(write(base, 'Entwurf'));
+    saver.flushAll();
+    expect(text(store.load('m')!.doc)).toBe('Entwurf');
+    await settle();
+    expect(server.text()).toBe('Entwurf');
+  });
+
+  it('reopening at once continues with the newest text and causes no conflict', async () => {
+    server.hold();
+    saver.change(write(base, 'A'));
+    void saver.flush('m');
+    await settle();
+    const unsent = saver.unsent('m');
+    expect(text(unsent!.doc)).toBe('A');
+    saver.change(write(unsent!.doc, 'A+B'));
+    server.release();
+    await settle(500);
+    expect(saver.state('m').status).toBe('saved');
+    expect(server.text()).toBe('A+B');
+    expect(saver.unsent('m')).toBeNull();
+  });
+
+  it('flush waits for everything and reports whether it arrived', async () => {
+    saver.change(write(base, 'A'));
+    await expect(saver.flush('m')).resolves.toBe(true);
+    server.offline = true;
+    saver.change(write(base, 'B'));
+    await expect(saver.flush('m')).resolves.toBe(false);
+  });
+});
+
+describe('MapSaver: failures', () => {
+  it('keeps the change after a failed attempt and tries again', async () => {
+    server.offline = true;
+    saver.change(write(base, 'A'));
+    await settle(500);
+    expect(saver.state('m').status).toBe('offline');
+    expect(text(store.load('m')!.doc)).toBe('A');
+    server.offline = false;
+    await settle(2000);
+    expect(server.text()).toBe('A');
+    expect(saver.state('m').status).toBe('saved');
+  });
+
+  it('sends changes left behind by an earlier session on start', async () => {
+    const other = server.add(createMindmap({ id: 'n', title: 'Zweite' }));
+    server.offline = true;
+    saver.track('n', other.revision);
+    saver.change(write(base, 'A'));
+    saver.change(write(other, 'B'));
+    await settle(500);
+
+    server.offline = false;
+    saver = start();
+    saver.resume();
+    await settle();
+    expect([server.text('m'), server.text('n')]).toEqual(['A', 'B']);
+    expect(store.list()).toEqual([]);
+  });
+
+  it('resume sends immediately once the connection is back', async () => {
+    server.offline = true;
+    saver.change(write(base, 'A'));
+    await settle(500);
+    server.offline = false;
+    saver.resume();
+    await settle();
+    expect(server.text()).toBe('A');
+  });
+
+  it('does not clear a local copy that another tab wrote in the meantime', async () => {
+    server.hold();
+    saver.change(write(base, 'A'));
+    await settle(500);
+    store.save({ ...store.load('m')!, stamp: 'other-tab', doc: write(base, 'Anderer Tab') });
+    server.release();
+    await settle();
+    expect(text(store.load('m')!.doc)).toBe('Anderer Tab');
+  });
+});
+
+describe('MapSaver: conflicts', () => {
+  const otherDevice = async (value: string) => {
+    const current = server.maps.get('m')!;
+    await server.save('m', write(current, value), current.revision);
+    server.received.length = 0;
+  };
+
+  it('a real conflict is reported and never overwritten', async () => {
+    await otherDevice('Vom iPhone');
+    saver.change(write(base, 'Vom Mac'));
+    await settle(500);
+    const state = saver.state('m');
+    expect(state.status).toBe('conflict');
+    expect(text(state.conflict!.serverDoc)).toBe('Vom iPhone');
+    expect(text(store.load('m')!.doc)).toBe('Vom Mac');
+
+    saver.change(write(base, 'Vom Mac 2')); // keeps working, still not sent
+    saver.resume();
+    await settle(120_000);
+    expect(server.text()).toBe('Vom iPhone');
+    expect(text(store.load('m')!.doc)).toBe('Vom Mac 2');
+    expect(text(saver.state('m').conflict!.localDoc)).toBe('Vom Mac 2');
+  });
+
+  it('is found again after a restart', async () => {
+    server.offline = true;
+    saver.change(write(base, 'Vom Mac'));
+    await settle(500);
+    server.offline = false;
+    await otherDevice('Vom iPhone');
+    saver = start();
+    saver.resume();
+    await settle();
+    expect(saver.state('m').status).toBe('conflict');
+    expect(server.text()).toBe('Vom iPhone');
+    expect(text(saver.unsent('m')!.doc)).toBe('Vom Mac');
+  });
+
+  it('keepLocal overwrites on request, unless the other side changed again', async () => {
+    await otherDevice('Vom iPhone');
+    saver.change(write(base, 'Vom Mac'));
+    await settle(500);
+    await otherDevice('Vom iPhone 2');
+    await expect(saver.keepLocal('m')).resolves.toBe(false);
+    expect(server.text()).toBe('Vom iPhone 2');
+    expect(text(saver.state('m').conflict!.serverDoc)).toBe('Vom iPhone 2');
+    await expect(saver.keepLocal('m')).resolves.toBe(true);
+    expect(server.text()).toBe('Vom Mac');
+    expect(store.load('m')).toBeNull();
+  });
+
+  it('discard drops the local side after the user chose the other one', async () => {
+    await otherDevice('Vom iPhone');
+    saver.change(write(base, 'Vom Mac'));
+    await settle(500);
+    saver.discard('m');
+    expect(store.load('m')).toBeNull();
+    expect(saver.unsent('m')).toBeNull();
+  });
+});

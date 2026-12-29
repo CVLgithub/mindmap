@@ -205,15 +205,19 @@ export async function saveMap(
   id: string,
   map: MindmapDocument,
   expectedRevision?: number,
+  options?: { keepalive: boolean },
 ): Promise<MindmapDocument> {
+  const body = JSON.stringify({
+    map,
+    ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+  });
   const data = await requestJson<{ map: MindmapDocument }>(
     `/api/maps/${encodeURIComponent(id)}`,
     {
       method: 'PUT',
-      body: JSON.stringify({
-        map,
-        ...(expectedRevision !== undefined ? { expectedRevision } : {}),
-      }),
+      body,
+      // Lets the request outlive the page. Browsers reject this above 64 KB.
+      ...(options?.keepalive && new Blob([body]).size < 60_000 ? { keepalive: true } : {}),
     },
   );
   return data.map;

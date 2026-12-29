@@ -1,0 +1,301 @@
+import type { MindmapDocument } from '@mindmap/core';
+import { ApiConflictError } from '../api/client';
+import type { PendingSaveEntry } from './storage';
+
+export type SaveStatus = 'saved' | 'saving' | 'offline' | 'conflict';
+
+export interface ConflictState {
+  mapId: string;
+  localDoc: MindmapDocument;
+  serverDoc: MindmapDocument;
+  expectedRevision: number;
+  serverRevision: number;
+}
+
+export interface SaveState {
+  mapId: string;
+  status: SaveStatus;
+  conflict: ConflictState | null;
+}
+
+/** Local copies of changes that are not on the server yet. They survive a restart. */
+export interface PendingStore {
+  save(entry: PendingSaveEntry): void;
+  load(mapId: string): PendingSaveEntry | null;
+  clear(mapId: string): void;
+  list(): PendingSaveEntry[];
+}
+
+export interface MapSaverOptions {
+  save: (
+    mapId: string,
+    doc: MindmapDocument,
+    expectedRevision: number,
+    options: { keepalive: boolean },
+  ) => Promise<MindmapDocument>;
+  store: PendingStore;
+  /** `saved` is the server's answer if this change of state is a successful save. */
+  onChange?: (state: SaveState, saved?: MindmapDocument) => void;
+}
+
+interface Entry {
+  mapId: string;
+  /** Newest local version, null if nothing was changed since the map was loaded. */
+  doc: MindmapDocument | null;
+  /** Server revision the local version is based on. */
+  revision: number;
+  /** Counts local changes; the map is dirty while it is ahead of `syncedVersion`. */
+  version: number;
+  syncedVersion: number;
+  /** Marks our own local copy, see PendingSaveEntry.stamp. */
+  stamp: string | null;
+  sending: Promise<void> | null;
+  failed: boolean;
+  attempts: number;
+  conflict: { serverDoc: MindmapDocument; serverRevision: number } | null;
+  /** The change has been waiting long enough to say so. */
+  slow: boolean;
+  dirtySince: number;
+  sendTimer: ReturnType<typeof setTimeout> | null;
+  slowTimer: ReturnType<typeof setTimeout> | null;
+}
+
+const SEND_DELAY_MS = 450;
+const MAX_SEND_DELAY_MS = 2000;
+/** Fast saves should not make the status flicker (DESIGN.md §8.1). */
+const SLOW_AFTER_MS = 850;
+const RETRY_DELAYS_MS = [2000, 5000, 15_000, 60_000];
+
+/**
+ * Brings local changes to the server, for the open map and for maps that were left or that still wait
+ * from an earlier session. Rules: a change is stored locally before anything else, the local copy is
+ * only removed once exactly this version is on the server, and a conflict is never resolved here.
+ */
+export class MapSaver {
+  private readonly entries = new Map<string, Entry>();
+
+  constructor(private readonly options: MapSaverOptions) {}
+
+  /** Call after loading a map without unsent changes, `offline` if it only came from the local cache. */
+  track(mapId: string, revision: number, options?: { offline: boolean }): void {
+    const entry = this.entries.get(mapId);
+    if (entry) this.stopTimers(entry);
+    this.entries.set(mapId, {
+      ...this.createEntry(mapId, revision),
+      failed: options?.offline ?? false,
+    });
+  }
+
+  change(doc: MindmapDocument): void {
+    const entry = this.entry(doc.id) ?? this.createEntry(doc.id, doc.revision);
+    this.entries.set(doc.id, entry);
+    if (!isDirty(entry)) {
+      entry.dirtySince = Date.now();
+      entry.slowTimer = setTimeout(() => {
+        entry.slow = true;
+        this.notify(entry);
+      }, SLOW_AFTER_MS);
+    }
+    entry.doc = doc;
+    entry.version += 1;
+    this.persist(entry);
+    if (!entry.conflict) {
+      const waited = Date.now() - entry.dirtySince;
+      this.sendLater(entry, Math.max(0, Math.min(SEND_DELAY_MS, MAX_SEND_DELAY_MS - waited)));
+    }
+    this.notify(entry);
+  }
+
+  /** Sends now and waits. Returns true if everything is on the server. */
+  async flush(mapId: string): Promise<boolean> {
+    const entry = this.entry(mapId);
+    if (!entry) return true;
+    await this.send(entry);
+    return !isDirty(entry);
+  }
+
+  /** The page may disappear any moment: start sending whatever is open. */
+  flushAll(): void {
+    for (const entry of this.entries.values()) void this.send(entry, true);
+  }
+
+  /** On start and when the connection is back: send everything that is still waiting. */
+  resume(): void {
+    for (const { mapId } of this.options.store.list()) this.entry(mapId);
+    for (const entry of this.entries.values()) {
+      entry.attempts = 0;
+      void this.send(entry);
+    }
+  }
+
+  /** The newest local version if the server does not have it yet. */
+  unsent(mapId: string): { doc: MindmapDocument } | null {
+    const entry = this.entry(mapId);
+    return entry?.doc && isDirty(entry) ? { doc: entry.doc } : null;
+  }
+
+  state(mapId: string): SaveState {
+    const entry = this.entries.get(mapId);
+    if (!entry) return { mapId, status: 'saved', conflict: null };
+    const conflict: ConflictState | null =
+      entry.conflict && entry.doc
+        ? {
+            mapId,
+            localDoc: entry.doc,
+            expectedRevision: entry.revision,
+            ...entry.conflict,
+          }
+        : null;
+    return { mapId, status: this.status(entry), conflict };
+  }
+
+  /** Solves a conflict in favour of this device. Returns false if it could not be saved. */
+  async keepLocal(mapId: string): Promise<boolean> {
+    const entry = this.entry(mapId);
+    if (!entry?.conflict) return false;
+    entry.revision = entry.conflict.serverRevision;
+    entry.conflict = null;
+    this.persist(entry);
+    return this.flush(mapId);
+  }
+
+  /** Drops unsent changes. Only for decisions of the user. */
+  discard(mapId: string): void {
+    const entry = this.entries.get(mapId);
+    if (entry) this.stopTimers(entry);
+    this.entries.delete(mapId);
+    this.options.store.clear(mapId);
+  }
+
+  private createEntry(mapId: string, revision: number): Entry {
+    return {
+      mapId,
+      doc: null,
+      revision,
+      version: 0,
+      syncedVersion: 0,
+      stamp: null,
+      sending: null,
+      failed: false,
+      attempts: 0,
+      conflict: null,
+      slow: false,
+      dirtySince: 0,
+      sendTimer: null,
+      slowTimer: null,
+    };
+  }
+
+  /** From memory, otherwise from a local copy of an earlier session. */
+  private entry(mapId: string): Entry | null {
+    const known = this.entries.get(mapId);
+    if (known) return known;
+    const stored = this.options.store.load(mapId);
+    if (!stored) return null;
+    const entry = this.createEntry(mapId, stored.expectedRevision);
+    entry.doc = stored.doc;
+    entry.version = 1;
+    entry.stamp = stored.stamp ?? null;
+    entry.slow = true;
+    this.entries.set(mapId, entry);
+    return entry;
+  }
+
+  private status(entry: Entry): SaveStatus {
+    if (entry.conflict) return 'conflict';
+    if (entry.failed) return 'offline';
+    return isDirty(entry) && entry.slow ? 'saving' : 'saved';
+  }
+
+  private notify(entry: Entry, saved?: MindmapDocument): void {
+    // An entry that was discarded or replaced while sending no longer speaks for its map
+    if (this.entries.get(entry.mapId) !== entry) return;
+    this.options.onChange?.(this.state(entry.mapId), saved);
+  }
+
+  private persist(entry: Entry): void {
+    if (!entry.doc) return;
+    entry.stamp = Math.random().toString(36).slice(2);
+    this.options.store.save({
+      mapId: entry.mapId,
+      doc: entry.doc,
+      expectedRevision: entry.revision,
+      savedLocallyAt: new Date().toISOString(),
+      stamp: entry.stamp,
+    });
+  }
+
+  private sendLater(entry: Entry, delay: number): void {
+    if (entry.sendTimer !== null) clearTimeout(entry.sendTimer);
+    entry.sendTimer = setTimeout(() => {
+      entry.sendTimer = null;
+      void this.send(entry);
+    }, delay);
+  }
+
+  /** Sends until the newest version has arrived or an attempt fails. Never runs twice for one map. */
+  private send(entry: Entry, keepalive = false): Promise<void> {
+    entry.sending ??= this.sendAll(entry, keepalive).finally(() => {
+      entry.sending = null;
+    });
+    return entry.sending;
+  }
+
+  private async sendAll(entry: Entry, keepalive: boolean): Promise<void> {
+    while (entry.doc && isDirty(entry) && !entry.conflict) {
+      if (entry.sendTimer !== null) clearTimeout(entry.sendTimer);
+      entry.sendTimer = null;
+      const { doc, version } = entry;
+      try {
+        const saved = await this.options.save(entry.mapId, doc, entry.revision, { keepalive });
+        if (this.entries.get(entry.mapId) !== entry) return;
+        this.confirm(entry, version, saved);
+      } catch (error) {
+        if (this.entries.get(entry.mapId) !== entry) return;
+        this.fail(entry, error);
+        return;
+      }
+    }
+  }
+
+  private confirm(entry: Entry, version: number, saved: MindmapDocument): void {
+    entry.revision = saved.revision;
+    entry.syncedVersion = version;
+    entry.failed = false;
+    entry.attempts = 0;
+    if (isDirty(entry)) {
+      entry.dirtySince = Date.now();
+      this.persist(entry);
+    } else {
+      this.stopTimers(entry);
+      entry.slow = false;
+      if (this.options.store.load(entry.mapId)?.stamp === entry.stamp) {
+        this.options.store.clear(entry.mapId);
+      }
+    }
+    this.notify(entry, saved);
+  }
+
+  private fail(entry: Entry, error: unknown): void {
+    if (error instanceof ApiConflictError) {
+      entry.conflict = { serverDoc: error.serverMap, serverRevision: error.serverRevision };
+    } else {
+      entry.failed = true;
+      const delay = RETRY_DELAYS_MS[Math.min(entry.attempts, RETRY_DELAYS_MS.length - 1)]!;
+      entry.attempts += 1;
+      this.sendLater(entry, delay);
+    }
+    this.notify(entry);
+  }
+
+  private stopTimers(entry: Entry): void {
+    if (entry.sendTimer !== null) clearTimeout(entry.sendTimer);
+    if (entry.slowTimer !== null) clearTimeout(entry.slowTimer);
+    entry.sendTimer = null;
+    entry.slowTimer = null;
+  }
+}
+
+function isDirty(entry: Entry): boolean {
+  return entry.version !== entry.syncedVersion;
+}
