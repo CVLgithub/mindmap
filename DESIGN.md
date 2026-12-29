@@ -890,6 +890,18 @@ Alle Dialoge und Sheets nutzen `DialogShell`, alle Menüs `Menu`. Keine eigenen 
 - Alle Dateien entstehen auf dem Gerät aus der offenen Mindmap, auch ohne Verbindung und mit Ungesendetem. Sie heißen wie die Mindmap.
 - Unter „Alle als ZIP sichern“ steht, was fehlt: Verlauf und Papierkorb.
 
+### 8.9 Speichern und Zustände auf dem Mac
+
+§ 8.1, § 8.2, § 8.2a und § 8.4a gelten auch hier, auch der Abgleich mit anderen Geräten. Er läuft zusätzlich beim Aufwachen des Rechners. Abweichend oder ergänzend:
+
+- **Status:** immer neben dem Titel, mit fester Breite, damit nichts springt. Reicht der Platz nicht, bleibt der Punkt, der Text steht im Tooltip.
+- **Demo-Modus:** „Demo, wird nicht gespeichert“. Beenden und der Wechsel zum Server fragen „Demo-Mindmaps exportieren?“, wenn dort etwas geändert wurde. Im Server-Modus öffnet sich nie eine Demo-Mindmap.
+- **Ohne Server:** Schon gelesene Mindmaps liegen als Kopie auf dem Mac, je Server getrennt, und lassen sich öffnen. Die übrigen sind in der Liste ausgegraut. Ist keine Mindmap offen, steht an ihrer Stelle der Grund mit „Erneut versuchen“.
+- **Beenden, Fenster schließen, Mindmap wechseln** übernehmen offenen Text und sichern vorher. Lässt sich etwas nicht sichern, fragt die App nach.
+- **Toast:** höchstens 520 pt breit und drei Zeilen hoch. Mehrere erscheinen nacheinander.
+- **Skizze:** bleibt offen, bis sie gespeichert ist. ⌘Z gilt den Strichen, ⌘↩ speichert.
+- **Rückgängig:** Steht der Cursor in einem Text, gilt ⌘Z nur diesem Text, auch wenn dort nichts mehr zurückzunehmen ist. Hinter einem Dialog ändert ⌘Z nie die Mindmap. Die Knöpfe oben gelten immer der Mindmap. In der Notiz endet ein Schritt nach 2 s Pause oder beim Verlassen des Feldes.
+
 ---
 
 ## 9. Bewegung und Barrierefreiheit (Web)
