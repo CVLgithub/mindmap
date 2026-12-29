@@ -16,6 +16,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             object: state
         )
 
+        // Internal watchdog probe for heavy benchmarks (e.g. unoptimized 5,000-node OutlineView)
+        if let probeName = argumentValue(after: "--benchmark-probe"),
+           let outputPath = argumentValue(after: "--probe-output") {
+            let outputURL = URL(fileURLWithPath: outputPath)
+            DispatchQueue.main.async {
+                let success = PerformanceBenchmarkRunner.runProbe(named: probeName, to: outputURL)
+                exit(success ? 0 : 1)
+            }
+            return
+        }
+
         // Headless CI benchmark mode: `MindmapMac --run-benchmarks /path/to/output.json`
         if let outputPath = argumentValue(after: "--run-benchmarks") {
             let outputURL = URL(fileURLWithPath: outputPath)
@@ -45,6 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         return argumentValue(after: "--render-demo-screenshots") == nil
             && argumentValue(after: "--run-benchmarks") == nil
+            && argumentValue(after: "--benchmark-probe") == nil
     }
 
     /// Text being typed is taken over and sent. Nobody gets asked unless something would really be lost.

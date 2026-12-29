@@ -518,6 +518,36 @@ public struct BenchmarkMeasurement: Codable, Equatable {
     public let maxMs: Double
     public let meanMs: Double
     public let samplesMs: [Double]
+
+    public init(
+        category: String,
+        name: String,
+        nodeCount: Int,
+        unit: String,
+        detail: String?,
+        warmup: Int,
+        iterations: Int,
+        minMs: Double,
+        medianMs: Double,
+        p95Ms: Double,
+        maxMs: Double,
+        meanMs: Double,
+        samplesMs: [Double]
+    ) {
+        self.category = category
+        self.name = name
+        self.nodeCount = nodeCount
+        self.unit = unit
+        self.detail = detail
+        self.warmup = warmup
+        self.iterations = iterations
+        self.minMs = minMs
+        self.medianMs = medianMs
+        self.p95Ms = p95Ms
+        self.maxMs = maxMs
+        self.meanMs = meanMs
+        self.samplesMs = samplesMs
+    }
 }
 
 public struct BenchmarkReport: Codable, Equatable {
