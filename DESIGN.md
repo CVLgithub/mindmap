@@ -495,7 +495,7 @@ d  = "M P0 C P1 P2 P3"
 - Strich 1,5 px, `--mm-link`, `stroke-dasharray: 6 4`, runde Enden. Optional Pfeilspitze am Ziel: offenes Dreieck, 8 × 8 px, 1,5 px, gleiche Farbe.
 - Beschriftung (optional, max. 40 Zeichen): Pill bei t = 0,5 der Kurve, `--mm-text-meta` 12/16 px, 500, Padding 2 / 8 px, Radius Pill, Grund `--mm-link-label-bg`, 1 px `--mm-border-subtle`, Text `--mm-link-label-text` (7,0:1 hell / 6,4:1 dunkel). Die Linie wird unter der Pill unterbrochen (Pill ist deckend).
 - Selektierte Verbindung: Strich 2,5 px, `--mm-node-selected-ring`, Griffe (Ø 12 px, Fläche `--mm-surface`, 2 px Ring) an beiden Enden.
-- Neue Verbindung anlegen: „Verbindung“ wählen → Hinweis-Toast „Tippe auf das Ziel“ → gestrichelte Vorschaulinie folgt dem Finger/Zeiger → Tippen auf Zielknoten. Esc / „Abbrechen“ im Toast beendet.
+- Neue Verbindung anlegen: „Verbindung“ wählen → Hinweis-Toast („Zielknoten anklicken · Esc zum Abbrechen“ am Desktop, „Tippe auf das Ziel“ am iPhone; an den Verbindungsmodus gekoppelt) → gestrichelte Vorschaulinie folgt dem Finger/Zeiger → Klick/Tippen auf Zielknoten (auch in der Gliederung). Esc / „Abbrechen“ beendet. Im Details-Panel springt ein Klick auf die Verbindung zum anderen Knoten, der Stift bearbeitet die Beschriftung.
 
 ### 4.5 Checkbox und Fortschritts-Pill
 
@@ -675,7 +675,7 @@ Beim Bearbeiten (Tastatur offen, `keyboardInset() > 80`):
 
 Zwei Glas-Kapseln `bar`, Höhe 40, Radius Pill, oben 12 px, Knöpfe 32 × 32, Radius Pill, Abstand 2 px, Innenabstand 4 px.
 
-- **Links** (beginnt 12 px rechts der Seitenleiste bzw. 12 px vom Rand): Seitenleisten-Knopf ▤ · Titel 15/600 (Klick = umbenennen, max. 360 px) · Speicherstatus (Punkt 8 px + Text 12/500 `--mm-text-on-glass-secondary`).
+- **Links** (beginnt 12 px rechts der Seitenleiste bzw. 12 px vom Rand): Seitenleisten-Knopf ▤ · Titel 15/600 (Klick = umbenennen, exakte Breite ohne Springen, max. 360 px) · Speicherstatus (feste Breite, Punkt 8 px + Text 12/500 `--mm-text-on-glass-secondary`) · Ansicht-Umschalter. Unter 1100 px (mit offener Seitenleiste unter 1280 px) wechselt die Topbar in den Kompaktmodus (nur Status-Punkt mit Tooltip, Umschalter als Symbole, Theme und Hilfe im „⋯“-Menü); unter 1100 px legt sich die Seitenleiste über die Topbar und schließt nach Auswahl.
 - **Rechts** (12 px vom Rand): Rückgängig, Wiederholen │ Verkleinern, Zoom-Wert („100 %“, 52 px breit, tabular-nums, Klick = Menü mit Stufen), Vergrößern, Einpassen │ Theme (Menü System/Hell/Dunkel) · Tastenkürzel „?“ · Details (⌥⌘I, blendet den Inspektor ein).
 
 ### 6.3 Kontextaktionen

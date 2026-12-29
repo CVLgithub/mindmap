@@ -13,13 +13,41 @@ export interface CanvasInsets {
   bottom: number;
 }
 
+export const FIT_MIN_ZOOM = 0.1;
 export const MIN_ZOOM = 0.25;
 export const MAX_ZOOM = 3.0;
+/** First view on desktop never starts below this zoom (D-02). */
+export const DESKTOP_INITIAL_MIN_ZOOM = 0.6;
 /** Jumping to a node (search, link) raises a smaller zoom to this, so its text can be read. */
 export const JUMP_MIN_ZOOM = 0.75;
+export const ZOOM_STEPS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3] as const;
 
-export function clampZoom(z: number): number {
-  return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z));
+export function clampZoom(z: number, min = MIN_ZOOM): number {
+  return Math.max(min, Math.min(MAX_ZOOM, z));
+}
+
+/** Next zoom-in button step. From below 25 % (after Fit), steps directly to 25 % (D-02). */
+export function stepZoomIn(current: number): number {
+  if (current < MIN_ZOOM - 0.005) return MIN_ZOOM;
+  return ZOOM_STEPS.find((s) => s > current + 0.02) ?? MAX_ZOOM;
+}
+
+/** Next zoom-out button step. At or below 25 %, does nothing (D-02). */
+export function stepZoomOut(current: number): number {
+  if (current <= MIN_ZOOM + 0.005) return current;
+  for (let i = ZOOM_STEPS.length - 1; i >= 0; i--) {
+    if (ZOOM_STEPS[i]! < current - 0.02) return ZOOM_STEPS[i]!;
+  }
+  return MIN_ZOOM;
+}
+
+/** Clamps manual continuous zoom (Ctrl+wheel, pinch) to 25 %–300 % without jumping when below 25 %. */
+export function clampManualZoom(current: number, rawTarget: number): number {
+  if (current < MIN_ZOOM) {
+    if (rawTarget <= current) return current;
+    return Math.min(MAX_ZOOM, rawTarget);
+  }
+  return clampZoom(rawTarget, MIN_ZOOM);
 }
 
 type WheelLike = Pick<WheelEvent, 'deltaX' | 'deltaY' | 'deltaMode'>;
@@ -42,6 +70,8 @@ export interface FitCameraOptions {
   insets: CanvasInsets;
   /** iPhone, first view of a map: the root and its main branches in a readable size instead of everything. */
   readable?: boolean;
+  /** 'fit': explicit Fit (down to 10 %). 'initial': first desktop view (>= 60 %, root centered if larger). */
+  mode?: 'fit' | 'initial';
   /** Center this node (e.g. a search hit) instead of the root / the whole map. */
   focusNodeId?: string | null;
 }
@@ -99,6 +129,7 @@ export function computeFitCamera({
   viewport,
   insets,
   readable = false,
+  mode = 'fit',
   focusNodeId = null,
 }: FitCameraOptions): CameraState {
   let minX = Infinity;
@@ -141,7 +172,21 @@ export function computeFitCamera({
       })
     : null;
   if (readableCamera && !focusNode) return readableCamera;
-  const fitZoom = readableCamera?.zoom ?? clampZoom(Math.min(1, rawZoom));
+
+  if (mode === 'initial' && !focusNode && rawZoom < DESKTOP_INITIAL_MIN_ZOOM) {
+    const zoom = DESKTOP_INITIAL_MIN_ZOOM;
+    const rootPos = doc.nodes[doc.rootId]?.position ?? {
+      x: (minX + maxX) / 2,
+      y: (minY + maxY) / 2,
+    };
+    return {
+      zoom,
+      tx: insets.left + availW / 2 - rootPos.x * zoom,
+      ty: insets.top + availH / 2 - rootPos.y * zoom,
+    };
+  }
+
+  const fitZoom = readableCamera?.zoom ?? clampZoom(Math.min(1, rawZoom), FIT_MIN_ZOOM);
   const zoom = focusNode ? Math.max(JUMP_MIN_ZOOM, fitZoom) : fitZoom;
 
   const anchor = focusNode?.position ?? { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
@@ -215,7 +260,7 @@ export function revealNode(
   area: ScreenArea,
   { minZoom = 0, showEnd = false }: { minZoom?: number; showEnd?: boolean } = {},
 ): CameraState {
-  const zoom = clampZoom(Math.max(camera.zoom, minZoom));
+  const zoom = clampZoom(Math.max(camera.zoom, minZoom), Math.min(MIN_ZOOM, camera.zoom));
   const x = node.position.x * camera.zoom + camera.tx;
   const y = node.position.y * camera.zoom + camera.ty;
   const halfW = (node.size.width * zoom) / 2;
@@ -269,7 +314,7 @@ export function cameraAt(
 ): CameraState | null {
   const node = visibleIds.includes(anchor.nodeId) ? doc.nodes[anchor.nodeId] : undefined;
   if (!node) return null;
-  const zoom = clampZoom(anchor.zoom);
+  const zoom = clampZoom(anchor.zoom, FIT_MIN_ZOOM);
   return {
     zoom,
     tx: width / 2 + anchor.dx - node.position.x * zoom,

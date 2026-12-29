@@ -3,8 +3,11 @@ import { addChild, createMindmap, getVisibleNodeIds, type MindmapDocument } from
 import {
   anchorOf,
   cameraAt,
+  clampManualZoom,
   computeFitCamera,
   revealNode,
+  stepZoomIn,
+  stepZoomOut,
   waitForNodeFonts,
   wheelPixels,
   wheelZoomFactor,
@@ -51,11 +54,41 @@ describe('computeFitCamera', () => {
     }
   });
 
-  it('never enlarges small maps and never goes below the minimum zoom', () => {
+  it('never enlarges small maps and allows Fit down to 10 % for huge maps (D-02)', () => {
     const small = buildMap(1, 0);
     const huge = buildMap(8, 40);
     expect(computeFitCamera({ doc: small, visibleIds: getVisibleNodeIds(small), ...DESKTOP }).zoom).toBe(1);
-    expect(computeFitCamera({ doc: huge, visibleIds: getVisibleNodeIds(huge), ...DESKTOP }).zoom).toBe(0.25);
+    const hugeCam = computeFitCamera({ doc: huge, visibleIds: getVisibleNodeIds(huge), ...DESKTOP });
+    expect(hugeCam.zoom).toBeGreaterThanOrEqual(0.1);
+    expect(hugeCam.zoom).toBeLessThan(0.25);
+  });
+
+  it('never starts below 60 % on first desktop open and centers root instead (D-02)', () => {
+    const huge = buildMap(8, 40);
+    const cam = computeFitCamera({
+      doc: huge,
+      visibleIds: getVisibleNodeIds(huge),
+      ...DESKTOP,
+      mode: 'initial',
+    });
+    expect(cam.zoom).toBe(0.6);
+    const rootOnScreen = onScreen(huge, huge.rootId, cam);
+    const availW = DESKTOP.viewport.width - DESKTOP.insets.left - DESKTOP.insets.right;
+    const availH = DESKTOP.viewport.height - DESKTOP.insets.top - DESKTOP.insets.bottom;
+    expect(rootOnScreen.x).toBeCloseTo(DESKTOP.insets.left + availW / 2);
+    expect(rootOnScreen.y).toBeCloseTo(DESKTOP.insets.top + availH / 2);
+  });
+
+  it('steps cleanly from below 25 % on manual zoom (D-02)', () => {
+    expect(stepZoomIn(0.1)).toBe(0.25);
+    expect(stepZoomIn(0.24)).toBe(0.25);
+    expect(stepZoomIn(0.25)).toBe(0.5);
+    expect(stepZoomOut(0.15)).toBe(0.15);
+    expect(stepZoomOut(0.25)).toBe(0.25);
+    expect(stepZoomOut(0.5)).toBe(0.25);
+    expect(clampManualZoom(0.15, 0.12)).toBe(0.15);
+    expect(clampManualZoom(0.15, 0.2)).toBe(0.2);
+    expect(clampManualZoom(0.5, 0.18)).toBe(0.25);
   });
 
   it('shows the root and the right main branches on the first iPhone view', () => {

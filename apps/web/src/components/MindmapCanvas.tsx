@@ -31,13 +31,15 @@ import {
   getBranchColorClass,
 } from '../utils/format';
 import {
-  MAX_ZOOM,
   MIN_ZOOM,
   anchorOf,
   cameraAt,
+  clampManualZoom,
   clampZoom,
   computeFitCamera,
   revealNode,
+  stepZoomIn,
+  stepZoomOut,
   waitForNodeFonts,
   type CameraState,
   type CanvasInsets,
@@ -131,8 +133,6 @@ export interface MindmapCanvasProps {
   editorStackRef: React.RefObject<HTMLDivElement>;
   onCameraChange?: (camera: CameraState) => void;
 }
-
-const ZOOM_STEPS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3];
 
 /** Upper limit for keeping a just opened map hidden while fonts load. */
 const OPEN_MAX_WAIT_MS = 400;
@@ -833,6 +833,7 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
             viewport: rect,
             insets,
             readable: isMobile && isInitial,
+            mode: isInitial ? 'initial' : 'fit',
             focusNodeId: isInitial ? openFocusNodeId : null,
           }),
           animate,
@@ -842,9 +843,10 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
     );
 
     const zoomAroundScreenPoint = useCallback(
-      (nextZoomRaw: number, screenX: number, screenY: number, animate = false) => {
+      (nextZoomRaw: number, screenX: number, screenY: number, animate = false, minZoom = MIN_ZOOM) => {
         const prev = cameraRef.current;
-        const nextZoom = clampZoom(nextZoomRaw);
+        const nextZoom = clampZoom(nextZoomRaw, minZoom);
+        if (nextZoom === prev.zoom) return;
         const worldX = (screenX - prev.tx) / prev.zoom;
         const worldY = (screenY - prev.ty) / prev.zoom;
         commitCamera(
@@ -871,7 +873,7 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
         const prev = cameraRef.current;
         const nextZoom =
           options?.minZoom !== undefined
-            ? clampZoom(Math.max(prev.zoom, options.minZoom))
+            ? clampZoom(Math.max(prev.zoom, options.minZoom), Math.min(MIN_ZOOM, prev.zoom))
             : prev.zoom;
 
         const insets = getCanvasInsets();
@@ -935,8 +937,8 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
           if (!el) return;
           const rect = el.getBoundingClientRect();
           const current = cameraRef.current.zoom;
-          const next =
-            ZOOM_STEPS.find((s) => s > current + 0.02) ?? MAX_ZOOM;
+          const next = stepZoomIn(current);
+          if (next === current) return;
           zoomAroundScreenPoint(next, rect.width / 2, rect.height / 2, true);
         },
         zoomOut: () => {
@@ -944,13 +946,8 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
           if (!el) return;
           const rect = el.getBoundingClientRect();
           const current = cameraRef.current.zoom;
-          let next = MIN_ZOOM;
-          for (let i = ZOOM_STEPS.length - 1; i >= 0; i--) {
-            if (ZOOM_STEPS[i]! < current - 0.02) {
-              next = ZOOM_STEPS[i]!;
-              break;
-            }
-          }
+          const next = stepZoomOut(current);
+          if (next === current) return;
           zoomAroundScreenPoint(next, rect.width / 2, rect.height / 2, true);
         },
         setZoom: (nextZoom: number) => {
@@ -1264,7 +1261,11 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
         const delta = wheelPixels(e, rect.height);
 
         if (e.ctrlKey || e.metaKey) {
-          zoomAroundScreenPoint(cameraRef.current.zoom * wheelZoomFactor(delta.y), sx, sy, false);
+          const prevZoom = cameraRef.current.zoom;
+          const target = clampManualZoom(prevZoom, prevZoom * wheelZoomFactor(delta.y));
+          if (target !== prevZoom) {
+            zoomAroundScreenPoint(target, sx, sy, false, Math.min(MIN_ZOOM, prevZoom));
+          }
         } else {
           const prev = cameraRef.current;
           commitCamera(
@@ -1572,7 +1573,7 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
         const midY = (p1.y + p2.y) / 2 - rect.top;
         const pinch = pinchRef.current;
 
-        const nextZoom = clampZoom(pinch.origZoom * (dist / pinch.dist));
+        const nextZoom = clampManualZoom(pinch.origZoom, pinch.origZoom * (dist / pinch.dist));
         const worldMidX = (pinch.midX - pinch.origTx) / pinch.origZoom;
         const worldMidY = (pinch.midY - pinch.origTy) / pinch.origZoom;
 

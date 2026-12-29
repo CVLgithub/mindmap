@@ -6,6 +6,7 @@ import { softDisabled } from '../utils/softDisabled';
 import { Sheet } from './Sheet';
 import { Menu, MenuItem } from './Menu';
 import { formatZoomPercent, kuerzel } from '../utils/format';
+import { MAX_ZOOM, MIN_ZOOM } from '../utils/camera';
 import {
   IconChevronLeft,
   IconDownload,
@@ -542,7 +543,7 @@ export function Topbar({
         <button
           type="button"
           className="mm-glass-btn mm-glass-btn--circle"
-          onClick={onZoomOut}
+          {...softDisabled(zoom <= MIN_ZOOM + 0.005, onZoomOut)}
           aria-label="Verkleinern"
           title={`Verkleinern (${kuerzel('mod+minus')})`}
         >
@@ -582,7 +583,7 @@ export function Topbar({
         <button
           type="button"
           className="mm-glass-btn mm-glass-btn--circle"
-          onClick={onZoomIn}
+          {...softDisabled(zoom >= MAX_ZOOM - 0.005, onZoomIn)}
           aria-label="Vergrößern"
           title={`Vergrößern (${kuerzel('mod+plus')})`}
         >
