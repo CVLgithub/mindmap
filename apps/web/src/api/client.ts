@@ -422,14 +422,6 @@ export async function importFreeplane(
   return data.map;
 }
 
-export function exportMarkdownUrl(mapId: string): string {
-  return `/api/maps/${encodeURIComponent(mapId)}/export/markdown`;
-}
-
-export function exportFreeplaneUrl(mapId: string): string {
-  return `/api/maps/${encodeURIComponent(mapId)}/export/freeplane`;
-}
-
 export function exportZipUrl(): string {
   return '/api/export/zip';
 }

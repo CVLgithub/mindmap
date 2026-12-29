@@ -1,4 +1,4 @@
-import { exportToFreeplaneXml, type MindmapDocument } from '@mindmap/core';
+import { exportToFreeplaneXml, generateMarkdown, type MindmapDocument } from '@mindmap/core';
 
 /** Named after the title, the id of a map is random. */
 export const fileNameOf = (doc: MindmapDocument, extension: string): string =>
@@ -19,4 +19,9 @@ export function downloadBlob(blob: Blob, fileName: string): void {
 export function downloadAsFreeplane(doc: MindmapDocument): void {
   const blob = new Blob([exportToFreeplaneXml(doc)], { type: 'application/x-freemind' });
   downloadBlob(blob, fileNameOf(doc, 'mm'));
+}
+
+/** Works without the server, so changes that were not sent yet are in the file. */
+export function downloadAsMarkdown(doc: MindmapDocument): void {
+  downloadBlob(new Blob([generateMarkdown(doc)], { type: 'text/markdown' }), fileNameOf(doc, 'md'));
 }

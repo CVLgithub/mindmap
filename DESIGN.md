@@ -887,6 +887,8 @@ Alle Dialoge und Sheets nutzen `DialogShell`, alle Menüs `Menu`. Keine eigenen 
 - Bilder werden vorher geladen und passen in 240 × 160 px. Fehlt eines, steht dort ein gestrichelter Rahmen „Bild fehlt“, und der Toast sagt es: „PNG gespeichert. Ein Bild fehlt darin.“
 - **„Als Gliederung drucken“** öffnet den Druckdialog mit echtem Text auf so vielen Seiten wie nötig: Hauptäste als Überschriften in ihrer Farbe, darunter die eingerückte Liste mit Aufgaben, Notizen, Bildern, gesetzten Formeln und Querverbindungen.
 - Formeln stehen in Bild und PDF als Quelltext. Enthält die Mindmap welche, sagt der Dialog das.
+- Alle Dateien entstehen auf dem Gerät aus der offenen Mindmap, auch ohne Verbindung und mit Ungesendetem. Sie heißen wie die Mindmap.
+- Unter „Alle als ZIP sichern“ steht, was fehlt: Verlauf und Papierkorb.
 
 ---
 

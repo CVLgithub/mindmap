@@ -1,9 +1,7 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import type { MindmapDocument } from '@mindmap/core';
-import { fileNameOf } from '../utils/downloadMap';
+import { downloadAsFreeplane, downloadAsMarkdown } from '../utils/downloadMap';
 import {
-  exportFreeplaneUrl,
-  exportMarkdownUrl,
   exportZipUrl,
   importFreeplane,
   importMarkdown,
@@ -167,25 +165,25 @@ export function ImportExportModal({
             <section className="mm-io-section">
               <div className="mm-sheet-label">Aktuelle Mindmap: {activeDoc.title}</div>
               <div className="mm-io-grid">
-                <a
-                  href={exportMarkdownUrl(activeDoc.id)}
-                  download={fileNameOf(activeDoc, 'md')}
+                <button
+                  type="button"
                   className="mm-io-card"
+                  onClick={() => downloadAsMarkdown(activeDoc)}
                 >
                   <IconDownload size={18} />
                   <span className="mm-io-card-title">Markdown (.md)</span>
                   <span className="mm-io-card-desc">Eingerückte Liste & Aufgaben</span>
-                </a>
+                </button>
 
-                <a
-                  href={exportFreeplaneUrl(activeDoc.id)}
-                  download={fileNameOf(activeDoc, 'mm')}
+                <button
+                  type="button"
                   className="mm-io-card"
+                  onClick={() => downloadAsFreeplane(activeDoc)}
                 >
                   <IconDownload size={18} />
                   <span className="mm-io-card-title">Freeplane (.mm)</span>
                   <span className="mm-io-card-desc">Offenes XML-Mindmap-Format</span>
-                </a>
+                </button>
 
                 <button
                   type="button"
@@ -261,6 +259,10 @@ export function ImportExportModal({
               <IconDownload size={17} />
               <span>Alle als ZIP sichern</span>
             </a>
+            <p className="mm-io-hint">
+              Enthält alle Mindmaps mit Bildern, so wie sie auf dem Server liegen. Verlauf und Papierkorb
+              sind nicht dabei. Die App kann die Datei nicht wieder einlesen.
+            </p>
           </section>
         </div>
       ) : (
