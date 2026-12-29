@@ -666,6 +666,40 @@ textarea:focus-visible {
   color: var(--mm-text-secondary);
 }
 
+/* Another map is loading: the previous one takes no input. It only fades if that takes a moment. */
+.is-opening-map .mm-canvas,
+.is-opening-map .mm-outline-page,
+.is-opening-map .mm-dock > *,
+.is-opening-map .mm-inspector,
+.is-opening-map .mm-topbar-status,
+.is-opening-map .mm-mobile-actionbar {
+  opacity: 0.35;
+  pointer-events: none;
+  transition: opacity 150ms linear 200ms;
+}
+
+.is-opening-map .mm-topbar-capsule--right,
+.is-opening-map .mm-topbar-title-btn,
+.is-opening-map .mm-topbar-mode-switch,
+.is-opening-map .mm-mobile-title-pill,
+.is-opening-map .mm-mobile-title-pill ~ * {
+  pointer-events: none;
+}
+
+.mm-opening-note {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 22;
+  padding: 10px 16px;
+  border-radius: var(--mm-radius-pill);
+  transform: translate(-50%, -50%);
+  color: var(--mm-text-on-glass);
+  font-size: var(--mm-text-callout);
+  pointer-events: none;
+  animation: mm-node-appear 150ms linear 200ms backwards;
+}
+
 .mm-canvas {
   position: relative;
   width: 100%;

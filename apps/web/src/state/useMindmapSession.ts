@@ -35,6 +35,7 @@ import {
   listPendingEntries,
   loadOfflineCache,
   loadPending,
+  saveMapMetaFromDoc,
   saveOfflineCache,
   savePending,
   saveSentHashes,
@@ -54,8 +55,20 @@ export interface SessionCallbacks {
   onOnlineRecovered?: () => void;
   /** The user changed the open document, or another one was opened. */
   onDocumentChange?: () => void;
+  /** The open document was replaced by a newer version from the server. */
+  onNewerLoaded?: () => void;
+  /** While text is being edited, the open document is not replaced. */
+  isEditing?: () => boolean;
   /** The page is about to be hidden or closed: last chance to hand over an open draft. */
   onHide?: () => void;
+}
+
+export interface OpenMapOptions {
+  preloaded?: MindmapDocument;
+  /** Revision the server had last, as far as known. A local copy of it is shown right away. */
+  knownRevision?: number;
+  /** The map is opened for this node, so a version without it is of no use. */
+  nodeId?: string;
 }
 
 /** A map, open or not, whose changes need a decision. */
@@ -72,9 +85,17 @@ export interface HistoryStep {
   after: MindmapDocument;
 }
 
+const GONE_MESSAGE = 'Diese Mindmap gibt es nicht mehr. Vielleicht liegt sie im Papierkorb.';
+
+const isGone = (err: unknown): boolean => err instanceof ApiError && err.status === 404;
+
+const connectionProblem = (err: unknown): 'offline' | 'retrying' =>
+  err instanceof ApiNetworkError && err.status === null ? 'offline' : 'retrying';
+
 export function useMindmapSession(callbacks: SessionCallbacks) {
   const [doc, setDoc] = useState<MindmapDocument | null>(null);
-  const [loading, setLoading] = useState<boolean>(false);
+  /** The map being loaded; the previous one stays on screen until then. */
+  const [openingMapId, setOpeningMapId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved');
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
@@ -202,22 +223,74 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
       setDoc(laidOut);
       setLastSavedAt(laidOut.updatedAt);
       syncUndoFlags();
-      saveOfflineCache(laidOut);
+      // The copy stands for this revision of the server, so it must not contain unsent changes
+      if (saver.unsent(loaded.id)) saveMapMetaFromDoc(laidOut);
+      else saveOfflineCache(laidOut);
       showSaveState(saver.state(loaded.id));
-      setLoading(false);
+      setOpeningMapId(null);
       callbacksRef.current.onDocumentChange?.();
     },
     [saver, showSaveState, syncUndoFlags],
   );
 
+  /** Nothing is lost by this, unsent changes stay with the saver. */
+  const dropDocument = useCallback(() => {
+    latestDocRef.current = null;
+    historyRef.current = null;
+    setDoc(null);
+    setOpeningMapId(null);
+    showSaveState({ mapId: '', status: 'saved', conflict: null, rejectedWith: null });
+    setConflictDialogOpen(false);
+    setCanUndo(false);
+    setCanRedo(false);
+  }, [showSaveState]);
+
+  /** Checks a map that is already on screen. It is only replaced as long as nothing was changed. */
+  const refreshOpenMap = useCallback(async () => {
+    const shown = latestDocRef.current;
+    if (!shown) return;
+    const token = openTokenRef.current;
+    const untouched = () =>
+      token === openTokenRef.current &&
+      latestDocRef.current?.id === shown.id &&
+      latestDocRef.current.revision === shown.revision &&
+      !saver.unsent(shown.id);
+    try {
+      const serverDoc = await getMap(shown.id);
+      if (!untouched() || serverDoc.revision === shown.revision) return;
+      if (callbacksRef.current.isEditing?.()) return;
+      saver.track(shown.id, serverDoc.revision);
+      loadDocumentIntoSession(serverDoc);
+      callbacksRef.current.onNewerLoaded?.();
+    } catch (err) {
+      if (!untouched()) return;
+      if (isGone(err)) {
+        dropDocument();
+        setLoadError(GONE_MESSAGE);
+      } else {
+        saver.track(shown.id, shown.revision, connectionProblem(err));
+        showSaveState(saver.state(shown.id));
+      }
+    }
+  }, [dropDocument, loadDocumentIntoSession, saver, showSaveState]);
+
   const openMap = useCallback(
-    async (mapId: string, preloaded?: MindmapDocument): Promise<MindmapDocument | null> => {
+    async (mapId: string, options: OpenMapOptions = {}): Promise<MindmapDocument | null> => {
+      const { preloaded, knownRevision, nodeId } = options;
       const token = ++openTokenRef.current;
-      const previousId = latestDocRef.current?.id;
-      if (previousId && previousId !== mapId) void saver.flush(previousId);
-      setLoading(true);
+      const shown = latestDocRef.current;
+      setOpeningMapId(null);
       setLoadError(null);
       setConflictDialogOpen(false);
+      const usable = (candidate: MindmapDocument) => !nodeId || Boolean(candidate.nodes[nodeId]);
+
+      // Coming back to the map on screen keeps it, with its undo steps
+      if (!preloaded && shown?.id === mapId && usable(shown)) {
+        void saver.flush(mapId);
+        void refreshOpenMap();
+        return shown;
+      }
+      if (shown && shown.id !== mapId) void saver.flush(shown.id);
 
       // Unsent changes come first, also while they are being sent right now. If the map was changed
       // elsewhere in the meantime, sending them reports the conflict.
@@ -231,6 +304,15 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
       const local = openUnsent();
       if (local) return local;
 
+      const copy = preloaded || knownRevision === undefined ? null : loadOfflineCache(mapId);
+      if (copy && copy.revision === knownRevision && usable(copy)) {
+        saver.track(mapId, copy.revision);
+        loadDocumentIntoSession(copy);
+        void refreshOpenMap();
+        return copy;
+      }
+
+      if (!preloaded) setOpeningMapId(mapId);
       try {
         const serverDoc = preloaded ?? (await getMap(mapId));
         if (token !== openTokenRef.current) return null;
@@ -242,38 +324,30 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
         return serverDoc;
       } catch (err) {
         if (token !== openTokenRef.current) return null;
-        const gone = err instanceof ApiError && err.status === 404;
-        const cached = gone ? null : loadOfflineCache(mapId);
+        const cached = isGone(err) ? null : loadOfflineCache(mapId);
         if (cached) {
-          const offline = err instanceof ApiNetworkError && err.status === null;
-          saver.track(mapId, cached.revision, offline ? 'offline' : 'retrying');
+          saver.track(mapId, cached.revision, connectionProblem(err));
           loadDocumentIntoSession(cached);
           return cached;
         }
-
-        const message = gone
-          ? 'Diese Mindmap gibt es nicht mehr. Vielleicht liegt sie im Papierkorb.'
-          : err instanceof Error ? err.message : 'Mindmap konnte nicht geladen werden.';
-        setLoadError(message);
-        setLoading(false);
+        // The previous map must not stay under the address of this one
+        dropDocument();
+        setLoadError(
+          isGone(err)
+            ? GONE_MESSAGE
+            : err instanceof Error ? err.message : 'Mindmap konnte nicht geladen werden.',
+        );
         return null;
       }
     },
-    [loadDocumentIntoSession, saver],
+    [dropDocument, loadDocumentIntoSession, refreshOpenMap, saver],
   );
 
   const closeMap = useCallback(() => {
     openTokenRef.current += 1;
     if (latestDocRef.current) void saver.flush(latestDocRef.current.id);
-    latestDocRef.current = null;
-    historyRef.current = null;
-    setDoc(null);
-    setLoading(false);
-    showSaveState({ mapId: '', status: 'saved', conflict: null, rejectedWith: null });
-    setConflictDialogOpen(false);
-    setCanUndo(false);
-    setCanRedo(false);
-  }, [saver, showSaveState]);
+    dropDocument();
+  }, [dropDocument, saver]);
 
   const commitChange = useCallback(
     (updater: (current: MindmapDocument) => MindmapDocument): MindmapDocument | null => {
@@ -704,8 +778,11 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
       saver.discard(serverDoc.id);
       saver.track(serverDoc.id, serverDoc.revision);
       refreshNeedingDecision();
-      loadDocumentIntoSession(serverDoc);
-      setConflictDialogOpen(false);
+      // The answer may come after another map was opened
+      if (latestDocRef.current?.id === serverDoc.id) {
+        loadDocumentIntoSession(serverDoc);
+        setConflictDialogOpen(false);
+      }
       callbacksRef.current.onMapSaved?.(serverDoc);
     },
     [loadDocumentIntoSession, refreshNeedingDecision, saver],
@@ -780,7 +857,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
 
   return {
     doc,
-    loading,
+    openingMapId,
     loadError,
     saveStatus,
     lastSavedAt,

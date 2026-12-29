@@ -297,6 +297,8 @@ export function App(): React.ReactElement {
       undoToastIdRef.current = null;
       if (undoToastId !== null) setToast((prev) => (prev?.id === undoToastId ? null : prev));
     },
+    onNewerLoaded: () => showToast('Neuere Fassung geladen'),
+    isEditing: () => editingNodeIdRef.current !== null,
     onHide: () => {
       // The editor stays open, the text must not depend on the page coming back
       if (editingNodeIdRef.current) {
@@ -406,6 +408,26 @@ export function App(): React.ReactElement {
     [expandToNode],
   );
 
+  /** Counts changes of page, so that a slow answer does not take the user away from a newer one. */
+  const navigationRef = useRef(0);
+
+  /** Before another page or map is shown: finishes what is being written, closes what is about the map. */
+  const leavePage = useCallback((): number => {
+    commitActiveEditIfAny();
+    // The title is saved when its field loses the focus
+    const field = document.activeElement;
+    if (field instanceof HTMLElement && field.matches('.mm-topbar-title-input')) field.blur();
+    setConnectFromId(null);
+    setSearchOpen(false);
+    setSearchQuery('');
+    setContextMenu(null);
+    setEditingCrossLink(null);
+    setLightboxState(null);
+    setPaperlessNodeId(null);
+    setHistoryOpen(false);
+    return ++navigationRef.current;
+  }, [commitActiveEditIfAny]);
+
   // Open a map by id
   const handleOpenMap = useCallback(
     async (
@@ -416,21 +438,20 @@ export function App(): React.ReactElement {
         startEditing?: boolean;
       },
     ) => {
-      commitActiveEditIfAny();
+      leavePage();
       setView('map');
       setHashRoute('map', mapId);
       setLastOpenedMapId(mapId);
       setLastOpenedMapIdState(mapId);
-      setConnectFromId(null);
-      setSearchOpen(false);
-      setSearchQuery('');
-      setContextMenu(null);
-      setEditingCrossLink(null);
 
       const wasOpen = session.doc?.id === mapId;
       setOpenFocusNodeId(options?.startEditing ? null : options?.selectNodeId ?? null);
 
-      const loaded = await session.openMap(mapId, options?.preloaded);
+      const loaded = await session.openMap(mapId, {
+        preloaded: options?.preloaded,
+        knownRevision: maps.find((m) => m.id === mapId)?.revision,
+        nodeId: options?.selectNodeId,
+      });
       if (loaded) {
         if (options?.startEditing) {
           const targetNode = options.selectNodeId ?? loaded.rootId;
@@ -452,7 +473,7 @@ export function App(): React.ReactElement {
         }
       }
     },
-    [beginEdit, commitActiveEditIfAny, endEdit, revealNode, session],
+    [beginEdit, endEdit, leavePage, maps, revealNode, session],
   );
 
   // Initial load + URL hash restore
@@ -468,57 +489,47 @@ export function App(): React.ReactElement {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const handleGoHome = useCallback(() => {
+    leavePage();
+    session.closeMap();
+    setView('home');
+    setHashRoute('home');
+    void refreshLists();
+  }, [leavePage, refreshLists, session]);
+
+  const handleOpenTrash = useCallback(() => {
+    leavePage();
+    session.closeMap();
+    setView('trash');
+    setHashRoute('trash');
+    void refreshTrash();
+  }, [leavePage, refreshTrash, session]);
+
   // Browser back/forward hash navigation
   useEffect(() => {
     const onPopState = () => {
       const route = parseHashRoute();
       if (route.view === 'map' && route.mapId) {
-        if (session.doc?.id !== route.mapId || view !== 'map') {
+        if ((session.openingMapId ?? session.doc?.id) !== route.mapId || view !== 'map') {
           void handleOpenMap(route.mapId);
         }
       } else if (route.view === 'trash') {
-        commitActiveEditIfAny();
-        session.closeMap();
-        setView('trash');
-        void refreshTrash();
+        handleOpenTrash();
       } else {
-        commitActiveEditIfAny();
-        session.closeMap();
-        setView('home');
-        void refreshLists();
+        handleGoHome();
       }
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [commitActiveEditIfAny, handleOpenMap, refreshLists, refreshTrash, session, view]);
-
-  const handleGoHome = useCallback(() => {
-    commitActiveEditIfAny();
-    setConnectFromId(null);
-    setSearchOpen(false);
-    setContextMenu(null);
-    session.closeMap();
-    setView('home');
-    setHashRoute('home');
-    void refreshLists();
-  }, [commitActiveEditIfAny, refreshLists, session]);
-
-  const handleOpenTrash = useCallback(() => {
-    commitActiveEditIfAny();
-    setConnectFromId(null);
-    setSearchOpen(false);
-    setContextMenu(null);
-    session.closeMap();
-    setView('trash');
-    setHashRoute('trash');
-    void refreshTrash();
-  }, [commitActiveEditIfAny, refreshTrash, session]);
+  }, [handleGoHome, handleOpenMap, handleOpenTrash, session, view]);
 
   // 1-Tap: Neue Mindmap -> opens canvas with root node immediately in edit mode!
   const handleCreateMap = useCallback(async () => {
+    const navigation = ++navigationRef.current;
     try {
       const created = await createMap({ title: 'Neue Mindmap' });
       updateMapSummaryFromDoc(created);
+      if (navigation !== navigationRef.current) return;
       await handleOpenMap(created.id, {
         preloaded: created,
         selectNodeId: created.rootId,
@@ -531,7 +542,7 @@ export function App(): React.ReactElement {
 
   // 1-Tap: Schnellnotiz -> opens/creates "Schnellnotizen", adds a main branch & starts editing!
   const handleQuickNote = useCallback(async () => {
-    commitActiveEditIfAny();
+    const navigation = leavePage();
     try {
       const existing = maps.find(
         (m) =>
@@ -542,7 +553,8 @@ export function App(): React.ReactElement {
       let targetDoc: MindmapDocument;
       if (existing) {
         const opened = await session.openMap(existing.id);
-        if (!opened) return;
+        if (navigation !== navigationRef.current) return;
+        if (!opened) throw new Error('not loaded');
         targetDoc = opened;
       } else {
         try {
@@ -555,16 +567,14 @@ export function App(): React.ReactElement {
           targetDoc = await getMap(QUICK_NOTES_ID);
         }
         updateMapSummaryFromDoc(targetDoc);
-        await session.openMap(targetDoc.id, targetDoc);
+        if (navigation !== navigationRef.current) return;
+        await session.openMap(targetDoc.id, { preloaded: targetDoc });
       }
 
       setView('map');
       setHashRoute('map', targetDoc.id);
       setLastOpenedMapId(targetDoc.id);
       setLastOpenedMapIdState(targetDoc.id);
-      setConnectFromId(null);
-      setSearchOpen(false);
-      setContextMenu(null);
 
       const newNodeId = session.addChildNode(targetDoc.rootId, '');
       if (newNodeId) {
@@ -578,8 +588,8 @@ export function App(): React.ReactElement {
     }
   }, [
     beginNewNode,
-    commitActiveEditIfAny,
     isMobile,
+    leavePage,
     maps,
     session,
     showToast,
@@ -1031,7 +1041,7 @@ export function App(): React.ReactElement {
   useEffect(() => {
     if (view !== 'map' || !activeDoc || !selectedNodeId) return;
     const onPaste = (e: ClipboardEvent) => {
-      if (editingNodeId !== null || isDialogOpen() || contextMenu) return;
+      if (editingNodeId !== null || isDialogOpen() || contextMenu || session.openingMapId) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -1068,6 +1078,7 @@ export function App(): React.ReactElement {
     editingNodeId,
     handlePasteText,
     selectedNodeId,
+    session.openingMapId,
     uploadImage,
     view,
   ]);
@@ -1096,7 +1107,7 @@ export function App(): React.ReactElement {
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== ' ') cancelSpaceTap();
-      if (isDialogOpen()) return;
+      if (isDialogOpen() || session.openingMapId) return;
       const mod = e.metaKey || e.ctrlKey;
       const target = e.target as HTMLElement | null;
       const inInput =
@@ -1405,12 +1416,18 @@ export function App(): React.ReactElement {
     };
   }, [dockVisible]);
 
+  // Another map is loading, the previous one stays on screen without taking input
+  const openingTitle =
+    view === 'map' && session.openingMapId && activeDoc
+      ? maps.find((m) => m.id === session.openingMapId)?.title ?? 'Mindmap'
+      : null;
+
   const contextMenuNode =
     contextMenu && activeDoc ? activeDoc.nodes[contextMenu.nodeId] ?? null : null;
 
   return (
     <div
-      className={`mm-app${dockVisible ? ' has-dock' : ''}${dock.inspectorAbove ? ' is-dock-below-inspector' : ''}`}
+      className={`mm-app${dockVisible ? ' has-dock' : ''}${dock.inspectorAbove ? ' is-dock-below-inspector' : ''}${openingTitle !== null ? ' is-opening-map' : ''}`}
       style={
         {
           '--mm-dock-x': `${dock.centerX}px`,
@@ -1456,7 +1473,7 @@ export function App(): React.ReactElement {
 
       {view === 'map' && (
         <main className="mm-workspace">
-          {session.loading && !activeDoc && (
+          {session.openingMapId && !activeDoc && (
             <div className="mm-canvas-placeholder">
               <span>Lade Mindmap…</span>
             </div>
@@ -1473,6 +1490,12 @@ export function App(): React.ReactElement {
               >
                 Zur Übersicht
               </button>
+            </div>
+          )}
+
+          {openingTitle !== null && (
+            <div className="mm-opening-note mm-glass" role="status">
+              Lade Mindmap…
             </div>
           )}
 
@@ -1583,7 +1606,7 @@ export function App(): React.ReactElement {
                   open={sidebarOpen}
                   maps={maps}
                   metaById={metaById}
-                  activeMapId={activeDoc.id}
+                  activeMapId={session.openingMapId ?? activeDoc.id}
                   trashCount={trashItems.length}
                   onSelectMap={(id) => void handleOpenMap(id)}
                   onCreateMap={() => void handleCreateMap()}
@@ -1601,7 +1624,7 @@ export function App(): React.ReactElement {
 
               {/* Floating Glass Topbar (Mobile & Desktop) */}
               <Topbar
-                title={activeDoc.title}
+                title={openingTitle ?? activeDoc.title}
                 saveStatus={session.saveStatus}
                 lastSavedAt={session.lastSavedAt}
                 canUndo={session.canUndo}

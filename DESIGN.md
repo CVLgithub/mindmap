@@ -834,6 +834,14 @@ Alle Dialoge und Sheets nutzen `DialogShell`, alle Menüs `Menu`. Keine eigenen 
 - Während des Hochladens steht im Knoten eine Kachel in der Größe des Bilds (136 × 84 px), in der Gliederung ein Chip. Schlägt es fehl, bleibt sie mit „Nicht hochgeladen“ und „Erneut versuchen“ stehen, bis jemand sie verwirft.
 - „Bild gelöscht“ und „Skizze gelöscht“ bieten „Rückgängig“ an. Die Datei bleibt auf dem Server, weil Rückgängig und frühere Stände sie brauchen.
 
+### 8.7 Map-Wechsel (Web)
+
+- Es gewinnt immer der letzte Klick. Eine späte Antwort öffnet nichts mehr.
+- Zeile und Titel wechseln sofort. Bis die neue Map da ist, nimmt die alte keine Eingaben an. Dauert es länger als 200 ms, wird sie auf 35 % abgeblendet und „Lade Mindmap…“ erscheint.
+- Kennt das Gerät den Stand, den der Server zuletzt hatte, steht die Map sofort da und wird im Hintergrund geprüft. Eine neuere Fassung ersetzt sie nur, solange nichts geändert ist und kein Editor offen ist („Neuere Fassung geladen“). Sonst gilt der Konflikt-Dialog (§ 8.2). Ungesicherte Änderungen gehen immer vor.
+- Lässt sich eine Map nicht laden, erscheint die Fehlerseite statt der alten Map.
+- Beim Wechsel schließen Bildansicht, Dokumentsuche und Verlauf. Eine angefangene Skizze bleibt offen und landet in ihrer Map.
+
 ---
 
 ## 9. Bewegung und Barrierefreiheit (Web)
