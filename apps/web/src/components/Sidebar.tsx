@@ -161,7 +161,7 @@ export function Sidebar({
           title="Zur Übersicht"
         >
           <IconHome size={15} />
-          <span>Mindmaps</span>
+          <h2 className="mm-sidebar-brand-title">Mindmaps</h2>
         </button>
         <button
           type="button"

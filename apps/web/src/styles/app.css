@@ -743,7 +743,18 @@ textarea:focus-visible {
 }
 
 .mm-trash-row-buttons .mm-btn--sm {
+  position: relative;
   min-height: 40px;
+}
+
+.mm-trash-row-buttons .mm-btn--sm::after {
+  content: '';
+  position: absolute;
+  inset: -2px 0;
+}
+
+:where(.mm-mobile) .mm-search-input {
+  height: 44px;
 }
 
 .mm-trash-empty-cta {
@@ -1556,6 +1567,7 @@ button.mm-node-note-icon::after {
 
 .mm-topbar-title-text {
   display: block;
+  margin: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1703,6 +1715,11 @@ button.mm-node-note-icon::after {
   height: 36px;
   padding: 0 4px;
   margin-bottom: 6px;
+}
+
+.mm-sidebar-brand-title {
+  margin: 0;
+  font: inherit;
 }
 
 .mm-sidebar-brand {
@@ -2632,6 +2649,9 @@ button.mm-node-note-icon::after {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  min-height: 28px;
+  padding: 0 6px;
+  border-radius: 7px;
   font-size: var(--mm-text-meta);
   font-weight: 600;
   color: var(--mm-text-on-glass);

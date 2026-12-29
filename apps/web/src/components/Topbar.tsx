@@ -199,12 +199,9 @@ export function Topbar({
                 onChange={(e) => setDraftTitle(e.target.value)}
                 onBlur={commitTitle}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
+                  if (e.key === 'Enter' || e.key === 'Escape') {
                     e.preventDefault();
                     commitTitle();
-                  } else if (e.key === 'Escape') {
-                    setDraftTitle(title);
-                    setEditingTitle(false);
                   }
                 }}
                 aria-label="Mindmap umbenennen"
@@ -216,7 +213,7 @@ export function Topbar({
                 onClick={() => setEditingTitle(true)}
                 aria-label={`Titel: ${title}. Tippen zum Umbenennen`}
               >
-                <span className="mm-topbar-title-text">{title}</span>
+                <h1 className="mm-topbar-title-text">{title}</h1>
               </button>
             )}
             <button
@@ -450,7 +447,7 @@ export function Topbar({
             onClick={() => setEditingTitle(true)}
             title="Titel umbenennen"
           >
-            <span className="mm-topbar-title-text">{title}</span>
+            <h1 className="mm-topbar-title-text">{title}</h1>
           </button>
         )}
 
