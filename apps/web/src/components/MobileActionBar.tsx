@@ -244,7 +244,7 @@ export function MobileActionBar({
 
       {/* Sheet "Knoten" from "Mehr" (DESIGN.md §5.2) */}
       {sheetOpen && selectedNode && (
-        <Sheet label="Knoten-Optionen" onClose={() => setSheetOpen(false)}>
+        <Sheet title="Knoten" label="Knoten-Optionen" onClose={() => setSheetOpen(false)}>
           {!isRootSelected && (
             <div className="mm-sheet-section">
               <div className="mm-sheet-label">Astfarbe</div>

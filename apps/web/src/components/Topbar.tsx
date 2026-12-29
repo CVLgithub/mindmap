@@ -3,7 +3,7 @@ import { needsDecision, type SaveStatus } from '../state/mapSaver';
 import { SAVE_STATUS_LABEL, saveStatusHint } from '../state/saveStatusText';
 import type { ThemePreference } from '../state/storage';
 import { softDisabled } from '../utils/softDisabled';
-import { DialogShell } from './DialogShell';
+import { Sheet } from './Sheet';
 import { Menu, MenuItem } from './Menu';
 import { formatZoomPercent } from '../utils/format';
 import {
@@ -263,13 +263,7 @@ export function Topbar({
         </header>
 
         {mobileMenuOpen && (
-          <DialogShell
-            className="mm-sheet"
-            label="Mindmap-Menü"
-            scrimClassName="mm-scrim--sheet"
-            onClose={() => setMobileMenuOpen(false)}
-          >
-            <div className="mm-sheet-handle" aria-hidden="true" />
+          <Sheet title="Mindmap" label="Mindmap-Menü" onClose={() => setMobileMenuOpen(false)}>
             <div className="mm-sheet-section">
               <div className="mm-sheet-label">Ansicht</div>
               <div className="mm-segmented" role="tablist">
@@ -408,7 +402,7 @@ export function Topbar({
                 <span>Tastenkürzel</span>
               </button>
             </div>
-          </DialogShell>
+          </Sheet>
         )}
       </>
     );

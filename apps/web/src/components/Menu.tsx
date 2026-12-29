@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useLayoutEffect, useRef } from 'react';
+import { backStack } from '../utils/backStack';
 import { closeOnClickOrEscape } from '../utils/closeMenu';
 
 const CloseContext = createContext<() => void>(() => {});
@@ -29,9 +30,11 @@ export function Menu({ className, style, onClose, children }: MenuProps): React.
     closeOpenMenu?.();
     closeOpenMenu = close;
     const stopListening = closeOnClickOrEscape(close);
+    const removeLayer = backStack.addLayer(close);
     entries(menu)[0]?.focus({ preventScroll: true });
     return () => {
       stopListening();
+      removeLayer();
       if (closeOpenMenu === close) closeOpenMenu = null;
       if (menu.contains(document.activeElement) && opener instanceof HTMLElement) {
         opener.focus({ preventScroll: true });

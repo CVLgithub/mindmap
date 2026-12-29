@@ -62,6 +62,7 @@ import { useQuickNotes } from './state/useQuickNotes';
 import { addAttachment, replaceAttachment } from './state/attachments';
 import { useImageUploads } from './state/useImageUploads';
 import { JUMP_MIN_ZOOM } from './utils/camera';
+import { backStack } from './utils/backStack';
 import { holdKeyboard, type HeldKeyboard } from './utils/keyboard';
 import { ignoreSecondTap } from './utils/doubleTap';
 import { useIsMobile } from './utils/screen';
@@ -146,16 +147,9 @@ function parseHashRoute(): { view: AppView; mapId: string | null } {
   return { view: 'home', mapId: null };
 }
 
-function setHashRoute(view: AppView, mapId?: string | null): void {
-  const target =
-    view === 'trash'
-      ? '#/trash'
-      : view === 'map' && mapId
-        ? `#/map/${encodeURIComponent(mapId)}`
-        : '#/';
-  if (window.location.hash !== target) {
-    window.history.pushState(null, '', target);
-  }
+function pageOf(view: AppView, mapId?: string | null): string {
+  if (view === 'trash') return '#/trash';
+  return view === 'map' && mapId ? `#/map/${encodeURIComponent(mapId)}` : '#/';
 }
 
 export function App(): React.ReactElement {
@@ -545,7 +539,7 @@ export function App(): React.ReactElement {
 
   const enterMap = useCallback((mapId: string) => {
     setView('map');
-    setHashRoute('map', mapId);
+    backStack.open(pageOf('map', mapId));
     setLastOpenedMapId(mapId);
     setLastOpenedMapIdState(mapId);
   }, []);
@@ -603,39 +597,37 @@ export function App(): React.ReactElement {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const handleGoHome = useCallback(() => {
+  const showHome = useCallback(() => {
     leavePage();
     session.closeMap();
     setView('home');
-    setHashRoute('home');
     void refreshLists();
   }, [leavePage, refreshLists, session]);
+
+  /** Goes back in the history if the start page is the one before, and ends in showHome. */
+  const handleGoHome = useCallback(() => backStack.back(pageOf('home')), []);
 
   const handleOpenTrash = useCallback(() => {
     leavePage();
     session.closeMap();
     setView('trash');
-    setHashRoute('trash');
+    backStack.open(pageOf('trash'));
     void refreshTrash();
   }, [leavePage, refreshTrash, session]);
 
-  // Browser back/forward hash navigation
-  useEffect(() => {
-    const onPopState = () => {
-      const route = parseHashRoute();
-      if (route.view === 'map' && route.mapId) {
-        if ((session.openingMapId ?? session.doc?.id) !== route.mapId || view !== 'map') {
-          void handleOpenMap(route.mapId);
-        }
-      } else if (route.view === 'trash') {
-        handleOpenTrash();
-      } else {
-        handleGoHome();
+  // Back and forward
+  backStack.onPage = () => {
+    const route = parseHashRoute();
+    if (route.view === 'map' && route.mapId) {
+      if ((session.openingMapId ?? session.doc?.id) !== route.mapId || view !== 'map') {
+        void handleOpenMap(route.mapId);
       }
-    };
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  }, [handleGoHome, handleOpenMap, handleOpenTrash, session, view]);
+    } else if (route.view === 'trash') {
+      handleOpenTrash();
+    } else {
+      showHome();
+    }
+  };
 
   /** One tap to a new map with its first text being edited, also without connection. */
   const handleCreateMap = useCallback(() => {

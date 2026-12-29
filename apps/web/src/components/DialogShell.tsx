@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef } from 'react';
+import { backStack } from '../utils/backStack';
 import { nextTabStop, pushDialog } from '../utils/dialogStack';
 
 const IGNORE_INPUT_MS = 400;
@@ -12,7 +13,7 @@ interface DialogShellProps {
   describedBy?: string;
   /** Gets the focus on opening, otherwise the dialog itself does. */
   initialFocus?: React.RefObject<HTMLElement>;
-  /** Escape, or a click beside the dialog. */
+  /** Escape, a click beside the dialog, or the back gesture. */
   onClose: () => void;
   /** False while something runs that must not be interrupted. */
   canClose?: boolean;
@@ -22,6 +23,8 @@ interface DialogShellProps {
    * in the first moment is ignored, only Enter chooses the default, and a click beside does nothing.
    */
   onEnter?: () => void;
+  /** The dialog itself, for a sheet that follows the finger. */
+  frameRef?: React.MutableRefObject<HTMLDivElement | null>;
   children: React.ReactNode;
 }
 
@@ -49,6 +52,10 @@ export function DialogShell(props: DialogShellProps): React.ReactElement {
     const dialog = dialogRef.current!;
     const opener = document.activeElement;
     const { isTop, remove } = pushDialog();
+    const removeLayer = backStack.addLayer(() => {
+      const { onClose, canClose = true } = propsRef.current;
+      if (canClose) onClose();
+    });
     readyAt.current = performance.now() + (propsRef.current.onEnter ? IGNORE_INPUT_MS : 0);
     (propsRef.current.initialFocus?.current ?? dialog).focus({ preventScroll: true });
 
@@ -82,6 +89,7 @@ export function DialogShell(props: DialogShellProps): React.ReactElement {
     return () => {
       window.removeEventListener('keydown', onKeyDown, true);
       remove();
+      removeLayer();
       const active = document.activeElement;
       const focusIsFree = !active || active === document.body || dialog.contains(active);
       if (focusIsFree && opener instanceof HTMLElement && opener.isConnected) {
@@ -116,7 +124,10 @@ export function DialogShell(props: DialogShellProps): React.ReactElement {
       }}
     >
       <div
-        ref={dialogRef}
+        ref={(el) => {
+          (dialogRef as React.MutableRefObject<HTMLDivElement | null>).current = el;
+          if (props.frameRef) props.frameRef.current = el;
+        }}
         tabIndex={-1}
         className={`${className} mm-glass--sheet`}
         role={role}

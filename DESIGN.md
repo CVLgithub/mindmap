@@ -584,7 +584,11 @@ Mit gewähltem Knoten:
 
 Trennlinie zwischen Undo/Redo und Knotenaktionen: 1 px × 28 px, `--mm-glass-divider`, 4 px Rand. Breite gesamt: 6 + 40 + 2 + 40 + 9 + 5 × 44 + 4 × 2 + 6 = 331 px → mittig in 359 px.
 
-Sheet „Knoten“ (aus „Mehr“, Glas `sheet`, Radius 28 oben, Griff 36 × 5 px): oben die 8 Farbtupfer in einer Reihe (je 32 px, Trefferfläche 44, Auswahl = 2 px Ring mit 2 px Abstand) plus „Keine“; darunter Zeilen 52 px: **Einklappen / Ausklappen**, **Verbindung**, **Checkbox entfernen**, **Notiz**, **Duplizieren**, **Löschen** (rot, unten, abgesetzt). Farbe ist damit 2 Taps entfernt; die zuletzt benutzte Farbe sitzt zusätzlich als Long-Press auf „Mehr“.
+Sheet „Knoten“ (aus „Mehr“): oben die 8 Farbtupfer in einer Reihe (je 32 px, Trefferfläche 44, Auswahl = 2 px Ring mit 2 px Abstand) plus „Keine“; darunter Zeilen 52 px: **Einklappen / Ausklappen**, **Verbindung**, **Checkbox entfernen**, **Notiz**, **Duplizieren**, **Löschen** (rot, unten, abgesetzt). Farbe ist damit 2 Taps entfernt; die zuletzt benutzte Farbe sitzt zusätzlich als Long-Press auf „Mehr“.
+
+**Sheets:** Glas `sheet`, Radius 28 oben, höchstens 86 % der Höhe. Der Kopf bleibt beim Scrollen stehen: Griff 36 × 5 px, darunter Titel (17/600) und rechts „Fertig“ (44 px hoch). Am ganzen Kopf lässt sich das Sheet herunterziehen. Es folgt dem Finger, schließt ab 80 px oder bei schnellem Wisch (über 0,5 px/ms) und federt sonst in 180 ms zurück.
+
+**Zurück (Randgeste oder Taste):** schließt zuerst das oberste Sheet, Menü oder Fenster, je Geste genau eines, erst danach die Mindmap. Es wirkt wie Esc: Notizen werden gespeichert, eine Skizze mit neuen Strichen fragt nach. Der Zurück-Knopf der Topbar geht denselben Weg im Verlauf zurück und legt keinen neuen Eintrag an.
 
 **Notiz:** „Notiz“ im Sheet und das Notizsymbol am Knoten öffnen ein Sheet mit Knotentext, Textfeld (16 px) und „Fertig“. Leer hat das Feld sofort den Fokus, sonst nicht, damit man die Notiz erst lesen kann. Schließen speichert, als ein Rückgängig-Schritt.
 

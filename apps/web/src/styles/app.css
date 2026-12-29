@@ -2556,25 +2556,41 @@ button.mm-node-note-icon::after {
   width: 100%;
   max-width: 540px;
   max-height: min(86vh, 100%);
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   border-radius: var(--mm-radius-sheet) var(--mm-radius-sheet) 0 0;
-  padding: 10px calc(var(--mm-safe-right) + 16px) calc(var(--mm-safe-bottom) + 16px)
+}
+
+.mm-sheet-body {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 calc(var(--mm-safe-right) + 16px) calc(var(--mm-safe-bottom) + 16px)
     calc(var(--mm-safe-left) + 16px);
 }
 
 .mm-sheet-handle {
   width: 36px;
   height: 5px;
-  margin: 0 auto 14px;
+  flex: none;
+  margin: 0 calc(50% - 18px) 6px;
   border-radius: var(--mm-radius-pill);
   background: var(--mm-glass-divider);
 }
 
+/* Stays in place while the body scrolls. All of it can be pulled down */
 .mm-sheet-head {
+  flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 10px;
+  padding: 10px calc(var(--mm-safe-right) + 16px) 10px calc(var(--mm-safe-left) + 16px);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .mm-sheet-head .mm-dialog-title {
@@ -2584,7 +2600,7 @@ button.mm-node-note-icon::after {
 .mm-sheet-done {
   min-width: 44px;
   min-height: 44px;
-  margin: -8px -4px -8px 0;
+  margin: -6px -4px -6px 0;
   padding: 0 4px;
   font-size: var(--mm-text-body);
   font-weight: 600;
