@@ -831,9 +831,7 @@ final class MainWindowController: NSWindowController,
     @objc func startCrossLinkFromSelected() {
         commitPendingEdits()
         guard let target = state.selectedNodeId else { return }
-        setDisplayMode(.mindmap)
-        canvasView.startCrossLinkMode(from: target)
-        toastView.show(message: "Klicke auf den Zielknoten für die Querverbindung (Esc zum Abbrechen)")
+        canvasDidRequestStartCrossLink(from: target)
     }
 
     @objc func toggleSidebar() {
@@ -1353,21 +1351,33 @@ final class MainWindowController: NSWindowController,
     // MARK: - MindmapCanvasDelegate
 
     func canvasDidSelectNode(_ nodeId: String?) { state.selectNode(nodeId) }
+    func canvasDidSelectNodeByKeyboard(_ nodeId: String) {
+        state.selectNode(nodeId)
+        canvasView.reveal(nodeId: nodeId, insets: visibleCanvasInsets())
+    }
     func canvasDidChangeZoom(_ zoom: CGFloat) {
         let selNode = state.selectedNodeId.flatMap { state.currentDocument.nodes[$0] }
         bottomToolbar.update(zoom: zoom, selectedNode: selNode, isRoot: state.selectedNodeId == state.currentDocument.rootId)
     }
     func canvasDidAddChild(parentId: String) {
         if let newId = state.addChild(to: parentId) {
+            canvasView.reveal(nodeId: newId, insets: visibleCanvasInsets())
             canvasView.beginInlineEditing(nodeId: newId)
+            canvasView.reveal(nodeId: newId, insets: visibleCanvasInsets())
         }
     }
     func canvasDidAddSibling(siblingId: String, before: Bool) {
         if let newId = state.addSibling(of: siblingId, before: before) {
+            canvasView.reveal(nodeId: newId, insets: visibleCanvasInsets())
             canvasView.beginInlineEditing(nodeId: newId)
+            canvasView.reveal(nodeId: newId, insets: visibleCanvasInsets())
         }
     }
     func canvasDidRenameNode(_ nodeId: String, text: String) { state.renameNode(nodeId, text: text) }
+    func canvasDidDiscardEmptyFreshNode(_ nodeId: String) { state.discardFreshEmptyNode(nodeId) }
+    func canvasIsFreshEmptyNode(_ nodeId: String) -> Bool { state.isFreshEmptyNode(nodeId) }
+    func canvasDidRejectEmptyRename() { toastView.show(message: "Leerer Text nicht übernommen") }
+    func canvasLastSelectedNodeId() -> String? { state.lastSelectedNodeId }
     func canvasDidDeleteNode(_ nodeId: String) { state.deleteNode(nodeId) }
     func canvasDidMoveNode(_ nodeId: String, toParentId: String) { _ = state.moveNode(nodeId, toParentId: toParentId) }
     func canvasDidToggleCollapse(_ nodeId: String) { state.toggleCollapse(nodeId) }
@@ -1380,10 +1390,18 @@ final class MainWindowController: NSWindowController,
         toastView.show(message: "Querverbindung erstellt")
     }
     func canvasDidRequestStartCrossLink(from nodeId: String) {
+        setDisplayMode(.mindmap)
         canvasView.startCrossLinkMode(from: nodeId)
-        toastView.show(message: "Klicke auf den Zielknoten für die Querverbindung (Esc zum Abbrechen)")
+        toastView.setNotice(ToastView.Message(
+            text: "Klicke auf den Zielknoten für die Querverbindung",
+            actionTitle: "Abbrechen",
+            action: { [weak self] in self?.canvasView.cancelCrossLinkMode() }
+        ))
     }
-    func canvasDidCancelCrossLink() { toastView.hide() }
+    func canvasDidCancelCrossLink() {
+        toastView.setNotice(nil)
+        updateNotice()
+    }
     func canvasDidRequestFit() { fitCanvasToVisibleArea() }
     func canvasDidRequestShortcutsHelp() { showShortcutsHelp() }
     func canvasDidClickAttachment(nodeId: String, attachment: NodeAttachment) {
@@ -1396,6 +1414,12 @@ final class MainWindowController: NSWindowController,
         let imgSize = NSImage(data: data)?.size
         state.attachImage(to: nodeId, data: data, filename: "zwischenablage.png", mimeType: "image/png", size: imgSize)
     }
+    func canvasDidRequestCopy() {}
+    func canvasDidRequestCut() {}
+    func canvasDidRequestPaste() {}
+    func canvasDidRequestDuplicate() {}
+    func canvasDidRequestExpandAll() {}
+    func canvasDidRequestAddMainBranch() { toolbarDidAddMainBranch() }
 
     // MARK: - OutlineViewDelegate
 

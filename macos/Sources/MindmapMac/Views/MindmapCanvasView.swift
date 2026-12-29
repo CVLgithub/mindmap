@@ -4,10 +4,15 @@ import QuartzCore
 
 protocol MindmapCanvasDelegate: AnyObject {
     func canvasDidSelectNode(_ nodeId: String?)
+    func canvasDidSelectNodeByKeyboard(_ nodeId: String)
     func canvasDidChangeZoom(_ zoom: CGFloat)
     func canvasDidAddChild(parentId: String)
     func canvasDidAddSibling(siblingId: String, before: Bool)
     func canvasDidRenameNode(_ nodeId: String, text: String)
+    func canvasDidDiscardEmptyFreshNode(_ nodeId: String)
+    func canvasIsFreshEmptyNode(_ nodeId: String) -> Bool
+    func canvasDidRejectEmptyRename()
+    func canvasLastSelectedNodeId() -> String?
     func canvasDidDeleteNode(_ nodeId: String)
     func canvasDidMoveNode(_ nodeId: String, toParentId: String)
     func canvasDidToggleCollapse(_ nodeId: String)
@@ -23,6 +28,12 @@ protocol MindmapCanvasDelegate: AnyObject {
     func canvasDidClickAttachment(nodeId: String, attachment: NodeAttachment)
     func canvasDidClickPaperlessLink(_ link: PaperlessLink)
     func canvasDidPasteImage(nodeId: String, data: Data)
+    func canvasDidRequestCopy()
+    func canvasDidRequestCut()
+    func canvasDidRequestPaste()
+    func canvasDidRequestDuplicate()
+    func canvasDidRequestExpandAll()
+    func canvasDidRequestAddMainBranch()
 }
 
 /// Interactive CoreGraphics mindmap canvas supporting pan, zoom, dot grid, Bézier branches,
@@ -43,7 +54,13 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
 
     // Pan / drag state
     private var isPanning = false
+    private var panStartPoint: CGPoint = .zero
     private var panLastPoint: CGPoint = .zero
+    private var panMoved = false
+    private var panStartedOnEmptySpace = false
+    private var isSpaceHeld = false
+    private var spaceDidPan = false
+    private var savedSmartMagnifyCamera: CameraMath.Camera?
     private var dragCandidateNodeId: String?
     private var dragStartPoint: CGPoint = .zero
     private var isDraggingNode = false
@@ -52,11 +69,14 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     private var dropTargetNodeId: String?
 
     // Inline editor overlay
-    private var editingNodeId: String?
+    private(set) var editingNodeId: String?
+    private var editingOriginalText: String = ""
     private var editorContainer: NSView?
     private var editorScrollView: NSScrollView?
     private var editorTextView: InlineEditorTextView?
     private let editorUndoManager = UndoManager()
+    /// Animation timer for smooth 160 ms reveal (S5-09).
+    private var cameraAnimTimer: Timer?
 
     // Cached hit-test rects in view coordinates (recomputed during draw)
     private var nodeViewRects: [String: CGRect] = [:]
@@ -106,9 +126,11 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         needsDisplay = true
     }
 
-    func setZoom(_ newZoom: CGFloat, anchorViewPoint: CGPoint? = nil) {
-        let clamped = max(DesignMetrics.minZoom, min(DesignMetrics.maxZoom, newZoom))
+    func setZoom(_ newZoom: CGFloat, anchorViewPoint: CGPoint? = nil, allowFitMin: Bool = false) {
+        let floorZoom: CGFloat = allowFitMin ? CGFloat(CameraMath.fitMinZoom) : DesignMetrics.minZoom
+        let clamped = max(floorZoom, min(DesignMetrics.maxZoom, newZoom))
         guard abs(clamped - zoomScale) > 0.001 else { return }
+        cancelCameraAnimation()
         let anchor = anchorViewPoint ?? CGPoint(x: bounds.midX, y: bounds.midY)
         let worldAtAnchor = viewToCanvas(anchor)
         zoomScale = clamped
@@ -116,51 +138,146 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             x: anchor.x - CGFloat(worldAtAnchor.x) * zoomScale,
             y: anchor.y - CGFloat(worldAtAnchor.y) * zoomScale
         )
+        clampCanvasOrigin()
         repositionInlineEditorIfNeeded()
         delegate?.canvasDidChangeZoom(zoomScale)
         needsDisplay = true
     }
 
     func zoomIn() {
-        let next = DesignMetrics.zoomSteps.first(where: { $0 > zoomScale + 0.01 }) ?? DesignMetrics.maxZoom
+        let next = CGFloat(CameraMath.stepZoomIn(from: Double(zoomScale)))
         setZoom(next)
     }
 
     func zoomOut() {
-        let prev = DesignMetrics.zoomSteps.reversed().first(where: { $0 < zoomScale - 0.01 }) ?? DesignMetrics.minZoom
-        setZoom(prev)
+        let prev = CGFloat(CameraMath.stepZoomOut(from: Double(zoomScale)))
+        guard abs(prev - zoomScale) > 0.001 else { return }
+        setZoom(prev, allowFitMin: true)
     }
 
     func resetZoom() {
         setZoom(1.0)
     }
 
+    /// Fits the whole map into the visible area, allowed down to 10% (D-02 / S6-11).
     func fitToBounds(insets: NSEdgeInsets) {
         guard bounds.width > 40, bounds.height > 40 else { return }
+        cancelCameraAnimation()
         let box = LayoutEngine.boundingBox(of: document)
-        let pad: CGFloat = 36
-        let availW = max(120, bounds.width - insets.left - insets.right - pad * 2)
-        let availH = max(120, bounds.height - insets.top - insets.bottom - pad * 2)
-
-        let boxW = max(120, CGFloat(box.width))
-        let boxH = max(80, CGFloat(box.height))
-
-        let scaleX = availW / boxW
-        let scaleY = availH / boxH
-        let fitScale = max(DesignMetrics.minZoom, min(1.25, min(scaleX, scaleY)))
-
-        zoomScale = fitScale
-        let targetCenterX = insets.left + (bounds.width - insets.left - insets.right) / 2
-        let targetCenterY = insets.top + (bounds.height - insets.top - insets.bottom) / 2
-
-        canvasOrigin = CGPoint(
-            x: targetCenterX - CGFloat(box.midX) * zoomScale,
-            y: targetCenterY - CGFloat(box.midY) * zoomScale
+        let cam = CameraMath.fitCamera(
+            bounds: box,
+            viewport: CanvasSize(width: Double(bounds.width), height: Double(bounds.height)),
+            insets: CameraMath.Insets(top: Double(insets.top), left: Double(insets.left), bottom: Double(insets.bottom), right: Double(insets.right))
         )
+        zoomScale = CGFloat(cam.zoom)
+        canvasOrigin = CGPoint(x: CGFloat(cam.origin.x), y: CGFloat(cam.origin.y))
         hasInitializedOrigin = true
+        savedSmartMagnifyCamera = nil
         repositionInlineEditorIfNeeded()
         delegate?.canvasDidChangeZoom(zoomScale)
         needsDisplay = true
+    }
+
+    /// First view when opening a map (D-02 / S6-11): never below 60%, centered on root if larger.
+    func applyInitialView(insets: NSEdgeInsets) {
+        guard bounds.width > 40, bounds.height > 40 else { return }
+        cancelCameraAnimation()
+        let cam = CameraMath.initialCamera(
+            for: document,
+            viewport: CanvasSize(width: Double(bounds.width), height: Double(bounds.height)),
+            insets: CameraMath.Insets(top: Double(insets.top), left: Double(insets.left), bottom: Double(insets.bottom), right: Double(insets.right))
+        )
+        zoomScale = CGFloat(cam.zoom)
+        canvasOrigin = CGPoint(x: CGFloat(cam.origin.x), y: CGFloat(cam.origin.y))
+        hasInitializedOrigin = true
+        savedSmartMagnifyCamera = nil
+        repositionInlineEditorIfNeeded()
+        delegate?.canvasDidChangeZoom(zoomScale)
+        needsDisplay = true
+    }
+
+    /// Shifts the viewport minimally so `nodeId` (or its active editor frame) sits inside the free area
+    /// with 24 pt margin (S5-09). Animates in 160 ms unless Reduce Motion is enabled.
+    func reveal(nodeId: String, insets: NSEdgeInsets, minZoom: CGFloat = 0, animated: Bool = true) {
+        guard bounds.width > 40, bounds.height > 40, let node = document.nodes[nodeId] else { return }
+        var targetRect = LayoutEngine.nodeRect(for: node)
+        if editingNodeId == nodeId, let container = editorContainer {
+            let topLeft = viewToCanvas(CGPoint(x: container.frame.minX, y: container.frame.minY))
+            let botRight = viewToCanvas(CGPoint(x: container.frame.maxX, y: container.frame.maxY))
+            targetRect = CanvasRect(left: topLeft.x, top: topLeft.y, right: botRight.x, bottom: botRight.y)
+        }
+        let current = CameraMath.Camera(
+            origin: CanvasPoint(x: Double(canvasOrigin.x), y: Double(canvasOrigin.y)),
+            zoom: Double(zoomScale)
+        )
+        guard let next = CameraMath.revealCamera(
+            current: current,
+            nodeRect: targetRect,
+            viewport: CanvasSize(width: Double(bounds.width), height: Double(bounds.height)),
+            insets: CameraMath.Insets(top: Double(insets.top), left: Double(insets.left), bottom: Double(insets.bottom), right: Double(insets.right)),
+            margin: 24,
+            minZoom: Double(minZoom)
+        ) else { return }
+
+        animateCamera(to: next, animated: animated && !GlassEnvironment.isMotionReduced)
+    }
+
+    private func animateCamera(to target: CameraMath.Camera, animated: Bool) {
+        cancelCameraAnimation()
+        let startOrigin = canvasOrigin
+        let startZoom = zoomScale
+        let endOrigin = CGPoint(x: CGFloat(target.origin.x), y: CGFloat(target.origin.y))
+        let endZoom = CGFloat(target.zoom)
+
+        if !animated {
+            zoomScale = endZoom
+            canvasOrigin = endOrigin
+            repositionInlineEditorIfNeeded()
+            if abs(endZoom - startZoom) > 0.001 { delegate?.canvasDidChangeZoom(zoomScale) }
+            needsDisplay = true
+            return
+        }
+
+        let duration: TimeInterval = 0.16
+        let startTime = CACurrentMediaTime()
+        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] t in
+            guard let self = self else { t.invalidate(); return }
+            let elapsed = CACurrentMediaTime() - startTime
+            let progress = min(1.0, elapsed / duration)
+            let eased = 1.0 - pow(1.0 - progress, 3.0)
+            self.zoomScale = startZoom + (endZoom - startZoom) * CGFloat(eased)
+            self.canvasOrigin = CGPoint(
+                x: startOrigin.x + (endOrigin.x - startOrigin.x) * CGFloat(eased),
+                y: startOrigin.y + (endOrigin.y - startOrigin.y) * CGFloat(eased)
+            )
+            self.repositionInlineEditorIfNeeded()
+            self.needsDisplay = true
+            if progress >= 1.0 {
+                t.invalidate()
+                self.cameraAnimTimer = nil
+                if abs(endZoom - startZoom) > 0.001 { self.delegate?.canvasDidChangeZoom(self.zoomScale) }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        cameraAnimTimer = timer
+    }
+
+    private func cancelCameraAnimation() {
+        cameraAnimTimer?.invalidate()
+        cameraAnimTimer = nil
+    }
+
+    private func clampCanvasOrigin() {
+        guard bounds.width > 40, bounds.height > 40 else { return }
+        let box = LayoutEngine.boundingBox(of: document)
+        let clamped = CameraMath.clampOrigin(
+            CanvasPoint(x: Double(canvasOrigin.x), y: Double(canvasOrigin.y)),
+            zoom: Double(zoomScale),
+            docBounds: box,
+            viewport: CanvasSize(width: Double(bounds.width), height: Double(bounds.height)),
+            minVisible: 80
+        )
+        canvasOrigin = CGPoint(x: CGFloat(clamped.x), y: CGFloat(clamped.y))
     }
 
     override func setFrameSize(_ newSize: NSSize) {
@@ -975,11 +1092,24 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
+        cancelCameraAnimation()
         let point = convert(event.locationInWindow, from: nil)
         currentPointerInView = point
 
         if editingNodeId != nil {
             finishInlineEditing(commit: true)
+        }
+
+        // Space + drag pans anywhere, even over nodes (S5-08 / DESIGN.md §4.1)
+        if isSpaceHeld {
+            isPanning = true
+            panStartedOnEmptySpace = false
+            panMoved = false
+            panStartPoint = point
+            panLastPoint = point
+            spaceDidPan = true
+            NSCursor.closedHand.set()
+            return
         }
 
         // Cross-link target selection mode
@@ -1034,14 +1164,16 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             return
         }
 
-        // 4. Empty space: double-click zooms to 100%, drag pans
+        // 4. Empty space: double-click zooms to 100%, drag pans (only click without movement > 3 pt deselects)
         if event.clickCount == 2 {
             setZoom(1.0, anchorViewPoint: point)
             return
         }
 
-        delegate?.canvasDidSelectNode(nil)
         isPanning = true
+        panStartedOnEmptySpace = true
+        panMoved = false
+        panStartPoint = point
         panLastPoint = point
     }
 
@@ -1050,9 +1182,13 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         currentPointerInView = point
 
         if isPanning {
+            if hypot(point.x - panStartPoint.x, point.y - panStartPoint.y) > 3 {
+                panMoved = true
+            }
             canvasOrigin.x += point.x - panLastPoint.x
             canvasOrigin.y += point.y - panLastPoint.y
             panLastPoint = point
+            clampCanvasOrigin()
             repositionInlineEditorIfNeeded()
             needsDisplay = true
             return
@@ -1081,8 +1217,13 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     override func mouseUp(with event: NSEvent) {
         if isDraggingNode, let draggedId = draggingNodeId, let targetId = dropTargetNodeId {
             delegate?.canvasDidMoveNode(draggedId, toParentId: targetId)
+        } else if isPanning && panStartedOnEmptySpace && !panMoved {
+            delegate?.canvasDidSelectNode(nil)
         }
+        if isSpaceHeld { NSCursor.openHand.set() }
         isPanning = false
+        panStartedOnEmptySpace = false
+        panMoved = false
         isDraggingNode = false
         dragCandidateNodeId = nil
         draggingNodeId = nil
@@ -1090,24 +1231,89 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         needsDisplay = true
     }
 
+    override func otherMouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        cancelCameraAnimation()
+        let point = convert(event.locationInWindow, from: nil)
+        isPanning = true
+        panStartedOnEmptySpace = false
+        panMoved = false
+        panStartPoint = point
+        panLastPoint = point
+    }
+
+    override func otherMouseDragged(with event: NSEvent) {
+        mouseDragged(with: event)
+    }
+
+    override func otherMouseUp(with event: NSEvent) {
+        isPanning = false
+        panStartedOnEmptySpace = false
+        panMoved = false
+    }
+
     override func scrollWheel(with event: NSEvent) {
+        cancelCameraAnimation()
         let point = convert(event.locationInWindow, from: nil)
         if event.modifierFlags.contains(.command) {
-            let factor: CGFloat = 1.0 + event.scrollingDeltaY * 0.01
+            // Ignore trackpad momentum so zooming stops cleanly when fingers lift (runde-5 kleine Punkte).
+            guard event.momentumPhase.isEmpty else { return }
+            let factor = CGFloat(CameraMath.wheelZoomFactor(
+                deltaY: Double(event.scrollingDeltaY),
+                hasPreciseDeltas: event.hasPreciseScrollingDeltas
+            ))
             setZoom(zoomScale * factor, anchorViewPoint: point)
         } else {
             let multiplier: CGFloat = event.hasPreciseScrollingDeltas ? 1.0 : 8.0
             canvasOrigin.x += event.scrollingDeltaX * multiplier
             canvasOrigin.y += event.scrollingDeltaY * multiplier
+            clampCanvasOrigin()
             repositionInlineEditorIfNeeded()
             needsDisplay = true
         }
     }
 
     override func magnify(with event: NSEvent) {
+        cancelCameraAnimation()
         let point = convert(event.locationInWindow, from: nil)
         let nextZoom = zoomScale * (1.0 + event.magnification)
         setZoom(nextZoom, anchorViewPoint: point)
+    }
+
+    /// Two-finger double-tap: zooms to the subtree under the pointer, second tap returns (runde-5 kleine Punkte).
+    override func smartMagnify(with event: NSEvent) {
+        if let saved = savedSmartMagnifyCamera {
+            savedSmartMagnifyCamera = nil
+            animateCamera(to: saved, animated: !GlassEnvironment.isMotionReduced)
+            return
+        }
+        let point = convert(event.locationInWindow, from: nil)
+        guard let hitId = hitNode(at: point), let hitNode = document.nodes[hitId] else { return }
+        savedSmartMagnifyCamera = CameraMath.Camera(
+            origin: CanvasPoint(x: Double(canvasOrigin.x), y: Double(canvasOrigin.y)),
+            zoom: Double(zoomScale)
+        )
+        var box = LayoutEngine.nodeRect(for: hitNode)
+        let visible = MindmapOperations.visibleNodeIds(in: document)
+        for descId in MindmapOperations.descendantIds(in: document, of: hitId) where visible.contains(descId) {
+            if let n = document.nodes[descId] {
+                let r = LayoutEngine.nodeRect(for: n)
+                box = CanvasRect(
+                    left: min(box.left, r.left),
+                    top: min(box.top, r.top),
+                    right: max(box.right, r.right),
+                    bottom: max(box.bottom, r.bottom)
+                )
+            }
+        }
+        let target = CameraMath.fitCamera(
+            bounds: box,
+            viewport: CanvasSize(width: Double(bounds.width), height: Double(bounds.height)),
+            insets: CameraMath.Insets(top: 64, left: 48, bottom: 76, right: 48),
+            padding: 36,
+            maxScale: 1.5
+        )
+        animateCamera(to: target, animated: !GlassEnvironment.isMotionReduced)
     }
 
     // MARK: - Context Menu (Right-Click)
@@ -1198,7 +1404,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         if let id = sender.representedObject as? String { delegate?.canvasDidDeleteNode(id) }
     }
 
-    // MARK: - Keyboard Shortcuts (DESIGN.md §6.4)
+    // MARK: - Keyboard Shortcuts (DESIGN.md §6.4 & S5-08)
 
     override func keyDown(with event: NSEvent) {
         let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
@@ -1222,14 +1428,35 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             return
         }
 
+        // Space held: pan mode on drag; tapping Space opens editor on keyUp (S5-08)
+        if event.keyCode == 49 && flags.isEmpty {
+            if !event.isARepeat {
+                isSpaceHeld = true
+                spaceDidPan = false
+                NSCursor.openHand.set()
+            }
+            return
+        }
+
+        // Without selection, the first navigation/action key brings back the last selected node (or root) without mutating.
         guard let selId = selectedNodeId, document.nodes[selId] != nil else {
+            let isRestoreKey = [48, 36, 76, 120, 123, 124, 125, 126].contains(event.keyCode)
+                || isPrintableStartTypingEvent(event, flags: flags)
+            if isRestoreKey {
+                let fallback = delegate?.canvasLastSelectedNodeId().flatMap { document.nodes[$0] != nil ? $0 : nil } ?? document.rootId
+                delegate?.canvasDidSelectNodeByKeyboard(fallback)
+                return
+            }
             super.keyDown(with: event)
             return
         }
 
         switch event.keyCode {
-        case 48: // Tab -> add child
-            delegate?.canvasDidAddChild(parentId: selId)
+        case 48: // Tab -> add child (Shift+Tab does NOT add a child on canvas)
+            if flags.isEmpty {
+                delegate?.canvasDidAddChild(parentId: selId)
+                return
+            }
             return
         case 36, 76: // Return / Enter
             if flags == .command {
@@ -1245,7 +1472,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         case 51, 117: // Backspace / Forward Delete
             delegate?.canvasDidDeleteNode(selId)
             return
-        case 49, 120: // Space or F2 -> edit text
+        case 120: // F2 -> edit text
             if flags.isEmpty {
                 beginInlineEditing(nodeId: selId)
                 return
@@ -1254,24 +1481,24 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             if flags == .command {
                 delegate?.canvasDidSetCollapsed(selId, collapsed: true)
             } else if let next = MindmapOperations.findNextNode(in: document, from: selId, direction: .left) {
-                delegate?.canvasDidSelectNode(next)
+                delegate?.canvasDidSelectNodeByKeyboard(next)
             }
             return
         case 124: // Right arrow
             if flags == .command {
                 delegate?.canvasDidSetCollapsed(selId, collapsed: false)
             } else if let next = MindmapOperations.findNextNode(in: document, from: selId, direction: .right) {
-                delegate?.canvasDidSelectNode(next)
+                delegate?.canvasDidSelectNodeByKeyboard(next)
             }
             return
         case 126: // Up arrow
             if let next = MindmapOperations.findNextNode(in: document, from: selId, direction: .up) {
-                delegate?.canvasDidSelectNode(next)
+                delegate?.canvasDidSelectNodeByKeyboard(next)
             }
             return
         case 125: // Down arrow
             if let next = MindmapOperations.findNextNode(in: document, from: selId, direction: .down) {
-                delegate?.canvasDidSelectNode(next)
+                delegate?.canvasDidSelectNodeByKeyboard(next)
             }
             return
         default:
@@ -1290,32 +1517,60 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             }
         }
 
+        // Printable character without ⌘/⌃: open inline editor replacing text and forward event for IME/accents (S5-08)
+        if isPrintableStartTypingEvent(event, flags: flags) {
+            beginInlineEditing(nodeId: selId, replaceWithEvent: event)
+            return
+        }
+
         super.keyDown(with: event)
     }
 
-    // MARK: - Inline Node Text Editor
+    override func keyUp(with event: NSEvent) {
+        if event.keyCode == 49 && isSpaceHeld {
+            let didPan = spaceDidPan
+            isSpaceHeld = false
+            spaceDidPan = false
+            NSCursor.arrow.set()
+            if !didPan {
+                if let selId = selectedNodeId, document.nodes[selId] != nil {
+                    beginInlineEditing(nodeId: selId)
+                } else {
+                    let fallback = delegate?.canvasLastSelectedNodeId().flatMap { document.nodes[$0] != nil ? $0 : nil } ?? document.rootId
+                    delegate?.canvasDidSelectNodeByKeyboard(fallback)
+                }
+            }
+            return
+        }
+        super.keyUp(with: event)
+    }
 
-    func beginInlineEditing(nodeId: String) {
+    private func isPrintableStartTypingEvent(_ event: NSEvent, flags: NSEvent.ModifierFlags) -> Bool {
+        guard !flags.contains(.command), !flags.contains(.control) else { return false }
+        guard let chars = event.characters, !chars.isEmpty else { return false }
+        for scalar in chars.unicodeScalars {
+            // Exclude control chars, DEL, and macOS function key private-use range U+F700...U+F8FF
+            if scalar.value < 0x20 || scalar.value == 0x7F { return false }
+            if scalar.value >= 0xF700 && scalar.value <= 0xF8FF { return false }
+        }
+        return true
+    }
+
+    // MARK: - Inline Node Text Editor (S5-08)
+
+    func beginInlineEditing(nodeId: String, replaceWithEvent initialEvent: NSEvent? = nil) {
         guard let node = document.nodes[nodeId] else { return }
         finishInlineEditing(commit: true)
 
         editingNodeId = nodeId
-        let rect = viewRect(for: node)
+        editingOriginalText = node.text
         let depth = MindmapOperations.nodeDepth(in: document, nodeId: nodeId)
         let palette = MindmapTheme.palette(for: effectiveAppearance)
 
-        // Inline editor sizing: ensure crisp minimum readable frame even when zoomed out
-        let editorWidth = max(rect.width + 8, 160)
-        let editorHeight = max(rect.height + 6, 38)
-        let editorFrame = CGRect(
-            x: rect.midX - editorWidth / 2,
-            y: rect.midY - editorHeight / 2,
-            width: editorWidth,
-            height: editorHeight
-        )
+        let editorFrame = computeEditorFrame(for: node, text: initialEvent != nil ? "" : node.text)
         let container = NSView(frame: editorFrame)
         container.wantsLayer = true
-        container.layer?.cornerRadius = min((depth == 0 ? 18 : (depth == 1 ? 14 : 10)) * max(0.8, zoomScale), editorHeight / 2)
+        container.layer?.cornerRadius = min((depth == 0 ? 18 : (depth == 1 ? 14 : 10)) * max(0.8, zoomScale), editorFrame.height / 2)
         container.layer?.cornerCurve = .continuous
         container.layer?.backgroundColor = (depth == 0 ? palette.nodeRootBg : palette.surface).cgColor
         container.layer?.borderWidth = 2.0
@@ -1331,22 +1586,26 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         tv.isHorizontallyResizable = false
         tv.autoresizingMask = [.width]
         tv.textContainer?.widthTracksTextView = true
-        let fontSize: CGFloat = max(12, (depth == 0 ? 21 : (depth == 1 ? 17 : 16)) * zoomScale)
+        let fontSize = editorFontSize(forDepth: depth)
         let weight: NSFont.Weight = depth == 0 ? .semibold : (depth == 1 ? .semibold : .regular)
         tv.font = NSFont.systemFont(ofSize: fontSize, weight: weight)
         tv.textColor = (depth == 0 ? palette.nodeRootText : palette.nodeText).nsColor
         tv.insertionPointColor = palette.nodeSelectedRing.nsColor
+        tv.placeholderText = "Neuer Knoten"
+        tv.placeholderColor = (depth == 0 ? palette.nodeRootText.withAlpha(0.5) : palette.textTertiary).nsColor
         tv.drawsBackground = false
         tv.isRichText = false
         tv.isAutomaticQuoteSubstitutionEnabled = false
         tv.isAutomaticDashSubstitutionEnabled = false
-        tv.string = node.text
+        tv.string = initialEvent != nil ? "" : node.text
         tv.textContainerInset = NSSize(width: 2, height: 2)
         editorUndoManager.removeAllActions()
         tv.allowsUndo = true
         tv.delegate = self
         tv.onCommit = { [weak self] in self?.finishInlineEditing(commit: true) }
-        tv.onCancel = { [weak self] in self?.finishInlineEditing(commit: false) }
+        tv.onTab = { [weak self] isShift in self?.handleEditorTab(isShift: isShift) }
+        // Esc commits text and keeps selection (S5-08 / DESIGN.md §6.4); empty fresh node is discarded.
+        tv.onEscape = { [weak self] in self?.finishInlineEditing(commit: true) }
 
         scroll.documentView = tv
         container.addSubview(scroll)
@@ -1357,46 +1616,111 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         editorTextView = tv
 
         window?.makeFirstResponder(tv)
-        tv.selectAll(nil)
+        if let evt = initialEvent {
+            tv.keyDown(with: evt)
+        } else {
+            tv.selectAll(nil)
+        }
         needsDisplay = true
+    }
+
+    private func handleEditorTab(isShift: Bool) {
+        guard let nodeId = editingNodeId, let tv = editorTextView else { return }
+        let trimmed = tv.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        if isShift {
+            finishInlineEditing(commit: true)
+            return
+        }
+        // Tab while a freshly created node is still empty keeps the editor open (DESIGN.md §6.4).
+        if trimmed.isEmpty && (delegate?.canvasIsFreshEmptyNode(nodeId) == true) {
+            return
+        }
+        finishInlineEditing(commit: true)
+        if document.nodes[nodeId] != nil {
+            delegate?.canvasDidAddChild(parentId: nodeId)
+        }
     }
 
     func finishInlineEditing(commit: Bool) {
         guard let nodeId = editingNodeId, let tv = editorTextView else { return }
         let newText = tv.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        let original = editingOriginalText
         editingNodeId = nil
         editorContainer?.removeFromSuperview()
         editorContainer = nil
         editorScrollView = nil
         editorTextView = nil
+        editorUndoManager.removeAllActions()
 
-        if commit && !newText.isEmpty {
-            delegate?.canvasDidRenameNode(nodeId, text: newText)
+        if commit {
+            if newText.isEmpty {
+                if delegate?.canvasIsFreshEmptyNode(nodeId) == true {
+                    delegate?.canvasDidDiscardEmptyFreshNode(nodeId)
+                } else if !original.isEmpty {
+                    delegate?.canvasDidRejectEmptyRename()
+                }
+            } else if newText != original {
+                delegate?.canvasDidRenameNode(nodeId, text: newText)
+            }
         }
         window?.makeFirstResponder(self)
         needsDisplay = true
     }
 
+    private func editorFontSize(forDepth depth: Int) -> CGFloat {
+        max(12, (depth == 0 ? 21 : (depth == 1 ? 17 : 16)) * zoomScale)
+    }
+
+    /// Computes growing editor frame keeping the parent-facing edge anchored (S5-08).
+    private func computeEditorFrame(for node: MindmapNode, text: String) -> CGRect {
+        let baseRect = viewRect(for: node)
+        let depth = MindmapOperations.nodeDepth(in: document, nodeId: node.id)
+        let progress = MindmapOperations.taskProgress(in: document, for: node.id)
+        let estimated = LayoutEngine.estimateNodeSize(
+            text: text.isEmpty ? "Neuer Knoten" : text,
+            depth: depth,
+            hasTask: node.task != nil,
+            hasProgressPill: progress.total > 0
+        )
+        let targetW = max(baseRect.width + 8, max(160, CGFloat(estimated.width) * zoomScale + 12))
+        let targetH = max(baseRect.height + 6, max(38, CGFloat(estimated.height) * zoomScale + 8))
+
+        let x: CGFloat
+        if depth == 0 {
+            x = baseRect.midX - targetW / 2
+        } else if node.side == .left {
+            // Right edge faces parent -> grow leftward
+            x = baseRect.maxX - targetW
+        } else {
+            // Left edge faces parent -> grow rightward
+            x = baseRect.minX
+        }
+        // Top edge stays fixed -> grow downward
+        let y = baseRect.minY - 3
+        return CGRect(x: x, y: y, width: targetW, height: targetH)
+    }
+
     private func repositionInlineEditorIfNeeded() {
         guard let nodeId = editingNodeId,
               let node = document.nodes[nodeId],
-              let container = editorContainer else {
+              let container = editorContainer,
+              let tv = editorTextView else {
             return
         }
-        let rect = viewRect(for: node)
-        let editorWidth = max(rect.width + 8, 160)
-        let editorHeight = max(rect.height + 6, 38)
-        container.frame = CGRect(
-            x: rect.midX - editorWidth / 2,
-            y: rect.midY - editorHeight / 2,
-            width: editorWidth,
-            height: editorHeight
-        )
+        let depth = MindmapOperations.nodeDepth(in: document, nodeId: nodeId)
+        let weight: NSFont.Weight = depth == 0 ? .semibold : (depth == 1 ? .semibold : .regular)
+        tv.font = NSFont.systemFont(ofSize: editorFontSize(forDepth: depth), weight: weight)
+        container.frame = computeEditorFrame(for: node, text: tv.string)
     }
 
     /// Only for the open editor. Undo in the text never touches the map.
     func undoManager(for view: NSTextView) -> UndoManager? {
         return editorUndoManager
+    }
+
+    func textDidChange(_ notification: Notification) {
+        repositionInlineEditorIfNeeded()
+        editorTextView?.needsDisplay = true
     }
 
     func textDidEndEditing(_ notification: Notification) {
@@ -1480,11 +1804,36 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
 
 private final class InlineEditorTextView: NSTextView {
     var onCommit: (() -> Void)?
-    var onCancel: (() -> Void)?
+    var onEscape: (() -> Void)?
+    var onTab: ((_ isShift: Bool) -> Void)?
+    var placeholderText: String = ""
+    var placeholderColor: NSColor = .secondaryLabelColor
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        if string.isEmpty && !placeholderText.isEmpty {
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: font ?? NSFont.systemFont(ofSize: 16),
+                .foregroundColor: placeholderColor
+            ]
+            let inset = textContainerInset
+            let pad = textContainer?.lineFragmentPadding ?? 5
+            (placeholderText as NSString).draw(at: NSPoint(x: inset.width + pad, y: inset.height), withAttributes: attrs)
+        }
+    }
 
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { // Escape
-            onCancel?()
+        // Let IME / dead-key composition finish before interpreting Enter/Esc/Tab (runde-5 kleine Punkte).
+        if hasMarkedText() {
+            super.keyDown(with: event)
+            return
+        }
+        if event.keyCode == 53 { // Escape -> commit & keep selection
+            onEscape?()
+            return
+        }
+        if event.keyCode == 48 { // Tab -> commit & add child (Shift+Tab -> commit only)
+            onTab?(event.modifierFlags.contains(.shift))
             return
         }
         if event.keyCode == 36 || event.keyCode == 76 { // Return

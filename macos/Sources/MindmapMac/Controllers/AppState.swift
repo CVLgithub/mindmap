@@ -78,6 +78,10 @@ final class AppState {
     private(set) var currentDocument: MindmapDocument
     private(set) var history: UndoHistory<MindmapDocument>
     private(set) var selectedNodeId: String?
+    /// Last non-nil selection so pressing a key without selection restores it (DESIGN.md §6.4).
+    private(set) var lastSelectedNodeId: String?
+    /// Newly created empty node whose first text merges into its creation undo step (S5-08).
+    private(set) var freshlyCreatedNodeId: String?
     private(set) var saveStatus: SaveStatus = .demo
     /// Nil while a map is open.
     private(set) var placeholder: MapPlaceholder?
@@ -622,14 +626,14 @@ final class AppState {
         if let existing = mapSummaries.first(where: { $0.title == quickTitle }) {
             openMap(id: existing.id) { [weak self] in
                 guard let self = self else { return }
-                if let added = self.addChild(to: self.currentDocument.rootId, text: "Neue Notiz") {
+                if let added = self.addChild(to: self.currentDocument.rootId, text: "", markFresh: true) {
                     completion?(added)
                 }
             }
         } else {
             createNewMap(title: quickTitle) { [weak self] doc in
                 guard let self = self else { return }
-                if let added = self.addChild(to: doc.rootId, text: "Neue Notiz") {
+                if let added = self.addChild(to: doc.rootId, text: "", markFresh: true) {
                     completion?(added)
                 }
             }
@@ -769,11 +773,15 @@ final class AppState {
 
     func selectNode(_ nodeId: String?) {
         selectedNodeId = nodeId
+        if let id = nodeId { lastSelectedNodeId = id }
         notifyChange()
     }
 
     private func selectIfPresent(_ nodeId: String?) {
-        if let nodeId = nodeId, currentDocument.nodes[nodeId] != nil { selectedNodeId = nodeId }
+        if let nodeId = nodeId, currentDocument.nodes[nodeId] != nil {
+            selectedNodeId = nodeId
+            lastSelectedNodeId = nodeId
+        }
     }
 
     /// Called while the previous document is still there: last chance to hand over text being typed.
@@ -784,6 +792,7 @@ final class AppState {
         if doc.id != currentDocument.id { sendOpenChanges() }
         currentDocument = doc
         changeCount += 1
+        freshlyCreatedNodeId = nil
         if doc.id != Self.noDocument.id {
             placeholder = nil
             failedMapId = nil
@@ -793,62 +802,131 @@ final class AppState {
         if resetHistory {
             history.reset(to: doc)
             selectedNodeId = doc.rootId
+            lastSelectedNodeId = doc.rootId
         }
     }
 
-    func applyDocumentEdit(_ next: MindmapDocument, select newSelection: String? = nil) {
-        applyDocumentEdit(next, select: newSelection, extendingLastStep: false)
+    func applyDocumentEdit(
+        _ next: MindmapDocument,
+        select newSelection: String? = nil,
+        actionName: String? = nil
+    ) {
+        applyDocumentEdit(next, select: newSelection, extendingLastStep: false, actionName: actionName)
     }
 
-    private func applyDocumentEdit(_ next: MindmapDocument, select newSelection: String?, extendingLastStep: Bool) {
+    private func applyDocumentEdit(
+        _ next: MindmapDocument,
+        select newSelection: String?,
+        extendingLastStep: Bool,
+        actionName: String? = nil
+    ) {
         guard isMapOpen, next != currentDocument else { return }
-        if extendingLastStep { history.extendLastStep(to: next) } else { history.push(next) }
+        let beforeSel = selectedNodeId
+        let afterSel: String?
+        if let sel = newSelection {
+            afterSel = sel
+        } else if let sel = selectedNodeId, next.nodes[sel] == nil {
+            afterSel = next.rootId
+        } else {
+            afterSel = selectedNodeId
+        }
+
+        if extendingLastStep {
+            history.extendLastStep(to: next, actionName: actionName, selectionAfter: afterSel)
+        } else {
+            history.push(next, actionName: actionName, selectionBefore: beforeSel, selectionAfter: afterSel)
+        }
         currentDocument = next
         changeCount += 1
-        if let sel = newSelection {
-            selectedNodeId = sel
-        } else if let sel = selectedNodeId, next.nodes[sel] == nil {
-            selectedNodeId = next.rootId
-        }
+        selectedNodeId = afterSel
+        if let id = afterSel { lastSelectedNodeId = id }
         saveCurrentDocument()
         notifyChange()
     }
 
     @discardableResult
-    func addChild(to parentId: String, text: String = "Neuer Knoten") -> String? {
+    func addChild(to parentId: String, text: String = "", markFresh: Bool = true) -> String? {
         guard isMapOpen, let result = MindmapOperations.addChild(in: currentDocument, parentId: parentId, text: text) else {
             return nil
         }
-        applyDocumentEdit(result.document, select: result.newNodeId)
+        freshlyCreatedNodeId = nil
+        applyDocumentEdit(result.document, select: result.newNodeId, actionName: "Knoten anlegen")
+        if markFresh && text.isEmpty { freshlyCreatedNodeId = result.newNodeId }
         return result.newNodeId
     }
 
     @discardableResult
-    func addSibling(of nodeId: String, before: Bool = false, text: String = "Neuer Knoten") -> String? {
+    func addSibling(of nodeId: String, before: Bool = false, text: String = "", markFresh: Bool = true) -> String? {
         guard isMapOpen, let result = MindmapOperations.addSibling(in: currentDocument, siblingId: nodeId, before: before, text: text) else {
             return nil
         }
-        applyDocumentEdit(result.document, select: result.newNodeId)
+        freshlyCreatedNodeId = nil
+        applyDocumentEdit(result.document, select: result.newNodeId, actionName: "Knoten anlegen")
+        if markFresh && text.isEmpty { freshlyCreatedNodeId = result.newNodeId }
         return result.newNodeId
     }
 
+    func isFreshEmptyNode(_ nodeId: String) -> Bool {
+        guard freshlyCreatedNodeId == nodeId, let node = currentDocument.nodes[nodeId] else { return false }
+        let hasLinks = currentDocument.crossLinks.contains { $0.fromId == nodeId || $0.toId == nodeId }
+        return node.childIds.isEmpty
+            && (node.note?.isEmpty != false)
+            && node.attachments.isEmpty
+            && node.paperlessLinks.isEmpty
+            && !hasLinks
+    }
+
+    /// Removes a freshly created empty node without leaving an undo step (DESIGN.md §6.4, S5-08).
+    func discardFreshEmptyNode(_ nodeId: String) {
+        guard isFreshEmptyNode(nodeId) else { return }
+        freshlyCreatedNodeId = nil
+        if let reverted = history.discardLastStep() {
+            currentDocument = reverted.value
+            changeCount += 1
+            if let prev = reverted.selection, currentDocument.nodes[prev] != nil {
+                selectedNodeId = prev
+                lastSelectedNodeId = prev
+            } else {
+                selectedNodeId = currentDocument.rootId
+                lastSelectedNodeId = currentDocument.rootId
+            }
+            saveCurrentDocument()
+            notifyChange()
+        } else {
+            let res = MindmapOperations.deleteNode(in: currentDocument, nodeId: nodeId)
+            currentDocument = res.document
+            history.replaceCurrent(res.document)
+            selectedNodeId = res.nextSelectionId
+            saveCurrentDocument()
+            notifyChange()
+        }
+    }
+
     func renameNode(_ nodeId: String, text: String) {
-        // Editors also report text that was only looked at.
+        let wasFresh = (freshlyCreatedNodeId == nodeId)
+        freshlyCreatedNodeId = nil
         guard currentDocument.nodes[nodeId]?.text != text else { return }
         let next = MindmapOperations.renameNode(in: currentDocument, nodeId: nodeId, text: text)
-        applyDocumentEdit(next)
+        applyDocumentEdit(
+            next,
+            select: nil,
+            extendingLastStep: wasFresh,
+            actionName: wasFresh ? "Knoten anlegen" : "Umbenennen"
+        )
     }
 
     func renameCurrentMap(title: String) {
         guard title != currentDocument.title else { return }
+        freshlyCreatedNodeId = nil
         let next = MindmapOperations.renameMap(in: currentDocument, title: title)
-        applyDocumentEdit(next)
+        applyDocumentEdit(next, actionName: "Mindmap umbenennen")
     }
 
     func deleteNode(_ nodeId: String) {
+        freshlyCreatedNodeId = nil
         let result = MindmapOperations.deleteNode(in: currentDocument, nodeId: nodeId)
         guard result.deletedCount > 0 else { return }
-        applyDocumentEdit(result.document, select: result.nextSelectionId)
+        applyDocumentEdit(result.document, select: result.nextSelectionId, actionName: "Löschen")
         if result.deletedCount > 1 {
             let childrenCount = result.deletedCount - 1
             postUndoToast(message: "Knoten und \(childrenCount) Unterknoten gelöscht")
@@ -856,26 +934,31 @@ final class AppState {
     }
 
     func moveNode(_ nodeId: String, toParentId newParentId: String) -> Bool {
+        freshlyCreatedNodeId = nil
         guard let next = MindmapOperations.moveNode(in: currentDocument, nodeId: nodeId, toParentId: newParentId) else {
             return false
         }
-        applyDocumentEdit(next, select: nodeId)
+        applyDocumentEdit(next, select: nodeId, actionName: "Verschieben")
         return true
     }
 
     func toggleCollapse(_ nodeId: String) {
+        freshlyCreatedNodeId = nil
+        let wasCollapsed = currentDocument.nodes[nodeId]?.collapsed == true
         let next = MindmapOperations.toggleCollapse(in: currentDocument, nodeId: nodeId)
-        applyDocumentEdit(next)
+        applyDocumentEdit(next, actionName: wasCollapsed ? "Ausklappen" : "Einklappen")
     }
 
     func setCollapsed(_ nodeId: String, collapsed: Bool) {
+        freshlyCreatedNodeId = nil
         let next = MindmapOperations.setCollapsed(in: currentDocument, nodeId: nodeId, collapsed: collapsed)
-        applyDocumentEdit(next)
+        applyDocumentEdit(next, actionName: collapsed ? "Einklappen" : "Ausklappen")
     }
 
     func setNodeColor(_ nodeId: String, color: NodeColorId?) {
+        freshlyCreatedNodeId = nil
         let next = MindmapOperations.setNodeColor(in: currentDocument, nodeId: nodeId, color: color)
-        applyDocumentEdit(next)
+        applyDocumentEdit(next, actionName: "Farbe")
     }
 
     /// The step the note is being typed into. Every letter is saved, but only a pause of two seconds,
@@ -883,12 +966,13 @@ final class AppState {
     private var noteStep: (nodeId: String, change: Int, at: Date)?
 
     func setNodeNote(_ nodeId: String, note: String?) {
+        freshlyCreatedNodeId = nil
         let next = MindmapOperations.setNodeNote(in: currentDocument, nodeId: nodeId, note: note)
         guard next.nodes[nodeId]?.note != currentDocument.nodes[nodeId]?.note else { return }
         let continues = noteStep.map {
             $0.nodeId == nodeId && $0.change == changeCount && Date().timeIntervalSince($0.at) < 2
         } ?? false
-        applyDocumentEdit(next, select: nil, extendingLastStep: continues)
+        applyDocumentEdit(next, select: nil, extendingLastStep: continues, actionName: "Notiz")
         noteStep = (nodeId, changeCount, Date())
     }
 
@@ -897,30 +981,37 @@ final class AppState {
     }
 
     func toggleNodeTask(_ nodeId: String) {
+        freshlyCreatedNodeId = nil
         let next = MindmapOperations.toggleNodeTask(in: currentDocument, nodeId: nodeId)
-        applyDocumentEdit(next)
+        applyDocumentEdit(next, actionName: "Aufgabe")
     }
 
     func toggleTaskChecked(_ nodeId: String) {
+        freshlyCreatedNodeId = nil
         let next = MindmapOperations.toggleTaskChecked(in: currentDocument, nodeId: nodeId)
-        applyDocumentEdit(next)
+        applyDocumentEdit(next, actionName: "Erledigt")
     }
 
     func addCrossLink(from fromId: String, to toId: String, label: String = "") {
+        freshlyCreatedNodeId = nil
         guard let res = MindmapOperations.addCrossLink(in: currentDocument, fromId: fromId, toId: toId, label: label) else {
             return
         }
-        applyDocumentEdit(res.document)
+        applyDocumentEdit(res.document, actionName: "Verbindung")
     }
 
     func updateCrossLink(id linkId: String, label: String, color: NodeColorId? = nil) {
+        freshlyCreatedNodeId = nil
         let next = MindmapOperations.updateCrossLink(in: currentDocument, linkId: linkId, label: label, color: color)
-        applyDocumentEdit(next)
+        applyDocumentEdit(next, actionName: "Verbindung")
     }
 
     func removeCrossLink(id linkId: String) {
+        freshlyCreatedNodeId = nil
         let next = MindmapOperations.removeCrossLink(in: currentDocument, linkId: linkId)
-        applyDocumentEdit(next)
+        guard next != currentDocument else { return }
+        applyDocumentEdit(next, actionName: "Verbindung entfernen")
+        postUndoToast(message: "Querverbindung entfernt")
     }
 
     // MARK: - Etappe 3: Attachments (Images & Editable SVG Sketches)
@@ -1290,22 +1381,32 @@ final class AppState {
     }
 
     func undo() {
-        guard let previous = history.undo() else { return }
+        freshlyCreatedNodeId = nil
+        guard let step = history.undoWithSelection() else { return }
         changeCount += 1
-        currentDocument = previous
-        if let sel = selectedNodeId, previous.nodes[sel] == nil {
-            selectedNodeId = previous.rootId
+        currentDocument = step.value
+        if let sel = step.selection, step.value.nodes[sel] != nil {
+            selectedNodeId = sel
+            lastSelectedNodeId = sel
+        } else if let sel = selectedNodeId, step.value.nodes[sel] == nil {
+            selectedNodeId = step.value.rootId
+            lastSelectedNodeId = step.value.rootId
         }
         saveCurrentDocument()
         notifyChange()
     }
 
     func redo() {
-        guard let next = history.redo() else { return }
+        freshlyCreatedNodeId = nil
+        guard let step = history.redoWithSelection() else { return }
         changeCount += 1
-        currentDocument = next
-        if let sel = selectedNodeId, next.nodes[sel] == nil {
-            selectedNodeId = next.rootId
+        currentDocument = step.value
+        if let sel = step.selection, step.value.nodes[sel] != nil {
+            selectedNodeId = sel
+            lastSelectedNodeId = sel
+        } else if let sel = selectedNodeId, step.value.nodes[sel] == nil {
+            selectedNodeId = step.value.rootId
+            lastSelectedNodeId = step.value.rootId
         }
         saveCurrentDocument()
         notifyChange()
