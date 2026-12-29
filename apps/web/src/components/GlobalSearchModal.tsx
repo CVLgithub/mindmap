@@ -9,7 +9,6 @@ import { useActiveRow } from './useActiveRow';
 import { IconClose, IconSearch } from './Icons';
 
 interface GlobalSearchModalProps {
-  open: boolean;
   initialQuery?: string;
   onSelectResult: (mapId: string, nodeId: string) => void;
   onClose: () => void;
@@ -51,12 +50,12 @@ function HighlightedSnippet({
   );
 }
 
+/** Render it only while it is open: every opening starts fresh. */
 export function GlobalSearchModal({
-  open,
   initialQuery = '',
   onSelectResult,
   onClose,
-}: GlobalSearchModalProps): React.ReactElement | null {
+}: GlobalSearchModalProps): React.ReactElement {
   const [query, setQuery] = useState(initialQuery);
   const [results, setResults] = useState<GlobalSearchResultItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -72,15 +71,10 @@ export function GlobalSearchModal({
   const { active, setActive, listRef, onKeyDown } = useActiveRow(results.length, pick);
 
   useEffect(() => {
-    if (!open) return;
-    setQuery(initialQuery);
-    setActive(0);
-    setError(null);    return () => {
-    };
-  }, [open, initialQuery]);
+    inputRef.current?.select();
+  }, []);
 
   useEffect(() => {
-    if (!open) return;
     const trimmed = query.trim();
     if (!trimmed) {
       setResults([]);
@@ -114,9 +108,7 @@ export function GlobalSearchModal({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open, query]);
-
-  if (!open) return null;
+  }, [query]);
 
   return (
     <DialogShell

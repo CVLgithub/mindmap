@@ -1909,22 +1909,18 @@ export function App(): React.ReactElement {
               />
 
               {/* Etappe 4: Paperless-ngx Document Linker */}
-              <PaperlessLinkModal
-                open={paperlessNodeId !== null}
-                existingIds={
-                  paperlessNodeId
-                    ? (activeDoc.nodes[paperlessNodeId]?.paperlessLinks.map(
-                        (l) => l.documentId,
-                      ) ?? [])
-                    : []
-                }
-                onSelectDocument={(link) => {
-                  if (!paperlessNodeId) return;
-                  session.addNodePaperlessLink(paperlessNodeId, link);
-                  showToast('Dokument verknüpft');
-                }}
-                onClose={() => setPaperlessNodeId(null)}
-              />
+              {paperlessNodeId !== null && (
+                <PaperlessLinkModal
+                  existingIds={
+                    activeDoc.nodes[paperlessNodeId]?.paperlessLinks.map((l) => l.documentId) ?? []
+                  }
+                  onSelectDocument={(link) => {
+                    session.addNodePaperlessLink(paperlessNodeId, link);
+                    showToast('Dokument verknüpft');
+                  }}
+                  onClose={() => setPaperlessNodeId(null)}
+                />
+              )}
 
               {/* Etappe 5: History Versions Modal */}
               <HistoryModal
@@ -2016,19 +2012,20 @@ export function App(): React.ReactElement {
       )}
 
       {/* Etappe 5: Global Search across all mindmaps */}
-      <GlobalSearchModal
-        open={globalSearchOpen}
-        initialQuery={globalSearchInitialQuery}
-        onSelectResult={(mapId, nodeId) => {
-          if (activeDoc?.id === mapId && view === 'map') {
-            commitActiveEditIfAny();
-            revealNode(nodeId);
-          } else {
-            void handleOpenMap(mapId, { selectNodeId: nodeId });
-          }
-        }}
-        onClose={() => setGlobalSearchOpen(false)}
-      />
+      {globalSearchOpen && (
+        <GlobalSearchModal
+          initialQuery={globalSearchInitialQuery}
+          onSelectResult={(mapId, nodeId) => {
+            if (activeDoc?.id === mapId && view === 'map') {
+              commitActiveEditIfAny();
+              revealNode(nodeId);
+            } else {
+              void handleOpenMap(mapId, { selectNodeId: nodeId });
+            }
+          }}
+          onClose={() => setGlobalSearchOpen(false)}
+        />
+      )}
 
       {/* Etappe 5: Import & Export Modal */}
       <ImportExportModal

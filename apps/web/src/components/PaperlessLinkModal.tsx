@@ -11,22 +11,21 @@ import { useActiveRow } from './useActiveRow';
 import { IconClose, IconDocument, IconSearch } from './Icons';
 
 interface PaperlessLinkModalProps {
-  open: boolean;
   existingIds: number[];
   onSelectDocument: (link: PaperlessLink) => void;
   onClose: () => void;
 }
 
+/** Render it only while it is open: every opening starts fresh. */
 export function PaperlessLinkModal({
-  open,
   existingIds,
   onSelectDocument,
   onClose,
-}: PaperlessLinkModalProps): React.ReactElement | null {
+}: PaperlessLinkModalProps): React.ReactElement {
   const [status, setStatus] = useState<PaperlessStatusResponse | null>(null);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<PaperlessSearchItem[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
@@ -45,42 +44,21 @@ export function PaperlessLinkModal({
   const { active, setActive, listRef, onKeyDown } = useActiveRow(results.length, pick, isLinked);
 
   useEffect(() => {
-    if (!open) return;
     let cancelled = false;
-    setQuery('');
-    setResults([]);
-    setErrorMsg(null);
-    setLoading(true);
-
     void getPaperlessStatus()
-      .then((st) => {
+      .catch(() => ({ configured: false, reachable: false, baseUrl: 'https://paperless.pi' }))
+      .then((next) => {
         if (cancelled) return;
-        setStatus(st);
-        if (st.configured && st.reachable) {
-          return searchPaperless('').then((res) => {
-            if (cancelled) return;
-            setResults(res.results);
-            if (!res.reachable && res.error) {
-              setErrorMsg(res.error);
-            }
-          });
-        }
-        return undefined;
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setStatus({ configured: false, reachable: false, baseUrl: 'https://paperless.pi' });
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
+        setStatus(next);
+        if (!next.configured || !next.reachable) setLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [open]);
+  }, []);
 
   useEffect(() => {
-    if (!open || !status || !status.configured || !status.reachable) return;
+    if (!status?.configured || !status.reachable) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
       setLoading(true);
@@ -101,14 +79,12 @@ export function PaperlessLinkModal({
         .finally(() => {
           if (!cancelled) setLoading(false);
         });
-    }, 260);
+    }, query ? 260 : 0);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open, query, status]);
-
-  if (!open) return null;
+  }, [query, status]);
 
   const unavailable = status !== null && (!status.configured || !status.reachable);
 

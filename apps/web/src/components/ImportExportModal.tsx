@@ -38,7 +38,9 @@ export function ImportExportModal({
     setTab(activeDoc ? 'export' : 'import');
     setError(null);
     setBusy(null);
-  }, [open, activeDoc, onClose]);
+    // Only when it opens: a save in the background must not switch the tab
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   if (!open) return null;
 

@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useRef } from 'react';
 import { nextTabStop, pushDialog } from '../utils/dialogStack';
 
 const IGNORE_INPUT_MS = 400;
@@ -89,6 +89,11 @@ export function DialogShell(props: DialogShellProps): React.ReactElement {
       }
     };
   }, []);
+
+  // The element with the focus may be gone, e.g. a search field replaced by a message
+  useEffect(() => {
+    if (document.activeElement === document.body) dialogRef.current?.focus({ preventScroll: true });
+  });
 
   const { className, scrimClassName = '', role = 'dialog', onClose, onEnter, children } = props;
   const { canClose = true, closeOnScrim = !onEnter } = props;
