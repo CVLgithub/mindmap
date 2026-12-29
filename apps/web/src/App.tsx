@@ -237,11 +237,16 @@ export function App(): React.ReactElement {
   // Same as editingNodeId, but current within one event: "commit, then add a node" runs before React
   // renders again, and the state would still name the node that was just committed.
   const editingNodeIdRef = useRef<string | null>(null);
+  const focusAfterEditRafRef = useRef<number | null>(null);
   // Set while a node created without text is edited for the first time
   const newNodeRef = useRef<{ previousId: string | null; keepEmpty: boolean } | null>(null);
   const spaceTapRef = useRef(new SpaceTap());
 
   const beginEdit = useCallback((nodeId: string, draft: string, keepDraft = false) => {
+    if (focusAfterEditRafRef.current !== null) {
+      window.cancelAnimationFrame(focusAfterEditRafRef.current);
+      focusAfterEditRafRef.current = null;
+    }
     editingNodeIdRef.current = nodeId;
     newNodeRef.current = null;
     editDraftRef.current = draft;
@@ -282,8 +287,25 @@ export function App(): React.ReactElement {
     setEditingInitialText(null);
     setEditingDraft('');
     setDesktopFormulaBarOpen(false);
+    if (focusAfterEditRafRef.current !== null) {
+      window.cancelAnimationFrame(focusAfterEditRafRef.current);
+      focusAfterEditRafRef.current = null;
+    }
     if (wasInMapEditor || active === document.body) {
-      window.requestAnimationFrame(() => focusActiveMapView());
+      focusAfterEditRafRef.current = window.requestAnimationFrame(() => {
+        focusAfterEditRafRef.current = null;
+        if (editingNodeIdRef.current !== null || isDialogOpen()) return;
+        const cur = document.activeElement;
+        const inOtherField =
+          cur instanceof Element &&
+          cur.matches('input, textarea, select, [contenteditable="true"]');
+        if (
+          !inOtherField &&
+          (!cur || cur === document.body || cur.closest('.mm-canvas, .mm-outline-page'))
+        ) {
+          focusActiveMapView();
+        }
+      });
     }
   }, []);
 
