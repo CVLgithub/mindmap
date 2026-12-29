@@ -22,6 +22,7 @@ import {
 
 export const HISTORY_LIMIT = 20;
 export const MAX_ASSET_BYTES = 15 * 1024 * 1024; // 15 MiB
+export const ASSET_TOO_LARGE_MESSAGE = 'Die Datei ist größer als 15 MB.';
 
 const TRASH_DIR_NAME = '.trash';
 const TRASH_META_FILE = '.trash-meta.json';
@@ -826,8 +827,12 @@ export class FileSystemStorage {
     const normalizedMime = input.mimeType.split(';')[0]!.trim().toLowerCase();
     const ext = MIME_TO_EXT[normalizedMime];
     if (!ext) {
+      // Browsers do not always know the type of an HEIC file. These messages are shown to the user
+      const heic = /hei[cf]/.test(normalizedMime) || /\.hei[cf]$/i.test(input.filename ?? '');
       throw new ValidationError(
-        `Unsupported asset MIME type "${input.mimeType}". Allowed: ${Object.keys(MIME_TO_EXT).join(', ')}.`,
+        heic
+          ? 'HEIC wird nicht unterstützt. Bitte als JPEG sichern.'
+          : 'Dieses Format wird nicht unterstützt. Möglich sind PNG, JPEG, WebP, GIF und SVG.',
       );
     }
 
@@ -844,7 +849,7 @@ export class FileSystemStorage {
     }
 
     if (input.buffer.byteLength > MAX_ASSET_BYTES) {
-      throw new ValidationError(`Asset exceeds maximum size of ${MAX_ASSET_BYTES} bytes.`);
+      throw new ValidationError(ASSET_TOO_LARGE_MESSAGE);
     }
 
     if (normalizedMime === 'image/svg+xml') {
@@ -910,7 +915,7 @@ export class FileSystemStorage {
     }
 
     if (buffer.byteLength > MAX_ASSET_BYTES) {
-      throw new ValidationError(`Asset exceeds maximum size of ${MAX_ASSET_BYTES} bytes.`);
+      throw new ValidationError(ASSET_TOO_LARGE_MESSAGE);
     }
 
     assertValidSvgBuffer(buffer);

@@ -21,7 +21,7 @@ import {
 } from './errors.js';
 import { PaperlessClient, type PaperlessConfig } from './paperless.js';
 import { SearchIndex } from './searchIndex.js';
-import { FileSystemStorage, MAX_ASSET_BYTES } from './storage.js';
+import { ASSET_TOO_LARGE_MESSAGE, FileSystemStorage, MAX_ASSET_BYTES } from './storage.js';
 
 export interface BuildAppOptions {
   dataDir: string;
@@ -132,6 +132,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
         error: error.code,
         message: error.message,
       });
+    }
+
+    if ((error as { code?: unknown }).code === 'FST_REQ_FILE_TOO_LARGE') {
+      return reply.code(413).send({ error: 'file_too_large', message: ASSET_TOO_LARGE_MESSAGE });
     }
 
     const statusCode =

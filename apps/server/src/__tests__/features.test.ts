@@ -145,6 +145,36 @@ describe('Etappe 3–5 Server Features (Assets, Paperless, Search, ZIP, History 
     });
   });
 
+  it('explains in German why an image is not accepted', async () => {
+    const app = await buildApp({ dataDir: tmpDir });
+    try {
+      await app.inject({ method: 'POST', url: '/api/maps', payload: { id: 'fotos', title: 'Fotos' } });
+      const upload = async (filename: string, mimeType: string, bytes = Buffer.from('x')) => {
+        const boundary = '----MindmapTestBoundary7MA4YWxkTrZu0gW';
+        const res = await app.inject({
+          method: 'POST',
+          url: '/api/maps/fotos/assets',
+          headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
+          payload: createMultipartBody(boundary, filename, mimeType, bytes, {}),
+        });
+        return [res.statusCode, res.json().message];
+      };
+      const heic = [400, 'HEIC wird nicht unterstützt. Bitte als JPEG sichern.'];
+      expect(await upload('IMG_0001.HEIC', 'image/heic')).toEqual(heic);
+      expect(await upload('IMG_0001.heif', 'application/octet-stream')).toEqual(heic);
+      expect(await upload('scan.tiff', 'image/tiff')).toEqual([
+        400,
+        'Dieses Format wird nicht unterstützt. Möglich sind PNG, JPEG, WebP, GIF und SVG.',
+      ]);
+      expect(await upload('gross.png', 'image/png', Buffer.alloc(15 * 1024 * 1024 + 1))).toEqual([
+        413,
+        'Die Datei ist größer als 15 MB.',
+      ]);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('uploads images via multipart, saves & updates SVG sketches, serves headers, blocks traversal, and deletes assets', async () => {
     const app = await buildApp({ dataDir: tmpDir });
     try {
