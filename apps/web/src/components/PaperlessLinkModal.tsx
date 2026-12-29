@@ -91,6 +91,7 @@ export function PaperlessLinkModal({
   return (
     <DialogShell
       className="mm-modal-lg"
+      scrimClassName="mm-scrim--search"
       labelledBy="mm-paperless-title"
       initialFocus={inputRef}
       onClose={onClose}

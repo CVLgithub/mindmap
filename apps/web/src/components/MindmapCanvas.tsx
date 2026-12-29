@@ -107,6 +107,8 @@ export interface MindmapCanvasProps {
   /** Images on their way to the server, by node. */
   uploads: ReadonlyMap<string, ImageUpload[]>;
   onOpenAttachment: (nodeId: string, attachment: NodeAttachment) => void;
+  /** On the iPhone, elsewhere the note is in the inspector. */
+  onOpenNote?: (nodeId: string) => void;
   onNodeContextMenu: (nodeId: string, x: number, y: number) => void;
   onMeasuredSizes: (updates: Array<{ id: string; size: Size }>) => void;
   onZoomChange: (zoom: number) => void;
@@ -245,6 +247,8 @@ interface NodeCardProps {
   onToggleChecked: (nodeId: string) => void;
   onToggleCollapse: (nodeId: string) => void;
   onOpenAttachment: (nodeId: string, attachment: NodeAttachment) => void;
+  /** On the iPhone, elsewhere the note is in the inspector. */
+  onOpenNote?: (nodeId: string) => void;
   onCommitEdit: (nodeId: string, text: string) => void;
   onSaveDraft: (nodeId: string, text: string) => void;
   onAddChild: (parentId: string) => void;
@@ -254,6 +258,30 @@ interface NodeCardProps {
   registerEditorActions: (
     actions: { insertSnippet: (snippet: FormulaSnippet) => void } | null,
   ) => void;
+}
+
+function NoteIcon({ onOpen }: { onOpen?: () => void }): React.ReactElement {
+  if (!onOpen) {
+    return (
+      <span className="mm-node-note-icon" title="Notiz vorhanden" aria-label="Notiz vorhanden">
+        <IconNote size={13} />
+      </span>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className="mm-node-note-icon"
+      aria-label="Notiz öffnen"
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation();
+        onOpen();
+      }}
+    >
+      <IconNote size={13} />
+    </button>
+  );
 }
 
 const NodeCard = React.memo(function NodeCard({
@@ -277,6 +305,7 @@ const NodeCard = React.memo(function NodeCard({
   onToggleChecked,
   onToggleCollapse,
   onOpenAttachment,
+  onOpenNote,
   onCommitEdit,
   onSaveDraft,
   onAddChild,
@@ -502,9 +531,7 @@ const NodeCard = React.memo(function NodeCard({
         </div>
 
         {node.note && node.note.trim().length > 0 && (
-          <span className="mm-node-note-icon" title="Notiz vorhanden" aria-label="Notiz vorhanden">
-            <IconNote size={13} />
-          </span>
+          <NoteIcon onOpen={onOpenNote && (() => onOpenNote(node.id))} />
         )}
 
         {progress.total > 0 && (
@@ -625,6 +652,7 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
       onSelectLink,
       uploads,
       onOpenAttachment,
+      onOpenNote,
       onNodeContextMenu,
       onMeasuredSizes,
       onZoomChange,
@@ -706,15 +734,20 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
       [onInteractingChange],
     );
 
+    const searchingRef = useRef(false);
+    searchingRef.current = activeSearchMatchId !== null;
+
     // Compute visible safe insets accounting for sidebar, inspector, topbar & actionbar
     const getCanvasInsets = useCallback(() => {
       if (isMobile) {
         const safe = safeArea();
+        const keyboard = isKeyboardOpen() ? window.innerHeight - visibleBottom() : 0;
         return {
           left: safe.left + 20,
           right: safe.right + 20,
-          top: safe.top + 76,
-          bottom: safe.bottom + 96,
+          // Topbar, and the search field below it
+          top: safe.top + (searchingRef.current ? 118 : 76),
+          bottom: Math.max(safe.bottom + 96, keyboard + 20),
         };
       }
       return {
@@ -1904,6 +1937,7 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
                 onToggleChecked={onToggleChecked}
                 onToggleCollapse={onToggleCollapse}
                 onOpenAttachment={onOpenAttachment}
+                onOpenNote={onOpenNote}
                 onCommitEdit={onCommitEdit}
                 onSaveDraft={onSaveDraft}
                 onAddChild={onAddChild}

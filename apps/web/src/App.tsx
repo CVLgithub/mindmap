@@ -76,6 +76,7 @@ import {
 import { OutlineView, type OutlineViewHandle } from './components/OutlineView';
 import { MobileActionBar } from './components/MobileActionBar';
 import { MobileEditorBar } from './components/MobileEditorBar';
+import { NoteSheet } from './components/NoteSheet';
 import { FormulaToolbar } from './components/FormulaToolbar';
 import { FormulaLivePreview } from './components/RichNodeText';
 import { hasUnescapedDollar } from './utils/math';
@@ -335,12 +336,13 @@ export function App(): React.ReactElement {
       if (undoToastId !== null) setToast((prev) => (prev?.id === undoToastId ? null : prev));
     },
     onNewerLoaded: () => showToast('Neuere Fassung geladen'),
-    isEditing: () => editingNodeIdRef.current !== null,
+    isEditing: () => editingNodeIdRef.current !== null || noteDraftRef.current !== null,
     onHide: () => {
       // The editor stays open, the text must not depend on the page coming back
       if (editingNodeIdRef.current) {
         session.saveNodeDraft(editingNodeIdRef.current, editDraftRef.current);
       }
+      saveNoteRef.current();
     },
   });
 
@@ -378,6 +380,41 @@ export function App(): React.ReactElement {
     const nodeId = editingNodeIdRef.current;
     return nodeId === null || handleCommitEdit(nodeId, editDraftRef.current);
   }, [handleCommitEdit]);
+
+  // ---------- Note of a node on the iPhone (DESIGN.md §5.2) ----------
+  const [noteNodeId, setNoteNodeId] = useState<string | null>(null);
+  /** Set while the sheet is open. */
+  const noteDraftRef = useRef<{ nodeId: string; text: string } | null>(null);
+
+  /** Saves what was written, as one undo step. */
+  const saveNote = () => {
+    const draft = noteDraftRef.current;
+    const node = draft && session.doc?.nodes[draft.nodeId];
+    if (draft && node && (node.note ?? '') !== draft.text) {
+      session.setNodeNoteText(draft.nodeId, draft.text);
+    }
+  };
+  const saveNoteRef = useRef(saveNote);
+  saveNoteRef.current = saveNote;
+
+  const closeNote = useCallback(() => {
+    saveNoteRef.current();
+    noteDraftRef.current = null;
+    setNoteNodeId(null);
+  }, []);
+
+  const noteDoc = session.doc;
+  const openNote = useCallback(
+    (nodeId: string) => {
+      const text = noteDoc?.nodes[nodeId]?.note ?? '';
+      const keyboard = text.trim() ? null : holdKeyboard();
+      noteDraftRef.current = { nodeId, text };
+      setSelectedNodeId(nodeId);
+      setNoteNodeId(nodeId);
+      if (keyboard) window.setTimeout(keyboard.release, KEYBOARD_HANDOVER_MS);
+    },
+    [noteDoc],
+  );
 
   // Track viewport resize
   useEffect(() => {
@@ -468,6 +505,7 @@ export function App(): React.ReactElement {
   /** Before another page or map is shown: finishes what is being written, closes what is about the map. */
   const leavePage = useCallback((): number => {
     commitActiveEditIfAny();
+    closeNote();
     // The title is saved when its field loses the focus
     const field = document.activeElement;
     if (field instanceof HTMLElement && field.matches('.mm-topbar-title-input')) field.blur();
@@ -480,7 +518,7 @@ export function App(): React.ReactElement {
     setPaperlessNodeId(null);
     setHistoryOpen(false);
     return ++navigationRef.current;
-  }, [commitActiveEditIfAny]);
+  }, [closeNote, commitActiveEditIfAny]);
 
   const enterMap = useCallback((mapId: string) => {
     setView('map');
@@ -1658,6 +1696,7 @@ export function App(): React.ReactElement {
                   onOpenAttachment={(nodeId, attachment) =>
                     setLightboxState({ nodeId, attachment })
                   }
+                  onOpenNote={isMobile ? openNote : undefined}
                   onNodeContextMenu={(nodeId, x, y) => {
                     setSelectedNodeId(nodeId);
                     setContextMenu({ nodeId, x, y });
@@ -1960,6 +1999,9 @@ export function App(): React.ReactElement {
                   }
                   onOutdent={moveSelectedTo(outdentTarget)}
                   onIndent={moveSelectedTo(indentTarget)}
+                  onOpenNote={() => {
+                    if (selectedNode) openNote(selectedNode.id);
+                  }}
                   onPickImage={() => {
                     if (selectedNode) triggerImagePicker(selectedNode.id, false);
                   }}
@@ -2000,6 +2042,17 @@ export function App(): React.ReactElement {
                     if (editingNodeId) session.toggleNodeTaskFlag(editingNodeId);
                   }}
                   onDone={() => commitActiveEditIfAny()}
+                />
+              )}
+
+              {noteNodeId !== null && activeDoc.nodes[noteNodeId] && (
+                <NoteSheet
+                  nodeText={activeDoc.nodes[noteNodeId].text}
+                  initialText={activeDoc.nodes[noteNodeId].note ?? ''}
+                  onDraftChange={(text) => {
+                    noteDraftRef.current = { nodeId: noteNodeId, text };
+                  }}
+                  onClose={closeNote}
                 />
               )}
 

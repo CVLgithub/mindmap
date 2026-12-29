@@ -19,6 +19,7 @@ import {
   IconIndent,
   IconLink,
   IconMore,
+  IconNote,
   IconOutdent,
   IconPlus,
   IconRedo,
@@ -26,7 +27,7 @@ import {
   IconTrash,
   IconUndo,
 } from './Icons';
-import { DialogShell } from './DialogShell';
+import { Sheet } from './Sheet';
 
 interface MobileActionBarProps {
   visible: boolean;
@@ -47,6 +48,7 @@ interface MobileActionBarProps {
   onToggleCollapse: () => void;
   /** Not in the outline, where there is nothing to connect to. */
   onStartConnect?: () => void;
+  onOpenNote: () => void;
   onPickImage: () => void;
   onPickCamera: () => void;
   onDrawSketch: () => void;
@@ -79,6 +81,7 @@ export function MobileActionBar({
   onSetColor,
   onToggleCollapse,
   onStartConnect,
+  onOpenNote,
   onPickImage,
   onPickCamera,
   onDrawSketch,
@@ -241,14 +244,7 @@ export function MobileActionBar({
 
       {/* Sheet "Knoten" from "Mehr" (DESIGN.md §5.2) */}
       {sheetOpen && selectedNode && (
-        <DialogShell
-          className="mm-sheet"
-          label="Knoten-Optionen"
-          scrimClassName="mm-scrim--sheet"
-          onClose={() => setSheetOpen(false)}
-        >
-          <div className="mm-sheet-handle" aria-hidden="true" />
-
+        <Sheet label="Knoten-Optionen" onClose={() => setSheetOpen(false)}>
           {!isRootSelected && (
             <div className="mm-sheet-section">
               <div className="mm-sheet-label">Astfarbe</div>
@@ -368,6 +364,18 @@ export function MobileActionBar({
               </span>
             </button>
 
+            <button
+              type="button"
+              className="mm-sheet-row"
+              onClick={() => {
+                setSheetOpen(false);
+                onOpenNote();
+              }}
+            >
+              <IconNote size={20} />
+              <span>{selectedNode.note?.trim() ? 'Notiz' : 'Notiz hinzufügen'}</span>
+            </button>
+
             <div className="mm-menu-divider" />
 
             <button
@@ -449,7 +457,7 @@ export function MobileActionBar({
               </>
             )}
           </div>
-        </DialogShell>
+        </Sheet>
       )}
     </>
   );

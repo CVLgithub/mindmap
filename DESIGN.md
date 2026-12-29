@@ -583,7 +583,11 @@ Mit gewähltem Knoten:
 
 Trennlinie zwischen Undo/Redo und Knotenaktionen: 1 px × 28 px, `--mm-glass-divider`, 4 px Rand. Breite gesamt: 6 + 40 + 2 + 40 + 9 + 5 × 44 + 4 × 2 + 6 = 331 px → mittig in 359 px.
 
-Sheet „Knoten“ (aus „Mehr“, Glas `sheet`, Radius 28 oben, Griff 36 × 5 px): oben die 8 Farbtupfer in einer Reihe (je 32 px, Trefferfläche 44, Auswahl = 2 px Ring mit 2 px Abstand) plus „Keine“; darunter Zeilen 52 px: **Einklappen / Ausklappen**, **Verbindung**, **Checkbox entfernen**, **Ausschneiden**, **Duplizieren**, **Löschen** (rot, unten, abgesetzt). Farbe ist damit 2 Taps entfernt; die zuletzt benutzte Farbe sitzt zusätzlich als Long-Press auf „Mehr“.
+Sheet „Knoten“ (aus „Mehr“, Glas `sheet`, Radius 28 oben, Griff 36 × 5 px): oben die 8 Farbtupfer in einer Reihe (je 32 px, Trefferfläche 44, Auswahl = 2 px Ring mit 2 px Abstand) plus „Keine“; darunter Zeilen 52 px: **Einklappen / Ausklappen**, **Verbindung**, **Checkbox entfernen**, **Notiz**, **Duplizieren**, **Löschen** (rot, unten, abgesetzt). Farbe ist damit 2 Taps entfernt; die zuletzt benutzte Farbe sitzt zusätzlich als Long-Press auf „Mehr“.
+
+**Notiz:** „Notiz“ im Sheet und das Notizsymbol am Knoten öffnen ein Sheet mit Knotentext, Textfeld (16 px) und „Fertig“. Leer hat das Feld sofort den Fokus, sonst nicht, damit man die Notiz erst lesen kann. Schließen speichert, als ein Rückgängig-Schritt.
+
+**Tastatur:** Sheets und Dialoge stehen immer ganz über der Tastatur. Fenster mit Suchfeld sitzen auf dem iPhone oben, das Feld bewegt sich beim Öffnen der Tastatur nicht. Suchtreffer in der Mindmap gelten nur als sichtbar, wenn sie zwischen Suchfeld und Tastatur liegen.
 
 Ohne Auswahl: `[↶][↷] │ [+ Ast] [Einpassen] [Suchen]` – „+ Ast“ hängt einen Hauptast an den Zentralknoten und öffnet den Editor.
 

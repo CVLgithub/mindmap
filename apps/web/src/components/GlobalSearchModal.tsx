@@ -113,6 +113,7 @@ export function GlobalSearchModal({
   return (
     <DialogShell
       className="mm-modal-lg"
+      scrimClassName="mm-scrim--search"
       labelledBy="mm-global-search-title"
       initialFocus={inputRef}
       onClose={onClose}
