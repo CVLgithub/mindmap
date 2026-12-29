@@ -115,21 +115,42 @@ export class ApiError extends Error {
   }
 }
 
-async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+const TIMEOUT_MS = 15_000;
+/** Uploads and imports, which may be large. */
+const LONG_TIMEOUT_MS = 90_000;
+/** Allowance for large maps, so that a slow but working connection (20 KB/s) still gets them through. */
+const SAVE_CHARS_PER_MS = 20;
+
+/** Every failure to get a complete answer, including the time limit, is an ApiNetworkError. */
+async function requestJson<T>(
+  url: string,
+  init?: RequestInit,
+  timeoutMs: number = TIMEOUT_MS,
+): Promise<T> {
   const isFormData =
     typeof FormData !== 'undefined' && init?.body instanceof FormData;
 
+  // AbortSignal.timeout does not exist in Safari 15
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   let response: Response;
+  let text: string;
   try {
     response = await fetch(url, {
       ...init,
+      signal: controller.signal,
       headers: {
         ...(init?.body && !isFormData ? { 'Content-Type': 'application/json' } : {}),
         ...(init?.headers ?? {}),
       },
     });
+    text = await response.text();
   } catch {
-    throw new ApiNetworkError('Keine Verbindung zum Server');
+    throw new ApiNetworkError(
+      controller.signal.aborted ? 'Der Server antwortet nicht' : 'Keine Verbindung zum Server',
+    );
+  } finally {
+    clearTimeout(timer);
   }
 
   // Treat gateway / service unavailable errors as transient network/restart errors
@@ -138,7 +159,6 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   }
 
   let data: unknown = null;
-  const text = await response.text();
   if (text.length > 0) {
     try {
       data = JSON.parse(text);
@@ -219,6 +239,7 @@ export async function saveMap(
       // Lets the request outlive the page. Browsers reject this above 64 KB.
       ...(options?.keepalive && new Blob([body]).size < 60_000 ? { keepalive: true } : {}),
     },
+    TIMEOUT_MS + body.length / SAVE_CHARS_PER_MS,
   );
   return data.map;
 }
@@ -323,6 +344,7 @@ export async function uploadImageAsset(
       method: 'POST',
       body: form,
     },
+    LONG_TIMEOUT_MS,
   );
 }
 
@@ -345,6 +367,7 @@ export async function createSketchAsset(
         alt: alt ?? 'Skizze',
       }),
     },
+    LONG_TIMEOUT_MS,
   );
 }
 
@@ -359,6 +382,7 @@ export async function updateSketchAsset(
       method: 'PUT',
       body: JSON.stringify({ svg }),
     },
+    LONG_TIMEOUT_MS,
   );
 }
 
@@ -403,7 +427,7 @@ export async function importMarkdown(
       markdown,
       ...(title && title.trim().length > 0 ? { title: title.trim() } : {}),
     }),
-  });
+  }, LONG_TIMEOUT_MS);
   return data.map;
 }
 
@@ -417,7 +441,7 @@ export async function importFreeplane(
       xml,
       ...(title && title.trim().length > 0 ? { title: title.trim() } : {}),
     }),
-  });
+  }, LONG_TIMEOUT_MS);
   return data.map;
 }
 
