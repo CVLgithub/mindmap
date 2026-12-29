@@ -30,6 +30,8 @@ export class BackStack {
   private onGuard: boolean;
   /** We went back ourselves and wait for the browser to report it. */
   private traveling = false;
+  /** Its report took too long. If it still comes, it is not a gesture of the user. */
+  private overdue = false;
   private lostTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly waiting: Array<() => void> = [];
   private syncTimer: ReturnType<typeof setTimeout> | null = null;
@@ -109,7 +111,8 @@ export class BackStack {
     const page = normalized(this.win.location.hash);
     const state = this.state();
     const wasOnGuard = this.onGuard;
-    const byUser = !this.traveling;
+    const byUser = !this.traveling && !this.overdue;
+    this.overdue = false;
     this.stopTraveling();
     this.onGuard = state.guard === true;
     if (!this.onGuard) this.from = state.from ?? null;
@@ -128,6 +131,7 @@ export class BackStack {
   private travel(): void {
     this.traveling = true;
     this.lostTimer = setTimeout(() => {
+      this.overdue = true;
       this.stopTraveling();
       this.runWaiting();
     }, LOST_EVENT_MS);

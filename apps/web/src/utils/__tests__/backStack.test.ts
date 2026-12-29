@@ -20,7 +20,7 @@ class FakeWindow {
       if (!this.entries[index]) return;
       this.index = index;
       for (const listener of this.listeners) listener();
-    }, 5);
+    }, this.delay);
   }
   private get current() {
     return this.entries[this.index]!;
@@ -28,6 +28,7 @@ class FakeWindow {
   readonly location = Object.defineProperty({}, 'hash', {
     get: () => this.current.hash,
   }) as Location;
+  delay = 5;
   readonly history = Object.defineProperty(
     {
       pushState: (state: unknown, _title: string, hash = this.current.hash) => {
@@ -189,6 +190,23 @@ describe('BackStack: sheets', () => {
     win.history.back();
     await settle();
     expect(win.pages).toBe('#/ [#/+]');
+  });
+
+  it('a very late report of an own step does not close the next sheet', async () => {
+    const closed: string[] = [];
+    const close = openSheet(closed, 'first');
+    await settle();
+    win.delay = 1500;
+    close();
+    await settle();
+    win.delay = 5;
+    openSheet(closed, 'second');
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(closed).toEqual([]);
+    expect(win.pages).toBe('#/ [#/+]');
+    win.history.back();
+    await settle();
+    expect(closed).toEqual(['second']);
   });
 
   it('forward onto a left over entry changes nothing', async () => {
