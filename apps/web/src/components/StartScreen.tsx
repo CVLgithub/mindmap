@@ -26,6 +26,8 @@ export interface StartScreenProps {
   metaById: Record<string, MapMetaCache>;
   /** Maps with changes that could not be sent yet. */
   stuckMapIds: ReadonlySet<string>;
+  /** Maps changed here and on another device, someone has to decide. */
+  conflictMapIds: ReadonlySet<string>;
   trashCount: number;
   /** Notes written without connection that are not in the map „Schnellnotizen“ yet. */
   waitingNotes: number;
@@ -56,6 +58,7 @@ export function StartScreen({
   maps,
   metaById,
   stuckMapIds,
+  conflictMapIds,
   trashCount,
   waitingNotes,
   onOpenWaitingNotes,
@@ -147,11 +150,13 @@ export function StartScreen({
           <span className="mm-list-row-text">
             <span className="mm-list-row-title">{map.title}</span>
             <span className="mm-list-row-meta">
-              {stuckMapIds.has(map.id)
-                ? 'Noch nicht übertragen'
-                : available
-                  ? formatRelativeTime(map.updatedAt)
-                  : 'Nur mit Verbindung'}{' '}
+              {conflictMapIds.has(map.id)
+                ? 'Auch woanders geändert'
+                : stuckMapIds.has(map.id)
+                  ? 'Noch nicht übertragen'
+                  : available
+                    ? formatRelativeTime(map.updatedAt)
+                    : 'Nur mit Verbindung'}{' '}
               · {map.nodeCount} Knoten
             </span>
           </span>
@@ -229,6 +234,14 @@ export function StartScreen({
       <div className="mm-chrome-container">
         <header className="mm-home-header">
           <h1 className="mm-large-title">Mindmaps</h1>
+          <span className="mm-home-status" role="status">
+            {problem && (
+              <>
+                <span className="mm-status-dot mm-status-dot--offline" aria-hidden="true" />
+                <span>{problem === 'offline' ? 'Offline' : 'Serverfehler'}</span>
+              </>
+            )}
+          </span>
           <div className="mm-home-header-actions">
             <button
               type="button"
@@ -330,13 +343,6 @@ export function StartScreen({
           </button>
         </div>
 
-        {problem && (
-          <div className="mm-inline-banner" role="status">
-            <span className="mm-status-dot mm-status-dot--offline" aria-hidden="true" />
-            <span>Offline-Modus: lokale Änderungen werden automatisch übertragen.</span>
-          </div>
-        )}
-
         {lastOpenedMap && (
           <section className="mm-list-section" aria-label="Weiterarbeiten">
             <h2 className="mm-section-heading">Weiterarbeiten</h2>
@@ -390,11 +396,14 @@ export function StartScreen({
                 <p className="mm-empty-title">
                   {query.trim() ? 'Keine Treffer' : 'Noch keine Mindmap'}
                 </p>
-                <p className="mm-empty-desc">
-                  {query.trim()
-                    ? 'Versuche einen anderen Suchbegriff.'
-                    : 'Tippe unten auf Neue Mindmap.'}
-                </p>
+                {query.trim() ? (
+                  <p className="mm-empty-desc">Versuche einen anderen Suchbegriff.</p>
+                ) : (
+                  <button type="button" className="mm-btn mm-btn--tonal" onClick={onCreateMap}>
+                    <IconPlus size={16} />
+                    <span>Neue Mindmap</span>
+                  </button>
+                )}
               </div>
             ) : (
               regularMaps.length > 0 && (

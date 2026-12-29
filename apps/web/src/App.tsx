@@ -911,6 +911,10 @@ export function App(): React.ReactElement {
   // Notices the user already reacted to, as "map:status". A new problem brings a new notice.
   const [seenNotices, setSeenNotices] = useState<string[]>([]);
   const needingDecision = session.needingDecision;
+  const conflictMapIds = useMemo(
+    () => new Set(needingDecision.filter((m) => m.status === 'conflict').map((m) => m.mapId)),
+    [needingDecision],
+  );
 
   useEffect(() => {
     const keys = needingDecision.map((m) => `${m.mapId}:${m.status}`);
@@ -1660,6 +1664,7 @@ export function App(): React.ReactElement {
           metaById={metaById}
           trashCount={trashItems.length}
           stuckMapIds={stuckMapIds}
+          conflictMapIds={conflictMapIds}
           waitingNotes={quickNotes.notes.length}
           quickNoteOpening={quickNoteOpening}
           onOpenWaitingNotes={() => quickNotes.openDialog()}

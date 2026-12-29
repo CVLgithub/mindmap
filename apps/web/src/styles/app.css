@@ -356,16 +356,15 @@ textarea:focus-visible {
   color: var(--mm-text-tertiary);
 }
 
-.mm-inline-banner {
-  display: flex;
+/* In the header, so that the list stays where it is when the connection comes and goes */
+.mm-home-status {
+  display: inline-flex;
   align-items: center;
-  gap: var(--mm-space-2);
-  padding: 10px 14px;
-  margin-bottom: var(--mm-space-4);
-  border-radius: var(--mm-radius-md);
-  background: var(--mm-surface);
-  border: 1px solid var(--mm-border-subtle);
+  gap: 6px;
+  margin-right: auto;
+  padding-top: 6px;
   font-size: var(--mm-text-callout);
+  white-space: nowrap;
   color: var(--mm-text-secondary);
 }
 

@@ -551,9 +551,10 @@ Viewport: `<meta name="viewport" content="width=device-width, initial-scale=1, v
 - Kaltstart: iOS beendet Apps im Hintergrund. Die installierte App öffnet auf dem iPhone wieder die Map, in der sie verlassen wurde, wenn das keine 30 Minuten her ist. „Zurück“ führt dann zum Startbildschirm. Wer zuletzt auf dem Startbildschirm war, landet dort. Im Browser gilt das nicht.
 - Zeile antippen öffnet die Map. Wischen nach links: „Papierkorb“ (rot, 88 px breit). Tippen auf die Zeile oder daneben deckt ihn wieder zu. „⋯“ und langes Drücken (500 ms) öffnen ein Sheet mit dem Titel der Map: Umbenennen, Duplizieren, In den Papierkorb. Am Desktop dieselben Einträge als Menü.
 - Oben steht unter WEITERARBEITEN die zuletzt geöffnete Map. Jede Map steht nur einmal in der Liste.
-- Änderungen, die noch nicht beim Server sind: Meta beginnt mit „Noch nicht übertragen“ statt der Zeit; in der Seitenleiste steht dafür ein Punkt `--mm-warn`. Eine neue Map, die der Server noch gar nicht kennt, erklärt bei Bild, Skizze, Duplizieren und Löschen: „Geht erst mit Verbindung. Diese Mindmap ist noch nicht übertragen.“
+- Änderungen, die noch nicht beim Server sind: Meta beginnt mit „Noch nicht übertragen“ statt der Zeit, bei einem Konflikt mit „Auch woanders geändert“; in der Seitenleiste steht dafür ein Punkt `--mm-warn`. Eine neue Map, die der Server noch gar nicht kennt, erklärt bei Bild, Skizze, Duplizieren und Löschen: „Geht erst mit Verbindung. Diese Mindmap ist noch nicht übertragen.“
 - Ohne Verbindung zeigt die Seite sofort die zuletzt bekannte Liste. Maps, die nie auf diesem Gerät offen waren, sind abgeblendet, Meta „Nur mit Verbindung“. Wurde noch nie eine Liste geladen: „Keine Verbindung“ statt „Noch keine Mindmap“.
-- Leerer Zustand: zentriert „Noch keine Mindmap“ (Headline) + „Tippe unten auf Neue Mindmap.“ (Body, secondary). Keine Illustration.
+- Ist der Server nicht erreichbar, steht neben dem Titel ein Punkt `--mm-warn` mit „Offline“, bei einem Fehler „Serverfehler“. Der Platz ist dort immer frei, die Liste verschiebt sich nicht.
+- Leerer Zustand: zentriert „Noch keine Mindmap“ (Headline), darunter der Knopf „Neue Mindmap“ (Tönung). Keine Illustration.
 - Papierkorb-Ansicht: Kopf „Papierkorb“ (Title 22) mit Zurück; Zeilen wie oben, Meta „Gelöscht am 27.12. · endgültig am 26.01.“; Wischen nach rechts = „Wiederherstellen“ (Akzent), nach links = „Löschen“ (rot, mit Abfrage, Abschnitt 8.3). Unten Glas-Leiste mit einem Knopf „Papierkorb leeren“ (Text `--mm-text-on-glass`, Symbol rot) – nur sichtbar, wenn nicht leer.
 
 ### 5.2 Canvas-Ansicht
