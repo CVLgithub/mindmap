@@ -224,6 +224,32 @@ export class MapSaver {
     return [...this.entries.values()].some((entry) => isDirty(entry) && !entry.stored);
   }
 
+  /**
+   * Loads the other side of a conflict again. Returns true if it has changed since, throws if it cannot
+   * be loaded. A map that was deleted in the meantime is no conflict any more.
+   */
+  async refreshConflict(mapId: string): Promise<boolean> {
+    const entry = this.entry(mapId);
+    const known = entry?.conflict;
+    if (!entry || !known) return false;
+    let serverDoc: MindmapDocument;
+    try {
+      serverDoc = await this.options.load(mapId);
+    } catch (error) {
+      if (problemOf(error) !== 'deleted') throw error;
+      if (entry.conflict !== known) return true;
+      entry.conflict = null;
+      entry.problem = 'deleted';
+      this.notify(entry);
+      return true;
+    }
+    if (entry.conflict !== known) return true;
+    if (serverDoc.revision === known.serverRevision) return false;
+    entry.conflict = { serverDoc, serverRevision: serverDoc.revision };
+    this.notify(entry);
+    return true;
+  }
+
   /** Solves a conflict in favour of this device. Returns false if it could not be saved. */
   async keepLocal(mapId: string): Promise<boolean> {
     const entry = this.entry(mapId);

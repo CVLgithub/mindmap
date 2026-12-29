@@ -217,62 +217,6 @@ export function formatZoomPercent(zoom: number): string {
   return `${Math.round(zoom * 100)} %`;
 }
 
-export interface ConflictDiff {
-  addedIds: Set<string>;
-  changedIds: Set<string>;
-  removedIds: Set<string>;
-  highlights: Array<{ kind: 'added' | 'changed' | 'removed'; text: string }>;
-}
-
-/**
- * Compares `targetDoc` against `baseDoc`:
- * - addedIds: nodes in targetDoc not in baseDoc
- * - changedIds: nodes in both whose text/task/color/parent/note changed
- * - removedIds: nodes in baseDoc not in targetDoc
- */
-export function computeDocumentDiff(
-  targetDoc: MindmapDocument,
-  baseDoc: MindmapDocument,
-): ConflictDiff {
-  const addedIds = new Set<string>();
-  const changedIds = new Set<string>();
-  const removedIds = new Set<string>();
-  const highlights: Array<{ kind: 'added' | 'changed' | 'removed'; text: string }> = [];
-
-  for (const [id, node] of Object.entries(targetDoc.nodes)) {
-    const other = baseDoc.nodes[id];
-    if (!other) {
-      addedIds.add(id);
-      if (highlights.length < 5) {
-        highlights.push({ kind: 'added', text: node.text || 'Leerer Knoten' });
-      }
-    } else if (
-      node.text !== other.text ||
-      node.parentId !== other.parentId ||
-      node.color !== other.color ||
-      (node.task?.checked ?? null) !== (other.task?.checked ?? null) ||
-      Boolean(node.task) !== Boolean(other.task) ||
-      (node.note ?? '') !== (other.note ?? '')
-    ) {
-      changedIds.add(id);
-      if (highlights.length < 5) {
-        highlights.push({ kind: 'changed', text: node.text || 'Leerer Knoten' });
-      }
-    }
-  }
-
-  for (const [id, node] of Object.entries(baseDoc.nodes)) {
-    if (!targetDoc.nodes[id]) {
-      removedIds.add(id);
-      if (highlights.length < 5) {
-        highlights.push({ kind: 'removed', text: node.text || 'Leerer Knoten' });
-      }
-    }
-  }
-
-  return { addedIds, changedIds, removedIds, highlights };
-}
-
 export function isMacPlatform(): boolean {
   if (typeof navigator === 'undefined') return false;
   const nav = navigator as Navigator & { userAgentData?: { platform?: string } };

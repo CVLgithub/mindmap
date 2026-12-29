@@ -809,13 +809,14 @@ Glas `sheet`, Scrim `--mm-scrim`. Desktop: 760 × max. 640 px, Radius 24, Paddin
 - Text: „Diese Mindmap wurde auf einem anderen Gerät geändert, während du hier gearbeitet hast. Wähle, was gelten soll.“
 - **Zwei Spalten** (Desktop) nebeneinander, je deckende Karte `--mm-surface`, Radius 14 (= 24 − 10), 1 px `--mm-border-subtle`:
   - Kopf: „Dieses Gerät“ / „Andere Fassung“ (13/600) + Meta „Geändert heute, 14:32 · 26 Knoten“.
-  - Vorschau: nicht bedienbare Miniatur der Map (Höhe 220 px, Grund `--mm-canvas`, Einpassen), geänderte Knoten mit Akzent-Ring, neue mit `--mm-success`-Ring, in der anderen Fassung entfernte gestrichelt.
-  - Zusammenfassung: „+3 neu · 2 geändert · 1 entfernt“ (12/500, secondary), darunter bis zu 5 Zeilen mit Knotentiteln.
+  - Vorschau: nicht bedienbare Miniatur der Map (Höhe 220 px, Grund `--mm-canvas`, Einpassen), geänderte Knoten mit Akzent-Ring, Knoten, die nur diese Fassung hat, mit `--mm-success`-Ring. Darunter bis zu 5 Zeilen mit Knotentiteln.
+- **Zusammenfassung** unter dem Text (12/500, secondary): „nur hier: 2 Knoten · nur dort: 1 Knoten, 1 Bild · verschieden: 3 Knoten, Titel“. Keine Fassung gilt als die ältere, deshalb nie „neu“ oder „entfernt“. Querverbindungen, Bilder und Dokumente zählen mit.
 - iPhone: statt Spalten ein Segmentschalter „Dieses Gerät | Andere Fassung“ (32 hoch) über einer Vorschau.
 - **Aktionen** (Desktop rechts unten nebeneinander, iPhone gestapelt, je 50 hoch, volle Breite):
-  1. **„Beide behalten“** – gefüllt `--mm-accent`, Standard (↵). Die andere Fassung wird als „Titel (andere Fassung, 29.12.)“ gespeichert, diese bleibt.
+  1. **„Beide behalten“** – gefüllt `--mm-accent`, Standard (↵). Die andere Fassung wird als „Titel (andere Fassung, 29.12.)“ gespeichert, diese bleibt offen. Bilder bekommt die Kopie mit.
   2. „Diese behalten“ – Tönung, überschreibt die andere.
-  3. „Andere übernehmen“ – Tönung, verwirft lokale Änderungen (die lokale Fassung landet im Papierkorb, also umkehrbar).
+  3. „Andere übernehmen“ – Tönung, verwirft lokale Änderungen (die lokale Fassung landet im Papierkorb, also umkehrbar). Klappt das Sichern nicht, bleibt der Dialog offen und nichts wird verworfen.
+- **Immer der neueste Stand:** Beim Öffnen und vor jeder Aktion wird die andere Fassung neu geladen. Hat sie sich geändert, zeigt der Dialog sie und meldet: „Die andere Fassung wurde gerade noch geändert. Bitte noch einmal wählen.“ Meldungen stehen an der Stelle des Textes oben, damit die Knöpfe nicht wandern.
 - „Später“ (Text-Knopf links bzw. Esc) schließt; der Status bleibt „Konflikt“, Bearbeiten bleibt möglich.
 - **Nie mitten ins Tippen:** Der Dialog öffnet sich nur auf „Ansehen“ oder über den Status. Offener Text im Knoten wird vorher übernommen. Der Fokus liegt auf dem Dialog selbst, die Leertaste tut dort nichts, Eingaben in den ersten 400 ms werden ignoriert. Das gilt auch für die Dialoge aus § 8.1.
 

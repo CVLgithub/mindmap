@@ -46,6 +46,7 @@ import { newMapId, summaryOf, type WaitingMap } from './mapList';
 import { applyNodeText, retitle, type OpenEdit } from './nodeText';
 import { removeAttachment } from './attachments';
 import { expandAncestors, nodeAfterDelete } from './treeSelection';
+import { contentHash } from '../utils/contentHash';
 import { formatDayMonth, pickNextBranchColor } from '../utils/format';
 import { insertPastedLines, type PastedLine } from '../utils/pasteText';
 
@@ -87,6 +88,8 @@ export interface HistoryStep {
   after: MindmapDocument;
 }
 
+const OTHER_CHANGED_MESSAGE =
+  'Die andere Fassung wurde gerade noch geändert. Bitte noch einmal wählen.';
 const GONE_MESSAGE = 'Diese Mindmap gibt es nicht mehr. Vielleicht liegt sie im Papierkorb.';
 
 const isGone = (err: unknown): boolean => err instanceof ApiError && err.status === 404;
@@ -131,6 +134,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     saveStatusRef.current = state.status;
     setSaveStatus(state.status);
     setConflict(state.conflict);
+    if (!state.conflict) setConflictDialogOpen(false);
   }, []);
 
   const saverRef = useRef<MapSaver | null>(null);
@@ -256,7 +260,6 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     setDoc(null);
     setOpeningMapId(null);
     showSaveState({ mapId: '', status: 'saved', conflict: null, rejectedWith: null });
-    setConflictDialogOpen(false);
     setCanUndo(false);
     setCanRedo(false);
   }, [showSaveState]);
@@ -794,7 +797,6 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
       // The answer may come after another map was opened
       if (latestDocRef.current?.id === serverDoc.id) {
         loadDocumentIntoSession(serverDoc);
-        setConflictDialogOpen(false);
       }
       callbacksRef.current.onMapSaved?.(serverDoc);
     },
@@ -844,44 +846,75 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     [saver],
   );
 
-  const resolveConflictKeepBoth = useCallback(async (): Promise<MindmapDocument | null> => {
-    const active = openConflict();
-    if (!active) return null;
-
-    const createdCopy = await createMap({
-      title: `${active.localDoc.title} (lokale Fassung, ${formatDayMonth(new Date())})`,
-      map: active.localDoc,
-    });
-    replaceFromServer(active.serverDoc);
-    callbacksRef.current.onMapCreated?.(createdCopy);
-    return createdCopy;
-  }, [openConflict, replaceFromServer]);
-
-  /** Returns false if this version is chosen but could not be sent yet. */
-  const resolveConflictKeepLocal = useCallback(async (): Promise<boolean> => {
-    const active = openConflict();
-    if (!active) return false;
-
-    const saved = await saver.keepLocal(active.mapId);
-    if (openConflict()) {
-      throw new Error('Die andere Fassung wurde gerade noch geändert. Bitte noch einmal wählen.');
-    }
-    setConflictDialogOpen(false);
-    return saved;
+  /** Loads the other version again while the dialog is open. Returns true if it has changed since. */
+  const refreshConflict = useCallback(async (): Promise<boolean> => {
+    const shown = openConflict();
+    return shown ? saver.refreshConflict(shown.mapId) : false;
   }, [openConflict, saver]);
 
-  const resolveConflictKeepServer = useCallback(async (): Promise<void> => {
-    const active = openConflict();
-    if (!active) return;
+  /** The conflict to act on. Throws if the user has not seen the newest version of the other side. */
+  const confirmedConflict = useCallback(async (): Promise<ConflictState | null> => {
+    const shown = openConflict();
+    if (!shown) return null;
+    if ((await refreshConflict()) && openConflict()) throw new Error(OTHER_CHANGED_MESSAGE);
+    return openConflict();
+  }, [openConflict, refreshConflict]);
+
+  /** Copies keep their id over several attempts, so that a lost answer does not lead to a second copy. */
+  const copyIdsRef = useRef(new Map<string, string>());
+  const copyVersion = useCallback(
+    async (version: MindmapDocument, note: string): Promise<MindmapDocument> => {
+      const key = `${note} ${contentHash(version)}`;
+      const id = copyIdsRef.current.get(key) ?? newMapId();
+      copyIdsRef.current.set(key, id);
+      try {
+        const title = `${version.title} (${note}, ${formatDayMonth(new Date())})`;
+        return await createMap({ id, title, map: version });
+      } catch (err) {
+        if (err instanceof ApiError && err.code === 'already_exists') return getMap(id);
+        throw err;
+      }
+    },
+    [],
+  );
+
+  /** Returns false if this version is chosen but could not be sent yet. */
+  const keepLocalVersion = useCallback(
+    async (mapId: string): Promise<boolean> => {
+      const saved = await saver.keepLocal(mapId);
+      if (openConflict()) throw new Error(OTHER_CHANGED_MESSAGE);
+      return saved;
+    },
+    [openConflict, saver],
+  );
+
+  /** This version stays open, the other one becomes a new map. */
+  const resolveConflictKeepBoth = useCallback(async (): Promise<MindmapDocument | null> => {
+    const active = await confirmedConflict();
+    if (!active) return null;
+    const copy = await copyVersion(active.serverDoc, 'andere Fassung');
+    callbacksRef.current.onMapCreated?.(copy);
+    await keepLocalVersion(active.mapId);
+    return copy;
+  }, [confirmedConflict, copyVersion, keepLocalVersion]);
+
+  /** Returns null if there was nothing to decide any more, otherwise as keepLocalVersion. */
+  const resolveConflictKeepLocal = useCallback(async (): Promise<boolean | null> => {
+    const active = await confirmedConflict();
+    return active && keepLocalVersion(active.mapId);
+  }, [confirmedConflict, keepLocalVersion]);
+
+  /** Returns false if there was nothing to decide any more. */
+  const resolveConflictKeepServer = useCallback(async (): Promise<boolean> => {
+    const active = await confirmedConflict();
+    if (!active) return false;
 
     // Without this copy in the trash the local version would be gone, so a failure stops here
-    const backup = await createMap({
-      title: `${active.localDoc.title} (verworfen, ${formatDayMonth(new Date())})`,
-      map: active.localDoc,
-    });
+    const backup = await copyVersion(active.localDoc, 'verworfen');
     await deleteMap(backup.id);
     replaceFromServer(active.serverDoc);
-  }, [openConflict, replaceFromServer]);
+    return true;
+  }, [confirmedConflict, copyVersion, replaceFromServer]);
 
   return {
     doc,
@@ -923,6 +956,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     addNodePaperlessLink,
     removeNodePaperlessLink,
     replaceFromServer,
+    refreshConflict,
     resolveConflictKeepBoth,
     resolveConflictKeepLocal,
     resolveConflictKeepServer,

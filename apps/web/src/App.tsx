@@ -911,12 +911,13 @@ export function App(): React.ReactElement {
   const showSaveProblem = useCallback(
     async (mapId: string, status: SaveStatus) => {
       setSeenNotices((prev) => [...prev, `${mapId}:${status}`]);
+      dismissToast();
       if (session.doc?.id === mapId) commitActiveEditIfAny();
       else await handleOpenMap(mapId);
       if (status === 'conflict') session.setConflictDialogOpen(true);
       else setSaveProblemOpen(true);
     },
-    [commitActiveEditIfAny, handleOpenMap, session],
+    [commitActiveEditIfAny, dismissToast, handleOpenMap, session],
   );
 
   const saveNotice = useMemo((): ToastItem | null => {
@@ -2216,6 +2217,7 @@ export function App(): React.ReactElement {
               <ConflictDialog
                 open={session.conflictDialogOpen}
                 conflict={session.conflict}
+                onRefresh={session.refreshConflict}
                 onKeepBoth={async () => {
                   const created = await session.resolveConflictKeepBoth();
                   if (created) {
@@ -2229,6 +2231,7 @@ export function App(): React.ReactElement {
                 }}
                 onKeepLocal={async () => {
                   const saved = await session.resolveConflictKeepLocal();
+                  if (saved === null) return;
                   showToast(
                     saved
                       ? 'Deine Fassung übernommen'
@@ -2236,8 +2239,9 @@ export function App(): React.ReactElement {
                   );
                 }}
                 onKeepServer={async () => {
-                  await session.resolveConflictKeepServer();
-                  showToast('Andere Fassung übernommen. Deine liegt im Papierkorb.');
+                  if (await session.resolveConflictKeepServer()) {
+                    showToast('Andere Fassung übernommen. Deine liegt im Papierkorb.');
+                  }
                 }}
                 onLater={() => session.setConflictDialogOpen(false)}
               />

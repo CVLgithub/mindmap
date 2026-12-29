@@ -2958,6 +2958,19 @@ button.mm-node-note-icon::after {
   color: var(--mm-text-on-glass-secondary);
 }
 
+.mm-conflict-message {
+  display: grid;
+}
+
+.mm-conflict-message > * {
+  grid-area: 1 / 1;
+}
+
+.mm-conflict-desc--error {
+  font-weight: 600;
+  color: var(--mm-danger);
+}
+
 .mm-conflict-segmented {
   display: flex;
 }
@@ -3043,6 +3056,7 @@ button.mm-node-note-icon::after {
 }
 
 .mm-conflict-summary {
+  margin: 8px 0 0;
   font-size: var(--mm-text-meta);
   font-weight: 500;
   font-variant-numeric: var(--mm-num);
@@ -3073,16 +3087,12 @@ button.mm-node-note-icon::after {
   flex-shrink: 0;
 }
 
-.mm-conflict-hl--added .mm-conflict-hl-tag {
+.mm-conflict-hl--only .mm-conflict-hl-tag {
   color: var(--mm-success-text);
 }
 
 .mm-conflict-hl--changed .mm-conflict-hl-tag {
   color: var(--mm-accent-text);
-}
-
-.mm-conflict-hl--removed .mm-conflict-hl-tag {
-  color: var(--mm-danger);
 }
 
 .mm-conflict-hl-text {

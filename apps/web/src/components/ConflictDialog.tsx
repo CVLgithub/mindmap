@@ -1,28 +1,31 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { getVisibleNodeIds, type MindmapDocument } from '@mindmap/core';
 import type { ConflictState } from '../state/useMindmapSession';
-import {
-  computeDocumentDiff,
-  formatDateTime,
-  type ConflictDiff,
-} from '../utils/format';
+import { compareVersions } from '../utils/compareVersions';
+import { formatDateTime } from '../utils/format';
 import { DialogShell } from './DialogShell';
 
 interface ConflictDialogProps {
   open: boolean;
   conflict: ConflictState | null;
+  /** Loads the other version again. Returns true if it has changed since. */
+  onRefresh: () => Promise<boolean>;
   onKeepBoth: () => Promise<void>;
   onKeepLocal: () => Promise<void>;
   onKeepServer: () => Promise<void>;
   onLater: () => void;
 }
 
+const MAX_LISTED = 5;
+
 function MiniMapPreview({
   doc,
-  diff,
+  onlyInThis,
+  different,
 }: {
   doc: MindmapDocument;
-  diff: ConflictDiff;
+  onlyInThis: Set<string>;
+  different: Set<string>;
 }): React.ReactElement {
   const visibleIds = useMemo(() => getVisibleNodeIds(doc), [doc]);
 
@@ -85,8 +88,8 @@ function MiniMapPreview({
           const n = doc.nodes[id];
           if (!n) return null;
           const isRoot = id === doc.rootId;
-          const isAdded = diff.addedIds.has(id);
-          const isChanged = diff.changedIds.has(id);
+          const isAdded = onlyInThis.has(id);
+          const isChanged = different.has(id);
           let cls = isRoot ? 'mm-conflict-node--root' : 'mm-conflict-node';
           if (isAdded) cls += ' mm-conflict-node--added';
           else if (isChanged) cls += ' mm-conflict-node--changed';
@@ -112,6 +115,7 @@ function MiniMapPreview({
 export function ConflictDialog({
   open,
   conflict,
+  onRefresh,
   onKeepBoth,
   onKeepLocal,
   onKeepServer,
@@ -127,15 +131,29 @@ export function ConflictDialog({
     setBusy(null);
   }, [open]);
 
-  const localDiff = useMemo(() => {
-    if (!conflict) return null;
-    return computeDocumentDiff(conflict.localDoc, conflict.serverDoc);
-  }, [conflict]);
+  const refreshRef = useRef(onRefresh);
+  refreshRef.current = onRefresh;
+  // The other device may have gone on since the conflict was reported
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    refreshRef.current().then(
+      (changed) => {
+        if (changed && !cancelled) setError('Die andere Fassung wurde inzwischen noch geändert.');
+      },
+      () => {}, // checked again before every action
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
 
-  const serverDiff = useMemo(() => {
-    if (!conflict) return null;
-    return computeDocumentDiff(conflict.serverDoc, conflict.localDoc);
-  }, [conflict]);
+  const localDoc = conflict?.localDoc;
+  const serverDoc = conflict?.serverDoc;
+  const diff = useMemo(
+    () => (localDoc && serverDoc ? compareVersions(localDoc, serverDoc) : null),
+    [localDoc, serverDoc],
+  );
 
   const runAction = async (
     kind: 'both' | 'local' | 'server',
@@ -156,44 +174,43 @@ export function ConflictDialog({
     }
   };
 
-
-  if (!open || !conflict || !localDiff || !serverDiff) return null;
-
-  const localNodeCount = Object.keys(conflict.localDoc.nodes).length;
-  const serverNodeCount = Object.keys(conflict.serverDoc.nodes).length;
+  if (!open || !conflict || !diff) return null;
 
   const renderVersionCard = (
     title: string,
     versionDoc: MindmapDocument,
-    nodeCount: number,
-    diff: ConflictDiff,
+    onlyInThis: Set<string>,
     hiddenOnMobile: boolean,
-  ) => (
-    <div className={`mm-conflict-card${hiddenOnMobile ? ' mm-conflict-card--mobile-hidden' : ''}`}>
-      <div className="mm-conflict-card-head">
-        <span className="mm-conflict-card-title">{title}</span>
-        <span className="mm-conflict-card-meta">
-          Geändert {formatDateTime(versionDoc.updatedAt)} · {nodeCount} Knoten
-        </span>
+  ) => {
+    const listed = [...onlyInThis, ...diff.different].slice(0, MAX_LISTED);
+    return (
+      <div className={`mm-conflict-card${hiddenOnMobile ? ' mm-conflict-card--mobile-hidden' : ''}`}>
+        <div className="mm-conflict-card-head">
+          <span className="mm-conflict-card-title">{title}</span>
+          <span className="mm-conflict-card-meta">
+            Geändert {formatDateTime(versionDoc.updatedAt)} · {Object.keys(versionDoc.nodes).length}{' '}
+            Knoten
+          </span>
+        </div>
+        <MiniMapPreview doc={versionDoc} onlyInThis={onlyInThis} different={diff.different} />
+        {listed.length > 0 && (
+          <ul className="mm-conflict-highlights">
+            {listed.map((id) => {
+              const isOnly = onlyInThis.has(id);
+              return (
+                <li key={id} className={`mm-conflict-hl mm-conflict-hl--${isOnly ? 'only' : 'changed'}`}>
+                  <span className="mm-conflict-hl-tag">{isOnly ? '+' : '~'}</span>
+                  <span className="mm-conflict-hl-text">
+                    {versionDoc.nodes[id]?.text || 'Leerer Knoten'}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </div>
-      <MiniMapPreview doc={versionDoc} diff={diff} />
-      <div className="mm-conflict-summary">
-        +{diff.addedIds.size} neu · {diff.changedIds.size} geändert · {diff.removedIds.size} entfernt
-      </div>
-      {diff.highlights.length > 0 && (
-        <ul className="mm-conflict-highlights">
-          {diff.highlights.map((item, idx) => (
-            <li key={idx} className={`mm-conflict-hl mm-conflict-hl--${item.kind}`}>
-              <span className="mm-conflict-hl-tag">
-                {item.kind === 'added' ? '+' : item.kind === 'changed' ? '~' : '−'}
-              </span>
-              <span className="mm-conflict-hl-text">{item.text}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
+    );
+  };
 
   return (
     <DialogShell
@@ -210,9 +227,26 @@ export function ConflictDialog({
         <h2 id="mm-conflict-title" className="mm-conflict-title">
           Zwei Fassungen
         </h2>
-        <p id="mm-conflict-desc" className="mm-conflict-desc">
-          Diese Mindmap wurde auf einem anderen Gerät geändert, während du hier gearbeitet hast. Wähle, was gelten soll.
-        </p>
+        {/* Both take the same room, so that nothing moves when an error appears */}
+        <div className="mm-conflict-message">
+          <p
+            id="mm-conflict-desc"
+            className="mm-conflict-desc"
+            style={error ? { visibility: 'hidden' } : undefined}
+          >
+            Diese Mindmap wurde auf einem anderen Gerät geändert, während du hier gearbeitet hast. Wähle, was gelten soll.
+          </p>
+          {error && (
+            <p
+              ref={(el) => el?.scrollIntoView({ block: 'nearest' })}
+              className="mm-conflict-desc mm-conflict-desc--error"
+              role="alert"
+            >
+              {error}
+            </p>
+          )}
+        </div>
+        <p className="mm-conflict-summary">{diff.summary}</p>
       </div>
 
       <div className="mm-segmented mm-conflict-segmented" role="tablist" aria-label="Fassung wählen">
@@ -240,24 +274,16 @@ export function ConflictDialog({
         {renderVersionCard(
           'Dieses Gerät',
           conflict.localDoc,
-          localNodeCount,
-          localDiff,
+          diff.onlyHere,
           mobileTab !== 'local',
         )}
         {renderVersionCard(
           'Andere Fassung',
           conflict.serverDoc,
-          serverNodeCount,
-          serverDiff,
+          diff.onlyThere,
           mobileTab !== 'server',
         )}
       </div>
-
-      {error && (
-        <div className="mm-conflict-error" role="alert">
-          {error}
-        </div>
-      )}
 
       <div className="mm-conflict-footer">
         <button

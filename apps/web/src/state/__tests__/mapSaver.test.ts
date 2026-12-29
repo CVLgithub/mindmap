@@ -60,7 +60,9 @@ class FakeServer {
 
   load = async (id: string): Promise<MindmapDocument> => {
     if (this.offline) throw new ApiNetworkError();
-    return this.maps.get(id)!;
+    const doc = this.maps.get(id);
+    if (!doc) throw new ApiError(404, 'not_found', 'gone');
+    return doc;
   };
 
   private apply(id: string, doc: MindmapDocument, expected: number): MindmapDocument | Error {
@@ -468,6 +470,34 @@ describe('MapSaver: conflicts', () => {
     await expect(saver.keepLocal('m')).resolves.toBe(true);
     expect(server.text()).toBe('Vom Mac');
     expect(store.load('m')).toBeNull();
+  });
+
+  it('refreshConflict brings the newest version of the other side', async () => {
+    await otherDevice('Vom iPhone');
+    saver.change(write(base, 'Vom Mac'));
+    await settle(500);
+    await expect(saver.refreshConflict('m')).resolves.toBe(false);
+    await otherDevice('Vom iPhone 2');
+    await expect(saver.refreshConflict('m')).resolves.toBe(true);
+    expect(text(saver.state('m').conflict!.serverDoc)).toBe('Vom iPhone 2');
+    await expect(saver.keepLocal('m')).resolves.toBe(true);
+
+    server.offline = true;
+    await expect(saver.refreshConflict('m')).resolves.toBe(false);
+  });
+
+  it('refreshConflict ends the conflict if the map was deleted, and keeps the changes', async () => {
+    await otherDevice('Vom iPhone');
+    saver.change(write(base, 'Vom Mac'));
+    await settle(500);
+    server.offline = true;
+    await expect(saver.refreshConflict('m')).rejects.toBeInstanceOf(ApiNetworkError);
+    expect(saver.state('m').status).toBe('conflict');
+    server.offline = false;
+    server.maps.delete('m');
+    await expect(saver.refreshConflict('m')).resolves.toBe(true);
+    expect(saver.state('m').status).toBe('deleted');
+    expect(text(saver.unsent('m')!.doc)).toBe('Vom Mac');
   });
 
   it('discard drops the local side after the user chose the other one', async () => {
