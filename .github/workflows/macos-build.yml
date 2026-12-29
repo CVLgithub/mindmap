@@ -10,6 +10,11 @@ on:
         required: false
         default: false
         type: boolean
+      run_benchmarks:
+        description: 'Performance-Benchmarks im Release-Binary ausführen und hochladen'
+        required: false
+        default: false
+        type: boolean
   push:
     tags:
       - 'v*'
@@ -65,6 +70,24 @@ jobs:
           .build/debug/MindmapMac --render-demo-screenshots "$(pwd)/demo-screenshots"
           ls -la demo-screenshots
 
+      - name: Run macOS Performance Benchmarks (optional)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_benchmarks == true }}
+        run: |
+          mkdir -p benchmarks
+          echo "=== Runner info ==="
+          uname -a
+          sw_vers
+          sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize 2>/dev/null || true
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then
+            echo "Running packaged x86_64 Release binary under Rosetta 2..."
+            ./dist/MindmapMac.app/Contents/MacOS/MindmapMac --run-benchmarks "$(pwd)/benchmarks/macos-benchmarks.json"
+          else
+            echo "Rosetta 2 not available; building native Release binary for benchmarks..."
+            swift build -c release --product MindmapMac
+            .build/release/MindmapMac --run-benchmarks "$(pwd)/benchmarks/macos-benchmarks.json"
+          fi
+          ls -lh benchmarks/macos-benchmarks.json
+
       - name: Upload macOS 10.15 App ZIP artifact
         uses: actions/upload-artifact@v4
         with:
@@ -81,3 +104,12 @@ jobs:
           path: macos/demo-screenshots/*.png
           retention-days: 14
           if-no-files-found: ignore
+
+      - name: Upload Performance Benchmarks JSON (optional)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_benchmarks == true && !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-benchmarks
+          path: macos/benchmarks/macos-benchmarks.json
+          retention-days: 14
+          if-no-files-found: error
