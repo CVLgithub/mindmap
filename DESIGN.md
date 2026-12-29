@@ -440,7 +440,7 @@ Herleitung (für spätere Farben gleich anwenden): Hell Fill = 9 % Farbe über W
 ### 4.1 Canvas
 
 - Grund `--mm-canvas`, darauf ein Punktraster: Punkt Ø 1,2 px, Abstand 24 Canvas-px, als `radial-gradient` auf einem Hintergrund-Layer, der mit dem Zoom mitskaliert. Unter Zoom 0,5 Raster ausblenden (Deckkraft linear 0,5 → 0,35 auf 0). Jeder 5. Punkt (`--mm-canvas-dot-major`) erst ab Zoom ≥ 0,75.
-- Zoom 0,25 – 3,0. Stufen für Knöpfe: 25, 50, 75, 100, 125, 150, 200, 300 %. „Einpassen“ lässt 48 px Rand zu allen schwebenden Leisten.
+- Zoom von Hand: 0,25 – 3,0. Stufen für Knöpfe: 25, 50, 75, 100, 125, 150, 200, 300 %. „Einpassen“ darf bis 0,10 herausgehen und lässt 48 px Rand zu allen schwebenden Leisten. Unter 0,25 ist „−“ ausgegraut, „+“ springt auf 0,25. Beim ersten Öffnen am Desktop nie unter 0,60 (sonst 0,60 mit Zentralknoten mittig).
 - Pan: ein Finger auf leerer Fläche / Leertaste halten + Ziehen (auch über Knoten, der Editor bleibt zu) / Trackpad-Scroll. Zoom: zwei Finger / ⌘ + Scroll / Pinch auf dem Trackpad. `touch-action: none` auf dem Canvas, der Rest der Seite scrollt nicht.
 - Startlayout: Zentralknoten in der Mitte, Hauptäste abwechselnd rechts und links (rechts zuerst), Kinder rechts bzw. links des Elternknotens; vertikaler Abstand zwischen Geschwistern 12 px, horizontaler Abstand Eltern-Rand → Kind-Rand 56 px (Hauptäste 72 px).
 
@@ -686,7 +686,7 @@ Zwei Glas-Kapseln `bar`, Höhe 40, Radius Pill, oben 12 px, Knöpfe 32 × 32, Ra
   - **Lage:** Fenstermitte. Sie weicht nur so weit aus, dass sie Seitenleiste und Inspektor nicht berührt. Ist das Fenster dafür zu schmal, endet der Inspektor über der Leiste.
   - „Einpassen“ und Sprünge zu Knoten rechnen die Leiste als belegte Fläche ein.
 - **Rechtsklick** auf Knoten: Kontextmenü (deckend, Radius 12, Zeilen 28 px, 13 px, Kürzel rechts in `--mm-text-on-glass-secondary`) mit allen Aktionen, gruppiert: Bearbeiten / Struktur / Darstellung / Löschen.
-- **Inspektor** (optional, ⌥⌘I): Glas `panel`, rechts schwebend, 320 px, Radius 22, 12 px Rand. Inhalt: Notiz zum Knoten (deckendes Textfeld), Farbe, Checkbox, Erstellt/Geändert.
+- **Details** (optional, ⌥⌘I): Glas `panel`, rechts schwebend, 320 px, Radius 22, 12 px Rand. Reihenfolge in Web und macOS gleich (alles mit wechselnder Höhe steht unten): Name/Text, Notiz (deckendes Textfeld), Farbe und Aufgabe (Checkbox, Erledigt, Einklappen), Formel (Mac), Bilder & Skizzen, Paperless, Querverbindungen, Erstellt/Geändert.
 
 Glaszahl Desktop: Seitenleiste + Topbar (beide Kapseln = 1 Gruppe) + Kontextleiste = 3; mit Inspektor 4; mit Toast 5. Menüs, Popover, Suchleiste und die Formelfläche sind deshalb deckend (`--mm-glass-solid`), kein Glas.
 
@@ -695,7 +695,7 @@ Glaszahl Desktop: Seitenleiste + Topbar (beide Kapseln = 1 Gruppe) + Kontextleis
 | Aktion | Kürzel |
 |---|---|
 | Kind anlegen | Tab |
-| Geschwister danach / davor | ↵ / ⇧↵ |
+| Daneben anlegen, darunter / darüber | ↵ / ⇧↵ |
 | Bearbeiten | Leertaste antippen (beginnt beim Loslassen) oder F2 (Tippen eines Zeichens beginnt Bearbeiten und ersetzt den Text) |
 | Text übernehmen und Bearbeiten beenden / Auswahl aufheben | Esc (Verwerfen: danach ⌘Z) |
 | Text übernehmen und Kind anlegen | Tab (im Editor) |
@@ -710,14 +710,16 @@ Glaszahl Desktop: Seitenleiste + Topbar (beide Kapseln = 1 Gruppe) + Kontextleis
 | Vergrößern / Verkleinern / 100 % | ⌘+ / ⌘− / ⌘0 |
 | Einpassen | ⇧1 |
 | In dieser Mindmap suchen | ⌘F |
+| In allen Mindmaps suchen | ⌘K |
 | Neue Mindmap / Schnellnotiz | ⌥⌘N / ⇧⌥⌘N (⌘N gehört im Browser dem Browser) |
-| Seitenleiste / Inspektor | ⌥⌘S / ⌥⌘I |
-| Text als Knoten einfügen | ⌘V auf gewähltem Knoten |
+| Seitenleiste / Details | ⌥⌘S / ⌥⌘I |
+| Bereich wechseln (Web) | F6 / ⇧F6 |
+| Text oder Bild einfügen | ⌘V auf gewähltem Knoten |
 | Tastenkürzel zeigen | ? |
 
 **Schreibfluss** (Canvas und Gliederung gleich, wo nicht anders genannt):
 
-- Getippter Text geht nie verloren: Esc, ↵, Tab, Klick daneben und Ansichtswechsel übernehmen ihn. ⌘Z stellt den vorherigen Text in einem Schritt wieder her.
+- Getippter Text geht nie verloren: Esc, ↵, Tab, Klick daneben und Ansichtswechsel übernehmen ihn. ⌘Z stellt den vorherigen Text in einem Schritt wieder her. Das gilt für alle Textfelder der Mindmap (Knoten, Titel, Verbindungsbeschriftung), außer Suche und Einstellungen.
 - Ein gerade angelegter Knoten, der leer bleibt, verschwindet beim Beenden spurlos (kein Undo-Schritt), die vorige Auswahl kommt zurück. Er bleibt, wenn er schon Kinder, eine Notiz, einen Anhang oder eine Verbindung hat. Bestehende Knoten, die jemand leert, bleiben immer.
 - Anlegen und erster Text sind ein Undo-Schritt.
 - Tab, „Kind“ und „Daneben“ tun nichts, solange der neue Knoten noch leer ist: Der Editor bleibt offen.
@@ -729,7 +731,7 @@ Glaszahl Desktop: Seitenleiste + Topbar (beide Kapseln = 1 Gruppe) + Kontextleis
 
 **Einfügen von Text:** Jede Zeile wird ein Kind des gewählten Knotens, Einrückung ergibt Ebenen. Listenzeichen („-“, „•“, „1.“) am Zeilenanfang entfallen, „[ ]“ und „[x]“ werden Checkboxen. Ein Undo-Schritt, höchstens 500 Zeilen.
 
-**Ohne Auswahl** holt die erste Taste (Pfeile, Tab, ↵, F2, ein Zeichen) nur den zuletzt gewählten Knoten zurück und ändert nichts. Beginnt das Bearbeiten per Taste, kommt der Knoten ins Bild. Bei offener Tastenhilfe oder offenem Menü wirkt nur Esc; Esc schließt Menüs und behält die Auswahl.
+**Ohne Auswahl** holt die erste Taste (Pfeile, ↵, F2, ein Zeichen) nur den zuletzt gewählten Knoten zurück und ändert nichts; Tab bewegt den Fokus dagegen normal weiter. Beginnt das Bearbeiten per Taste, kommt der Knoten ins Bild. Bei offener Tastenhilfe oder offenem Menü wirkt nur Esc; Esc schließt Menüs und behält die Auswahl. Knotentasten gelten im Web nur, wenn der Fokus auf Karte/Gliederung (oder `body`) liegt; Klicks auf Leistenknöpfe behalten diesen Fokus (`mousedown` mit `preventDefault`), sodass schnelles Weitertippen erhalten bleibt.
 
 **Strg + Mausrad:** Eine Raste zoomt um etwa ein Fünftel, nie mehr. Zwei-Finger-Zoom am Trackpad bleibt stufenlos.
 
@@ -745,12 +747,12 @@ Grundlage ist `paperless-mac/docs/GLASS-DESIGN.md`. Wo diese Datei nichts sagt, 
 
 ### 7.1 Fenster und Aufbau
 
-- `NSWindow` mit `.fullSizeContentView`, `titlebarAppearsTransparent = true`, `titleVisibility = .hidden`. Mindestgröße 900 × 600 pt.
-- Hierarchie (unten → oben): `CanvasScrollView` (ganzes Fenster) → Seitenleiste → Topbar-Gruppen → schwebende Werkzeugleiste → Inspektor → Toast.
-- **Canvas:** `NSScrollView` mit `allowsMagnification = true`, `minMagnification = 0.25`, `maxMagnification = 3.0`, Dokumentansicht `MapCanvasView` (layer-backed, `wantsLayer = true`, `layerContentsRedrawPolicy = .onSetNeedsDisplay`). Punktraster als gekachelter `CALayer` (`contents` = 24 × 24-pt-Kachel je Erscheinungsbild und Pixeldichte, einmal gezeichnet). Äste: je Kante ein `CAShapeLayer` (`lineWidth` 3/2/1,5, `lineCap = .round`), Querverbindungen mit `lineDashPattern = [6, 4]`. Knoten: `NodeView` (NSView, Ebene mit `cornerRadius` 18/14/10 und `cornerCurve = .continuous`, ab 10.15 verfügbar).
-- **Knotentext:** Anzeige über `NSTextField` (nicht editierbar, `lineBreakMode = .byWordWrapping`), Bearbeitung über ein einziges wiederverwendetes `NSTextView`-Feldeditor-Overlay in gleicher Schrift. Schrift: `NSFont.systemFont(ofSize:weight:)` 21/17/16 pt (Systemschrift ist kein Marken-Asset; Inter wird auf dem Mac nicht mitgeliefert, damit Ziffern/Breiten nativ wirken). Layout misst mit `NSString.boundingRect`.
-- **Farben:** jedes `--mm-*`-Token als `NSColor(name:dynamicProvider:)` (ab 10.15) in `MindmapColors.swift`; Auflösung über `appearance.bestMatch(from: [.aqua, .darkAqua])`. Die Astpalette als Array `[BranchColor]` mit `text/fill/border/line` je Erscheinungsbild – exakt die Hexwerte aus Abschnitt 3.
-- **Icons:** eigene Vektor-Icons wie `VectorIcons.swift` in paperless-mac (16er-Raster auf 18 pt, Strich 1,35 pt, runde Enden, gefüllte Form für „aktiv“).
+- `NSWindow` mit `.fullSizeContentView`, `titlebarAppearsTransparent = true`, `titleVisibility = .hidden`. Mindestgröße 900 × 600 pt. Fensterrahmen (`setFrameAutosaveName("MainWindow")`), Ansicht (Mindmap/Gliederung) und Details-Leiste werden in `UserDefaults` gemerkt.
+- Hierarchie (unten → oben): `MindmapCanvasView` / `OutlineView` (ganzes Fenster) → Seitenleiste → Topbar-Gruppen → schwebende Werkzeugleiste → Details-Leiste → Toast.
+- **Canvas:** selbst zeichnende `NSView` (`MindmapCanvasView`, `wantsLayer = true`, `layerContentsRedrawPolicy = .onSetNeedsDisplay`) mit eigener Kamera (`zoomScale`, `canvasOrigin`, Mathematik in `CameraMath` in `MindmapCore`). Zoom von Hand 0,25 – 3,0, „Einpassen“ bis 0,10, erste Ansicht ≥ 0,60 auf den Mittelknoten. Punktraster, Bézier-Äste, Querverbindungen, Knoten, Checkboxen, Fortschritts-Pills, Einklapp-Badges, Anhänge und Paperless-Chips werden direkt über CoreGraphics in `draw(_:)` gezeichnet; VoiceOver-Knotenzeilen (`NSAccessibilityElement`) entstehen nur auf Abfrage.
+- **Knotentext:** direkte Zeichnung im Canvas, Bearbeitung über einen wiederverwendeten `InlineEditorTextView` (`NSTextView`) als Overlay in gleicher Schrift und wachsender Größe bei festem Eltern-Anker. Schrift: `NSFont.systemFont(ofSize:weight:)` 21/17/16 pt (Systemschrift ist kein Marken-Asset; Inter wird auf dem Mac nicht mitgeliefert, damit Ziffern/Breiten nativ wirken). Layout misst in `LayoutEngine` (`MindmapCore`).
+- **Farben:** zentrale Tokens in `DesignTokens.swift` (`MindmapPalette`, `BranchColorTokens`, exakt die Hexwerte aus Abschnitt 2 und 3) sowie dynamische `NSColor(name:dynamicProvider:)` (ab 10.15) über `MindmapTheme` für Live-Wechsel zwischen Hell und Dunkel.
+- **Icons:** eigene Vektor-Icons in `VectorIcons.swift` (16er-Raster auf 18 pt, Strich 1,35 pt, runde Enden, gefüllte Form für „aktiv“).
 
 ### 7.2 Glas-Zuordnung (höchstens 5 `NSVisualEffectView`)
 
@@ -905,7 +907,7 @@ Alle Dialoge und Sheets nutzen `DialogShell`, alle Menüs `Menu`. Keine eigenen 
 - **„Als Gliederung drucken“** öffnet den Druckdialog mit echtem Text auf so vielen Seiten wie nötig: Hauptäste als Überschriften in ihrer Farbe, darunter die eingerückte Liste mit Aufgaben, Notizen, Bildern, gesetzten Formeln und Querverbindungen.
 - Formeln stehen in Bild und PDF als Quelltext. Enthält die Mindmap welche, sagt der Dialog das.
 - Alle Dateien entstehen auf dem Gerät aus der offenen Mindmap, auch ohne Verbindung und mit Ungesendetem. Sie heißen wie die Mindmap.
-- Unter „Alle als ZIP sichern“ steht, was fehlt: Verlauf und Papierkorb.
+- Unter „Sicherung aller Mindmaps“ steht, was fehlt: Verlauf und Papierkorb.
 
 ### 8.9 Speichern und Zustände auf dem Mac
 
@@ -935,7 +937,10 @@ Alle Dialoge und Sheets nutzen `DialogShell`, alle Menüs `Menu`. Keine eigenen 
 | Knöpfe | Druck: Skalierung 0,96, 100 ms |
 
 - `prefers-reduced-motion: reduce` → alle Wege 0, nur Blenden ≤ 120 ms; Speichert-Puls aus.
-- Jeder Knoten ist ein `role="treeitem"` mit `aria-level`, `aria-expanded`, `aria-checked` (bei Checkbox); der Canvas `role="tree"`, `aria-label` = Map-Titel. Navigation per Pfeiltasten folgt der Baumstruktur, nicht der Bildschirmlage.
+- Jeder Knoten ist ein `role="treeitem"` mit `aria-label` (Text, Aufgabenstatus, Fortschritt, Notiz, eingeklappt/verborgen), `aria-level`, `aria-posinset`, `aria-setsize`, `aria-expanded` und `aria-checked` (bei Checkbox). Canvas und Gliederung sind `role="tree"` mit `tabIndex="0"`, `aria-label` = Map-Titel und `aria-activedescendant` auf den gewählten Knoten. Navigation per Pfeiltasten folgt der Baumstruktur, nicht der Bildschirmlage.
+- Geschlossene Seitenleiste und Details-Leiste nutzen `visibility: hidden` (verzögert nach der Ausblend-Bewegung), damit Tab sie nicht erreicht.
+- Ein immer vorhandener `role="status"`-Bereich meldet Toasts sowie ausschließlich die Zustandswechsel „Offline gespeichert“, „Konflikt“ und „Wieder verbunden“ (nie routinemäßiges „Gespeichert“).
+- `prefers-contrast: more` und `forced-colors: active` verstärken Knotenränder, Nebentext, erledigte Äste und Auswahlringe bzw. System-Highlight-Outlines.
 - Fokusring für Bedienelemente: `outline: 2px solid var(--mm-accent-text); outline-offset: 2px` (≥ 3:1 in beiden Modi).
 - Alle Icon-Knöpfe haben `aria-label` (Deutsch) und Tooltip (Desktop, 500 ms Verzögerung, `--mm-tooltip-*`, 12/500, Radius 6, Padding 4 / 8).
 
