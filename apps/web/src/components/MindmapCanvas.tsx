@@ -259,8 +259,10 @@ const NodeCard = React.memo(function NodeCard({
   const draftRef = useRef(node.text);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const committedRef = useRef(false);
+  const onEditDraftChangeRef = useRef(onEditDraftChange);
 
   draftRef.current = draft;
+  onEditDraftChangeRef.current = onEditDraftChange;
 
   const resizeTextarea = useCallback(() => {
     const ta = textareaRef.current;
@@ -269,14 +271,16 @@ const NodeCard = React.memo(function NodeCard({
     ta.style.height = `${ta.scrollHeight}px`;
   }, []);
 
-  useEffect(() => {
+  // Start editing only when isEditing turns true. Re-running on later renders would reset the draft
+  // while typing. Runs before paint and without a timer, so the very next key press lands in the field.
+  useLayoutEffect(() => {
     if (isEditing) {
       committedRef.current = false;
       const startVal =
         editingInitialText !== null ? editingInitialText : node.text;
       setDraft(startVal);
       draftRef.current = startVal;
-      onEditDraftChange?.(startVal);
+      onEditDraftChangeRef.current?.(startVal);
 
       registerEditorActions({
         insertSnippet: (snippet: FormulaSnippet) => {
@@ -292,7 +296,7 @@ const NodeCard = React.memo(function NodeCard({
           );
           draftRef.current = nextText;
           setDraft(nextText);
-          onEditDraftChange?.(nextText);
+          onEditDraftChangeRef.current?.(nextText);
           window.requestAnimationFrame(() => {
             const input = textareaRef.current;
             if (!input) return;
@@ -304,31 +308,23 @@ const NodeCard = React.memo(function NodeCard({
         },
       });
 
-      const t = window.setTimeout(() => {
-        const ta = textareaRef.current;
-        if (!ta) return;
+      const ta = textareaRef.current;
+      if (ta) {
+        // Set the value directly: the state update above only reaches the field after the selection is made
+        ta.value = startVal;
         ta.focus({ preventScroll: true });
         if (editingInitialText !== null) {
           ta.setSelectionRange(startVal.length, startVal.length);
         } else {
           ta.select();
         }
-        ta.style.height = 'auto';
-        ta.style.height = `${ta.scrollHeight}px`;
-      }, 15);
-      return () => {
-        window.clearTimeout(t);
-        registerEditorActions(null);
-      };
+        resizeTextarea();
+      }
+      return () => registerEditorActions(null);
     }
     return undefined;
-  }, [
-    isEditing,
-    editingInitialText,
-    node.text,
-    onEditDraftChange,
-    registerEditorActions,
-  ]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isEditing]);
 
   const commit = useCallback(
     (value: string) => {
@@ -871,6 +867,9 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
       setSettledMapId(doc.id);
     }, [doc.id, measuredMapId]);
 
+    // Included in the effect below so the node keeps clear of the editor bar while its text grows
+    const editingNodeHeight = editingNodeId ? doc.nodes[editingNodeId]?.size.height : undefined;
+
     // visualViewport keyboard tracking & auto-pan for editing node (DESIGN.md §5.3)
     useEffect(() => {
       const updateViewportVar = () => {
@@ -942,7 +941,7 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
       }
       void bottomNow;
       return undefined;
-    }, [editingNodeId, isMobile, panToNode, zoomAroundScreenPoint]);
+    }, [editingNodeHeight, editingNodeId, isMobile, panToNode, zoomAroundScreenPoint]);
 
     // Spacebar hold for pan mode on desktop
     useEffect(() => {

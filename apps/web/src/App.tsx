@@ -633,6 +633,17 @@ export function App(): React.ReactElement {
     [session],
   );
 
+  const handleEditDraftChange = useCallback(
+    (text: string) => {
+      editDraftRef.current = text;
+      setEditingDraft(text);
+      if (!isMobile && hasUnescapedDollar(text)) {
+        setDesktopFormulaBarOpen(true);
+      }
+    },
+    [isMobile],
+  );
+
   const handleCancelEdit = useCallback(() => {
     setEditingNodeId(null);
     setEditingInitialText(null);
@@ -1300,13 +1311,7 @@ export function App(): React.ReactElement {
                   onStartEditing={handleStartEditing}
                   onCommitEdit={handleCommitEdit}
                   onCancelEdit={handleCancelEdit}
-                  onEditDraftChange={(txt) => {
-                    editDraftRef.current = txt;
-                    setEditingDraft(txt);
-                    if (!isMobile && hasUnescapedDollar(txt)) {
-                      setDesktopFormulaBarOpen(true);
-                    }
-                  }}
+                  onEditDraftChange={handleEditDraftChange}
                   onToggleChecked={(id) => session.toggleTaskCheckedFlag(id)}
                   onToggleCollapse={(id) => session.toggleCollapseNode(id)}
                   onMoveNode={(nodeId, newParentId, idx, side) =>
