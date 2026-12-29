@@ -494,7 +494,7 @@ private final class OutlineRowView: NSView {
         layer?.cornerCurve = .continuous
         layer?.borderWidth = 1
 
-        collapseBtn.isHidden = isRoot || node.childIds.isEmpty
+        collapseBtn.isHidden = (isRoot && !node.collapsed) || node.childIds.isEmpty
         collapseBtn.onClick = onToggleCollapse
 
         dotView.wantsLayer = true
@@ -600,7 +600,8 @@ private final class OutlineRowView: NSView {
             x += 24
         }
 
-        let rightControlsW: CGFloat = isHovered ? (isRoot ? 34 : 62) : 0
+        // Reserve fixed space on the right for hover buttons so badgeLabel never shifts on hover (AR-10)
+        let rightControlsW: CGFloat = isRoot ? 34 : 62
         let badgeW: CGFloat = badgeLabel.stringValue.isEmpty ? 0 : 120
 
         deleteBtn.frame = NSRect(x: w - 30, y: floor((h - 24) / 2), width: 24, height: 24)

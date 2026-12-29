@@ -274,6 +274,8 @@ final class FloatingToolbarView: NSView {
     func update(zoom: CGFloat, selectedNode: MindmapNode?, isRoot: Bool) {
         let percent = Int((zoom * 100).rounded())
         zoomLabelBtn.setTitle("\(percent) %", weight: .medium, monospacedDigits: true)
+        zoomOutBtn.isEnabled = zoom > DesignMetrics.minZoom + 0.005
+        zoomInBtn.isEnabled = zoom < DesignMetrics.maxZoom - 0.005
 
         let hasNode = (selectedNode != nil)
         hasSelectedNode = hasNode

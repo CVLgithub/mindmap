@@ -635,7 +635,6 @@ final class MainWindowController: NSWindowController,
         } else {
             redoButton.toolTip = "Wiederholen (⇧⌘Z)"
         }
-        inspectorToggleButton.isActive = isInspectorVisible
         sidebarToggleButton.isActive = state.isSidebarVisible
 
         switch state.appearanceMode {
@@ -2096,7 +2095,9 @@ final class MainWindowController: NSWindowController,
     func toolbarDidAddMainBranch() {
         commitPendingEdits()
         if let newId = state.addChild(to: state.currentDocument.rootId) {
+            canvasView.reveal(nodeId: newId, insets: visibleCanvasInsets())
             canvasView.beginInlineEditing(nodeId: newId)
+            canvasView.reveal(nodeId: newId, insets: visibleCanvasInsets())
         }
     }
     func toolbarDidAddChild() { addChildToSelected() }
