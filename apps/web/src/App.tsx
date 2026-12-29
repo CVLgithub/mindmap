@@ -326,8 +326,19 @@ export function App(): React.ReactElement {
       undoToastIdRef.current = null;
       if (undoToastId !== null) setToast((prev) => (prev?.id === undoToastId ? null : prev));
     },
-    onNewerLoaded: () => showToast('Neuere Fassung geladen'),
-    isEditing: () => editingNodeIdRef.current !== null || noteDraftRef.current !== null,
+    onNewerLoaded: (loaded) => {
+      const visible = new Set(getVisibleNodeIds(loaded));
+      const keep = (id: string | null) => (id !== null && visible.has(id) ? id : null);
+      setSelectedNodeId(keep);
+      setConnectFromId(keep);
+      setContextMenu(null);
+      updateMapSummaryFromDoc(loaded);
+      showToast('Vom anderen Gerät aktualisiert');
+    },
+    isEditing: () =>
+      editingNodeIdRef.current !== null ||
+      noteDraftRef.current !== null ||
+      Boolean(document.activeElement?.matches('textarea, input[type="text"]')),
     onHide: () => {
       // The editor stays open, the text must not depend on the page coming back
       if (editingNodeIdRef.current) {

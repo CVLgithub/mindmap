@@ -5,6 +5,7 @@ import type { SaveStatus } from './mapSaver';
 export const SAVE_STATUS_LABEL: Record<SaveStatus, string> = {
   saved: 'Gespeichert',
   saving: 'Speichert…',
+  disconnected: 'Offline',
   offline: 'Offline gespeichert',
   retrying: 'Server-Fehler',
   unsecured: 'Nicht gesichert',
@@ -19,6 +20,8 @@ export function saveStatusHint(status: SaveStatus, lastSavedAt: string | null): 
       return lastSavedAt ? `Zuletzt gespeichert um ${formatTime(lastSavedAt)}` : 'Gespeichert';
     case 'saving':
       return 'Änderungen werden gespeichert';
+    case 'disconnected':
+      return 'Server nicht erreichbar. Du siehst den zuletzt geladenen Stand.';
     case 'offline':
       return 'Auf diesem Gerät gesichert. Wird übertragen, sobald du online bist.';
     case 'retrying':

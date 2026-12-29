@@ -472,6 +472,15 @@ describe('MapSaver: conflicts', () => {
     expect(store.load('m')).toBeNull();
   });
 
+  it('says "offline" but not "stored" while nothing is waiting', async () => {
+    saver.track('m', base.revision, 'offline');
+    expect(saver.state('m').status).toBe('disconnected');
+    server.offline = true;
+    saver.change(write(base, 'Vom Mac'));
+    await settle(500);
+    expect(saver.state('m').status).toBe('offline');
+  });
+
   it('refreshConflict brings the newest version of the other side', async () => {
     await otherDevice('Vom iPhone');
     saver.change(write(base, 'Vom Mac'));

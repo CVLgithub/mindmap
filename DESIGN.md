@@ -788,6 +788,7 @@ Punkt 8 px in der Titel-Kapsel (iPhone: nur Punkt, Tippen zeigt einen Toast mit 
 | Gespeichert | gefüllt `--mm-success` | „Gespeichert“ | Tooltip „Zuletzt gespeichert um 14:32“ |
 | Speichert… | Ring 1,5 px `--mm-accent`, pulsiert Deckkraft 1 → 0,35 (1,2 s, ohne bei „Bewegung reduzieren“) | „Speichert…“ | erscheint erst nach 400 ms, damit es bei schnellem Speichern nicht flackert |
 | Offline zwischengespeichert | Halbkreis gefüllt `--mm-warn` | „Offline gespeichert“ | Tooltip/Toast: „Auf diesem Gerät gesichert. Wird übertragen, sobald du online bist.“ |
+| Server nicht erreichbar, nichts geändert | wie Offline | „Offline“ | „Server nicht erreichbar. Du siehst den zuletzt geladenen Stand.“ |
 | Server-Fehler (5xx) | wie Offline | „Server-Fehler“ | „Server-Fehler, neuer Versuch läuft. Auf diesem Gerät gesichert.“ Abstand 2, 5, 15, dann 60 s |
 | Speicher des Browsers voll und Server nicht erreichbar | Dreieck `--mm-danger` | „Nicht gesichert“ (als Knopf) | bleibender Hinweis „Nicht gesichert. Speicher voll.“; Verlassen der Seite fragt nach |
 | Vom Server abgelehnt (400, 413) | Dreieck `--mm-danger` | „Nicht gespeichert“ (als Knopf) | kein neuer Versuch bis zur nächsten Änderung; bleibender Hinweis |
@@ -800,6 +801,8 @@ Grundsatz: Eine Eingabe wird nie still verworfen, und der Status behauptet nie �
 
 - Gelöscht: „Diese Mindmap wurde gelöscht. Deine letzten Änderungen sind noch hier.“ → **„Als neue Mindmap speichern“** (↵), „Verwerfen“, „Später“.
 - Abgelehnt und Speicher voll: Grund in einem Satz → **„Als Datei sichern“** (↵, Freeplane-Datei), „Später“.
+
+**Abgleich mit anderen Geräten (Web):** Die offene Mindmap wird mit dem Server verglichen, wenn das Fenster wieder sichtbar wird oder den Fokus bekommt, wenn die Verbindung zurück ist (höchstens alle 5 s) und alle 60 s bei sichtbarem Fenster. Ist der Server neuer und hier nichts offen, wird der Inhalt ersetzt; Ausschnitt, Zoom und Auswahl bleiben, Rückgängig beginnt neu, Toast „Vom anderen Gerät aktualisiert“. Mit offenen Änderungen wird nie ersetzt, dann meldet das Speichern den Konflikt. Steht der Cursor in einem Textfeld, wartet der Abgleich, bis es verlassen ist.
 
 ### 8.2 Konflikt-Dialog
 

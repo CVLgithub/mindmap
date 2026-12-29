@@ -6,6 +6,8 @@ import type { PendingSaveEntry } from './storage';
 export type SaveStatus =
   | 'saved'
   | 'saving'
+  /** Nothing is waiting, but the server could not be asked for a newer version. */
+  | 'disconnected'
   /** Stored on this device, no connection. */
   | 'offline'
   /** Stored on this device, the server has an error. The next attempt follows. */
@@ -311,6 +313,7 @@ export class MapSaver {
   private status(entry: Entry): SaveStatus {
     if (entry.conflict) return 'conflict';
     if (entry.problem === 'deleted' || entry.problem === 'failed') return entry.problem;
+    if (entry.problem && !isDirty(entry)) return 'disconnected';
     if (entry.problem) return entry.stored ? entry.problem : 'unsecured';
     return isDirty(entry) && entry.slow ? 'saving' : 'saved';
   }

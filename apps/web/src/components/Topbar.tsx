@@ -68,7 +68,7 @@ function StatusGlyph({ status }: { status: SaveStatus }): React.ReactElement {
   if (status === 'saving') {
     return <span className="mm-status-dot mm-status-dot--saving" aria-hidden="true" />;
   }
-  if (status === 'offline' || status === 'retrying') {
+  if (status === 'disconnected' || status === 'offline' || status === 'retrying') {
     return (
       <svg
         width="10"

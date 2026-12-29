@@ -59,8 +59,8 @@ export interface SessionCallbacks {
   /** The user changed the open document, or another one was opened. */
   onDocumentChange?: () => void;
   /** The open document was replaced by a newer version from the server. */
-  onNewerLoaded?: () => void;
-  /** While text is being edited, the open document is not replaced. */
+  onNewerLoaded?: (loaded: MindmapDocument) => void;
+  /** While text is being edited, the open document is not replaced but checked again afterwards. */
   isEditing?: () => boolean;
   /** The page is about to be hidden or closed: last chance to hand over an open draft. */
   onHide?: () => void;
@@ -92,6 +92,13 @@ const OTHER_CHANGED_MESSAGE =
   'Die andere Fassung wurde gerade noch geändert. Bitte noch einmal wählen.';
 const GONE_MESSAGE = 'Diese Mindmap gibt es nicht mehr. Vielleicht liegt sie im Papierkorb.';
 
+/** How often an open map is compared with the server while the window is visible (DESIGN.md §8.1). */
+const CHECK_EVERY_MS = 60_000;
+/** Shortest time between two checks, when the window gets the focus again and again. */
+const CHECK_PAUSE_MS = 5000;
+/** How often to look whether the text field was left, if a check had to wait for that. */
+const CHECK_AFTER_EDITING_MS = 500;
+
 const isGone = (err: unknown): boolean => err instanceof ApiError && err.status === 404;
 
 const connectionProblem = (err: unknown): 'offline' | 'retrying' =>
@@ -99,6 +106,20 @@ const connectionProblem = (err: unknown): 'offline' | 'retrying' =>
 
 const keepIfEqual = <T,>(prev: T, next: T): T =>
   JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
+
+/**
+ * Takes over the sizes measured here. Nodes on screen are only measured again if they change, so sizes
+ * from another device with slightly different fonts would stay and move everything a little.
+ */
+function withMeasuredSizes(next: MindmapDocument, shown: MindmapDocument): MindmapDocument {
+  const nodes = Object.fromEntries(
+    Object.values(next.nodes).map((node) => [
+      node.id,
+      { ...node, size: shown.nodes[node.id]?.size ?? node.size },
+    ]),
+  );
+  return { ...next, nodes };
+}
 
 export function useMindmapSession(callbacks: SessionCallbacks) {
   const [doc, setDoc] = useState<MindmapDocument | null>(null);
@@ -264,27 +285,49 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     setCanRedo(false);
   }, [showSaveState]);
 
-  /** Checks a map that is already on screen. It is only replaced as long as nothing was changed. */
+  const lastCheckRef = useRef(0);
+  const checkTimerRef = useRef<number | null>(null);
+  const checkLaterRef = useRef<(delay: number) => void>(() => {});
+
+  /**
+   * Compares the map on screen with the server. It is only replaced as long as nothing was changed, and
+   * never while text is being edited. If the text leads to a change, saving it reports the conflict.
+   */
   const refreshOpenMap = useCallback(async () => {
     const shown = latestDocRef.current;
-    // A map that is only on this device would look like a deleted one
-    if (!shown || !saver.isOnServer(shown.id)) return;
+    // A map that is only on this device would look like a deleted one. Saving compares anyway
+    if (!shown || !saver.isOnServer(shown.id) || saver.unsent(shown.id)) return;
     const token = openTokenRef.current;
     const untouched = () =>
       token === openTokenRef.current &&
       latestDocRef.current?.id === shown.id &&
       latestDocRef.current.revision === shown.revision &&
       !saver.unsent(shown.id);
+    const isEditing = () => {
+      const editing = callbacksRef.current.isEditing?.() ?? false;
+      if (editing) checkLaterRef.current(CHECK_AFTER_EDITING_MS);
+      return editing;
+    };
+    if (isEditing()) return;
+    lastCheckRef.current = Date.now();
     try {
       const serverDoc = await getMap(shown.id);
-      if (!untouched() || serverDoc.revision === shown.revision) return;
-      if (callbacksRef.current.isEditing?.()) return;
+      if (!untouched()) return;
+      if (serverDoc.revision === shown.revision) {
+        if (saver.state(shown.id).status !== 'saved') {
+          saver.track(shown.id, shown.revision);
+          showSaveState(saver.state(shown.id));
+        }
+        return;
+      }
+      if (isEditing()) return;
       saver.track(shown.id, serverDoc.revision);
-      loadDocumentIntoSession(serverDoc);
-      callbacksRef.current.onNewerLoaded?.();
+      loadDocumentIntoSession(withMeasuredSizes(serverDoc, latestDocRef.current!));
+      callbacksRef.current.onNewerLoaded?.(serverDoc);
     } catch (err) {
       if (!untouched()) return;
       if (isGone(err)) {
+        if (isEditing()) return;
         dropDocument();
         setLoadError(GONE_MESSAGE);
       } else {
@@ -293,6 +336,33 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
       }
     }
   }, [dropDocument, loadDocumentIntoSession, saver, showSaveState]);
+
+  // Another device may have changed the open map: look when the user comes back, and now and then
+  useEffect(() => {
+    const checkLater = (delay: number) => {
+      checkTimerRef.current ??= window.setTimeout(() => {
+        checkTimerRef.current = null;
+        void refreshOpenMap();
+      }, delay);
+    };
+    checkLaterRef.current = checkLater;
+    const check = () => {
+      if (document.visibilityState === 'hidden') return;
+      checkLater(Math.max(0, lastCheckRef.current + CHECK_PAUSE_MS - Date.now()));
+    };
+    const interval = window.setInterval(check, CHECK_EVERY_MS);
+    window.addEventListener('focus', check);
+    window.addEventListener('online', check);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      window.clearInterval(interval);
+      if (checkTimerRef.current !== null) window.clearTimeout(checkTimerRef.current);
+      checkTimerRef.current = null;
+      window.removeEventListener('focus', check);
+      window.removeEventListener('online', check);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [refreshOpenMap]);
 
   const openMap = useCallback(
     async (mapId: string, options: OpenMapOptions = {}): Promise<MindmapDocument | null> => {
