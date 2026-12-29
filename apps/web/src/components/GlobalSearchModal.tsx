@@ -126,7 +126,12 @@ export function GlobalSearchModal({
     openEntry(entry);
   };
 
-  const { active, setActive, listRef, onKeyDown: baseKeyDown } = useActiveRow(entries.length, pick);
+  const { active, setActive, listRef, onKeyDown: baseKeyDown } = useActiveRow(
+    entries.length,
+    pick,
+    undefined,
+    trimmed ? 0 : recent.defaultIndex,
+  );
 
   useEffect(() => {
     inputRef.current?.select();

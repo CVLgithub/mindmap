@@ -5,13 +5,14 @@ export function useActiveRow(
   count: number,
   onPick: (index: number) => void,
   isDisabled: (index: number) => boolean = () => false,
+  initialIndex = 0,
 ): {
   active: number;
   setActive: (index: number) => void;
   listRef: React.RefObject<HTMLDivElement>;
   onKeyDown: (e: React.KeyboardEvent) => void;
 } {
-  const [chosen, setActive] = useState(0);
+  const [chosen, setActive] = useState(initialIndex);
   const listRef = useRef<HTMLDivElement>(null);
 
   /** The nearest usable row from `start` on, -1 if there is none. */

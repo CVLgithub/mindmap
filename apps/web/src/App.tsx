@@ -2404,14 +2404,14 @@ export function App(): React.ReactElement {
           initialQuery={globalSearchInitialQuery}
           maps={maps}
           openedIds={openedIds}
-          currentMapId={view === 'map' ? activeDoc?.id ?? null : null}
+          currentMapId={view === 'map' ? session.openingMapId ?? activeDoc?.id ?? null : null}
           onOpenMap={(mapId) => {
-            if (activeDoc?.id === mapId && view === 'map') return;
+            if ((session.openingMapId ?? activeDoc?.id) === mapId && view === 'map') return;
             commitActiveEditIfAny();
             void handleOpenMap(mapId);
           }}
           onSelectResult={(mapId, nodeId) => {
-            if (activeDoc?.id === mapId && view === 'map') {
+            if (!session.openingMapId && activeDoc?.id === mapId && view === 'map') {
               commitActiveEditIfAny();
               revealNode(nodeId);
             } else {

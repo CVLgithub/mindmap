@@ -214,7 +214,7 @@ export function CrossLinkDialog({
       className="mm-dialog"
       labelledBy="mm-link-title"
       initialFocus={inputRef}
-      onClose={onClose}
+      onClose={() => onSave(label.trim().slice(0, 40))}
     >
       <h2 id="mm-link-title" className="mm-dialog-title">
         Querverbindung
@@ -285,7 +285,11 @@ export function RenameDialog({ title, onSave, onClose }: RenameDialogProps): Rea
       className="mm-dialog"
       labelledBy="mm-rename-title"
       initialFocus={inputRef}
-      onClose={onClose}
+      onClose={() => {
+        const trimmed = value.trim();
+        if (trimmed && trimmed !== title) onSave(trimmed);
+        else onClose();
+      }}
     >
       <h2 id="mm-rename-title" className="mm-dialog-title">
         Mindmap umbenennen
