@@ -230,6 +230,13 @@ export function CrossLinkDialog({
           maxLength={40}
           value={label}
           onChange={(e) => setLabel(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              e.stopPropagation();
+              onSave(label.trim().slice(0, 40));
+            }
+          }}
           placeholder="Beschriftung (optional, max. 40 Zeichen)"
           aria-label="Beschriftung der Querverbindung"
         />

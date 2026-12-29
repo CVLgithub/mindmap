@@ -1368,8 +1368,8 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         if node.task != nil {
             addItem(node.task?.checked == true ? "Als offen markieren" : "Als erledigt abhaken", action: #selector(ctxToggleDone(_:)))
         }
-        if !node.childIds.isEmpty && nodeId != document.rootId {
-            addItem(node.collapsed ? "Teilbaum ausklappen" : "Teilbaum einklappen", action: #selector(ctxToggleCollapse(_:)))
+        if !node.childIds.isEmpty {
+            addItem(node.collapsed ? "Ausklappen" : "Einklappen", action: #selector(ctxToggleCollapse(_:)))
         }
         addItem("Querverbindung ziehen…", action: #selector(ctxStartCrossLink(_:)))
 

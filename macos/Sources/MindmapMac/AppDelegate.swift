@@ -254,7 +254,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     private static let forbiddenOnRootActions: Set<Selector> = [
         #selector(AppDelegate.menuAddSibling), #selector(AppDelegate.menuDeleteNode),
-        #selector(AppDelegate.menuToggleCollapse), #selector(AppDelegate.menuDuplicateNode)
+        #selector(AppDelegate.menuDuplicateNode)
     ]
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {

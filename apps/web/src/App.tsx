@@ -1537,17 +1537,15 @@ export function App(): React.ReactElement {
         return;
       }
 
-      // Color shortcuts 1-8, 0 = none
+      // Color shortcuts 1-8, 0 = none (allowed on root too, matching toolbar & macOS, S7-10)
       if (!mod && !e.altKey && /^[0-8]$/.test(e.key)) {
-        if (selectedNodeId !== activeDoc.rootId) {
-          e.preventDefault();
-          const num = Number(e.key);
-          if (num === 0) {
-            handleSetColor(selectedNodeId, null);
-          } else {
-            const color = NODE_COLOR_IDS[num - 1] ?? null;
-            handleSetColor(selectedNodeId, color);
-          }
+        e.preventDefault();
+        const num = Number(e.key);
+        if (num === 0) {
+          handleSetColor(selectedNodeId, null);
+        } else {
+          const color = NODE_COLOR_IDS[num - 1] ?? null;
+          handleSetColor(selectedNodeId, color);
         }
         return;
       }
@@ -2064,7 +2062,10 @@ export function App(): React.ReactElement {
                     onSetNote={(id, note) => session.setNodeNoteText(id, note)}
                     onStartConnect={handleStartConnect}
                     onEditCrossLink={(link) => setEditingCrossLink(link)}
-                    onDeleteCrossLink={(linkId) => session.removeCrossLinkEdge(linkId)}
+                    onDeleteCrossLink={(linkId) => {
+                      session.removeCrossLinkEdge(linkId);
+                      showUndoToast('Querverbindung entfernt');
+                    }}
                     onPickImage={(id) => triggerImagePicker(id, false)}
                     onPickCamera={(id) => triggerImagePicker(id, true)}
                     onNewSketch={(id) => openSketch(id)}
@@ -2076,7 +2077,7 @@ export function App(): React.ReactElement {
                     onOpenPaperless={(id) => setPaperlessNodeId(id)}
                     onRemovePaperlessLink={(nodeId, docId) => {
                       session.removeNodePaperlessLink(nodeId, docId);
-                      showToast('Dokument-Verknüpfung entfernt');
+                      showUndoToast('Dokumentverknüpfung entfernt');
                     }}
                   />
                 </div>
@@ -2237,7 +2238,7 @@ export function App(): React.ReactElement {
                   onDelete={() => {
                     session.removeCrossLinkEdge(editingCrossLink.id);
                     setEditingCrossLink(null);
-                    showToast('Querverbindung gelöscht');
+                    showUndoToast('Querverbindung entfernt');
                   }}
                   onClose={() => setEditingCrossLink(null)}
                 />

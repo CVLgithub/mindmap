@@ -317,4 +317,26 @@ final class UXCoreTests: XCTestCase {
         XCTAssertEqual(discarded?.selection, "n2")
         XCTAssertFalse(h.canRedo)
     }
+
+    func testRootNodeCanBeCollapsedAndExpandedAndDuplicateCrossLinksAreRejected() throws {
+        var doc = MindmapOperations.createMindmap(id: "m1", title: "Mechanik")
+        let a = try XCTUnwrap(MindmapOperations.addChild(in: doc, parentId: doc.rootId, text: "A"))
+        doc = a.document
+        let b = try XCTUnwrap(MindmapOperations.addChild(in: doc, parentId: doc.rootId, text: "B"))
+        doc = b.document
+
+        // S7-05: A map collapsed on the root node in Web can be expanded (and collapsed) on Mac.
+        let collapsed = MindmapOperations.setCollapsed(in: doc, nodeId: doc.rootId, collapsed: true)
+        XCTAssertEqual(collapsed.nodes[doc.rootId]?.collapsed, true)
+        XCTAssertEqual(MindmapOperations.visibleNodeIds(in: collapsed), Set([doc.rootId]))
+
+        let reopened = MindmapOperations.toggleCollapse(in: collapsed, nodeId: doc.rootId)
+        XCTAssertEqual(reopened.nodes[doc.rootId]?.collapsed, false)
+        XCTAssertTrue(MindmapOperations.visibleNodeIds(in: reopened).contains(a.newNodeId))
+
+        // S7-10: Duplicate cross-link in either direction is rejected.
+        let firstLink = try XCTUnwrap(MindmapOperations.addCrossLink(in: reopened, fromId: a.newNodeId, toId: b.newNodeId))
+        XCTAssertNil(MindmapOperations.addCrossLink(in: firstLink.document, fromId: a.newNodeId, toId: b.newNodeId))
+        XCTAssertNil(MindmapOperations.addCrossLink(in: firstLink.document, fromId: b.newNodeId, toId: a.newNodeId))
+    }
 }

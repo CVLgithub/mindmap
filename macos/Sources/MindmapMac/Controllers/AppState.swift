@@ -1306,12 +1306,14 @@ final class AppState {
         applyDocumentEdit(next, actionName: "Erledigt")
     }
 
-    func addCrossLink(from fromId: String, to toId: String, label: String = "") {
+    @discardableResult
+    func addCrossLink(from fromId: String, to toId: String, label: String = "") -> Bool {
         freshlyCreatedNodeId = nil
         guard let res = MindmapOperations.addCrossLink(in: currentDocument, fromId: fromId, toId: toId, label: label) else {
-            return
+            return false
         }
         applyDocumentEdit(res.document, actionName: "Verbindung")
+        return true
     }
 
     func updateCrossLink(id linkId: String, label: String, color: NodeColorId? = nil) {
@@ -1662,8 +1664,11 @@ final class AppState {
     }
 
     func removePaperlessLink(from nodeId: String, documentId: Int) {
+        freshlyCreatedNodeId = nil
         let next = MindmapOperations.removePaperlessLink(in: currentDocument, nodeId: nodeId, documentId: documentId)
-        applyDocumentEdit(next)
+        guard next != currentDocument else { return }
+        applyDocumentEdit(next, actionName: "Dokument entfernen")
+        postUndoToast(message: "Dokumentverknüpfung entfernt")
     }
 
     func searchPaperless(query: String, completion: @escaping (PaperlessSearchResponse) -> Void) {

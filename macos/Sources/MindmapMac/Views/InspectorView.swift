@@ -223,7 +223,7 @@ final class InspectorView: NSView, NSTextViewDelegate {
         doneToggle.isEnabled = (node.task != nil)
         doneToggle.isOn = (node.task?.checked == true)
 
-        let canCollapse = (nodeId != document.rootId) && !node.childIds.isEmpty
+        let canCollapse = !node.childIds.isEmpty
         collapseToggle.isEnabled = canCollapse
         collapseToggle.isOn = node.collapsed
 

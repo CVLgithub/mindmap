@@ -436,12 +436,9 @@ export function Topbar({
             onChange={(e) => setDraftTitle(e.target.value)}
             onBlur={commitTitle}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') {
+              if (e.key === 'Enter' || e.key === 'Escape') {
                 e.preventDefault();
                 commitTitle();
-              } else if (e.key === 'Escape') {
-                setDraftTitle(title);
-                setEditingTitle(false);
               }
             }}
             aria-label="Mindmap umbenennen"

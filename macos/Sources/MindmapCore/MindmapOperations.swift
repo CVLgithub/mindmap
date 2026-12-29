@@ -461,7 +461,7 @@ public enum MindmapOperations {
         nodeId: String,
         now: String = MindmapIdentifiers.isoTimestamp()
     ) -> MindmapDocument {
-        guard let node = doc.nodes[nodeId], !node.childIds.isEmpty, nodeId != doc.rootId else {
+        guard let node = doc.nodes[nodeId], !node.childIds.isEmpty else {
             return doc
         }
         return setCollapsed(in: doc, nodeId: nodeId, collapsed: !node.collapsed, now: now)
@@ -473,7 +473,7 @@ public enum MindmapOperations {
         collapsed: Bool,
         now: String = MindmapIdentifiers.isoTimestamp()
     ) -> MindmapDocument {
-        guard var node = doc.nodes[nodeId], !node.childIds.isEmpty, nodeId != doc.rootId else {
+        guard var node = doc.nodes[nodeId], !node.childIds.isEmpty else {
             return doc
         }
         guard node.collapsed != collapsed else { return doc }
@@ -567,6 +567,11 @@ public enum MindmapOperations {
         guard fromId != toId, doc.nodes[fromId] != nil, doc.nodes[toId] != nil else {
             return nil
         }
+        // Prevent duplicate cross-links in either direction, matching the web app (S7-10).
+        let alreadyExists = doc.crossLinks.contains {
+            ($0.fromId == fromId && $0.toId == toId) || ($0.fromId == toId && $0.toId == fromId)
+        }
+        if alreadyExists { return nil }
         let linkId = idGenerator()
         let link = CrossLink(id: linkId, fromId: fromId, toId: toId, label: label, color: color)
         var updated = doc

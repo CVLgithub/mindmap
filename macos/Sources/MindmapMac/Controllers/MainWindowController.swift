@@ -1748,6 +1748,16 @@ final class MainWindowController: NSWindowController,
 
     // MARK: - NSTextFieldDelegate (Map Title)
 
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        guard control === mapTitleField, !textView.hasMarkedText() else { return false }
+        // Esc commits the map title just like node text; ⌘Z undoes it (S7-10).
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            window?.makeFirstResponder(displayMode == .mindmap ? canvasView : outlineView)
+            return true
+        }
+        return false
+    }
+
     func controlTextDidEndEditing(_ obj: Notification) {
         guard let field = obj.object as? NSTextField, field === mapTitleField else { return }
         window?.undoManager?.removeAllActions()
@@ -1800,10 +1810,10 @@ final class MainWindowController: NSWindowController,
     func canvasDidToggleNodeTask(_ nodeId: String) { state.toggleNodeTask(nodeId) }
     func canvasDidSetColor(_ nodeId: String, color: NodeColorId?) { state.setNodeColor(nodeId, color: color) }
     func canvasDidCreateCrossLink(from fromId: String, to toId: String) {
-        state.addCrossLink(from: fromId, to: toId)
+        let created = state.addCrossLink(from: fromId, to: toId)
         toastView.setNotice(nil)
         updateNotice()
-        toastView.show(message: "Querverbindung erstellt")
+        toastView.show(message: created ? "Querverbindung erstellt" : "Querverbindung existiert bereits")
     }
     func canvasDidRequestStartCrossLink(from nodeId: String) {
         setDisplayMode(.mindmap)
@@ -2041,6 +2051,7 @@ final class MainWindowController: NSWindowController,
 
     func toolbarDidZoomOut() { zoomOutCanvas() }
     func toolbarDidResetZoom() { resetZoomCanvas() }
+    func toolbarDidSetZoom(_ zoom: CGFloat) { canvasView.setZoom(zoom) }
     func toolbarDidZoomIn() { zoomInCanvas() }
     func toolbarDidFit() { fitCanvasToVisibleArea() }
     func toolbarDidAddMainBranch() {

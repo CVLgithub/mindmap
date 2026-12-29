@@ -196,6 +196,7 @@ private final class StatusShapeView: NSView {
 protocol FloatingToolbarDelegate: AnyObject {
     func toolbarDidZoomOut()
     func toolbarDidResetZoom()
+    func toolbarDidSetZoom(_ zoom: CGFloat)
     func toolbarDidZoomIn()
     func toolbarDidFit()
     func toolbarDidAddMainBranch()
@@ -234,7 +235,7 @@ final class FloatingToolbarView: NSView {
 
     override init(frame frameRect: NSRect) {
         zoomOutBtn = CustomButton(icon: .zoomOut, tooltip: "Verkleinern (⌘−)", style: .glassSubtle, cornerRadius: 15)
-        zoomLabelBtn = CustomButton(title: "100 %", tooltip: "Auf 100 % zurücksetzen (⌘0)", style: .glassSubtle, cornerRadius: 15)
+        zoomLabelBtn = CustomButton(title: "100 %", tooltip: "Zoomstufe wählen", style: .glassSubtle, cornerRadius: 15)
         zoomInBtn = CustomButton(icon: .zoomIn, tooltip: "Vergrößern (⌘+)", style: .glassSubtle, cornerRadius: 15)
         fitBtn = CustomButton(icon: .fit, tooltip: "Einpassen (⇧1)", style: .glassSubtle, cornerRadius: 15)
 
@@ -286,7 +287,7 @@ final class FloatingToolbarView: NSView {
             editBtn.isEnabled = true
             checkBtn.isEnabled = true
             colorBtn.isEnabled = true
-            collapseBtn.isEnabled = !isRoot && !node.childIds.isEmpty
+            collapseBtn.isEnabled = !node.childIds.isEmpty
             collapseBtn.setIcon(node.collapsed ? .expand : .collapse)
             checkBtn.setIcon(node.task?.checked == true ? .checkFilled : .checkCircle)
             checkBtn.isActive = (node.task?.checked == true)
@@ -308,7 +309,7 @@ final class FloatingToolbarView: NSView {
 
     private func wireButtons() {
         zoomOutBtn.onClick = { [weak self] in self?.delegate?.toolbarDidZoomOut() }
-        zoomLabelBtn.onClick = { [weak self] in self?.delegate?.toolbarDidResetZoom() }
+        zoomLabelBtn.onClick = { [weak self] in self?.openZoomMenu() }
         zoomInBtn.onClick = { [weak self] in self?.delegate?.toolbarDidZoomIn() }
         fitBtn.onClick = { [weak self] in self?.delegate?.toolbarDidFit() }
         childBtn.onClick = { [weak self] in
@@ -385,6 +386,38 @@ final class FloatingToolbarView: NSView {
             stack.trailingAnchor.constraint(equalTo: glass.contentContainer.trailingAnchor, constant: -6),
             stack.centerYAnchor.constraint(equalTo: glass.contentContainer.centerYAnchor)
         ])
+    }
+
+    private func openZoomMenu() {
+        let menu = NSMenu(title: "Zoomstufe")
+        let levels: [(String, CGFloat)] = [
+            ("50 %", 0.5),
+            ("75 %", 0.75),
+            ("100 %", 1.0),
+            ("150 %", 1.5),
+            ("200 %", 2.0)
+        ]
+        for (label, value) in levels {
+            let item = NSMenuItem(title: label, action: #selector(actPickZoom(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = NSNumber(value: Double(value))
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        let fit = NSMenuItem(title: "Einpassen", action: #selector(actPickFit), keyEquivalent: "")
+        fit.target = self
+        menu.addItem(fit)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: zoomLabelBtn.bounds.height + 6), in: zoomLabelBtn)
+    }
+
+    @objc private func actPickZoom(_ sender: NSMenuItem) {
+        if let num = sender.representedObject as? NSNumber {
+            delegate?.toolbarDidSetZoom(CGFloat(num.doubleValue))
+        }
+    }
+
+    @objc private func actPickFit() {
+        delegate?.toolbarDidFit()
     }
 
     private func openColorMenu() {
