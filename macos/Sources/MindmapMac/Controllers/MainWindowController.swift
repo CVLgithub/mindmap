@@ -2142,10 +2142,63 @@ final class MainWindowController: NSWindowController,
             }
         }
 
+        func renderDialogShot(
+            name: String,
+            controller: NSWindowController,
+            next: @escaping () -> Void
+        ) {
+            guard let panel = controller.window, let view = panel.contentView else {
+                allOk = false
+                next()
+                return
+            }
+            NSApp.appearance = NSAppearance(named: .aqua)
+            panel.appearance = NSAppearance(named: .aqua)
+            panel.orderFrontRegardless()
+            view.layoutSubtreeIfNeeded()
+            view.displayIfNeeded()
+
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                view.layoutSubtreeIfNeeded()
+                view.displayIfNeeded()
+                let bounds = view.bounds
+                if let rep = view.bitmapImageRepForCachingDisplay(in: bounds) {
+                    view.cacheDisplay(in: bounds, to: rep)
+                    if let png = rep.representation(using: .png, properties: [:]) {
+                        let target = outputDirectory.appendingPathComponent(name)
+                        do {
+                            try png.write(to: target, options: .atomic)
+                        } catch {
+                            fputs("ERROR: Failed writing \(name): \(error)\n", stderr)
+                            allOk = false
+                        }
+                    } else {
+                        allOk = false
+                    }
+                } else {
+                    allOk = false
+                }
+                panel.orderOut(nil)
+                next()
+            }
+        }
+
         renderShot(name: "macos-light-main.png", appearance: .aqua, showInspector: false, selectedNodeId: nil) {
             renderShot(name: "macos-dark-main.png", appearance: .darkAqua, showInspector: false, selectedNodeId: nil) {
                 renderShot(name: "macos-light-inspector.png", appearance: .aqua, showInspector: true, selectedNodeId: "d_n2") {
-                    completion(allOk)
+                    let settings = ServerSettingsSheetController(state: self.state, onSave: { _, _ in }, onDismiss: {})
+                    renderDialogShot(name: "macos-dialog-settings.png", controller: settings) {
+                        let search = GlobalSearchSheetController(state: self.state) { _ in }
+                        renderDialogShot(name: "macos-dialog-search.png", controller: search) {
+                            let history = HistorySheetController(state: self.state) {}
+                            renderDialogShot(name: "macos-dialog-history.png", controller: history) {
+                                let shortcuts = ShortcutsHelpSheetController {}
+                                renderDialogShot(name: "macos-dialog-shortcuts.png", controller: shortcuts) {
+                                    completion(allOk)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
