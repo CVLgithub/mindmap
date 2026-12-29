@@ -42,6 +42,7 @@ export {
   addSibling,
   createMindmap,
   deleteNode,
+  duplicateSubtree,
   findNextNodeByDirection,
   getAllTaskProgress,
   getHiddenDescendantCount,

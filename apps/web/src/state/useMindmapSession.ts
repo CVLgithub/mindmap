@@ -6,6 +6,7 @@ import {
   addSibling,
   computeLayout,
   deleteNode,
+  duplicateSubtree,
   moveNode,
   removeCrossLink,
   renameNode,
@@ -564,19 +565,10 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     (nodeId: string): string | null => {
       let newId: string | null = null;
       commitChange((current) => {
-        const source = current.nodes[nodeId];
-        if (!source || nodeId === current.rootId) return current;
-        const res = addSibling(current, nodeId, source.text, {
-          position: 'after',
-          color: source.color,
-          task: source.task ? { checked: source.task.checked } : null,
-        });
-        newId = res.nodeId;
-        let working = res.doc;
-        if (source.note) {
-          working = setNodeNote(working, newId, source.note);
-        }
-        return working;
+        if (!current.nodes[nodeId] || nodeId === current.rootId) return current;
+        const copy = duplicateSubtree(current, nodeId);
+        newId = copy.nodeId;
+        return copy.doc;
       });
       return newId;
     },

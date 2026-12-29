@@ -470,6 +470,61 @@ export function deleteNode(
   });
 }
 
+/**
+ * Copies a node with everything below it and places the copy right after it. Attachments keep their
+ * file, cross links are copied if both ends are part of the copy.
+ */
+export function duplicateSubtree(
+  doc: MindmapDocument,
+  nodeId: string,
+  now?: string,
+): { doc: MindmapDocument; nodeId: string } {
+  const source = getNodeOrThrow(doc, nodeId);
+  if (nodeId === doc.rootId || source.parentId === null) {
+    throw new Error('Cannot duplicate the root node.');
+  }
+  const parent = getNodeOrThrow(doc, source.parentId);
+  const timestamp = nowIso(now);
+
+  const newIds = new Map(getSubtreeIds(doc, nodeId).map((id) => [id, generateId('n')]));
+  const nodes = { ...doc.nodes };
+  for (const [id, newId] of newIds) {
+    const node = doc.nodes[id]!;
+    nodes[newId] = {
+      ...node,
+      id: newId,
+      parentId: id === nodeId ? parent.id : newIds.get(node.parentId!)!,
+      childIds: node.childIds.map((childId) => newIds.get(childId)!),
+      task: node.task && { ...node.task },
+      attachments: node.attachments.map((att) => ({ ...att, id: generateId('att') })),
+      paperlessLinks: node.paperlessLinks.map((link) => ({ ...link })),
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    };
+  }
+
+  const copyId = newIds.get(nodeId)!;
+  const childIds = [...parent.childIds];
+  childIds.splice(childIds.indexOf(nodeId) + 1, 0, copyId);
+  nodes[parent.id] = { ...parent, childIds, updatedAt: timestamp };
+
+  const crossLinks = doc.crossLinks.flatMap((link) => {
+    const fromId = newIds.get(link.fromId);
+    const toId = newIds.get(link.toId);
+    return fromId && toId ? [{ ...link, id: generateId('link'), fromId, toId }] : [];
+  });
+
+  return {
+    doc: computeLayout({
+      ...doc,
+      updatedAt: timestamp,
+      nodes,
+      crossLinks: [...doc.crossLinks, ...crossLinks],
+    }),
+    nodeId: copyId,
+  };
+}
+
 export interface MoveNodeOptions {
   side?: 'left' | 'right';
   now?: string;

@@ -5,6 +5,7 @@ import {
   addSibling,
   createMindmap,
   deleteNode,
+  duplicateSubtree,
   findNextNodeByDirection,
   getAllTaskProgress,
   getHiddenDescendantCount,
@@ -230,5 +231,65 @@ describe('Tree operations', () => {
     // Collapsed children must not be navigated into
     doc = toggleCollapse(doc, 'r1', true);
     expect(findNextNodeByDirection(doc, 'r1', 'right')).toBeNull();
+  });
+});
+
+describe('duplicateSubtree', () => {
+  const sample = () => {
+    let doc = createMindmap({ id: 'dup-1', title: 'Mechanik' });
+    const add = (parentId: string, id: string) => {
+      doc = addChild(doc, parentId, id, { id }).doc;
+    };
+    add(doc.rootId, 'kraft');
+    add(doc.rootId, 'arbeit');
+    add('kraft', 'masse');
+    add('masse', 'einheit');
+    add('kraft', 'richtung');
+    doc = addCrossLink(doc, 'einheit', 'richtung', 'innen').doc;
+    doc = addCrossLink(doc, 'richtung', 'arbeit', 'nach außen').doc;
+    doc = setNodeTask(doc, 'masse', { checked: true });
+    doc = toggleCollapse(doc, 'masse', true);
+    doc.nodes.einheit!.note = 'Kilogramm';
+    doc.nodes.einheit!.attachments = [
+      { id: 'att_1', type: 'image', filename: 'waage.png', mimeType: 'image/png', createdAt: doc.createdAt },
+    ];
+    doc.nodes.einheit!.paperlessLinks = [{ documentId: 7, title: 'Skript' }];
+    return doc;
+  };
+
+  it('copies the whole branch right after the original', () => {
+    const before = sample();
+    const { doc, nodeId } = duplicateSubtree(before, 'kraft');
+    expect(doc.nodes[doc.rootId]!.childIds).toEqual(['kraft', nodeId, 'arbeit']);
+
+    const copy = doc.nodes[nodeId]!;
+    expect(copy.side).toBe(before.nodes.kraft!.side);
+    const [mass, direction] = copy.childIds.map((id) => doc.nodes[id]!);
+    expect([mass!.text, direction!.text]).toEqual(['masse', 'richtung']);
+    expect(mass).toMatchObject({ parentId: nodeId, task: { checked: true }, collapsed: true });
+
+    const unit = doc.nodes[mass!.childIds[0]!]!;
+    expect(unit.note).toBe('Kilogramm');
+    expect(unit.paperlessLinks).toEqual([{ documentId: 7, title: 'Skript' }]);
+    expect(unit.attachments[0]!.filename).toBe('waage.png');
+    expect(unit.attachments[0]!.id).not.toBe('att_1');
+    expect(validateDocument(doc).valid).toBe(true);
+  });
+
+  it('copies only cross links inside the branch', () => {
+    const { doc, nodeId } = duplicateSubtree(sample(), 'kraft');
+    expect(doc.crossLinks).toHaveLength(3);
+    const link = doc.crossLinks[2]!;
+    expect(link.label).toBe('innen');
+    expect(doc.nodes[link.toId]!.parentId).toBe(nodeId);
+    expect(new Set(doc.crossLinks.map((l) => l.id)).size).toBe(3);
+  });
+
+  it('leaves the original untouched and refuses the root', () => {
+    const before = sample();
+    const snapshot = structuredClone(before);
+    duplicateSubtree(before, 'kraft');
+    expect(before).toEqual(snapshot);
+    expect(() => duplicateSubtree(before, before.rootId)).toThrow();
   });
 });
