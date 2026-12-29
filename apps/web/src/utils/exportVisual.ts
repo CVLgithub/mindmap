@@ -227,19 +227,38 @@ export function renderMindmapToCanvas(doc: MindmapDocument): HTMLCanvasElement {
     if (!parent) continue;
 
     const depth = depths.get(id) ?? 1;
-    const isLeft = node.side === 'left' || node.position.x < parent.position.x;
-    const p0x = parent.position.x + (isLeft ? -parent.size.width / 2 : parent.size.width / 2);
-    const p0y = parent.position.y;
-    const p3x = node.position.x + (isLeft ? node.size.width / 2 : -node.size.width / 2);
-    const p3y = node.position.y;
-    const dx = p3x - p0x;
+    const relX = node.position.x - parent.position.x;
+    const relY = node.position.y - parent.position.y;
+    const horizOverlap =
+      Math.abs(relX) < (parent.size.width + node.size.width) * 0.42;
+    const vertSeparated =
+      Math.abs(relY) > (parent.size.height + node.size.height) * 0.55;
 
     const colorId = effectiveColors.get(id) ?? 'slate';
     const branch = palette.branches[colorId];
 
     ctx.beginPath();
-    ctx.moveTo(p0x, p0y);
-    ctx.bezierCurveTo(p0x + 0.5 * dx, p0y, p3x - 0.5 * dx, p3y, p3x, p3y);
+    if (horizOverlap && vertSeparated) {
+      const isAbove = relY < 0;
+      const p0x = parent.position.x;
+      const p0y =
+        parent.position.y + (isAbove ? -parent.size.height / 2 : parent.size.height / 2);
+      const p3x = node.position.x;
+      const p3y =
+        node.position.y + (isAbove ? node.size.height / 2 : -node.size.height / 2);
+      const vdy = p3y - p0y;
+      ctx.moveTo(p0x, p0y);
+      ctx.bezierCurveTo(p0x, p0y + 0.5 * vdy, p3x, p3y - 0.5 * vdy, p3x, p3y);
+    } else {
+      const isLeft = Math.abs(relX) > 1 ? relX < 0 : node.side === 'left';
+      const p0x = parent.position.x + (isLeft ? -parent.size.width / 2 : parent.size.width / 2);
+      const p0y = parent.position.y;
+      const p3x = node.position.x + (isLeft ? node.size.width / 2 : -node.size.width / 2);
+      const p3y = node.position.y;
+      const dx = p3x - p0x;
+      ctx.moveTo(p0x, p0y);
+      ctx.bezierCurveTo(p0x + 0.5 * dx, p0y, p3x - 0.5 * dx, p3y, p3x, p3y);
+    }
     ctx.strokeStyle = branch.line;
     ctx.lineWidth = depth === 1 ? 3 : depth === 2 ? 2 : 1.5;
     ctx.stroke();

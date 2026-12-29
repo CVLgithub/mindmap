@@ -18,6 +18,8 @@ import { FormulaLivePreview, RichNodeText } from './RichNodeText';
 import { FormulaToolbar } from './FormulaToolbar';
 import {
   IconAddChild,
+  IconArrowDown,
+  IconArrowUp,
   IconCheck,
   IconCheckCircle,
   IconChevronDown,
@@ -207,8 +209,13 @@ export function OutlineView({
           const indentPx = Math.min(depth, 6) * (isMobile ? 16 : 24);
 
           const parent = node.parentId ? doc.nodes[node.parentId] : null;
-          const canIndent = Boolean(parent && parent.childIds.indexOf(node.id) > 0);
+          const siblingIndex = parent ? parent.childIds.indexOf(node.id) : -1;
+          const canIndent = Boolean(parent && siblingIndex > 0);
           const canOutdent = Boolean(parent && parent.parentId !== null);
+          const canMoveUp = Boolean(parent && siblingIndex > 0);
+          const canMoveDown = Boolean(
+            parent && siblingIndex !== -1 && siblingIndex < parent.childIds.length - 1,
+          );
 
           return (
             <div
@@ -408,6 +415,26 @@ export function OutlineView({
                         <IconCheckCircle size={16} />
                         <span>Erledigt</span>
                       </button>
+                      {!isRoot && canMoveUp && parent && (
+                        <button
+                          type="button"
+                          className="mm-outline-act-btn"
+                          onClick={() => onMoveNode(node.id, parent.id, siblingIndex - 1)}
+                          aria-label="Nach oben verschieben"
+                        >
+                          <IconArrowUp size={15} />
+                        </button>
+                      )}
+                      {!isRoot && canMoveDown && parent && (
+                        <button
+                          type="button"
+                          className="mm-outline-act-btn"
+                          onClick={() => onMoveNode(node.id, parent.id, siblingIndex + 1)}
+                          aria-label="Nach unten verschieben"
+                        >
+                          <IconArrowDown size={15} />
+                        </button>
+                      )}
                       {!isRoot && canOutdent && (
                         <button
                           type="button"
@@ -475,6 +502,28 @@ export function OutlineView({
                   >
                     <IconCheckCircle size={16} />
                   </button>
+                  {!isRoot && canMoveUp && parent && (
+                    <button
+                      type="button"
+                      className="mm-outline-act-btn"
+                      onClick={() => onMoveNode(node.id, parent.id, siblingIndex - 1)}
+                      aria-label="Nach oben verschieben"
+                      title="Nach oben"
+                    >
+                      <IconArrowUp size={15} />
+                    </button>
+                  )}
+                  {!isRoot && canMoveDown && parent && (
+                    <button
+                      type="button"
+                      className="mm-outline-act-btn"
+                      onClick={() => onMoveNode(node.id, parent.id, siblingIndex + 1)}
+                      aria-label="Nach unten verschieben"
+                      title="Nach unten"
+                    >
+                      <IconArrowDown size={15} />
+                    </button>
+                  )}
                   {!isRoot && canOutdent && (
                     <button
                       type="button"

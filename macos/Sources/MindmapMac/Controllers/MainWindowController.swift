@@ -422,7 +422,8 @@ final class MainWindowController: NSWindowController,
         bottomToolbar.update(
             zoom: canvasView.zoomScale,
             selectedNode: selNode,
-            isRoot: selId == doc.rootId
+            isRoot: selId == doc.rootId,
+            hasManualPositions: state.hasManualPositions
         )
 
         if window?.firstResponder !== mapTitleField.currentEditor() {
@@ -594,6 +595,15 @@ final class MainWindowController: NSWindowController,
 
     @objc func fitCanvasToVisibleArea() {
         canvasView.fitToBounds(insets: visibleCanvasInsets())
+    }
+
+    @objc func resetLayoutToAuto() {
+        state.resetLayout()
+    }
+
+    @objc func resetSelectedNodePosition() {
+        guard let target = state.selectedNodeId else { return }
+        state.resetNodePosition(target)
     }
 
     // MARK: - Etappe 3: Image & Sketch Attachments
@@ -967,7 +977,12 @@ final class MainWindowController: NSWindowController,
     func canvasDidSelectNode(_ nodeId: String?) { state.selectNode(nodeId) }
     func canvasDidChangeZoom(_ zoom: CGFloat) {
         let selNode = state.selectedNodeId.flatMap { state.currentDocument.nodes[$0] }
-        bottomToolbar.update(zoom: zoom, selectedNode: selNode, isRoot: state.selectedNodeId == state.currentDocument.rootId)
+        bottomToolbar.update(
+            zoom: zoom,
+            selectedNode: selNode,
+            isRoot: state.selectedNodeId == state.currentDocument.rootId,
+            hasManualPositions: state.hasManualPositions
+        )
     }
     func canvasDidAddChild(parentId: String) {
         if let newId = state.addChild(to: parentId) {
@@ -981,7 +996,15 @@ final class MainWindowController: NSWindowController,
     }
     func canvasDidRenameNode(_ nodeId: String, text: String) { state.renameNode(nodeId, text: text) }
     func canvasDidDeleteNode(_ nodeId: String) { state.deleteNode(nodeId) }
-    func canvasDidMoveNode(_ nodeId: String, toParentId: String) { _ = state.moveNode(nodeId, toParentId: toParentId) }
+    func canvasDidMoveNode(_ nodeId: String, toParentId: String, index: Int?, side: NodeSide?) {
+        _ = state.moveNode(nodeId, toParentId: toParentId, index: index, side: side)
+    }
+    func canvasDidSetNodePosition(_ nodeId: String, position: CanvasPoint, moveSubtree: Bool) {
+        state.setNodePosition(nodeId, position: position, moveSubtree: moveSubtree)
+    }
+    func canvasDidResetNodePosition(_ nodeId: String) { state.resetNodePosition(nodeId) }
+    func canvasDidResetLayout() { state.resetLayout() }
+    func canvasDidReorderSibling(_ nodeId: String, moveUp: Bool) { state.reorderSibling(nodeId, moveUp: moveUp) }
     func canvasDidToggleCollapse(_ nodeId: String) { state.toggleCollapse(nodeId) }
     func canvasDidSetCollapsed(_ nodeId: String, collapsed: Bool) { state.setCollapsed(nodeId, collapsed: collapsed) }
     func canvasDidToggleTaskChecked(_ nodeId: String) { state.toggleTaskChecked(nodeId) }
@@ -1081,6 +1104,7 @@ final class MainWindowController: NSWindowController,
     func toolbarDidResetZoom() { resetZoomCanvas() }
     func toolbarDidZoomIn() { zoomInCanvas() }
     func toolbarDidFit() { fitCanvasToVisibleArea() }
+    func toolbarDidResetLayout() { resetLayoutToAuto() }
     func toolbarDidAddMainBranch() {
         commitPendingEdits()
         if let newId = state.addChild(to: state.currentDocument.rootId) {

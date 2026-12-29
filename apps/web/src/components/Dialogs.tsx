@@ -127,6 +127,8 @@ export function ShortcutsDialog({
     { label: 'Beenden / Abwählen', keys: ['Esc'] },
     { label: 'Zeilenumbruch im Editor', keys: ['⇧', '↵'] },
     { label: 'Navigieren', keys: ['←', '→', '↑', '↓'] },
+    { label: 'Reihenfolge ändern', keys: [alt, '↑ / ↓'] },
+    { label: 'Frei verschieben / ohne Kinder', keys: ['Ziehen /', alt] },
     { label: 'Erledigt umschalten', keys: [mod, '↵'] },
     { label: 'Einklappen / Ausklappen', keys: [mod, '← / →'] },
   ];
@@ -135,6 +137,7 @@ export function ShortcutsDialog({
     { label: 'Farbe setzen', keys: ['1 – 8'] },
     { label: 'Keine Farbe', keys: ['0'] },
     { label: 'Querverbindung', keys: [mod, 'L'] },
+    { label: 'Automatisch anordnen', keys: ['⇧', mod, 'L'] },
     { label: 'Knoten löschen', keys: ['⌫ / Entf'] },
     { label: 'Rückgängig', keys: [mod, 'Z'] },
     { label: 'Wiederholen', keys: mac ? ['⇧', '⌘', 'Z'] : ['Strg', 'Y'] },

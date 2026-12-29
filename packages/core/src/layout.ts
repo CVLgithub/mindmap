@@ -236,12 +236,14 @@ export function computeLayout(doc: MindmapDocument): MindmapDocument {
 
   const nextNodes: Record<string, MindmapNode> = {};
   const rootSize = sizes.get(root.id)!;
+  const rootX = root.manualPosition ? root.position.x : 0;
+  const rootY = root.manualPosition ? root.position.y : 0;
 
   nextNodes[root.id] = {
     ...root,
     side: 'center',
     size: rootSize,
-    position: { x: 0, y: 0 },
+    position: { x: rootX, y: rootY },
   };
 
   const placeCollapsedDescendants = (
@@ -259,7 +261,7 @@ export function computeLayout(doc: MindmapDocument): MindmapDocument {
         ...child,
         side,
         size: sizes.get(childId)!,
-        position: { x: anchorX, y: anchorY },
+        position: child.manualPosition ? child.position : { x: anchorX, y: anchorY },
       };
       placeCollapsedDescendants(childId, anchorX, anchorY, side);
     }
@@ -274,16 +276,18 @@ export function computeLayout(doc: MindmapDocument): MindmapDocument {
     const node = doc.nodes[nodeId];
     if (!node) return;
     const nodeSize = sizes.get(nodeId)!;
+    const actualX = node.manualPosition ? node.position.x : centerX;
+    const actualY = node.manualPosition ? node.position.y : centerY;
 
     nextNodes[nodeId] = {
       ...node,
       side,
       size: nodeSize,
-      position: { x: centerX, y: centerY },
+      position: { x: actualX, y: actualY },
     };
 
     if (node.collapsed) {
-      placeCollapsedDescendants(nodeId, centerX, centerY, side);
+      placeCollapsedDescendants(nodeId, actualX, actualY, side);
       return;
     }
 
@@ -297,14 +301,14 @@ export function computeLayout(doc: MindmapDocument): MindmapDocument {
     }
 
     const sign = side === 'right' ? 1 : -1;
-    let cursorY = centerY - totalChildrenHeight / 2;
+    let cursorY = actualY - totalChildrenHeight / 2;
 
     for (const childId of validChildren) {
       const childSize = sizes.get(childId)!;
       const childBandHeight = subtreeHeights.get(childId) ?? childSize.height;
       const childCenterY = cursorY + childBandHeight / 2;
       const childCenterX =
-        centerX + sign * (nodeSize.width / 2 + horizontalGap + childSize.width / 2);
+        actualX + sign * (nodeSize.width / 2 + horizontalGap + childSize.width / 2);
 
       placeSubtree(childId, childCenterX, childCenterY, side);
       cursorY += childBandHeight + verticalGap;
@@ -312,7 +316,7 @@ export function computeLayout(doc: MindmapDocument): MindmapDocument {
   };
 
   if (root.collapsed) {
-    placeCollapsedDescendants(root.id, 0, 0, 'center');
+    placeCollapsedDescendants(root.id, rootX, rootY, 'center');
   } else {
     const placeRootSide = (children: string[], side: 'left' | 'right'): void => {
       if (children.length === 0) return;
@@ -323,14 +327,14 @@ export function computeLayout(doc: MindmapDocument): MindmapDocument {
       }
 
       const sign = side === 'right' ? 1 : -1;
-      let cursorY = -totalHeight / 2;
+      let cursorY = rootY - totalHeight / 2;
 
       for (const childId of children) {
         const childSize = sizes.get(childId)!;
         const bandHeight = subtreeHeights.get(childId) ?? childSize.height;
         const childCenterY = cursorY + bandHeight / 2;
         const childCenterX =
-          sign * (rootSize.width / 2 + horizontalGap + childSize.width / 2);
+          rootX + sign * (rootSize.width / 2 + horizontalGap + childSize.width / 2);
 
         placeSubtree(childId, childCenterX, childCenterY, side);
         cursorY += bandHeight + verticalGap;

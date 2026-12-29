@@ -177,6 +177,7 @@ public struct MindmapNode: Codable, Equatable {
     public var side: NodeSide?
     public var task: NodeTask?
     public var position: CanvasPoint
+    public var manualPosition: Bool?
     public var size: CanvasSize
     public var attachments: [NodeAttachment]
     public var paperlessLinks: [PaperlessLink]
@@ -194,6 +195,7 @@ public struct MindmapNode: Codable, Equatable {
         side: NodeSide? = nil,
         task: NodeTask? = nil,
         position: CanvasPoint = .zero,
+        manualPosition: Bool? = nil,
         size: CanvasSize = CanvasSize(width: 140, height: 42),
         attachments: [NodeAttachment] = [],
         paperlessLinks: [PaperlessLink] = [],
@@ -210,6 +212,7 @@ public struct MindmapNode: Codable, Equatable {
         self.side = side
         self.task = task
         self.position = position
+        self.manualPosition = manualPosition
         self.size = size
         self.attachments = attachments
         self.paperlessLinks = paperlessLinks
@@ -220,7 +223,7 @@ public struct MindmapNode: Codable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case id, parentId, childIds, text, color, collapsed, side, task
-        case position, size, attachments, paperlessLinks, note, createdAt, updatedAt
+        case position, manualPosition, size, attachments, paperlessLinks, note, createdAt, updatedAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -234,6 +237,7 @@ public struct MindmapNode: Codable, Equatable {
         side = try c.decodeIfPresent(NodeSide.self, forKey: .side)
         task = try c.decodeIfPresent(NodeTask.self, forKey: .task)
         position = try c.decode(CanvasPoint.self, forKey: .position)
+        manualPosition = try c.decodeIfPresent(Bool.self, forKey: .manualPosition)
         size = try c.decode(CanvasSize.self, forKey: .size)
         attachments = try c.decodeIfPresent([NodeAttachment].self, forKey: .attachments) ?? []
         paperlessLinks = try c.decodeIfPresent([PaperlessLink].self, forKey: .paperlessLinks) ?? []
@@ -254,6 +258,9 @@ public struct MindmapNode: Codable, Equatable {
         try c.encodeIfPresent(side, forKey: .side)
         try c.encode(task, forKey: .task)
         try c.encode(position, forKey: .position)
+        if manualPosition == true {
+            try c.encode(true, forKey: .manualPosition)
+        }
         try c.encode(size, forKey: .size)
         try c.encode(attachments, forKey: .attachments)
         try c.encode(paperlessLinks, forKey: .paperlessLinks)

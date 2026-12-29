@@ -136,6 +136,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         addItem(to: nodeMenu, title: "Als erledigt umschalten", action: #selector(menuToggleDone), key: "\r", modifiers: [.command])
         addItem(to: nodeMenu, title: "Teilbaum ein-/ausklappen", action: #selector(menuToggleCollapse), key: "")
         addItem(to: nodeMenu, title: "Querverbindung anlegen", action: #selector(menuStartCrossLink), key: "l")
+        addItem(to: nodeMenu, title: "Position zurücksetzen", action: #selector(menuResetNodePosition), key: "")
         nodeMenu.addItem(.separator())
         addItem(to: nodeMenu, title: "Bild anhängen…", action: #selector(menuAttachImage), key: "")
         addItem(to: nodeMenu, title: "Skizze zeichnen…", action: #selector(menuDrawSketch), key: "")
@@ -157,6 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         addItem(to: viewMenu, title: "Verkleinern", action: #selector(menuZoomOut), key: "-")
         addItem(to: viewMenu, title: "Originalgröße (100 %)", action: #selector(menuZoomReset), key: "0")
         addItem(to: viewMenu, title: "Einpassen (⇧1)", action: #selector(menuFit), key: "0", modifiers: [.command, .option])
+        addItem(to: viewMenu, title: "Automatisch anordnen", action: #selector(menuResetLayout), key: "L", modifiers: [.command, .shift])
         viewItem.submenu = viewMenu
         mainMenu.addItem(viewItem)
 
@@ -216,6 +218,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func menuToggleDone() { mainWindowController?.toggleSelectedTaskChecked() }
     @objc private func menuToggleCollapse() { mainWindowController?.toggleSelectedCollapse() }
     @objc private func menuStartCrossLink() { mainWindowController?.startCrossLinkFromSelected() }
+    @objc private func menuResetNodePosition() { mainWindowController?.resetSelectedNodePosition() }
     @objc private func menuAttachImage() { mainWindowController?.attachImageToSelected() }
     @objc private func menuDrawSketch() { mainWindowController?.drawSketchForSelected() }
     @objc private func menuLinkPaperless() { mainWindowController?.openPaperlessSearchForSelected() }
@@ -228,5 +231,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func menuZoomOut() { mainWindowController?.zoomOutCanvas() }
     @objc private func menuZoomReset() { mainWindowController?.resetZoomCanvas() }
     @objc private func menuFit() { mainWindowController?.fitCanvasToVisibleArea() }
+    @objc private func menuResetLayout() { mainWindowController?.resetLayoutToAuto() }
     @objc private func menuShowShortcuts() { mainWindowController?.showShortcutsHelp() }
 }

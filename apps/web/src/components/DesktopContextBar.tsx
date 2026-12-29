@@ -4,6 +4,7 @@ import { BRANCH_COLORS, getBranchDotVar } from '../utils/format';
 import {
   IconAddChild,
   IconAddSibling,
+  IconAutoLayout,
   IconBrush,
   IconCheckCircle,
   IconCheckSquare,
@@ -217,6 +218,7 @@ export interface NodeContextMenuProps {
   y: number;
   node: MindmapNode;
   isRoot: boolean;
+  hasManualPositions: boolean;
   onClose: () => void;
   onEdit: () => void;
   onAddChild: () => void;
@@ -225,6 +227,8 @@ export interface NodeContextMenuProps {
   onToggleChecked: () => void;
   onToggleCollapse: () => void;
   onStartConnect: () => void;
+  onResetNodePosition: () => void;
+  onResetLayout: () => void;
   onAttachImage: () => void;
   onDrawSketch: () => void;
   onLinkPaperless: () => void;
@@ -238,6 +242,7 @@ export function NodeContextMenu({
   y,
   node,
   isRoot,
+  hasManualPositions,
   onClose,
   onEdit,
   onAddChild,
@@ -246,6 +251,8 @@ export function NodeContextMenu({
   onToggleChecked,
   onToggleCollapse,
   onStartConnect,
+  onResetNodePosition,
+  onResetLayout,
   onAttachImage,
   onDrawSketch,
   onLinkPaperless,
@@ -349,6 +356,41 @@ export function NodeContextMenu({
         <span className="mm-menu-item-label">Verbindung</span>
         <span className="mm-menu-shortcut">⌘L</span>
       </button>
+
+      {(node.manualPosition || hasManualPositions) && (
+        <>
+          <div className="mm-menu-divider" />
+          {node.manualPosition && (
+            <button
+              type="button"
+              role="menuitem"
+              className="mm-menu-item"
+              onClick={() => {
+                onResetNodePosition();
+                onClose();
+              }}
+            >
+              <IconAutoLayout size={15} />
+              <span className="mm-menu-item-label">Position zurücksetzen</span>
+            </button>
+          )}
+          {hasManualPositions && (
+            <button
+              type="button"
+              role="menuitem"
+              className="mm-menu-item"
+              onClick={() => {
+                onResetLayout();
+                onClose();
+              }}
+            >
+              <IconAutoLayout size={15} />
+              <span className="mm-menu-item-label">Alle automatisch anordnen</span>
+              <span className="mm-menu-shortcut">⇧⌘L</span>
+            </button>
+          )}
+        </>
+      )}
 
       <div className="mm-menu-divider" />
 

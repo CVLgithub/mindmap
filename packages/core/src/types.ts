@@ -69,6 +69,8 @@ export interface MindmapNode {
   task: NodeTask | null;
   /** Center point of the node in canvas coordinates. */
   position: Point;
+  /** True when the user manually placed this node on the canvas; preserved by auto-layout until reset. */
+  manualPosition?: boolean;
   /** Rendered or estimated bounding box dimensions in canvas units. */
   size: Size;
   attachments: NodeAttachment[];

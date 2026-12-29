@@ -446,7 +446,7 @@ final class ShortcutsHelpSheetController: NSWindowController {
 
     init(onDismiss: @escaping () -> Void) {
         self.onDismiss = onDismiss
-        let panel = CustomDialogPanel(size: NSSize(width: 580, height: 400), title: "Tastenkürzel")
+        let panel = CustomDialogPanel(size: NSSize(width: 600, height: 440), title: "Tastenkürzel")
         super.init(window: panel)
         panel.onCancel = { [weak self] in self?.closeSheet() }
         panel.onConfirm = { [weak self] in self?.closeSheet() }
@@ -461,7 +461,7 @@ final class ShortcutsHelpSheetController: NSWindowController {
     }
 
     private func buildUI(in panel: CustomDialogPanel) {
-        let surface = CustomDialogSurface(frame: NSRect(x: 0, y: 0, width: 580, height: 400))
+        let surface = CustomDialogSurface(frame: NSRect(x: 0, y: 0, width: 600, height: 440))
         panel.contentView = surface
         let content = surface.contentView
         let palette = MindmapTheme.palette(for: content.effectiveAppearance)
@@ -478,6 +478,8 @@ final class ShortcutsHelpSheetController: NSWindowController {
             ("Knoten bearbeiten", "Leertaste / F2"),
             ("Zeilenumbruch im Knoten", "⇧↵"),
             ("Navigieren", "← → ↑ ↓"),
+            ("Reihenfolge ändern", "⌥↑ / ⌥↓"),
+            ("Frei verschieben / ohne Kinder", "Ziehen / ⌥"),
             ("Erledigt umschalten", "⌘↵"),
             ("Einklappen / Ausklappen", "⌘← / ⌘→"),
             ("Astfarbe setzen", "1–8, 0 = keine")
@@ -485,6 +487,7 @@ final class ShortcutsHelpSheetController: NSWindowController {
 
         let rightPairs: [(String, String)] = [
             ("Querverbindung ziehen", "⌘L"),
+            ("Automatisch anordnen", "⇧⌘L"),
             ("Knoten löschen", "⌫"),
             ("Rückgängig / Wiederholen", "⌘Z / ⇧⌘Z"),
             ("Zoom + / − / 100 %", "⌘+ / ⌘− / ⌘0"),

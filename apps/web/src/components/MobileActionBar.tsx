@@ -4,6 +4,7 @@ import { BRANCH_COLORS } from '../utils/format';
 import {
   IconAddChild,
   IconAddSibling,
+  IconAutoLayout,
   IconBrush,
   IconCamera,
   IconCheckCircle,
@@ -42,6 +43,7 @@ interface MobileActionBarProps {
   onSetColor: (color: NodeColorId | null) => void;
   onToggleCollapse: () => void;
   onStartConnect: () => void;
+  onResetNodePosition: () => void;
   onPickImage: () => void;
   onPickCamera: () => void;
   onDrawSketch: () => void;
@@ -70,6 +72,7 @@ export function MobileActionBar({
   onSetColor,
   onToggleCollapse,
   onStartConnect,
+  onResetNodePosition,
   onPickImage,
   onPickCamera,
   onDrawSketch,
@@ -320,6 +323,20 @@ export function MobileActionBar({
                 <IconLink size={20} />
                 <span>Verbindung</span>
               </button>
+
+              {selectedNode.manualPosition && (
+                <button
+                  type="button"
+                  className="mm-sheet-row"
+                  onClick={() => {
+                    onResetNodePosition();
+                    setSheetOpen(false);
+                  }}
+                >
+                  <IconAutoLayout size={20} />
+                  <span>Position zurücksetzen</span>
+                </button>
+              )}
 
               <button
                 type="button"

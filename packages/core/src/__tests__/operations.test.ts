@@ -10,11 +10,16 @@ import {
   getHiddenDescendantCount,
   getTaskProgress,
   getVisibleNodeIds,
+  hasManualPositions,
   moveNode,
   removeCrossLink,
   renameNode,
+  reorderSibling,
+  resetLayout,
+  resetNodePosition,
   setMapTitle,
   setNodeColor,
+  setNodePosition,
   setNodeSize,
   setNodeTask,
   toggleCollapse,
@@ -230,5 +235,94 @@ describe('Tree operations', () => {
     // Collapsed children must not be navigated into
     doc = toggleCollapse(doc, 'r1', true);
     expect(findNextNodeByDirection(doc, 'r1', 'right')).toBeNull();
+  });
+
+  it('freely positions nodes, moves subtrees or single nodes, flips root side, and resets layout', () => {
+    let doc = createMindmap({ id: 'free-pos', title: 'Root' });
+    doc = addChild(doc, doc.rootId, 'A', { id: 'a', side: 'right' }).doc;
+    doc = addChild(doc, doc.rootId, 'B', { id: 'b', side: 'right' }).doc;
+    doc = addChild(doc, 'a', 'A1', { id: 'a1' }).doc;
+    doc = addChild(doc, 'a', 'A2', { id: 'a2' }).doc;
+
+    expect(hasManualPositions(doc)).toBe(false);
+
+    const origA = { ...doc.nodes.a!.position };
+    const origA1 = { ...doc.nodes.a1!.position };
+    const origB = { ...doc.nodes.b!.position };
+
+    // 1. Move 'a1' freely -> 'a1' keeps exact manual position; sibling 'a2' doesn't jump
+    const origA2 = { ...doc.nodes.a2!.position };
+    doc = setNodePosition(doc, 'a1', { x: origA1.x + 80, y: origA1.y - 60 });
+    expect(hasManualPositions(doc)).toBe(true);
+    expect(doc.nodes.a1!.manualPosition).toBe(true);
+    expect(doc.nodes.a1!.position).toEqual({ x: origA1.x + 80, y: origA1.y - 60 });
+    expect(doc.nodes.a2!.position).toEqual(origA2);
+    expect(validateDocument(doc).valid).toBe(true);
+
+    // 2. Move parent 'a' by (+100, -50) with moveSubtree=true -> both manual 'a1' and auto 'a2' shift by (+100, -50)
+    doc = setNodePosition(doc, 'a', { x: origA.x + 100, y: origA.y - 50 }, { moveSubtree: true });
+    expect(doc.nodes.a!.position).toEqual({ x: origA.x + 100, y: origA.y - 50 });
+    expect(doc.nodes.a1!.position).toEqual({ x: origA1.x + 180, y: origA1.y - 110 });
+    expect(doc.nodes.a2!.position).toEqual({ x: origA2.x + 100, y: origA2.y - 50 });
+    expect(doc.nodes.b!.position).toEqual(origB);
+
+    // 3. Collapse and expand 'a' -> manual position of 'a1' survives intact!
+    doc = toggleCollapse(doc, 'a', true);
+    doc = toggleCollapse(doc, 'a', false);
+    expect(doc.nodes.a1!.position).toEqual({ x: origA1.x + 180, y: origA1.y - 110 });
+
+    // 4. Move 'a' with moveSubtree=false -> 'a' moves while 'a2' stays pinned in place
+    const a2BeforeSingleMove = { ...doc.nodes.a2!.position };
+    doc = setNodePosition(doc, 'a', { x: origA.x + 140, y: origA.y - 10 }, { moveSubtree: false });
+    expect(doc.nodes.a!.position).toEqual({ x: origA.x + 140, y: origA.y - 10 });
+    expect(doc.nodes.a2!.position).toEqual(a2BeforeSingleMove);
+    expect(doc.nodes.a2!.manualPosition).toBe(true);
+
+    // 5. Drag root branch 'b' to the left of root -> side flips to 'left'
+    doc = setNodePosition(doc, 'b', { x: -240, y: 80 });
+    expect(doc.nodes.b!.side).toBe('left');
+    expect(doc.nodes.b!.position).toEqual({ x: -240, y: 80 });
+
+    // 6. Reparenting 'a1' onto 'b' clears manualPosition on 'a1'
+    doc = moveNode(doc, 'a1', 'b');
+    expect(doc.nodes.a1!.manualPosition).toBeUndefined();
+    expect(doc.nodes.a1!.parentId).toBe('b');
+
+    // 7. Moving root node freely and then resetting single node vs full layout
+    doc = setNodePosition(doc, doc.rootId, { x: 60, y: 40 }, { moveSubtree: false });
+    expect(doc.nodes[doc.rootId]!.position).toEqual({ x: 60, y: 40 });
+    expect(doc.nodes[doc.rootId]!.manualPosition).toBe(true);
+
+    doc = resetNodePosition(doc, 'b');
+    expect(doc.nodes.b!.manualPosition).toBeUndefined();
+    expect(hasManualPositions(doc)).toBe(true);
+
+    doc = resetLayout(doc);
+    expect(hasManualPositions(doc)).toBe(false);
+    expect(doc.nodes[doc.rootId]!.position).toEqual({ x: 0, y: 0 });
+    expect(validateDocument(doc).valid).toBe(true);
+  });
+
+  it('reorders siblings up and down with reorderSibling', () => {
+    let doc = createMindmap({ id: 'reorder-test', title: 'Root' });
+    doc = addChild(doc, doc.rootId, 'R1', { id: 'r1', side: 'right' }).doc;
+    doc = addChild(doc, doc.rootId, 'L1', { id: 'l1', side: 'left' }).doc;
+    doc = addChild(doc, doc.rootId, 'R2', { id: 'r2', side: 'right' }).doc;
+    doc = addChild(doc, doc.rootId, 'R3', { id: 'r3', side: 'right' }).doc;
+
+    doc = reorderSibling(doc, 'r3', 'up');
+    expect(doc.nodes[doc.rootId]!.childIds.filter((id) => doc.nodes[id]!.side === 'right')).toEqual([
+      'r1',
+      'r3',
+      'r2',
+    ]);
+
+    doc = reorderSibling(doc, 'r1', 'down');
+    expect(doc.nodes[doc.rootId]!.childIds.filter((id) => doc.nodes[id]!.side === 'right')).toEqual([
+      'r3',
+      'r1',
+      'r2',
+    ]);
+    expect(validateDocument(doc).valid).toBe(true);
   });
 });

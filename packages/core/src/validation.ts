@@ -176,6 +176,10 @@ export function validateDocument(input: unknown): ValidationResult {
       errors.push(`Node "${key}" position must have finite x and y.`);
     }
 
+    if (rawNode.manualPosition !== undefined && typeof rawNode.manualPosition !== 'boolean') {
+      errors.push(`Node "${key}" manualPosition must be a boolean.`);
+    }
+
     if (
       !isPlainObject(rawNode.size) ||
       !isFiniteNumber(rawNode.size.width) ||

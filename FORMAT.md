@@ -69,7 +69,8 @@ entsprechen. Dadurch sind versteckte Namen (`.trash`, `.history`), Pfadtrenner (
 | `collapsed` | `boolean` | Ob der Teilbaum unterhalb dieses Knotens eingeklappt ist. |
 | `side` | `"left" \| "right" \| "center"` (optional) | Seite relativ zum Wurzelknoten (`"center"` für Root, `"left"`/`"right"` für Äste). |
 | `task` | `{ checked: boolean } \| null` | Aufgabenstatus. `null` bedeutet normaler Knoten; `{ checked: false \| true }` aktiviert die Checkbox. |
-| `position` | `{ x: number, y: number }` | **Mittelpunkt** der Knoten-Bounding-Box in Canvas-Koordinaten. Der Wurzelknoten liegt bei `{ x: 0, y: 0 }`. |
+| `position` | `{ x: number, y: number }` | **Mittelpunkt** der Knoten-Bounding-Box in Canvas-Koordinaten. Der Wurzelknoten liegt standardmäßig bei `{ x: 0, y: 0 }`. |
+| `manualPosition` | `boolean` (optional) | `true`, wenn der Knoten frei auf der Fläche verschoben wurde. Das automatische Layout erhält manuelle Positionen bei, bis sie zurückgesetzt oder per „Automatisch anordnen“ neu ausgerichtet werden. |
 | `size` | `{ width: number, height: number }` | Breite und Höhe der Bounding-Box in Canvas-Einheiten (Standard-Heuristik je Text, überschreibbar durch exakt gemessene Größen, z. B. für KaTeX-Formeln oder Anhänge). |
 | `attachments` | `NodeAttachment[]` | Vorbereitetes Feld für lokale Bilder und Skizzen im Ordner `assets/`. |
 | `paperlessLinks` | `PaperlessLink[]` | Vorbereitetes Feld für Verknüpfungen zu Paperless-ngx-Dokumenten. |

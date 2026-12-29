@@ -11,6 +11,7 @@ import {
   type NodeColorId,
   type NodeSide,
   type NodeTask,
+  type Point,
   type Size,
   type TaskProgress,
 } from './types.js';
@@ -536,19 +537,260 @@ export function moveNode(
     targetSide = newParent.side === 'left' ? 'left' : 'right';
   }
 
-  nextNodes[nodeId] = {
+  const reparented = oldParentId !== newParentId;
+  const oldPosition = { x: node.position.x, y: node.position.y };
+
+  const movedNode: MindmapNode = {
     ...node,
     parentId: newParentId,
     side: targetSide,
     updatedAt: timestamp,
   };
+  delete movedNode.manualPosition;
+  nextNodes[nodeId] = movedNode;
+
+  if (reparented) {
+    // Reparenting into a different branch resets manual positions inside the moved subtree
+    // so descendants cleanly follow the node into its new branch instead of staying stranded.
+    for (const descId of getSubtreeIds(doc, nodeId)) {
+      if (descId === nodeId) continue;
+      const desc = nextNodes[descId];
+      if (!desc) continue;
+      if (desc.manualPosition) {
+        const cleaned = { ...desc, updatedAt: timestamp };
+        delete cleaned.manualPosition;
+        nextNodes[descId] = cleaned;
+      }
+    }
+  }
 
   propagateSide(nextNodes, nodeId, targetSide);
+
+  let laidOut = computeLayout({
+    ...doc,
+    updatedAt: timestamp,
+    nodes: nextNodes,
+  });
+
+  if (!reparented) {
+    const newNode = laidOut.nodes[nodeId];
+    if (newNode) {
+      const dx = newNode.position.x - oldPosition.x;
+      const dy = newNode.position.y - oldPosition.y;
+      if (Math.abs(dx) > 0.01 || Math.abs(dy) > 0.01) {
+        let shiftedAny = false;
+        const shiftedNodes = { ...laidOut.nodes };
+        for (const descId of getSubtreeIds(laidOut, nodeId)) {
+          if (descId === nodeId) continue;
+          const desc = shiftedNodes[descId];
+          if (desc?.manualPosition) {
+            shiftedNodes[descId] = {
+              ...desc,
+              position: { x: desc.position.x + dx, y: desc.position.y + dy },
+              updatedAt: timestamp,
+            };
+            shiftedAny = true;
+          }
+        }
+        if (shiftedAny) {
+          laidOut = computeLayout({ ...laidOut, nodes: shiftedNodes });
+        }
+      }
+    }
+  }
+
+  return laidOut;
+}
+
+export interface SetNodePositionOptions {
+  /** Move the entire subtree along with this node (default: true). Set false to move only this node. */
+  moveSubtree?: boolean;
+  now?: string;
+}
+
+export function setNodePosition(
+  doc: MindmapDocument,
+  nodeId: string,
+  position: Point,
+  options: SetNodePositionOptions = {},
+): MindmapDocument {
+  const node = getNodeOrThrow(doc, nodeId);
+  if (!Number.isFinite(position.x) || !Number.isFinite(position.y)) {
+    throw new Error('Node position must have finite x and y coordinates.');
+  }
+
+  const timestamp = nowIso(options.now);
+  const moveSubtree = options.moveSubtree !== false;
+  const dx = position.x - node.position.x;
+  const dy = position.y - node.position.y;
+
+  const nextNodes: Record<string, MindmapNode> = { ...doc.nodes };
+
+  let nextSide = node.side;
+  if (
+    node.parentId === doc.rootId &&
+    doc.layout.direction === 'balanced' &&
+    doc.nodes[doc.rootId]
+  ) {
+    const rootPos = doc.nodes[doc.rootId]!.position;
+    if (Math.abs(position.x - rootPos.x) > 1) {
+      nextSide = position.x < rootPos.x ? 'left' : 'right';
+    }
+  }
+
+  if (moveSubtree) {
+    for (const descId of getSubtreeIds(doc, nodeId)) {
+      if (descId === nodeId) continue;
+      const desc = nextNodes[descId];
+      if (!desc) continue;
+      if (desc.manualPosition) {
+        nextNodes[descId] = {
+          ...desc,
+          position: { x: desc.position.x + dx, y: desc.position.y + dy },
+          updatedAt: timestamp,
+        };
+      }
+    }
+  } else if (!node.collapsed) {
+    // Pin direct non-manual children at their current positions so moving only this node leaves them in place.
+    for (const childId of node.childIds) {
+      const child = nextNodes[childId];
+      if (child && !child.manualPosition) {
+        nextNodes[childId] = {
+          ...child,
+          manualPosition: true,
+          updatedAt: timestamp,
+        };
+      }
+    }
+  }
+
+  nextNodes[nodeId] = {
+    ...node,
+    side: nextSide,
+    position: { x: position.x, y: position.y },
+    manualPosition: true,
+    updatedAt: timestamp,
+  };
+
+  if (
+    node.parentId === doc.rootId &&
+    (nextSide === 'left' || nextSide === 'right') &&
+    nextSide !== node.side
+  ) {
+    propagateSide(nextNodes, nodeId, nextSide);
+  }
 
   return computeLayout({
     ...doc,
     updatedAt: timestamp,
     nodes: nextNodes,
+  });
+}
+
+export interface ResetNodePositionOptions {
+  includeSubtree?: boolean;
+  now?: string;
+}
+
+export function resetNodePosition(
+  doc: MindmapDocument,
+  nodeId: string,
+  options: ResetNodePositionOptions = {},
+): MindmapDocument {
+  getNodeOrThrow(doc, nodeId);
+  const timestamp = nowIso(options.now);
+  const targetIds = options.includeSubtree ? getSubtreeIds(doc, nodeId) : [nodeId];
+  let changed = false;
+  const nextNodes: Record<string, MindmapNode> = { ...doc.nodes };
+
+  for (const id of targetIds) {
+    const existing = nextNodes[id];
+    if (existing?.manualPosition) {
+      const cleaned = { ...existing, updatedAt: timestamp };
+      delete cleaned.manualPosition;
+      nextNodes[id] = cleaned;
+      changed = true;
+    }
+  }
+
+  if (!changed) {
+    return doc;
+  }
+
+  return computeLayout({
+    ...doc,
+    updatedAt: timestamp,
+    nodes: nextNodes,
+  });
+}
+
+export function resetLayout(doc: MindmapDocument, now?: string): MindmapDocument {
+  const timestamp = nowIso(now);
+  let changed = false;
+  const nextNodes: Record<string, MindmapNode> = {};
+
+  for (const [id, existing] of Object.entries(doc.nodes)) {
+    if (existing.manualPosition) {
+      const cleaned = { ...existing, updatedAt: timestamp };
+      delete cleaned.manualPosition;
+      nextNodes[id] = cleaned;
+      changed = true;
+    } else {
+      nextNodes[id] = existing;
+    }
+  }
+
+  if (!changed) {
+    return computeLayout(doc);
+  }
+
+  return computeLayout({
+    ...doc,
+    updatedAt: timestamp,
+    nodes: nextNodes,
+  });
+}
+
+export function hasManualPositions(doc: MindmapDocument): boolean {
+  for (const node of Object.values(doc.nodes)) {
+    if (node.manualPosition) return true;
+  }
+  return false;
+}
+
+export function reorderSibling(
+  doc: MindmapDocument,
+  nodeId: string,
+  direction: 'up' | 'down',
+  now?: string,
+): MindmapDocument {
+  if (nodeId === doc.rootId) return doc;
+  const node = getNodeOrThrow(doc, nodeId);
+  if (!node.parentId) return doc;
+  const parent = getNodeOrThrow(doc, node.parentId);
+
+  const sameSideIds = parent.childIds.filter((cid) => {
+    const sib = doc.nodes[cid];
+    if (!sib) return false;
+    if (parent.id === doc.rootId && doc.layout.direction === 'balanced') {
+      return sib.side === node.side;
+    }
+    return true;
+  });
+
+  const sidePos = sameSideIds.indexOf(nodeId);
+  if (sidePos === -1) return doc;
+  const targetSidePos = direction === 'up' ? sidePos - 1 : sidePos + 1;
+  if (targetSidePos < 0 || targetSidePos >= sameSideIds.length) return doc;
+
+  const swapSiblingId = sameSideIds[targetSidePos]!;
+  const rawIndex = parent.childIds.indexOf(swapSiblingId);
+  if (rawIndex === -1) return doc;
+
+  return moveNode(doc, nodeId, parent.id, rawIndex, {
+    side: node.side === 'left' || node.side === 'right' ? node.side : undefined,
+    now,
   });
 }
 

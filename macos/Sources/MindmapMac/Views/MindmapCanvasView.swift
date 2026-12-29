@@ -9,7 +9,11 @@ protocol MindmapCanvasDelegate: AnyObject {
     func canvasDidAddSibling(siblingId: String, before: Bool)
     func canvasDidRenameNode(_ nodeId: String, text: String)
     func canvasDidDeleteNode(_ nodeId: String)
-    func canvasDidMoveNode(_ nodeId: String, toParentId: String)
+    func canvasDidMoveNode(_ nodeId: String, toParentId: String, index: Int?, side: NodeSide?)
+    func canvasDidSetNodePosition(_ nodeId: String, position: CanvasPoint, moveSubtree: Bool)
+    func canvasDidResetNodePosition(_ nodeId: String)
+    func canvasDidResetLayout()
+    func canvasDidReorderSibling(_ nodeId: String, moveUp: Bool)
     func canvasDidToggleCollapse(_ nodeId: String)
     func canvasDidSetCollapsed(_ nodeId: String, collapsed: Bool)
     func canvasDidToggleTaskChecked(_ nodeId: String)
@@ -46,10 +50,18 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     private var panLastPoint: CGPoint = .zero
     private var dragCandidateNodeId: String?
     private var dragStartPoint: CGPoint = .zero
+    private var dragGrabOffsetWorld: CGPoint = .zero
     private var isDraggingNode = false
     private var draggingNodeId: String?
     private var dragCurrentPoint: CGPoint = .zero
+    private var dragDeltaWorld: CGPoint = .zero
+    private var dragMoveSubtree = true
+    private var dragMovingIds: Set<String> = []
     private var dropTargetNodeId: String?
+    private var dropTargetSide: NodeSide?
+    private var dropInsertParentId: String?
+    private var dropInsertIndex: Int?
+    private var dropInsertLineWorld: (x: CGFloat, y: CGFloat, width: CGFloat)?
 
     // Inline editor overlay
     private var editingNodeId: String?
@@ -251,7 +263,10 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         var nodeWorldRects: [String: CGRect] = [:]
         for id in visible {
             if let node = document.nodes[id] {
-                let wr = worldRect(for: node)
+                var wr = worldRect(for: node)
+                if isDraggingNode && dragMovingIds.contains(id) {
+                    wr = wr.offsetBy(dx: dragDeltaWorld.x, dy: dragDeltaWorld.y)
+                }
                 nodeWorldRects[id] = wr
                 nodeViewRects[id] = worldRectToViewRect(wr)
             }
@@ -280,30 +295,39 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             )
         }
 
-        // 6. Nodes (root last so it sits cleanly above connecting edges)
+        // 5b. Sibling reorder insertion line (3 pt pill)
+        if isDraggingNode, let line = dropInsertLineWorld {
+            let lineRect = CGRect(x: line.x - line.width / 2, y: line.y - 1.5, width: line.width, height: 3.0)
+            let linePath = CGPath(roundedRect: lineRect, cornerWidth: 1.5, cornerHeight: 1.5, transform: nil)
+            ctx.saveGState()
+            ctx.addPath(linePath)
+            ctx.setFillColor(palette.nodeSelectedRing.cgColor)
+            ctx.fillPath()
+            ctx.restoreGState()
+        }
+
+        // 6. Nodes (root above non-dragged nodes; actively dragged node & subtree on top)
+        let isReparentingDrag = isDraggingNode && (dropTargetNodeId != nil || dropInsertLineWorld != nil)
         let orderedIds = visible.sorted { a, b in
+            let aMoving = isDraggingNode && dragMovingIds.contains(a)
+            let bMoving = isDraggingNode && dragMovingIds.contains(b)
+            if aMoving != bMoving { return !aMoving }
+            if a == draggingNodeId { return false }
+            if b == draggingNodeId { return true }
             if a == document.rootId { return false }
             if b == document.rootId { return true }
             return a < b
         }
         for id in orderedIds {
             guard let node = document.nodes[id], let wr = nodeWorldRects[id] else { continue }
-            drawNode(node, in: wr, ctx: ctx, palette: palette)
-        }
-
-        // 7. Dragged node ghost
-        if isDraggingNode, let dragId = draggingNodeId, let node = document.nodes[dragId], let origWorld = nodeWorldRects[dragId] {
-            let dragWorld = viewToCanvas(dragCurrentPoint)
-            let ghostRect = CGRect(
-                x: CGFloat(dragWorld.x) - origWorld.width / 2,
-                y: CGFloat(dragWorld.y) - origWorld.height / 2,
-                width: origWorld.width,
-                height: origWorld.height
-            )
-            ctx.saveGState()
-            ctx.setAlpha(0.55)
-            drawNode(node, in: ghostRect, ctx: ctx, palette: palette, isGhost: true)
-            ctx.restoreGState()
+            if isReparentingDrag && id == draggingNodeId {
+                ctx.saveGState()
+                ctx.setAlpha(0.72)
+                drawNode(node, in: wr, ctx: ctx, palette: palette, isGhost: false)
+                ctx.restoreGState()
+            } else {
+                drawNode(node, in: wr, ctx: ctx, palette: palette)
+            }
         }
 
         ctx.restoreGState()
@@ -355,13 +379,30 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             }
 
             let depth = MindmapOperations.nodeDepth(in: document, nodeId: id)
-            let isLeft = node.side == .left
+            let relX = childRect.midX - parentRect.midX
+            let relY = childRect.midY - parentRect.midY
+            let horizOverlap = abs(relX) < (parentRect.width + childRect.width) * 0.42
+            let vertSeparated = abs(relY) > (parentRect.height + childRect.height) * 0.55
 
-            let p0 = CGPoint(x: isLeft ? parentRect.minX : parentRect.maxX, y: parentRect.midY)
-            let p3 = CGPoint(x: isLeft ? childRect.maxX : childRect.minX, y: childRect.midY)
-            let dx = p3.x - p0.x
-            let p1 = CGPoint(x: p0.x + 0.5 * dx, y: p0.y)
-            let p2 = CGPoint(x: p3.x - 0.5 * dx, y: p3.y)
+            let p0: CGPoint
+            let p1: CGPoint
+            let p2: CGPoint
+            let p3: CGPoint
+            if horizOverlap && vertSeparated {
+                let isAbove = relY < 0
+                p0 = CGPoint(x: parentRect.midX, y: isAbove ? parentRect.minY : parentRect.maxY)
+                p3 = CGPoint(x: childRect.midX, y: isAbove ? childRect.maxY : childRect.minY)
+                let vdy = p3.y - p0.y
+                p1 = CGPoint(x: p0.x, y: p0.y + 0.5 * vdy)
+                p2 = CGPoint(x: p3.x, y: p3.y - 0.5 * vdy)
+            } else {
+                let isLeft = abs(relX) > 1.0 ? (relX < 0) : (node.side == .left)
+                p0 = CGPoint(x: isLeft ? parentRect.minX : parentRect.maxX, y: parentRect.midY)
+                p3 = CGPoint(x: isLeft ? childRect.maxX : childRect.minX, y: childRect.midY)
+                let dx = p3.x - p0.x
+                p1 = CGPoint(x: p0.x + 0.5 * dx, y: p0.y)
+                p2 = CGPoint(x: p3.x - 0.5 * dx, y: p3.y)
+            }
 
             let colorId = MindmapOperations.effectiveColor(in: document, for: id) ?? .slate
             let branchTokens = MindmapTheme.branchTokens(for: colorId, appearance: effectiveAppearance)
@@ -1018,17 +1059,22 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             return
         }
 
-        // 3. Node click / double-click / drag start
+        // 3. Node click / double-click / drag start (all nodes including root can be freely moved)
         if let nodeId = hitNode(at: point) {
             delegate?.canvasDidSelectNode(nodeId)
             if event.clickCount == 2 {
                 beginInlineEditing(nodeId: nodeId)
                 return
             }
-            if nodeId != document.rootId {
+            if let node = document.nodes[nodeId] {
+                let worldStart = viewToCanvas(point)
                 dragCandidateNodeId = nodeId
                 dragStartPoint = point
                 dragCurrentPoint = point
+                dragGrabOffsetWorld = CGPoint(
+                    x: CGFloat(worldStart.x - node.position.x),
+                    y: CGFloat(worldStart.y - node.position.y)
+                )
             }
             return
         }
@@ -1059,33 +1105,147 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
 
         if let candidate = dragCandidateNodeId {
             let moved = hypot(point.x - dragStartPoint.x, point.y - dragStartPoint.y)
-            if !isDraggingNode && moved > 6 {
+            if !isDraggingNode && moved > 5 {
                 isDraggingNode = true
                 draggingNodeId = candidate
             }
-            if isDraggingNode, let draggedId = draggingNodeId {
+            if isDraggingNode, let draggedId = draggingNodeId, let dragged = document.nodes[draggedId] {
                 dragCurrentPoint = point
-                if let hovered = hitNode(at: point),
-                   hovered != draggedId,
-                   !MindmapOperations.isDescendant(in: document, candidateId: hovered, of: draggedId) {
-                    dropTargetNodeId = hovered
+                let cursorWorld = viewToCanvas(point)
+                dragMoveSubtree = !event.modifierFlags.contains(.option)
+
+                let targetX = CGFloat(cursorWorld.x) - dragGrabOffsetWorld.x
+                let targetY = CGFloat(cursorWorld.y) - dragGrabOffsetWorld.y
+                dragDeltaWorld = CGPoint(
+                    x: targetX - CGFloat(dragged.position.x),
+                    y: targetY - CGFloat(dragged.position.y)
+                )
+
+                if dragMoveSubtree {
+                    var ids = MindmapOperations.descendantIds(in: document, of: draggedId)
+                    ids.insert(draggedId)
+                    dragMovingIds = ids
                 } else {
-                    dropTargetNodeId = nil
+                    dragMovingIds = [draggedId]
+                }
+
+                dropTargetNodeId = nil
+                dropTargetSide = nil
+                dropInsertParentId = nil
+                dropInsertIndex = nil
+                dropInsertLineWorld = nil
+
+                if draggedId != document.rootId {
+                    let visible = MindmapOperations.visibleNodeIds(in: document)
+                    let cursorCG = CGPoint(x: CGFloat(cursorWorld.x), y: CGFloat(cursorWorld.y))
+
+                    for id in visible {
+                        if id == draggedId { continue }
+                        if MindmapOperations.isDescendant(in: document, candidateId: id, of: draggedId) { continue }
+                        if id == dragged.parentId && dragged.manualPosition != true { continue }
+                        guard let candidateNode = document.nodes[id] else { continue }
+                        let hitRect = worldRect(for: candidateNode).insetBy(dx: -4, dy: -4)
+                        if hitRect.contains(cursorCG) {
+                            dropTargetNodeId = id
+                            if id == document.rootId {
+                                dropTargetSide = (cursorWorld.x < candidateNode.position.x) ? .left : .right
+                            }
+                            break
+                        }
+                    }
+
+                    // Narrow sibling reorder gap only between/outside other same-side siblings when order changes
+                    if dropTargetNodeId == nil,
+                       let parentId = dragged.parentId,
+                       let parent = document.nodes[parentId],
+                       parent.childIds.count > 1 {
+                        let oldIdx = parent.childIds.firstIndex(of: draggedId) ?? -1
+                        let otherSameSide = parent.childIds.filter { cid -> Bool in
+                            guard cid != draggedId, let sib = document.nodes[cid] else { return false }
+                            if parentId == document.rootId && document.layout.direction == .balanced {
+                                return sib.side == dragged.side
+                            }
+                            return true
+                        }
+
+                        var bestAdjusted: Int? = nil
+                        var bestDist = CGFloat.greatestFiniteMagnitude
+                        var bestLine: (x: CGFloat, y: CGFloat, width: CGFloat)? = nil
+
+                        for sibId in otherSameSide {
+                            guard let sib = document.nodes[sibId],
+                                  let sibRawIdx = parent.childIds.firstIndex(of: sibId) else { continue }
+                            if abs(cursorCG.x - CGFloat(sib.position.x)) > CGFloat(sib.size.width) * 0.65 {
+                                continue
+                            }
+                            let topEdge = CGFloat(sib.position.y - sib.size.height / 2.0 - 9.0)
+                            let botEdge = CGFloat(sib.position.y + sib.size.height / 2.0 + 9.0)
+                            let candidates: [(rawIdx: Int, edgeY: CGFloat)] = [
+                                (sibRawIdx, topEdge),
+                                (sibRawIdx + 1, botEdge)
+                            ]
+                            for c in candidates {
+                                let adjusted = (oldIdx != -1 && c.rawIdx > oldIdx) ? (c.rawIdx - 1) : c.rawIdx
+                                if adjusted == oldIdx { continue }
+                                let dist = abs(cursorCG.y - c.edgeY)
+                                if dist < 10.0 && dist < bestDist {
+                                    bestDist = dist
+                                    bestAdjusted = adjusted
+                                    bestLine = (CGFloat(sib.position.x), c.edgeY, CGFloat(sib.size.width) + 10.0)
+                                }
+                            }
+                        }
+
+                        if let idx = bestAdjusted, let line = bestLine {
+                            dropInsertParentId = parentId
+                            dropInsertIndex = idx
+                            dropInsertLineWorld = line
+                        }
+                    }
                 }
                 needsDisplay = true
             }
         }
     }
 
-    override func mouseUp(with event: NSEvent) {
-        if isDraggingNode, let draggedId = draggingNodeId, let targetId = dropTargetNodeId {
-            delegate?.canvasDidMoveNode(draggedId, toParentId: targetId)
-        }
+    private func resetDragState() {
         isPanning = false
         isDraggingNode = false
         dragCandidateNodeId = nil
         draggingNodeId = nil
+        dragDeltaWorld = .zero
+        dragMoveSubtree = true
+        dragMovingIds.removeAll()
         dropTargetNodeId = nil
+        dropTargetSide = nil
+        dropInsertParentId = nil
+        dropInsertIndex = nil
+        dropInsertLineWorld = nil
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if isDraggingNode, let draggedId = draggingNodeId, let orig = document.nodes[draggedId] {
+            if let targetId = dropTargetNodeId {
+                let side = dropTargetSide
+                resetDragState()
+                delegate?.canvasDidMoveNode(draggedId, toParentId: targetId, index: nil, side: side)
+            } else if let parentId = dropInsertParentId, let insertIdx = dropInsertIndex {
+                resetDragState()
+                delegate?.canvasDidMoveNode(draggedId, toParentId: parentId, index: insertIdx, side: nil)
+            } else if hypot(dragDeltaWorld.x, dragDeltaWorld.y) > 1.0 {
+                let newPos = CanvasPoint(
+                    x: (orig.position.x + Double(dragDeltaWorld.x)).rounded(),
+                    y: (orig.position.y + Double(dragDeltaWorld.y)).rounded()
+                )
+                let moveSub = dragMoveSubtree
+                resetDragState()
+                delegate?.canvasDidSetNodePosition(draggedId, position: newPos, moveSubtree: moveSub)
+            } else {
+                resetDragState()
+            }
+        } else {
+            resetDragState()
+        }
         needsDisplay = true
     }
 
@@ -1141,6 +1301,17 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         }
         addItem("Querverbindung ziehen…", action: #selector(ctxStartCrossLink(_:)))
 
+        let hasAnyManual = MindmapOperations.hasManualPositions(in: document)
+        if node.manualPosition == true || hasAnyManual {
+            menu.addItem(.separator())
+            if node.manualPosition == true {
+                addItem("Position zurücksetzen", action: #selector(ctxResetNodePosition(_:)))
+            }
+            if hasAnyManual {
+                addItem("Alle automatisch anordnen", action: #selector(ctxResetLayout(_:)))
+            }
+        }
+
         // Color submenu
         let colorMenu = NSMenu(title: "Astfarbe")
         for c in NodeColorId.allCases {
@@ -1186,6 +1357,12 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     @objc private func ctxStartCrossLink(_ sender: NSMenuItem) {
         if let id = sender.representedObject as? String { delegate?.canvasDidRequestStartCrossLink(from: id) }
     }
+    @objc private func ctxResetNodePosition(_ sender: NSMenuItem) {
+        if let id = sender.representedObject as? String { delegate?.canvasDidResetNodePosition(id) }
+    }
+    @objc private func ctxResetLayout(_ sender: NSMenuItem) {
+        delegate?.canvasDidResetLayout()
+    }
     @objc private func ctxSelectColor(_ sender: NSMenuItem) {
         // [nodeId, color.rawValue] or [nodeId] for "no color"; plain strings bridge safely on Catalina.
         if let parts = sender.representedObject as? [String], let id = parts.first {
@@ -1203,7 +1380,10 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
 
         if event.keyCode == 53 { // Escape
-            if linkingFromNodeId != nil {
+            if isDraggingNode {
+                resetDragState()
+                needsDisplay = true
+            } else if linkingFromNodeId != nil {
                 cancelCrossLinkMode()
             } else {
                 delegate?.canvasDidSelectNode(nil)
@@ -1264,12 +1444,16 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             }
             return
         case 126: // Up arrow
-            if let next = MindmapOperations.findNextNode(in: document, from: selId, direction: .up) {
+            if flags == .option {
+                delegate?.canvasDidReorderSibling(selId, moveUp: true)
+            } else if let next = MindmapOperations.findNextNode(in: document, from: selId, direction: .up) {
                 delegate?.canvasDidSelectNode(next)
             }
             return
         case 125: // Down arrow
-            if let next = MindmapOperations.findNextNode(in: document, from: selId, direction: .down) {
+            if flags == .option {
+                delegate?.canvasDidReorderSibling(selId, moveUp: false)
+            } else if let next = MindmapOperations.findNextNode(in: document, from: selId, direction: .down) {
                 delegate?.canvasDidSelectNode(next)
             }
             return

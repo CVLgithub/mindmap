@@ -564,12 +564,64 @@ final class AppState {
         }
     }
 
-    func moveNode(_ nodeId: String, toParentId newParentId: String) -> Bool {
-        guard let next = MindmapOperations.moveNode(in: currentDocument, nodeId: nodeId, toParentId: newParentId) else {
+    var hasManualPositions: Bool {
+        MindmapOperations.hasManualPositions(in: currentDocument)
+    }
+
+    func moveNode(
+        _ nodeId: String,
+        toParentId newParentId: String,
+        index: Int? = nil,
+        side: NodeSide? = nil
+    ) -> Bool {
+        guard let next = MindmapOperations.moveNode(
+            in: currentDocument,
+            nodeId: nodeId,
+            toParentId: newParentId,
+            index: index,
+            side: side
+        ) else {
             return false
         }
         applyDocumentEdit(next, select: nodeId)
         return true
+    }
+
+    func setNodePosition(_ nodeId: String, position: CanvasPoint, moveSubtree: Bool = true) {
+        let next = MindmapOperations.setNodePosition(
+            in: currentDocument,
+            nodeId: nodeId,
+            position: position,
+            moveSubtree: moveSubtree
+        )
+        applyDocumentEdit(next, select: nodeId)
+    }
+
+    func resetNodePosition(_ nodeId: String, includeSubtree: Bool = false) {
+        let next = MindmapOperations.resetNodePosition(
+            in: currentDocument,
+            nodeId: nodeId,
+            includeSubtree: includeSubtree
+        )
+        applyDocumentEdit(next, select: nodeId)
+    }
+
+    func resetLayout() {
+        guard hasManualPositions else { return }
+        let next = MindmapOperations.resetLayout(in: currentDocument)
+        applyDocumentEdit(next)
+        postToast(message: "Automatisch angeordnet", actionTitle: "Rückgängig") { [weak self] in
+            self?.undo()
+        }
+    }
+
+    func reorderSibling(_ nodeId: String, moveUp: Bool) {
+        let next = MindmapOperations.reorderSibling(
+            in: currentDocument,
+            nodeId: nodeId,
+            moveUp: moveUp
+        )
+        applyDocumentEdit(next, select: nodeId)
     }
 
     func toggleCollapse(_ nodeId: String) {

@@ -37,6 +37,7 @@ enum VectorIcon: String {
     case history
     case eraser
     case download
+    case autoLayout
 }
 
 enum VectorIcons {
@@ -387,6 +388,23 @@ enum VectorIcons {
             p.move(to: pt(4.8, 7.4)); p.line(to: pt(8.0, 10.6)); p.line(to: pt(11.2, 7.4))
             p.move(to: pt(3.0, 13.0)); p.line(to: pt(13.0, 13.0))
             stroke(p, width: lw)
+
+        case .autoLayout:
+            let rootBox = NSBezierPath(roundedRect: NSRect(x: 1.6 * u, y: 6.2 * u, width: 3.6 * u, height: 3.6 * u), xRadius: 1.0 * u, yRadius: 1.0 * u)
+            let topBox = NSBezierPath(roundedRect: NSRect(x: 10.4 * u, y: 2.2 * u, width: 4.0 * u, height: 2.8 * u), xRadius: 0.9 * u, yRadius: 0.9 * u)
+            let midBox = NSBezierPath(roundedRect: NSRect(x: 10.4 * u, y: 6.6 * u, width: 4.0 * u, height: 2.8 * u), xRadius: 0.9 * u, yRadius: 0.9 * u)
+            let botBox = NSBezierPath(roundedRect: NSRect(x: 10.4 * u, y: 11.0 * u, width: 4.0 * u, height: 2.8 * u), xRadius: 0.9 * u, yRadius: 0.9 * u)
+            stroke(rootBox, width: lw)
+            stroke(topBox, width: lw)
+            stroke(midBox, width: lw)
+            stroke(botBox, width: lw)
+            let lines = NSBezierPath()
+            lines.move(to: pt(5.2, 8.0)); lines.line(to: pt(7.8, 8.0))
+            lines.move(to: pt(7.8, 3.6)); lines.line(to: pt(7.8, 12.4))
+            lines.move(to: pt(7.8, 3.6)); lines.line(to: pt(10.4, 3.6))
+            lines.move(to: pt(7.8, 8.0)); lines.line(to: pt(10.4, 8.0))
+            lines.move(to: pt(7.8, 12.4)); lines.line(to: pt(10.4, 12.4))
+            stroke(lines, width: lw)
         }
     }
 }

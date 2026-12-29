@@ -9,6 +9,7 @@ import {
   NODE_COLOR_IDS,
   findNextNodeByDirection,
   getVisibleNodeIds,
+  hasManualPositions,
   type CrossLink,
   type MindmapDocument,
   type NodeAttachment,
@@ -590,6 +591,21 @@ export function App(): React.ReactElement {
   const isRootSelected = Boolean(
     activeDoc && selectedNode && selectedNode.id === activeDoc.rootId,
   );
+  const docHasManualPositions = useMemo(
+    () => (activeDoc ? hasManualPositions(activeDoc) : false),
+    [activeDoc],
+  );
+
+  const handleResetLayout = useCallback(() => {
+    if (!activeDoc || !hasManualPositions(activeDoc)) return;
+    session.resetAllLayout();
+    showToast('Automatisch angeordnet', {
+      actionLabel: 'Rückgängig',
+      onAction: () => {
+        session.undo();
+      },
+    });
+  }, [activeDoc, session, showToast]);
 
   const commitActiveEditIfAny = useCallback(() => {
     if (editingNodeId) {
@@ -1011,6 +1027,12 @@ export function App(): React.ReactElement {
         return;
       }
 
+      if (mod && e.shiftKey && e.key.toLowerCase() === 'l') {
+        e.preventDefault();
+        handleResetLayout();
+        return;
+      }
+
       // Node-dependent shortcuts
       if (!selectedNodeId) {
         if (e.key === 'Tab' || e.key === 'Enter') {
@@ -1061,9 +1083,19 @@ export function App(): React.ReactElement {
         return;
       }
 
-      if (mod && e.key.toLowerCase() === 'l') {
+      if (mod && !e.shiftKey && e.key.toLowerCase() === 'l') {
         e.preventDefault();
         handleStartConnect(selectedNodeId);
+        return;
+      }
+
+      // Alt+ArrowUp / Alt+ArrowDown reorders siblings
+      if (e.altKey && !mod && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+        e.preventDefault();
+        session.reorderSiblingNode(
+          selectedNodeId,
+          e.key === 'ArrowUp' ? 'up' : 'down',
+        );
         return;
       }
 
@@ -1128,6 +1160,7 @@ export function App(): React.ReactElement {
     handleCreateMap,
     handleDeleteNode,
     handleQuickNote,
+    handleResetLayout,
     handleSetColor,
     handleStartConnect,
     handleStartEditing,
@@ -1303,6 +1336,9 @@ export function App(): React.ReactElement {
                   onMoveNode={(nodeId, newParentId, idx, side) =>
                     session.moveNodeTo(nodeId, newParentId, idx, side)
                   }
+                  onSetNodePosition={(nodeId, position, moveSubtree) =>
+                    session.setNodePositionAt(nodeId, position, moveSubtree)
+                  }
                   onCompleteConnect={handleCompleteConnect}
                   onSelectLink={(link) => setEditingCrossLink(link)}
                   onOpenAttachment={(nodeId, attachment) =>
@@ -1375,6 +1411,7 @@ export function App(): React.ReactElement {
                 lastSavedAt={session.lastSavedAt}
                 canUndo={session.canUndo}
                 canRedo={session.canRedo}
+                hasManualPositions={docHasManualPositions}
                 zoom={zoom}
                 sidebarOpen={!isMobile && sidebarOpen}
                 inspectorOpen={!isMobile && inspectorOpen}
@@ -1402,6 +1439,7 @@ export function App(): React.ReactElement {
                 onZoomOut={() => canvasRef.current?.zoomOut()}
                 onSetZoom={(z) => canvasRef.current?.setZoom(z)}
                 onFitView={() => canvasRef.current?.fitView(true)}
+                onResetLayout={handleResetLayout}
                 onSetTheme={setTheme}
                 onOpenShortcuts={() => setShortcutsOpen(true)}
                 onOpenSearch={() => setSearchOpen(true)}
@@ -1474,6 +1512,7 @@ export function App(): React.ReactElement {
                   y={contextMenu.y}
                   node={contextMenuNode}
                   isRoot={contextMenuNode.id === activeDoc.rootId}
+                  hasManualPositions={docHasManualPositions}
                   onClose={() => setContextMenu(null)}
                   onEdit={() => handleStartEditing(contextMenuNode.id)}
                   onAddChild={() => handleAddChild(contextMenuNode.id)}
@@ -1489,6 +1528,10 @@ export function App(): React.ReactElement {
                     session.toggleCollapseNode(contextMenuNode.id)
                   }
                   onStartConnect={() => handleStartConnect(contextMenuNode.id)}
+                  onResetNodePosition={() =>
+                    session.resetNodePositionById(contextMenuNode.id)
+                  }
+                  onResetLayout={handleResetLayout}
                   onAttachImage={() => triggerImagePicker(contextMenuNode.id, false)}
                   onDrawSketch={() => setSketchState({ nodeId: contextMenuNode.id })}
                   onLinkPaperless={() => setPaperlessNodeId(contextMenuNode.id)}
@@ -1564,6 +1607,9 @@ export function App(): React.ReactElement {
                   }}
                   onStartConnect={() => {
                     if (selectedNode) handleStartConnect(selectedNode.id);
+                  }}
+                  onResetNodePosition={() => {
+                    if (selectedNode) session.resetNodePositionById(selectedNode.id);
                   }}
                   onPickImage={() => {
                     if (selectedNode) triggerImagePicker(selectedNode.id, false);

@@ -1037,7 +1037,23 @@ textarea:focus-visible {
 }
 
 .mm-node.is-dragging {
-  opacity: 0.35;
+  z-index: 20;
+  cursor: grabbing;
+  box-shadow: var(--mm-shadow-node-drag);
+  transition:
+    box-shadow var(--mm-dur-fast) var(--mm-ease-out),
+    opacity var(--mm-dur-fast) var(--mm-ease-out);
+  animation: none;
+}
+
+.mm-node.is-dragging.is-reparenting {
+  opacity: 0.72;
+}
+
+.mm-node.is-subtree-dragging {
+  z-index: 18;
+  transition: none;
+  animation: none;
 }
 
 .mm-node--ghost {
