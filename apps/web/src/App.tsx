@@ -175,6 +175,8 @@ export function App(): React.ReactElement {
   const [canvasInteracting, setCanvasInteracting] = useState<boolean>(false);
   const [ctxBarDelayedVisible, setCtxBarDelayedVisible] = useState<boolean>(false);
   const [cameraTick, setCameraTick] = useState<number>(0);
+  const handleCameraChange = useCallback(() => setCameraTick((t) => t + 1), []);
+  const [openFocusNodeId, setOpenFocusNodeId] = useState<string | null>(null);
 
   // In-map Search state (⌘F)
   const [searchOpen, setSearchOpen] = useState<boolean>(false);
@@ -332,6 +334,9 @@ export function App(): React.ReactElement {
       setContextMenu(null);
       setEditingCrossLink(null);
 
+      const wasOpen = session.doc?.id === mapId;
+      setOpenFocusNodeId(options?.startEditing ? null : options?.selectNodeId ?? null);
+
       const loaded = await session.openMap(mapId, options?.preloaded);
       if (loaded) {
         if (options?.startEditing) {
@@ -343,9 +348,12 @@ export function App(): React.ReactElement {
           setSelectedNodeId(options.selectNodeId);
           setEditingNodeId(null);
           setEditingInitialText(null);
-          window.setTimeout(() => {
-            canvasRef.current?.panToNode(options.selectNodeId!);
-          }, 90);
+          // A newly opened map is placed on this node by the canvas itself
+          if (wasOpen) {
+            window.setTimeout(() => {
+              canvasRef.current?.panToNode(options.selectNodeId!);
+            }, 90);
+          }
         } else {
           // On mobile, leave unselected on initial open so bottom bar shows "+ Ast / Einpassen / Suchen"
           const isNarrow = window.innerWidth < 768;
@@ -1279,6 +1287,7 @@ export function App(): React.ReactElement {
                   editingInitialText={editingInitialText}
                   selectedLinkId={editingCrossLink?.id ?? null}
                   connectFromId={connectFromId}
+                  openFocusNodeId={openFocusNodeId === selectedNodeId ? openFocusNodeId : null}
                   searchMatchIds={searchMatchSet}
                   activeSearchMatchId={activeSearchMatchId}
                   isMobile={isMobile}
@@ -1315,7 +1324,7 @@ export function App(): React.ReactElement {
                   onMeasuredSizes={session.applyMeasuredSizes}
                   onZoomChange={setZoom}
                   onInteractingChange={setCanvasInteracting}
-                  onCameraChange={() => setCameraTick((t) => t + 1)}
+                  onCameraChange={handleCameraChange}
                 />
               ) : (
                 <OutlineView

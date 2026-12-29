@@ -166,7 +166,7 @@ Voraussetzung: Node.js `>= 20` und npm.
 # Abhängigkeiten installieren
 npm install
 
-# Alle Tests ausführen (@mindmap/core & @mindmap/server)
+# Alle Tests ausführen (@mindmap/core, @mindmap/server & @mindmap/web)
 npm test
 
 # Pakete bauen

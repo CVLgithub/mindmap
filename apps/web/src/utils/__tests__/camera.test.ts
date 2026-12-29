@@ -1,0 +1,136 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { addChild, createMindmap, getVisibleNodeIds, type MindmapDocument } from '@mindmap/core';
+import { computeFitCamera, waitForNodeFonts, type CameraState } from '../camera';
+
+const DESKTOP = {
+  viewport: { width: 1280, height: 800 },
+  insets: { left: 312, right: 48, top: 84, bottom: 48 },
+};
+const IPHONE = {
+  viewport: { width: 375, height: 812 },
+  insets: { left: 20, right: 20, top: 76, bottom: 96 },
+};
+
+function buildMap(branches: number, leaves: number): MindmapDocument {
+  let doc = createMindmap({ id: 'test', title: 'Testmap' });
+  for (let b = 0; b < branches; b++) {
+    doc = addChild(doc, doc.rootId, `Ast ${b}`, { id: `b${b}` }).doc;
+    for (let l = 0; l < leaves; l++) {
+      doc = addChild(doc, `b${b}`, `Blatt ${b}.${l}`, { id: `b${b}l${l}` }).doc;
+    }
+  }
+  return doc;
+}
+
+function onScreen(doc: MindmapDocument, id: string, cam: CameraState) {
+  const { position } = doc.nodes[id]!;
+  return { x: position.x * cam.zoom + cam.tx, y: position.y * cam.zoom + cam.ty };
+}
+
+describe('computeFitCamera', () => {
+  it('keeps every visible node inside the free area on desktop', () => {
+    const doc = buildMap(6, 4);
+    const visibleIds = getVisibleNodeIds(doc);
+    const cam = computeFitCamera({ doc, visibleIds, ...DESKTOP });
+    for (const id of visibleIds) {
+      const { size } = doc.nodes[id]!;
+      const p = onScreen(doc, id, cam);
+      expect(p.x - (size.width * cam.zoom) / 2).toBeGreaterThanOrEqual(DESKTOP.insets.left - 0.01);
+      expect(p.x + (size.width * cam.zoom) / 2).toBeLessThanOrEqual(1280 - DESKTOP.insets.right + 0.01);
+      expect(p.y - (size.height * cam.zoom) / 2).toBeGreaterThanOrEqual(DESKTOP.insets.top - 0.01);
+      expect(p.y + (size.height * cam.zoom) / 2).toBeLessThanOrEqual(800 - DESKTOP.insets.bottom + 0.01);
+    }
+  });
+
+  it('never enlarges small maps and never goes below the minimum zoom', () => {
+    const small = buildMap(1, 0);
+    const huge = buildMap(8, 40);
+    expect(computeFitCamera({ doc: small, visibleIds: getVisibleNodeIds(small), ...DESKTOP }).zoom).toBe(1);
+    expect(computeFitCamera({ doc: huge, visibleIds: getVisibleNodeIds(huge), ...DESKTOP }).zoom).toBe(0.25);
+  });
+
+  it('stays readable and centers the root on the first iPhone view', () => {
+    const doc = buildMap(8, 6);
+    const cam = computeFitCamera({
+      doc,
+      visibleIds: getVisibleNodeIds(doc),
+      ...IPHONE,
+      readable: true,
+    });
+    expect(cam.zoom).toBe(0.72);
+    expect(onScreen(doc, doc.rootId, cam)).toEqual({ x: 187.5, y: 396 });
+  });
+
+  it('centers a visible target node and ignores a hidden one', () => {
+    const doc = buildMap(8, 6);
+    const visibleIds = getVisibleNodeIds(doc);
+    const base = { doc, ...IPHONE, readable: true };
+    const p = onScreen(doc, 'b7l5', computeFitCamera({ ...base, visibleIds, focusNodeId: 'b7l5' }));
+    expect(p.x).toBeCloseTo(187.5);
+    expect(p.y).toBeCloseTo(396);
+
+    const withoutTarget = visibleIds.filter((id) => id !== 'b7l5');
+    expect(
+      computeFitCamera({ ...base, visibleIds: withoutTarget, focusNodeId: 'b7l5' }),
+    ).toEqual(computeFitCamera({ ...base, visibleIds: withoutTarget }));
+  });
+});
+
+describe('waitForNodeFonts', () => {
+  let onReady: ReturnType<typeof vi.fn<() => void>>;
+  let settleFont: { resolve: () => void; reject: () => void };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    onReady = vi.fn<() => void>();
+    vi.stubGlobal('requestAnimationFrame', (cb: () => void) => setTimeout(cb, 16));
+    vi.stubGlobal('document', {
+      fonts: {
+        load: () =>
+          new Promise<void>((resolve, reject) => {
+            settleFont = { resolve, reject };
+          }),
+        ready: Promise.resolve(),
+      },
+    });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it('continues once as soon as fonts are ready', async () => {
+    waitForNodeFonts({ maxWaitMs: 400, onReady });
+    await vi.advanceTimersByTimeAsync(50);
+    expect(onReady).not.toHaveBeenCalled();
+    settleFont.resolve();
+    await vi.advanceTimersByTimeAsync(16);
+    expect(onReady).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(onReady).toHaveBeenCalledTimes(1);
+  });
+
+  it('continues at the limit and ignores fonts arriving later', async () => {
+    waitForNodeFonts({ maxWaitMs: 400, onReady });
+    await vi.advanceTimersByTimeAsync(400);
+    expect(onReady).toHaveBeenCalledTimes(1);
+    settleFont.resolve();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(onReady).toHaveBeenCalledTimes(1);
+  });
+
+  it('continues when a font fails to load', async () => {
+    waitForNodeFonts({ maxWaitMs: 400, onReady });
+    settleFont.reject();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onReady).toHaveBeenCalledTimes(1);
+  });
+
+  it('does nothing after being cancelled', async () => {
+    const cancel = waitForNodeFonts({ maxWaitMs: 400, onReady });
+    cancel();
+    settleFont.resolve();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(onReady).not.toHaveBeenCalled();
+  });
+});

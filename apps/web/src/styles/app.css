@@ -706,6 +706,16 @@ textarea:focus-visible {
   will-change: transform;
 }
 
+/* Just opened map: hidden until measured and placed, so nothing jumps. Opacity keeps the editor focusable. */
+.mm-canvas.is-settling .mm-world,
+.mm-canvas.is-settling .mm-canvas-dots {
+  opacity: 0 !important;
+}
+
+.mm-canvas.is-settling .mm-node {
+  transition: none;
+}
+
 .mm-world.is-animated {
   transition: transform var(--mm-dur-normal) var(--mm-ease-out);
 }

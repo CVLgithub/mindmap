@@ -3,6 +3,7 @@ import React, {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -27,6 +28,14 @@ import {
   getBranchColorClass,
 } from '../utils/format';
 import {
+  MAX_ZOOM,
+  MIN_ZOOM,
+  clampZoom,
+  computeFitCamera,
+  waitForNodeFonts,
+  type CameraState,
+} from '../utils/camera';
+import {
   applyFormulaSnippet,
   hasDisplayMath,
   hasMathSegments,
@@ -35,12 +44,6 @@ import {
 } from '../utils/math';
 import { RichNodeText } from './RichNodeText';
 import { IconCheck, IconDocument, IconNote } from './Icons';
-
-export interface CameraState {
-  tx: number;
-  ty: number;
-  zoom: number;
-}
 
 export interface MindmapCanvasHandle {
   fitView: (animate?: boolean) => void;
@@ -65,6 +68,8 @@ export interface MindmapCanvasProps {
   editingInitialText: string | null;
   selectedLinkId: string | null;
   connectFromId: string | null;
+  /** Node to center instead of the whole map when a map opens (e.g. a search hit). */
+  openFocusNodeId: string | null;
   searchMatchIds: Set<string>;
   activeSearchMatchId: string | null;
   isMobile: boolean;
@@ -93,13 +98,10 @@ export interface MindmapCanvasProps {
   onCameraChange?: (camera: CameraState) => void;
 }
 
-const MIN_ZOOM = 0.25;
-const MAX_ZOOM = 3.0;
 const ZOOM_STEPS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3];
 
-function clampZoom(z: number): number {
-  return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z));
-}
+/** Upper limit for keeping a just opened map hidden while fonts load. */
+const OPEN_MAX_WAIT_MS = 400;
 
 function getCrossLinkGeometry(
   from: MindmapNode,
@@ -565,6 +567,7 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
       editingInitialText,
       selectedLinkId,
       connectFromId,
+      openFocusNodeId,
       searchMatchIds,
       activeSearchMatchId,
       isMobile,
@@ -603,9 +606,9 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
     const [spaceHeld, setSpaceHeld] = useState(false);
 
     const preEditZoomRef = useRef<number | null>(null);
-    const prevMapIdRef = useRef<string | null>(null);
+    const [measuredMapId, setMeasuredMapId] = useState<string | null>(null);
+    const [settledMapId, setSettledMapId] = useState<string | null>(null);
     const userInteractedForMapRef = useRef<boolean>(false);
-    const initialRefitDoneRef = useRef<boolean>(false);
     const nodeElementsRef = useRef<Map<string, HTMLDivElement>>(new Map());
     const pendingSizeUpdatesRef = useRef<Map<string, Size>>(new Map());
     const sizeRafRef = useRef<number | null>(null);
@@ -633,6 +636,7 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
     // Apply visual transform cleanly
     const commitCamera = useCallback(
       (next: CameraState, animate = false) => {
+        userInteractedForMapRef.current = true;
         cameraRef.current = next;
         setAnimateCamera(animate);
         setCamera(next);
@@ -680,72 +684,20 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
         const rect = el.getBoundingClientRect();
         if (rect.width === 0 || rect.height === 0) return;
 
-        const currentDoc = docRef.current;
-        const vis = getVisibleNodeIds(currentDoc);
-        let minX = Infinity;
-        let minY = Infinity;
-        let maxX = -Infinity;
-        let maxY = -Infinity;
-
-        for (const id of vis) {
-          const n = currentDoc.nodes[id];
-          if (!n) continue;
-          const hw = n.size.width / 2;
-          const hh = n.size.height / 2;
-          if (n.position.x - hw < minX) minX = n.position.x - hw;
-          if (n.position.y - hh < minY) minY = n.position.y - hh;
-          if (n.position.x + hw > maxX) maxX = n.position.x + hw;
-          if (n.position.y + hh > maxY) maxY = n.position.y + hh;
-        }
-
-        if (!Number.isFinite(minX)) {
-          minX = -100;
-          maxX = 100;
-          minY = -40;
-          maxY = 40;
-        }
-
-        const insets = getCanvasInsets();
-        const availW = Math.max(120, rect.width - insets.left - insets.right);
-        const availH = Math.max(120, rect.height - insets.top - insets.bottom);
-        const contentW = Math.max(160, maxX - minX);
-        const contentH = Math.max(80, maxY - minY);
-
-        const rawZoom = Math.min(availW / contentW, availH / contentH);
-        const targetCenterX = insets.left + availW / 2;
-        const targetCenterY = insets.top + availH / 2;
-
-        if (isMobile && mode === 'initial') {
-          // On iPhone initial open: keep readable zoom (0.72..1.0) centered on root node
-          const mobileZoom = Math.max(0.72, Math.min(1.0, rawZoom));
-          const rootNode = currentDoc.nodes[currentDoc.rootId];
-          const anchorX = rootNode ? rootNode.position.x : 0;
-          const anchorY = rootNode ? rootNode.position.y : 0;
-          commitCamera(
-            {
-              zoom: mobileZoom,
-              tx: targetCenterX - anchorX * mobileZoom,
-              ty: targetCenterY - anchorY * mobileZoom,
-            },
-            animate,
-          );
-          return;
-        }
-
-        const targetZoom = clampZoom(Math.min(1, rawZoom));
-        const contentMidX = (minX + maxX) / 2;
-        const contentMidY = (minY + maxY) / 2;
-
+        const isInitial = mode === 'initial';
         commitCamera(
-          {
-            zoom: targetZoom,
-            tx: targetCenterX - contentMidX * targetZoom,
-            ty: targetCenterY - contentMidY * targetZoom,
-          },
+          computeFitCamera({
+            doc: docRef.current,
+            visibleIds: getVisibleNodeIds(docRef.current),
+            viewport: rect,
+            insets: getCanvasInsets(),
+            readable: isMobile && isInitial,
+            focusNodeId: isInitial ? openFocusNodeId : null,
+          }),
           animate,
         );
       },
-      [commitCamera, getCanvasInsets, isMobile],
+      [commitCamera, getCanvasInsets, isMobile, openFocusNodeId],
     );
 
     const zoomAroundScreenPoint = useCallback(
@@ -886,28 +838,38 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
       [fitView, getNodeScreenRect, panToNode, zoomAroundScreenPoint],
     );
 
-    // Fit view once whenever a different map is opened (+ one clean refit after initial DOM measurement)
-    useEffect(() => {
-      if (prevMapIdRef.current !== doc.id) {
-        prevMapIdRef.current = doc.id;
-        userInteractedForMapRef.current = false;
-        initialRefitDoneRef.current = false;
-        const raf = window.requestAnimationFrame(() => {
-          fitView(false, 'initial');
-        });
-        const settleTimer = window.setTimeout(() => {
-          if (!userInteractedForMapRef.current && !initialRefitDoneRef.current) {
-            initialRefitDoneRef.current = true;
-            fitView(false, 'initial');
-          }
-        }, 120);
-        return () => {
-          window.cancelAnimationFrame(raf);
-          window.clearTimeout(settleTimer);
-        };
-      }
-      return undefined;
-    }, [doc.id, fitView]);
+    // Opening a map: keep it hidden until fonts are loaded and nodes are measured, then place the camera
+    // exactly once. Must depend on doc.id only, a re-render in between would cancel the placement.
+    const fitViewRef = useRef(fitView);
+    fitViewRef.current = fitView;
+    useLayoutEffect(() => {
+      fitViewRef.current(false, 'initial');
+      userInteractedForMapRef.current = false;
+      return waitForNodeFonts({
+        maxWaitMs: OPEN_MAX_WAIT_MS,
+        onReady: () => {
+          const batch: Array<{ id: string; size: Size }> = [];
+          nodeElementsRef.current.forEach((el, id) => {
+            const size = { width: Math.ceil(el.offsetWidth), height: Math.ceil(el.offsetHeight) };
+            if (size.width > 0 && size.height > 0) batch.push({ id, size });
+          });
+          // Drop queued sizes, they may still stem from the fallback font
+          pendingSizeUpdatesRef.current.clear();
+          onMeasuredSizes(batch);
+          setMeasuredMapId(doc.id);
+        },
+      });
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [doc.id]);
+
+    // Runs in the same commit as the measured layout and before paint, so no wrong position is ever visible
+    useLayoutEffect(() => {
+      if (measuredMapId !== doc.id) return;
+      // Apply node positions while their transitions are still off, otherwise they glide after the reveal
+      void containerRef.current?.offsetWidth;
+      if (!userInteractedForMapRef.current) fitViewRef.current(false, 'initial');
+      setSettledMapId(doc.id);
+    }, [doc.id, measuredMapId]);
 
     // visualViewport keyboard tracking & auto-pan for editing node (DESIGN.md §5.3)
     useEffect(() => {
@@ -1675,9 +1637,12 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
     return (
       <div
         ref={containerRef}
-        className={`mm-canvas${spaceHeld ? ' is-pan-cursor' : ''}${connectFromId ? ' is-connect-mode' : ''}`}
+        className={`mm-canvas${settledMapId !== doc.id ? ' is-settling' : ''}${spaceHeld ? ' is-pan-cursor' : ''}${connectFromId ? ' is-connect-mode' : ''}`}
         role="tree"
         aria-label={doc.title}
+        onPointerDownCapture={() => {
+          userInteractedForMapRef.current = true;
+        }}
         onPointerDown={handlePointerDownCanvas}
         onPointerMove={handlePointerMoveCanvas}
         onPointerUp={handlePointerUpOrCancel}

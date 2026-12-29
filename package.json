@@ -9,9 +9,10 @@
   "scripts": {
     "build": "npm run build -w @mindmap/core && npm run build -w @mindmap/server && npm run build -w @mindmap/web",
     "typecheck": "npm run typecheck -w @mindmap/core && npm run typecheck -w @mindmap/server && npm run typecheck -w @mindmap/web",
-    "test": "npm run test:core && npm run test:server",
+    "test": "npm run test:core && npm run test:server && npm run test:web",
     "test:core": "npm run test -w @mindmap/core",
     "test:server": "npm run test -w @mindmap/server",
+    "test:web": "npm run test -w @mindmap/web",
     "dev:server": "npm run dev -w @mindmap/server",
     "dev:web": "npm run dev -w @mindmap/web"
   },
