@@ -20,6 +20,9 @@ public enum MindmapAPIError: Error, Equatable {
     case tlsCertificate(String)
     case network(String)
     case conflict(ConflictDetails)
+    /// A map with this id is already there (only when creating one).
+    case alreadyExists(String)
+    /// The server itself says that it is not there. A 404 from anything in between is a `server` error.
     case notFound(String)
     case server(Int, String)
     case decoding(String)
@@ -34,6 +37,8 @@ public enum MindmapAPIError: Error, Equatable {
             return message
         case .conflict:
             return "Diese Mindmap wurde auf einem anderen Gerät geändert."
+        case .alreadyExists:
+            return "Eine Mindmap mit dieser ID gibt es schon."
         case .notFound(let message):
             return message.isEmpty ? "Eintrag nicht gefunden." : message
         case .server(let code, let message):
@@ -475,9 +480,13 @@ public final class MindmapAPIClient {
             let error: String?
             let message: String?
         }
-        let message = (try? decoder.decode(ErrorEnvelope.self, from: data))?.message ?? ""
-        if statusCode == 404 {
+        let envelope = try? decoder.decode(ErrorEnvelope.self, from: data)
+        let message = envelope?.message ?? ""
+        if statusCode == 404 && envelope?.error == "not_found" {
             return .notFound(message)
+        }
+        if statusCode == 409 && envelope?.error == "already_exists" {
+            return .alreadyExists(message)
         }
         return .server(statusCode, message)
     }

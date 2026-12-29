@@ -1,0 +1,772 @@
+import Foundation
+import XCTest
+@testable import MindmapCore
+
+/// Runs everything that is due when the test moves the time, on the calling thread.
+private final class TestClock: SaverClock {
+    private(set) var now: TimeInterval = 0
+    private var jobs: [(id: Int, due: TimeInterval, work: () -> Void)] = []
+    private var nextId = 0
+
+    func schedule(after delay: TimeInterval, _ work: @escaping () -> Void) -> () -> Void {
+        nextId += 1
+        let id = nextId
+        jobs.append((id, now + delay, work))
+        return { [weak self] in self?.jobs.removeAll { $0.id == id } }
+    }
+
+    func advance(_ seconds: TimeInterval) {
+        let end = now + seconds
+        while let next = jobs.filter({ $0.due <= end + 1e-9 }).min(by: { ($0.due, $0.id) < ($1.due, $1.id) }) {
+            jobs.removeAll { $0.id == next.id }
+            now = max(now, next.due)
+            next.work()
+        }
+        now = end
+    }
+}
+
+/// Behaves like the server: checks the revision, counts it up, can be slow, offline or lose answers.
+private final class FakeServer: MapTransport {
+    var maps: [String: MindmapDocument] = [:]
+    var received: [String] = []
+    var isOffline = false
+    var losesNextAnswer = false
+    /// While set, every save fails with it.
+    var error: MindmapAPIError?
+    var holds = false
+    private(set) var openRequests: [String: Int] = [:]
+    private(set) var mostOpenRequestsPerMap = 0
+    private var held: [() -> Void] = []
+
+    func add(_ document: MindmapDocument) -> MindmapDocument {
+        maps[document.id] = document
+        return document
+    }
+
+    func release() {
+        holds = false
+        let answers = held
+        held = []
+        for answer in answers { answer() }
+    }
+
+    func save(_ document: MindmapDocument, expectedRevision: Int, completion: @escaping Completion) {
+        if isOffline { return completion(.failure(.network("offline"))) }
+        received.append(text(document))
+        if let error = error { return completion(.failure(error)) }
+        openRequests[document.id, default: 0] += 1
+        mostOpenRequestsPerMap = max(mostOpenRequestsPerMap, openRequests[document.id] ?? 0)
+        let result = apply(document, expectedRevision)
+        let loses = losesNextAnswer
+        losesNextAnswer = false
+        let answer = {
+            self.openRequests[document.id, default: 1] -= 1
+            completion(loses ? .failure(.network("lost")) : result)
+        }
+        if holds { held.append(answer) } else { answer() }
+    }
+
+    func create(_ document: MindmapDocument, completion: @escaping Completion) {
+        if isOffline { return completion(.failure(.network("offline"))) }
+        received.append("neu: \(text(document))")
+        if maps[document.id] != nil { return completion(.failure(.alreadyExists(""))) }
+        var created = document
+        created.revision = 1
+        maps[document.id] = created
+        let loses = losesNextAnswer
+        losesNextAnswer = false
+        let answer = { completion(loses ? .failure(.network("lost")) : .success(created)) }
+        if holds { held.append(answer) } else { answer() }
+    }
+
+    func load(mapId: String, completion: @escaping Completion) {
+        if isOffline { return completion(.failure(.network("offline"))) }
+        completion(maps[mapId].map { .success($0) } ?? .failure(.notFound("")))
+    }
+
+    private func apply(_ document: MindmapDocument, _ expected: Int) -> Result<MindmapDocument, MindmapAPIError> {
+        guard let current = maps[document.id] else { return .failure(.notFound("")) }
+        guard current.revision == expected else {
+            return .failure(.conflict(
+                ConflictDetails(serverMap: current, serverRevision: current.revision, expectedRevision: expected)
+            ))
+        }
+        var next = document
+        next.revision = expected + 1
+        next.updatedAt = "2026-12-29T12:00:00.000Z"
+        maps[document.id] = next
+        return .success(next)
+    }
+
+    func rootText(of id: String = "m") -> String? { maps[id].map(text) }
+}
+
+private final class MemoryStore: PendingStore {
+    var drafts: [String: PendingDraft] = [:]
+    var sent: [String: [String]] = [:]
+    var isFull = false
+
+    func save(_ draft: PendingDraft) -> Bool {
+        if !isFull { drafts[draft.map.id] = draft }
+        return !isFull
+    }
+    func load(mapId: String) -> PendingDraft? { drafts[mapId] }
+    func saveSent(mapId: String, fingerprints: [String]) { sent[mapId] = fingerprints }
+    func loadSent(mapId: String) -> [String] { sent[mapId] ?? [] }
+    func clear(mapId: String) {
+        drafts[mapId] = nil
+        sent[mapId] = nil
+    }
+    func list() -> [PendingDraft] { Array(drafts.values) }
+}
+
+private func text(_ document: MindmapDocument) -> String { document.nodes[document.rootId]?.text ?? "" }
+
+private func write(_ document: MindmapDocument, _ value: String) -> MindmapDocument {
+    MindmapOperations.renameNode(in: document, nodeId: document.rootId, text: value)
+}
+
+/// Same cases as `apps/web/src/state/__tests__/mapSaver.test.ts`, so both apps behave alike.
+final class MapSaverTests: XCTestCase {
+    private var server: FakeServer!
+    private var store: MemoryStore!
+    private var clock: TestClock!
+    private var saver: MapSaver!
+    private var base: MindmapDocument!
+    private var statuses: [MapSaveStatus] = []
+
+    override func setUp() {
+        super.setUp()
+        server = FakeServer()
+        store = MemoryStore()
+        clock = TestClock()
+        statuses = []
+        base = server.add(MindmapOperations.createMindmap(id: "m", title: "Start"))
+        saver = start()
+        saver.track(mapId: "m", revision: base.revision)
+    }
+
+    private func start() -> MapSaver {
+        // The app was closed: its timers are gone.
+        clock = TestClock()
+        let saver = MapSaver(transport: server, store: store, clock: clock)
+        saver.onChange = { [weak self] state, _ in self?.statuses.append(state.status) }
+        return saver
+    }
+
+    private func status(_ id: String = "m") -> MapSaveStatus { saver.state(mapId: id).status }
+    private func stored(_ id: String = "m") -> String? { store.drafts[id].map { text($0.map) } }
+
+    private func otherDevice(_ value: String, id: String = "m") {
+        guard let current = server.maps[id] else { return XCTFail("no map") }
+        server.save(write(current, value), expectedRevision: current.revision) { _ in }
+        server.received = []
+    }
+
+    // MARK: - Normal saving
+
+    func testStoresAtOnceSendsAfterAPauseAndClears() {
+        saver.change(write(base, "A"))
+        XCTAssertEqual(stored(), "A")
+        XCTAssertEqual(server.received, [])
+        clock.advance(0.5)
+        XCTAssertEqual(server.rootText(), "A")
+        XCTAssertNil(stored())
+        XCTAssertEqual(status(), .saved)
+    }
+
+    func testSendsAfterTwoSecondsEvenIfChangesKeepComing() {
+        for i in 0..<12 {
+            saver.change(write(base, "A\(i)"))
+            clock.advance(0.2)
+        }
+        XCTAssertFalse(server.received.isEmpty)
+    }
+
+    func testSaysSavingWhenAChangeTakesLonger() {
+        server.holds = true
+        saver.change(write(base, "A"))
+        clock.advance(1)
+        XCTAssertEqual(status(), .saving)
+        server.release()
+        XCTAssertEqual(status(), .saved)
+    }
+
+    func testFastSaveNeverShowsSaving() {
+        saver.change(write(base, "A"))
+        clock.advance(5)
+        XCTAssertFalse(statuses.contains(.saving))
+    }
+
+    // MARK: - Leaving a map (S2-01, S5-01)
+
+    func testChangeMadeWhileSavingSurvivesLeavingTheMap() {
+        server.holds = true
+        saver.change(write(base, "A"))
+        clock.advance(0.5)
+        saver.change(write(base, "A+B"))
+        saver.flush(mapId: "m")
+        server.release()
+        XCTAssertEqual(server.received, ["A", "A+B"])
+        XCTAssertEqual(server.rootText(), "A+B")
+        XCTAssertNil(stored())
+        XCTAssertEqual(server.mostOpenRequestsPerMap, 1)
+    }
+
+    func testNewerChangeStaysStoredWithTheNewRevision() {
+        server.holds = true
+        saver.change(write(base, "A"))
+        clock.advance(0.5)
+        saver.change(write(base, "A+B"))
+        saver.flush(mapId: "m")
+        server.isOffline = true
+        server.release()
+        XCTAssertEqual(stored(), "A+B")
+        XCTAssertEqual(store.drafts["m"]?.expectedRevision, base.revision + 1)
+
+        server.isOffline = false
+        saver = start()
+        saver.resume()
+        XCTAssertEqual(server.rootText(), "A+B")
+    }
+
+    func testLeavingRightAfterAChangeSendsItAtOnce() {
+        saver.change(write(base, "A"))
+        clock.advance(0.1)
+        saver.flush(mapId: "m")
+        XCTAssertEqual(server.rootText(), "A")
+    }
+
+    func testReopeningAtOnceContinuesWithTheNewestText() throws {
+        server.holds = true
+        saver.change(write(base, "A"))
+        saver.flush(mapId: "m")
+        let unsent = try XCTUnwrap(saver.unsent(mapId: "m"))
+        XCTAssertEqual(text(unsent), "A")
+        saver.change(write(unsent, "A+B"))
+        server.release()
+        clock.advance(0.5)
+        XCTAssertEqual(status(), .saved)
+        XCTAssertEqual(server.rootText(), "A+B")
+        XCTAssertNil(saver.unsent(mapId: "m"))
+    }
+
+    func testFlushReportsWhetherEverythingArrived() {
+        var results: [Bool] = []
+        saver.change(write(base, "A"))
+        saver.flush(mapId: "m") { results.append($0) }
+        server.isOffline = true
+        saver.change(write(base, "B"))
+        saver.flush(mapId: "m") { results.append($0) }
+        saver.flush(mapId: "unknown") { results.append($0) }
+        XCTAssertEqual(results, [true, false, true])
+    }
+
+    func testAnswerForOneMapNeverTouchesAnother() {
+        let other = server.add(MindmapOperations.createMindmap(id: "n", title: "Zweite"))
+        saver.track(mapId: "n", revision: other.revision)
+        server.holds = true
+        saver.change(write(base, "A"))
+        saver.flush(mapId: "m") // leaves map m, its answer takes a while
+        saver.change(write(other, "B"))
+        server.release()
+        clock.advance(1)
+        XCTAssertEqual([server.rootText(of: "m"), server.rootText(of: "n")], ["A", "B"])
+        XCTAssertEqual([status("m"), status("n")], [.saved, .saved])
+        XCTAssertFalse(statuses.contains(.conflict))
+        XCTAssertEqual(saver.revision(mapId: "n"), other.revision + 1)
+    }
+
+    func testSlowAnswersNeverLeadToAConflictWithItself() {
+        server.holds = true
+        for value in ["A", "B", "C"] {
+            saver.change(write(base, value))
+            clock.advance(3) // longer than any pause before sending
+        }
+        XCTAssertEqual(server.received, ["A"])
+        server.release()
+        XCTAssertEqual(server.received, ["A", "C"])
+        XCTAssertEqual(server.mostOpenRequestsPerMap, 1)
+        XCTAssertFalse(statuses.contains(.conflict))
+    }
+
+    func testFlushAllWaitsForEveryMap() {
+        let other = server.add(MindmapOperations.createMindmap(id: "n", title: "Zweite"))
+        saver.change(write(base, "A"))
+        saver.change(write(other, "B"))
+        server.holds = true
+        var result: Bool?
+        saver.flushAll { result = $0 }
+        XCTAssertNil(result)
+        server.release()
+        XCTAssertEqual(result, true)
+        saver.flushAll { result = $0 }
+        XCTAssertEqual(result, true)
+    }
+
+    /// Changing the server or leaving the demo mode.
+    func testClosedSaverSendsOnceMoreAndStaysQuiet() {
+        saver.change(write(base, "A"))
+        statuses = []
+        saver.close()
+        XCTAssertEqual(server.rootText(), "A")
+        server.isOffline = true
+        clock.advance(200)
+        XCTAssertEqual(statuses, [])
+    }
+
+    // MARK: - Failures
+
+    func testKeepsTheChangeAndTriesAgain() {
+        server.isOffline = true
+        saver.change(write(base, "A"))
+        clock.advance(0.5)
+        XCTAssertEqual(status(), .offline)
+        XCTAssertEqual(stored(), "A")
+        server.isOffline = false
+        clock.advance(2)
+        XCTAssertEqual(server.rootText(), "A")
+        XCTAssertEqual(status(), .saved)
+    }
+
+    /// B6: sending on start and opening the first map must not send the same draft twice.
+    func testDraftsOfAnEarlierSessionAreSentOnce() {
+        let other = server.add(MindmapOperations.createMindmap(id: "n", title: "Zweite"))
+        server.isOffline = true
+        saver.track(mapId: "n", revision: other.revision)
+        saver.change(write(base, "A"))
+        saver.change(write(other, "B"))
+        clock.advance(0.5)
+
+        server.isOffline = false
+        server.holds = true
+        saver = start()
+        saver.resume()
+        XCTAssertNotNil(saver.unsent(mapId: "m")) // the map gets opened while its draft is on the way
+        saver.flush(mapId: "m")
+        saver.resume()
+        server.release()
+        XCTAssertEqual(server.received.sorted(), ["A", "B"])
+        XCTAssertEqual([server.rootText(of: "m"), server.rootText(of: "n")], ["A", "B"])
+        XCTAssertTrue(store.drafts.isEmpty)
+        XCTAssertEqual(server.mostOpenRequestsPerMap, 1)
+        XCTAssertFalse(statuses.contains(.conflict))
+    }
+
+    func testResumeSendsImmediately() {
+        server.isOffline = true
+        saver.change(write(base, "A"))
+        clock.advance(0.5)
+        server.isOffline = false
+        saver.resume()
+        XCTAssertEqual(server.rootText(), "A")
+    }
+
+    func testDoesNotClearACopySomebodyElseWrote() {
+        server.holds = true
+        saver.change(write(base, "A"))
+        clock.advance(0.5)
+        store.drafts["m"] = PendingDraft(map: write(base, "Anderer"), expectedRevision: 1, stamp: "other")
+        server.release()
+        XCTAssertEqual(stored(), "Anderer")
+    }
+
+    // MARK: - Changes that cannot arrive (S4-06, S5-04)
+
+    func testStopsForADeletedMapAndKeepsTheChanges() {
+        server.maps["m"] = nil
+        saver.change(write(base, "A"))
+        clock.advance(0.5)
+        XCTAssertEqual(status(), .deleted)
+        saver.change(write(base, "B"))
+        clock.advance(200)
+        XCTAssertEqual(server.received, ["A"])
+        XCTAssertEqual(stored(), "B")
+        XCTAssertEqual(saver.waitingForDecision().map { text($0.document) }, ["B"])
+
+        saver = start() // also after a restart, for a map that is in no list any more
+        saver.resume()
+        XCTAssertEqual(saver.waitingForDecision().map { $0.state.status }, [.deleted])
+        saver.discard(mapId: "m")
+        XCTAssertTrue(saver.waitingForDecision().isEmpty)
+        XCTAssertNil(stored())
+    }
+
+    func testDoesNotRepeatARejectedVersion() {
+        for code in [400, 413, 422] {
+            server.received = []
+            server.error = .server(code, "No.")
+            saver.change(write(base, "A\(code)"))
+            clock.advance(200)
+            XCTAssertEqual(server.received, ["A\(code)"])
+            XCTAssertEqual(status(), .failed)
+            XCTAssertEqual(saver.state(mapId: "m").error, .server(code, "No."))
+
+            server.error = nil // the next change may be fine again
+            saver.change(write(base, "B\(code)"))
+            clock.advance(0.5)
+            XCTAssertEqual(status(), .saved)
+            XCTAssertNil(saver.state(mapId: "m").error)
+            XCTAssertEqual(server.rootText(), "B\(code)")
+        }
+    }
+
+    func testRepeatsAfterServerErrorsWithGrowingPauses() {
+        for error in [MindmapAPIError.server(500, ""), .server(404, ""), .tlsCertificate("x"), .decoding("x")] {
+            server.received = []
+            server.error = error
+            saver.change(write(base, "\(error)"))
+            clock.advance(0.45)
+            XCTAssertEqual(status(), .retrying)
+            for (seconds, attempts) in [(2.0, 2), (5, 3), (15, 4), (60, 5), (60, 6)] {
+                clock.advance(seconds)
+                XCTAssertEqual(server.received.count, attempts)
+            }
+            server.error = nil
+            clock.advance(60)
+            XCTAssertEqual(status(), .saved)
+        }
+    }
+
+    func testNeverClaimsToBeStoredIfTheDiskIsFull() {
+        store.isFull = true
+        server.isOffline = true
+        saver.change(write(base, "A"))
+        XCTAssertTrue(saver.hasUnsecured)
+        clock.advance(0.5)
+        XCTAssertEqual(status(), .unsecured)
+        store.isFull = false
+        clock.advance(2)
+        XCTAssertEqual(status(), .offline)
+        XCTAssertEqual(stored(), "A")
+        XCTAssertFalse(saver.hasUnsecured)
+        server.isOffline = false
+        clock.advance(5)
+        XCTAssertEqual(server.rootText(), "A")
+    }
+
+    func testAFullDiskDoesNotMatterWhileTheServerTakesTheChanges() {
+        store.isFull = true
+        saver.change(write(base, "A"))
+        clock.advance(0.5)
+        XCTAssertFalse(statuses.contains(.unsecured))
+        XCTAssertEqual(status(), .saved)
+        XCTAssertFalse(saver.hasUnsecured)
+    }
+
+    func testSaysDisconnectedButNotStoredWhileNothingWaits() {
+        saver.track(mapId: "m", revision: base.revision, problem: .offline)
+        XCTAssertEqual(status(), .disconnected)
+        server.isOffline = true
+        saver.change(write(base, "A"))
+        clock.advance(0.5)
+        XCTAssertEqual(status(), .offline)
+    }
+
+    // MARK: - Answers that got lost (S4-03)
+
+    func testRecognisesItsOwnSave() {
+        server.losesNextAnswer = true
+        saver.change(write(base, "A"))
+        clock.advance(0.5)
+        XCTAssertEqual(status(), .offline)
+        clock.advance(2)
+        XCTAssertEqual(status(), .saved)
+        XCTAssertEqual(server.maps["m"]?.revision, base.revision + 1)
+        XCTAssertNil(stored())
+    }
+
+    func testSendsNewerChangesOnTopOfItsOwnSave() {
+        server.losesNextAnswer = true
+        saver.change(write(base, "A"))
+        clock.advance(0.5)
+        saver.change(write(base, "A+B"))
+        clock.advance(0.5)
+        XCTAssertEqual(server.rootText(), "A+B")
+        XCTAssertEqual(status(), .saved)
+    }
+
+    func testAlsoAfterSeveralLostAttemptsAndARestart() {
+        server.losesNextAnswer = true
+        saver.change(write(base, "A"))
+        clock.advance(0.5)
+        server.isOffline = true
+        for value in ["A+B", "A+B+C"] {
+            saver.change(write(base, value))
+            clock.advance(0.5)
+        }
+        server.isOffline = false
+        saver = start()
+        saver.resume()
+        XCTAssertEqual(server.rootText(), "A+B+C")
+        XCTAssertEqual(status(), .saved)
+    }
+
+    func testIsStillAConflictIfAnotherDeviceSavedAfterTheLostAnswer() {
+        server.losesNextAnswer = true
+        saver.change(write(base, "A"))
+        clock.advance(0.5)
+        otherDevice("Vom iPhone")
+        clock.advance(2)
+        XCTAssertEqual(status(), .conflict)
+        XCTAssertEqual(server.rootText(), "Vom iPhone")
+    }
+
+    // MARK: - Conflicts
+
+    func testAConflictIsReportedAndNeverOverwritten() throws {
+        otherDevice("Vom iPhone")
+        saver.change(write(base, "Vom Mac"))
+        clock.advance(0.5)
+        let conflict = try XCTUnwrap(saver.state(mapId: "m").conflict)
+        XCTAssertEqual(status(), .conflict)
+        XCTAssertEqual(text(conflict.details.serverMap), "Vom iPhone")
+        XCTAssertEqual(conflict.mapId, "m")
+        XCTAssertEqual(stored(), "Vom Mac")
+
+        saver.change(write(base, "Vom Mac 2")) // keeps working, still not sent
+        saver.resume()
+        clock.advance(120)
+        XCTAssertEqual(server.rootText(), "Vom iPhone")
+        XCTAssertEqual(server.received, ["Vom Mac"])
+        XCTAssertEqual(stored(), "Vom Mac 2")
+        XCTAssertEqual(saver.state(mapId: "m").conflict.map { text($0.localDocument) }, "Vom Mac 2")
+    }
+
+    func testAConflictIsFoundAgainAfterARestart() {
+        server.isOffline = true
+        saver.change(write(base, "Vom Mac"))
+        clock.advance(0.5)
+        server.isOffline = false
+        otherDevice("Vom iPhone")
+        saver = start()
+        saver.resume()
+        XCTAssertEqual(status(), .conflict)
+        XCTAssertEqual(server.rootText(), "Vom iPhone")
+        XCTAssertEqual(saver.unsent(mapId: "m").map(text), "Vom Mac")
+    }
+
+    func testKeepLocalOverwritesUnlessTheOtherSideChangedAgain() {
+        otherDevice("Vom iPhone")
+        saver.change(write(base, "Vom Mac"))
+        clock.advance(0.5)
+        otherDevice("Vom iPhone 2")
+        var results: [Bool] = []
+        saver.keepLocal(mapId: "m") { results.append($0) }
+        XCTAssertEqual(server.rootText(), "Vom iPhone 2")
+        XCTAssertEqual(saver.state(mapId: "m").conflict.map { text($0.details.serverMap) }, "Vom iPhone 2")
+        saver.keepLocal(mapId: "m") { results.append($0) }
+        XCTAssertEqual(results, [false, true])
+        XCTAssertEqual(server.rootText(), "Vom Mac")
+        XCTAssertNil(stored())
+    }
+
+    func testRefreshConflictBringsTheNewestOtherVersion() {
+        otherDevice("Vom iPhone")
+        saver.change(write(base, "Vom Mac"))
+        clock.advance(0.5)
+        var results: [Result<Bool, MindmapAPIError>] = []
+        saver.refreshConflict(mapId: "m") { results.append($0) }
+        otherDevice("Vom iPhone 2")
+        saver.refreshConflict(mapId: "m") { results.append($0) }
+        XCTAssertEqual(saver.state(mapId: "m").conflict.map { text($0.details.serverMap) }, "Vom iPhone 2")
+        var kept = false
+        saver.keepLocal(mapId: "m") { kept = $0 }
+        XCTAssertTrue(kept)
+        saver.refreshConflict(mapId: "m") { results.append($0) } // no conflict any more
+        XCTAssertEqual(results, [.success(false), .success(true), .success(false)])
+    }
+
+    func testRefreshConflictEndsItIfTheMapWasDeleted() {
+        otherDevice("Vom iPhone")
+        saver.change(write(base, "Vom Mac"))
+        clock.advance(0.5)
+        var results: [Result<Bool, MindmapAPIError>] = []
+        server.isOffline = true
+        saver.refreshConflict(mapId: "m") { results.append($0) }
+        XCTAssertEqual(status(), .conflict)
+        server.isOffline = false
+        server.maps["m"] = nil
+        saver.refreshConflict(mapId: "m") { results.append($0) }
+        XCTAssertEqual(results, [.failure(.network("offline")), .success(true)])
+        XCTAssertEqual(status(), .deleted)
+        XCTAssertEqual(saver.unsent(mapId: "m").map(text), "Vom Mac")
+    }
+
+    func testDiscardDropsTheLocalSide() {
+        otherDevice("Vom iPhone")
+        saver.change(write(base, "Vom Mac"))
+        clock.advance(0.5)
+        saver.discard(mapId: "m")
+        XCTAssertNil(stored())
+        XCTAssertNil(saver.unsent(mapId: "m"))
+    }
+
+    // MARK: - Maps created on this Mac (S5-02)
+
+    private func fresh() -> MindmapDocument { MindmapOperations.createMindmap(id: "neu", title: "Neue Mindmap") }
+
+    func testCreatesTheMapAtOnceAndSendsLaterChanges() {
+        let doc = fresh()
+        server.holds = true
+        saver.create(doc)
+        XCTAssertEqual(store.drafts["neu"]?.isNewMap, true)
+        XCTAssertFalse(saver.isOnServer(mapId: "neu"))
+        XCTAssertEqual(saver.waiting(), [WaitingMap(document: doc, isNew: true)])
+        server.release()
+        XCTAssertTrue(saver.isOnServer(mapId: "neu"))
+        XCTAssertTrue(saver.waiting().isEmpty)
+        saver.change(write(doc, "Klausur"))
+        clock.advance(0.5)
+        XCTAssertEqual(server.received, ["neu: Neue Mindmap", "Klausur"])
+        XCTAssertEqual(server.maps["neu"]?.revision, 2)
+        XCTAssertNil(stored("neu"))
+    }
+
+    func testTextTypedBeforeTheAnswerIsKept() {
+        let doc = fresh()
+        server.holds = true
+        saver.create(doc)
+        saver.change(write(doc, "Klausur"))
+        XCTAssertEqual(store.drafts["neu"]?.isNewMap, true)
+        server.release()
+        clock.advance(0.5)
+        XCTAssertEqual(server.received, ["neu: Neue Mindmap", "Klausur"])
+        XCTAssertEqual(server.rootText(of: "neu"), "Klausur")
+    }
+
+    func testKeepsANewMapWithoutConnectionOverARestart() {
+        server.isOffline = true
+        let doc = fresh()
+        saver.create(doc)
+        saver.change(write(doc, "Klausur"))
+        clock.advance(0.5)
+        XCTAssertEqual(status("neu"), .offline)
+        XCTAssertEqual(store.drafts["neu"]?.isNewMap, true)
+
+        saver = start()
+        XCTAssertEqual(saver.unsent(mapId: "neu").map(text), "Klausur")
+        server.isOffline = false
+        saver.resume()
+        XCTAssertEqual(server.received, ["neu: Klausur"])
+        XCTAssertNil(stored("neu"))
+    }
+
+    func testContinuesIfTheAnswerToCreatingWasLost() {
+        server.losesNextAnswer = true
+        let doc = fresh()
+        saver.create(doc)
+        saver.change(write(doc, "Klausur"))
+        clock.advance(5)
+        XCTAssertEqual(server.received, ["neu: Neue Mindmap", "neu: Klausur", "Klausur"])
+        XCTAssertEqual(server.rootText(of: "neu"), "Klausur")
+        XCTAssertEqual(status("neu"), .saved)
+    }
+
+    func testReportsAConflictIfANewMapWasChangedElsewhereAfterALostAnswer() {
+        server.losesNextAnswer = true
+        let doc = fresh()
+        saver.create(doc)
+        saver.change(write(doc, "Vom Mac"))
+        otherDevice("Vom iPhone", id: "neu")
+        clock.advance(5)
+        XCTAssertEqual(status("neu"), .conflict)
+        XCTAssertEqual(server.rootText(of: "neu"), "Vom iPhone")
+        XCTAssertEqual(saver.unsent(mapId: "neu").map(text), "Vom Mac")
+    }
+
+    // MARK: - Fingerprint
+
+    func testFingerprintIgnoresOnlyWhatTheServerSets() throws {
+        var saved = base!
+        saved.revision = 99
+        saved.updatedAt = "2030-01-01T00:00:00.000Z"
+        XCTAssertEqual(MapFingerprint.of(saved), MapFingerprint.of(base))
+        XCTAssertNotEqual(MapFingerprint.of(write(base, "A")), MapFingerprint.of(base))
+
+        var negativeZero = base!
+        negativeZero.nodes[base.rootId]?.position = CanvasPoint(x: -0.0, y: 12.3)
+        var zero = base!
+        zero.nodes[base.rootId]?.position = CanvasPoint(x: 0, y: 12.3)
+        XCTAssertEqual(MapFingerprint.of(negativeZero), MapFingerprint.of(zero))
+
+        let copy = try JSONDecoder().decode(MindmapDocument.self, from: JSONEncoder().encode(zero))
+        XCTAssertEqual(MapFingerprint.of(copy), MapFingerprint.of(zero))
+    }
+}
+
+final class DraftCacheTests: XCTestCase {
+    private var directory: URL!
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        directory = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("drafts-\(UUID().uuidString)")
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: directory)
+        try super.tearDownWithError()
+    }
+
+    /// Exactly what version 1.0.2 wrote: no stamp, no server.
+    func testReadsDraftsOfOlderVersions() throws {
+        let map = MindmapOperations.createMindmap(id: "alt", title: "Alt")
+        let json = String(data: try JSONEncoder().encode(map), encoding: .utf8) ?? ""
+        let old = "{\"map\": \(json), \"expectedRevision\": 7, \"savedAt\": \"2026-12-01T10:00:00.000Z\", \"isNewMap\": true}"
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data(old.utf8).write(to: directory.appendingPathComponent("alt.draft.json"))
+
+        let cache = DraftCache(directoryURL: directory, server: "https://mindmap.example")
+        XCTAssertNil(cache.load(mapId: "alt"))
+        cache.adoptDraftsWithoutServer()
+        XCTAssertEqual(
+            cache.list(),
+            [PendingDraft(map: map, expectedRevision: 7, savedAt: "2026-12-01T10:00:00.000Z", isNewMap: true)]
+        )
+    }
+
+    func testAdoptingNeverOverwritesANewerDraft() throws {
+        let map = MindmapOperations.createMindmap(id: "m", title: "Alt")
+        try DraftCache(directoryURL: directory).saveDraft(PendingDraft(map: map, expectedRevision: 1))
+        let cache = DraftCache(directoryURL: directory, server: "https://mindmap.example")
+        XCTAssertTrue(cache.save(PendingDraft(map: write(map, "Neu"), expectedRevision: 2)))
+        cache.adoptDraftsWithoutServer()
+        XCTAssertEqual(cache.load(mapId: "m")?.expectedRevision, 2)
+        XCTAssertEqual(DraftCache(directoryURL: directory).load(mapId: "m")?.expectedRevision, 1)
+    }
+
+    func testEveryServerHasItsOwnDrafts() {
+        let map = MindmapOperations.createMindmap(id: "m", title: "Eins")
+        let first = DraftCache(directoryURL: directory, server: "https://eins.example/")
+        let second = DraftCache(directoryURL: directory, server: "https://zwei.example")
+        XCTAssertTrue(first.save(PendingDraft(map: map, expectedRevision: 1)))
+        XCTAssertTrue(second.list().isEmpty)
+        XCTAssertEqual(DraftCache(directoryURL: directory, server: " HTTPS://eins.example").list().count, 1)
+        XCTAssertNotEqual(LocalStorage.folderName(server: "https://a.example:1"), LocalStorage.folderName(server: "https://a.example/1"))
+        for name in ["", "..", "../x", "https://a.example/b"] {
+            XCTAssertFalse(LocalStorage.folderName(server: name).contains("/"))
+            XCTAssertFalse(LocalStorage.folderName(server: name).hasPrefix("."))
+        }
+    }
+
+    func testSentFingerprintsLiveAndDieWithTheDraft() {
+        let cache = DraftCache(directoryURL: directory, server: "https://mindmap.example")
+        let map = MindmapOperations.createMindmap(id: "m", title: "Eins")
+        XCTAssertTrue(cache.save(PendingDraft(map: map, expectedRevision: 1, stamp: "s")))
+        cache.saveSent(mapId: "m", fingerprints: ["a", "b"])
+        XCTAssertEqual(cache.loadSent(mapId: "m"), ["a", "b"])
+        XCTAssertEqual(cache.list().count, 1)
+        XCTAssertEqual(cache.load(mapId: "m")?.stamp, "s")
+        cache.clear(mapId: "m")
+        XCTAssertEqual(cache.loadSent(mapId: "m"), [])
+        XCTAssertNil(cache.load(mapId: "m"))
+        XCTAssertEqual((try? FileManager.default.contentsOfDirectory(atPath: cache.directoryURL.path)) ?? ["?"], [])
+    }
+
+    func testReportsWhenNothingCanBeWritten() throws {
+        try Data("no folder".utf8).write(to: directory)
+        let cache = DraftCache(directoryURL: directory, server: "https://mindmap.example")
+        XCTAssertFalse(cache.save(PendingDraft(map: MindmapOperations.createMindmap(id: "m", title: "Eins"), expectedRevision: 1)))
+    }
+}
