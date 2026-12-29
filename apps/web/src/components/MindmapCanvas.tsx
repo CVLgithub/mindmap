@@ -27,6 +27,7 @@ import { assetUrl } from '../api/client';
 import {
   computeEffectiveColors,
   computeNodeDepths,
+  formatNotePreview,
   getBranchColorClass,
 } from '../utils/format';
 import {
@@ -274,10 +275,17 @@ interface NodeCardProps {
   ) => void;
 }
 
-function NoteIcon({ onOpen }: { onOpen?: () => void }): React.ReactElement {
+function NoteIcon({
+  preview,
+  onOpen,
+}: {
+  preview: string;
+  onOpen?: () => void;
+}): React.ReactElement {
+  const title = preview || 'Notiz vorhanden';
   if (!onOpen) {
     return (
-      <span className="mm-node-note-icon" title="Notiz vorhanden" aria-label="Notiz vorhanden">
+      <span className="mm-node-note-icon" title={title} aria-label="Notiz vorhanden">
         <IconNote size={13} />
       </span>
     );
@@ -286,6 +294,7 @@ function NoteIcon({ onOpen }: { onOpen?: () => void }): React.ReactElement {
     <button
       type="button"
       className="mm-node-note-icon"
+      title={title}
       aria-label="Notiz öffnen"
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => {
@@ -552,7 +561,10 @@ const NodeCard = React.memo(function NodeCard({
         </div>
 
         {node.note && node.note.trim().length > 0 && (
-          <NoteIcon onOpen={onOpenNote && (() => onOpenNote(node.id))} />
+          <NoteIcon
+            preview={formatNotePreview(node.note)}
+            onOpen={onOpenNote && (() => onOpenNote(node.id))}
+          />
         )}
 
         {progress.total > 0 && (

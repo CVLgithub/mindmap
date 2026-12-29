@@ -1841,7 +1841,14 @@ export function App(): React.ReactElement {
                   onOpenAttachment={(nodeId, attachment) =>
                     setLightboxState({ nodeId, attachment })
                   }
-                  onOpenNote={isMobile ? openNote : undefined}
+                  onOpenNote={(nodeId) => {
+                    if (isMobile) {
+                      openNote(nodeId);
+                    } else {
+                      setSelectedNodeId(nodeId);
+                      setInspectorOpen(true);
+                    }
+                  }}
                   onNodeContextMenu={(nodeId, x, y) => {
                     setSelectedNodeId(nodeId);
                     setContextMenu({ nodeId, x, y });

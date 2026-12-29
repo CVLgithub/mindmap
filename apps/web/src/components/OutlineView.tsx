@@ -17,6 +17,8 @@ import {
 } from '@mindmap/core';
 import {
   computeEffectiveColors,
+  extractNoteLinks,
+  formatNotePreview,
   getBranchDotVar,
 } from '../utils/format';
 import type { ImageUpload } from '../state/useImageUploads';
@@ -38,8 +40,10 @@ import {
   IconChevronRight,
   IconClose,
   IconDocument,
+  IconExternalLink,
   IconImage,
   IconIndent,
+  IconNote,
   IconOutdent,
   IconTrash,
 } from './Icons';
@@ -134,9 +138,19 @@ export const OutlineView = forwardRef<OutlineViewHandle, OutlineViewProps>(funct
 }, handleRef) {
   const [draft, setDraft] = useState('');
   const [showFormulaTools, setShowFormulaTools] = useState(false);
+  const [expandedNotes, setExpandedNotes] = useState<Set<string>>(() => new Set());
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const draftRef = useRef('');
   const committedRef = useRef(false);
+
+  const toggleNoteExpanded = useCallback((nodeId: string) => {
+    setExpandedNotes((prev) => {
+      const next = new Set(prev);
+      if (next.has(nodeId)) next.delete(nodeId);
+      else next.add(nodeId);
+      return next;
+    });
+  }, []);
 
   draftRef.current = draft;
 
@@ -329,6 +343,9 @@ export const OutlineView = forwardRef<OutlineViewHandle, OutlineViewProps>(funct
 
           const canIndent = indentTarget(doc, node.id) !== null;
           const canOutdent = outdentTarget(doc, node.id) !== null;
+          const hasNote = Boolean(node.note && node.note.trim().length > 0);
+          const isNoteExpanded = hasNote && expandedNotes.has(node.id);
+          const noteLinks = isNoteExpanded ? extractNoteLinks(node.note) : [];
           const ariaLabel = formatNodeAccessibleLabel(doc, node.id, { progress });
           const { posInSet, setSize } = getNodeSiblingPosition(doc, node.id);
 
@@ -480,6 +497,35 @@ export const OutlineView = forwardRef<OutlineViewHandle, OutlineViewProps>(funct
                     <RichNodeText text={node.text} placeholder="Neuer Knoten" />
                   )}
 
+                  {!isEditing && isNoteExpanded && node.note && (
+                    <div
+                      className="mm-outline-note-box"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div className="mm-outline-note-text">
+                        <RichNodeText text={node.note} />
+                      </div>
+                      {noteLinks.length > 0 && (
+                        <ul className="mm-inspector-note-links" aria-label="Links in der Notiz">
+                          {noteLinks.map((url) => (
+                            <li key={url}>
+                              <a
+                                href={url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="mm-inspector-note-link"
+                                title={url}
+                              >
+                                <IconExternalLink size={13} />
+                                <span>{url}</span>
+                              </a>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+
                   {/* Attachments & Paperless chips visible in Outline */}
                   {!isEditing &&
                     (node.attachments.length > 0 ||
@@ -550,6 +596,23 @@ export const OutlineView = forwardRef<OutlineViewHandle, OutlineViewProps>(funct
                       </div>
                     )}
                 </div>
+
+                {/* Note toggle indicator */}
+                {hasNote && (
+                  <button
+                    type="button"
+                    className={`mm-outline-note-btn${isNoteExpanded ? ' is-open' : ''}`}
+                    title={formatNotePreview(node.note) || 'Notiz anzeigen'}
+                    aria-label={isNoteExpanded ? 'Notiz ausblenden' : 'Notiz anzeigen'}
+                    aria-expanded={isNoteExpanded}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleNoteExpanded(node.id);
+                    }}
+                  >
+                    <IconNote size={14} />
+                  </button>
+                )}
 
                 {/* Progress pill */}
                 {progress.total > 0 && (

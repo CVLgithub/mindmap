@@ -1,5 +1,7 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
+import { extractNoteLinks } from '../utils/format';
 import { hasUnescapedDollar } from '../utils/math';
+import { IconExternalLink } from './Icons';
 import { RichNodeText } from './RichNodeText';
 import { Sheet } from './Sheet';
 
@@ -20,6 +22,7 @@ export function NoteSheet({
 }: NoteSheetProps): React.ReactElement {
   const [text, setText] = useState(initialText);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
+  const noteLinks = useMemo(() => extractNoteLinks(text), [text]);
 
   return (
     <Sheet
@@ -44,6 +47,23 @@ export function NoteSheet({
           onDraftChange(e.target.value);
         }}
       />
+      {noteLinks.length > 0 && (
+        <ul className="mm-inspector-note-links" aria-label="Links in der Notiz">
+          {noteLinks.map((url) => (
+            <li key={url}>
+              <a
+                href={url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mm-inspector-note-link"
+              >
+                <IconExternalLink size={13} />
+                <span>{url}</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
       {hasUnescapedDollar(text) && (
         <div className="mm-note-preview">
           <RichNodeText text={text} />

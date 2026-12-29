@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useLayoutEffect, useMemo, useRef } from 'react';
 import type {
   CrossLink,
   MindmapDocument,
@@ -7,8 +7,9 @@ import type {
   NodeColorId,
 } from '@mindmap/core';
 import { assetUrl } from '../api/client';
-import { BRANCH_COLORS, formatDateTime } from '../utils/format';
+import { BRANCH_COLORS, extractNoteLinks, formatDateTime } from '../utils/format';
 import { hasUnescapedDollar } from '../utils/math';
+import { softDisabled } from '../utils/softDisabled';
 import { RichNodeText } from './RichNodeText';
 import {
   IconBrush,
@@ -68,13 +69,27 @@ export function InspectorPanel({
   onOpenPaperless,
   onRemovePaperlessLink,
 }: InspectorPanelProps): React.ReactElement {
-  const isRoot = Boolean(node && node.id === doc.rootId);
+  const asideRef = useRef<HTMLElement | null>(null);
+  const noteRef = useRef<HTMLTextAreaElement | null>(null);
   const relatedLinks = node
     ? doc.crossLinks.filter((l) => l.fromId === node.id || l.toId === node.id)
     : [];
+  const noteLinks = useMemo(() => extractNoteLinks(node?.note), [node?.note]);
+  const canToggleCollapse = Boolean(node && (node.childIds.length > 0 || node.collapsed));
+
+  useLayoutEffect(() => {
+    const ta = noteRef.current;
+    if (!ta) return;
+    const panelH = asideRef.current?.clientHeight || window.innerHeight * 0.85;
+    const maxH = Math.max(120, Math.floor(panelH * 0.48));
+    ta.style.height = 'auto';
+    const nextH = Math.max(118, Math.min(ta.scrollHeight + 2, maxH));
+    ta.style.height = `${nextH}px`;
+  }, [open, node?.id, node?.note]);
 
   return (
     <aside
+      ref={asideRef}
       className={`mm-inspector mm-glass--panel${open ? ' is-open' : ''}`}
       aria-label="Knoten-Details"
       aria-hidden={!open}
@@ -97,48 +112,85 @@ export function InspectorPanel({
         </div>
       ) : (
         <div className="mm-inspector-body">
-          <div className="mm-inspector-node-name">
+          <div className="mm-inspector-node-name" title={node.text || 'Leerer Knoten'}>
             <RichNodeText text={node.text} placeholder="Leerer Knoten" />
           </div>
 
-          {!isRoot && (
-            <section className="mm-inspector-section">
-              <div className="mm-inspector-label">Astfarbe</div>
-              <div className="mm-inspector-colors" role="radiogroup" aria-label="Astfarbe">
-                {BRANCH_COLORS.map((c) => (
-                  <button
-                    key={c.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={node.color === c.id}
-                    aria-label={c.label}
-                    title={c.label}
-                    className={`mm-color-dot-btn${node.color === c.id ? ' is-selected' : ''}`}
-                    onClick={() => onSetColor(node.id, c.id)}
-                  >
-                    <span
-                      className="mm-color-dot-inner"
-                      style={{ backgroundColor: c.dotVar }}
-                    />
-                  </button>
+          <section className="mm-inspector-section">
+            <label htmlFor="mm-inspector-note" className="mm-inspector-label">
+              Notiz
+            </label>
+            <textarea
+              ref={noteRef}
+              id="mm-inspector-note"
+              className="mm-inspector-textarea"
+              rows={5}
+              value={node.note ?? ''}
+              onChange={(e) => onSetNote(node.id, e.target.value)}
+              placeholder="Notiz zum Knoten…"
+            />
+            {noteLinks.length > 0 && (
+              <ul className="mm-inspector-note-links" aria-label="Links in der Notiz">
+                {noteLinks.map((url) => (
+                  <li key={url}>
+                    <a
+                      href={url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mm-inspector-note-link"
+                      title={url}
+                    >
+                      <IconExternalLink size={13} />
+                      <span>{url}</span>
+                    </a>
+                  </li>
                 ))}
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={node.color === null}
-                  aria-label="Keine Farbe"
-                  title="Keine"
-                  className={`mm-color-dot-btn${node.color === null ? ' is-selected' : ''}`}
-                  onClick={() => onSetColor(node.id, null)}
-                >
-                  <span className="mm-color-dot-inner mm-color-dot-inner--none" />
-                </button>
+              </ul>
+            )}
+            {node.note && hasUnescapedDollar(node.note) && (
+              <div className="mm-inspector-math-preview" aria-live="polite">
+                <div className="mm-inspector-label">Formelvorschau</div>
+                <RichNodeText text={node.note} />
               </div>
-            </section>
-          )}
+            )}
+          </section>
 
           <section className="mm-inspector-section">
-            <div className="mm-inspector-label">Aufgabe</div>
+            <div className="mm-inspector-label">Astfarbe</div>
+            <div className="mm-inspector-colors" role="radiogroup" aria-label="Astfarbe">
+              {BRANCH_COLORS.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={node.color === c.id}
+                  aria-label={c.label}
+                  title={c.label}
+                  className={`mm-color-dot-btn${node.color === c.id ? ' is-selected' : ''}`}
+                  onClick={() => onSetColor(node.id, c.id)}
+                >
+                  <span
+                    className="mm-color-dot-inner"
+                    style={{ backgroundColor: c.dotVar }}
+                  />
+                </button>
+              ))}
+              <button
+                type="button"
+                role="radio"
+                aria-checked={node.color === null}
+                aria-label="Keine Farbe"
+                title="Keine"
+                className={`mm-color-dot-btn${node.color === null ? ' is-selected' : ''}`}
+                onClick={() => onSetColor(node.id, null)}
+              >
+                <span className="mm-color-dot-inner mm-color-dot-inner--none" />
+              </button>
+            </div>
+          </section>
+
+          <section className="mm-inspector-section">
+            <div className="mm-inspector-label">Aufgabe & Teilbaum</div>
             <div className="mm-inspector-row">
               <button
                 type="button"
@@ -156,41 +208,15 @@ export function InspectorPanel({
                   {node.task.checked ? 'Als offen markieren' : 'Als erledigt markieren'}
                 </button>
               )}
-            </div>
-          </section>
-
-          {node.childIds.length > 0 && (
-            <section className="mm-inspector-section">
-              <div className="mm-inspector-label">Teilbaum</div>
               <button
                 type="button"
                 className="mm-btn mm-btn--sm mm-btn--tonal"
-                onClick={() => onToggleCollapse(node.id)}
+                {...softDisabled(!canToggleCollapse, () => onToggleCollapse(node.id))}
               >
                 {node.collapsed ? <IconExpand size={15} /> : <IconCollapse size={15} />}
                 <span>{node.collapsed ? 'Ausklappen' : 'Einklappen'}</span>
               </button>
-            </section>
-          )}
-
-          <section className="mm-inspector-section">
-            <label htmlFor="mm-inspector-note" className="mm-inspector-label">
-              Notiz
-            </label>
-            <textarea
-              id="mm-inspector-note"
-              className="mm-inspector-textarea"
-              rows={5}
-              value={node.note ?? ''}
-              onChange={(e) => onSetNote(node.id, e.target.value)}
-              placeholder="Notiz zum Knoten…"
-            />
-            {node.note && hasUnescapedDollar(node.note) && (
-              <div className="mm-inspector-math-preview" aria-live="polite">
-                <div className="mm-inspector-label">Formelvorschau</div>
-                <RichNodeText text={node.note} />
-              </div>
-            )}
+            </div>
           </section>
 
           {/* Etappe 3: Bilder & SVG-Skizzen */}

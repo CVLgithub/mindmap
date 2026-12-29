@@ -2617,8 +2617,16 @@ button.mm-node-note-icon::after {
 .mm-inspector-node-name {
   font-size: var(--mm-text-body);
   font-weight: 600;
+  line-height: 22px;
+  height: 44px;
+  min-height: 44px;
+  flex-shrink: 0;
   color: var(--mm-text-on-glass);
   word-break: break-word;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
 }
 
 .mm-inspector-section {
@@ -2655,19 +2663,61 @@ button.mm-node-note-icon::after {
 
 .mm-inspector-textarea {
   width: 100%;
+  min-height: 118px;
+  max-height: 48vh;
   padding: 10px 12px;
   border-radius: var(--mm-radius-sm);
   border: 1px solid var(--mm-border-medium);
   background: var(--mm-surface);
   color: var(--mm-text);
-  font-size: var(--mm-text-callout);
-  line-height: 19px;
+  font-size: 14px;
+  line-height: 20px;
+  overflow-y: auto;
   resize: vertical;
 }
 
 .mm-inspector-textarea::placeholder {
   color: var(--mm-text-secondary);
   opacity: 1;
+}
+
+.mm-inspector-note-links {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mm-inspector-note-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 8px;
+  border-radius: var(--mm-radius-xs);
+  background: var(--mm-surface);
+  border: 0.5px solid var(--mm-border-subtle);
+  color: var(--mm-accent-text);
+  font-size: var(--mm-text-meta);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.mm-inspector-note-link:hover {
+  background: var(--mm-surface-hover);
+  text-decoration: underline;
+}
+
+.mm-inspector-note-link span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mm-inspector-note-link svg {
+  flex-shrink: 0;
 }
 
 .mm-text-btn {
@@ -4156,6 +4206,43 @@ button.mm-node-note-icon::after {
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 6px;
+}
+
+.mm-outline-note-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin-top: 4px;
+  border-radius: 7px;
+  color: var(--mm-text-secondary);
+  flex-shrink: 0;
+}
+
+.mm-outline-note-btn:hover,
+.mm-outline-note-btn.is-open {
+  background: var(--mm-surface-subtle);
+  color: var(--mm-text);
+}
+
+.mm-outline-note-box {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: var(--mm-radius-sm);
+  background: var(--mm-surface-subtle);
+  border: 0.5px solid var(--mm-border-subtle);
+  font-family: var(--mm-font-ui);
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--mm-text);
+  white-space: pre-wrap;
+  word-break: break-word;
+  cursor: default;
+}
+
+.mm-outline-note-text {
+  color: var(--mm-text);
 }
 
 .mm-outline-actions {
