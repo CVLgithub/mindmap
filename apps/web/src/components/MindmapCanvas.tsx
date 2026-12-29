@@ -215,7 +215,6 @@ interface NodeCardProps {
   isMobile: boolean;
   onPointerDownNode: (e: React.PointerEvent, nodeId: string) => void;
   onContextMenuNode: (e: React.MouseEvent, nodeId: string) => void;
-  onDoubleClickNode: (e: React.MouseEvent, nodeId: string) => void;
   onToggleChecked: (nodeId: string) => void;
   onToggleCollapse: (nodeId: string) => void;
   onOpenAttachment: (nodeId: string, attachment: NodeAttachment) => void;
@@ -245,7 +244,6 @@ const NodeCard = React.memo(function NodeCard({
   isMobile,
   onPointerDownNode,
   onContextMenuNode,
-  onDoubleClickNode,
   onToggleChecked,
   onToggleCollapse,
   onOpenAttachment,
@@ -382,7 +380,6 @@ const NodeCard = React.memo(function NodeCard({
         transform: `translate3d(${node.position.x}px, ${node.position.y}px, 0) translate(-50%, -50%)`,
       }}
       onPointerDown={(e) => onPointerDownNode(e, node.id)}
-      onDoubleClick={(e) => onDoubleClickNode(e, node.id)}
       onContextMenu={(e) => onContextMenuNode(e, node.id)}
     >
       <div className="mm-node-inner">
@@ -1473,14 +1470,14 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
             onSelectNode(nodeId);
           }
         } else {
-          // Regular tap / click on node
+          // Regular tap / click on node. The pointer capture sends the browser's dblclick to the canvas,
+          // so double clicks are detected here as well (500 ms is the usual system default for a mouse).
           const now = Date.now();
           const prevTap = lastNodeTapRef.current;
           if (
-            pType === 'touch' &&
             prevTap &&
             prevTap.nodeId === nodeId &&
-            now - prevTap.time < 340 &&
+            now - prevTap.time < (pType === 'touch' ? 340 : 500) &&
             Math.hypot(e.clientX - prevTap.x, e.clientY - prevTap.y) < 28
           ) {
             lastNodeTapRef.current = null;
@@ -1531,16 +1528,6 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
         }
       }
     };
-
-    const handleDoubleClickNode = useCallback(
-      (e: React.MouseEvent, nodeId: string) => {
-        e.stopPropagation();
-        if (connectFromId) return;
-        onSelectNode(nodeId);
-        onStartEditing(nodeId);
-      },
-      [connectFromId, onSelectNode, onStartEditing],
-    );
 
     const handleContextMenuNode = useCallback(
       (e: React.MouseEvent, nodeId: string) => {
@@ -1797,7 +1784,6 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
                 isMobile={isMobile}
                 onPointerDownNode={handlePointerDownNode}
                 onContextMenuNode={handleContextMenuNode}
-                onDoubleClickNode={handleDoubleClickNode}
                 onToggleChecked={onToggleChecked}
                 onToggleCollapse={onToggleCollapse}
                 onOpenAttachment={onOpenAttachment}
