@@ -27,7 +27,7 @@ jobs:
   build-macos:
     name: Build x86_64 (macOS 10.15 Catalina) & Package
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: macos

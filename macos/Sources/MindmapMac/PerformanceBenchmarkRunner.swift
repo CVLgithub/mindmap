@@ -155,7 +155,7 @@ enum PerformanceBenchmarkRunner {
         let drawIters = isHeavy ? 3 : (n >= 1000 ? 3 : 9)
         let animWarmup = (n >= 1000) ? 0 : 1
         let animIters = isHeavy ? 3 : (n >= 1000 ? 3 : 7)
-        let heavyBudget: Double? = n >= 1000 ? 60.0 : nil
+        let heavyBudget: Double? = isHeavy ? 30.0 : (n >= 1000 ? 35.0 : nil)
 
         let canvas = MindmapCanvasView(frame: NSRect(x: 0, y: 0, width: viewportWidth, height: viewportHeight))
         canvas.appearance = NSAppearance(named: .aqua)
@@ -198,6 +198,33 @@ enum PerformanceBenchmarkRunner {
                 drawCanvas(canvas, into: ctx2x, scale: 2.0)
             }
         }, into: &out)
+
+        // Hit-Test (200 deterministic viewport points right after fullDraw2x at initial view)
+        var testPoints: [CGPoint] = []
+        testPoints.reserveCapacity(200)
+        for row in 0..<10 {
+            let y = 45.0 + CGFloat(row) * ((viewportHeight - 90.0) / 9.0)
+            for col in 0..<20 {
+                let x = 40.0 + CGFloat(col) * ((viewportWidth - 80.0) / 19.0)
+                testPoints.append(CGPoint(x: x, y: y))
+            }
+        }
+        var hitSink = 0
+        record(PerformanceBenchmarks.measure(
+            category: "appkit",
+            name: "canvas.hitTest200Points",
+            nodeCount: n,
+            detail: "200 points (20x10 grid)",
+            warmup: 2,
+            iterations: 9
+        ) {
+            for pt in testPoints {
+                if let hit = canvas.benchmarkHitTest(at: pt) {
+                    hitSink &+= hit.count
+                }
+            }
+        }, into: &out)
+        if hitSink == Int.min { fputs("hit=\(hitSink)\n", stderr) }
 
         // 10x Pan Frames @2x
         let panDeltas: [(CGFloat, CGFloat)] = [
@@ -249,35 +276,6 @@ enum PerformanceBenchmarkRunner {
             }
         }, into: &out)
 
-        // Hit-Test (200 deterministic viewport points after a full draw)
-        canvas.applyInitialView(insets: defaultInsets)
-        drawCanvas(canvas, into: ctx2x, scale: 2.0)
-        var testPoints: [CGPoint] = []
-        testPoints.reserveCapacity(200)
-        for row in 0..<10 {
-            let y = 45.0 + CGFloat(row) * ((viewportHeight - 90.0) / 9.0)
-            for col in 0..<20 {
-                let x = 40.0 + CGFloat(col) * ((viewportWidth - 80.0) / 19.0)
-                testPoints.append(CGPoint(x: x, y: y))
-            }
-        }
-        var hitSink = 0
-        record(PerformanceBenchmarks.measure(
-            category: "appkit",
-            name: "canvas.hitTest200Points",
-            nodeCount: n,
-            detail: "200 points (20x10 grid)",
-            warmup: 2,
-            iterations: 9
-        ) {
-            for pt in testPoints {
-                if let hit = canvas.benchmarkHitTest(at: pt) {
-                    hitSink &+= hit.count
-                }
-            }
-        }, into: &out)
-        if hitSink == Int.min { fputs("hit=\(hitSink)\n", stderr) }
-
         return out
     }
 
@@ -289,7 +287,7 @@ enum PerformanceBenchmarkRunner {
         let isHeavy = n >= 3000
         let warm = isHeavy ? 0 : (n >= 1000 ? 1 : 2)
         let iters = isHeavy ? 3 : (n >= 1000 ? 5 : 7)
-        let budget: Double? = n >= 1000 ? 45.0 : nil
+        let budget: Double? = isHeavy ? 30.0 : (n >= 1000 ? 35.0 : nil)
 
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: viewportWidth, height: viewportHeight),
@@ -372,7 +370,7 @@ enum PerformanceBenchmarkRunner {
         let n = bundle.nodeCount
         let isHeavy = n >= 3000
         let iters = isHeavy ? 5 : 7
-        let budget: Double? = 45.0
+        let budget: Double? = isHeavy ? 30.0 : 35.0
 
         let tempRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("mindmap-bench-appstate-\(n)-\(UUID().uuidString)", isDirectory: true)
