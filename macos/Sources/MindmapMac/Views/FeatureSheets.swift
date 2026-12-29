@@ -470,31 +470,35 @@ final class GlobalSearchSheetController: NSWindowController {
     }
 }
 
-// MARK: - Etappe 5: History Sheet ("Ältere Stände", CustomDialogPanel)
+// MARK: - Etappe 5: History Sheet ("Verlauf", readable tree diff + "Ast zurückholen", S6-06)
 
 final class HistorySheetController: NSWindowController {
     private let state: AppState
     private let onDismiss: () -> Void
 
-    private let statusLabel = NSTextField(labelWithString: "Ältere Stände werden geladen…")
+    private let statusLabel = NSTextField(labelWithString: "Verlauf wird geladen…")
     private let scrollView = OverlayScrollView()
     private let docView = FlippedDocumentView()
     private let previewContainer = NSView()
-    private var previewView: MindmapMiniPreviewView?
+    private let previewHeadLabel = NSTextField(labelWithString: "")
+    private let missingCountLabel = NSTextField(labelWithString: "")
+    private var previewView: TreePreviewView?
     private let restoreButton: CustomButton
+    private let closeButton: CustomButton
 
     private var versions: [HistoryVersionInfo] = []
     private var selectedVersionId: String?
     /// The version in the preview. Nothing else can be restored.
     private var selectedDocument: MindmapDocument?
-    private var rowViews: [SheetListRow] = []
+    private var listItems: [NSView] = []
     private let retryButton = CustomButton(title: "Erneut versuchen", style: .pillNeutral, cornerRadius: 13)
 
     init(state: AppState, onDismiss: @escaping () -> Void) {
         self.state = state
         self.onDismiss = onDismiss
         self.restoreButton = CustomButton(icon: .restore, iconSize: 13, title: "Diesen Stand wiederherstellen", style: .pillPrimary, cornerRadius: 17)
-        let panel = CustomDialogPanel(size: NSSize(width: 700, height: 460), title: "Ältere Stände")
+        self.closeButton = CustomButton(title: "Schließen", style: .pillNeutral, cornerRadius: 17)
+        let panel = CustomDialogPanel(size: NSSize(width: 760, height: 500), title: "Verlauf · \(state.currentDocument.title)")
         super.init(window: panel)
         panel.onCancel = { [weak self] in self?.closeSheet() }
         buildUI(in: panel)
@@ -509,19 +513,21 @@ final class HistorySheetController: NSWindowController {
     }
 
     private func buildUI(in panel: CustomDialogPanel) {
-        let surface = CustomDialogSurface(frame: NSRect(x: 0, y: 0, width: 700, height: 460))
+        let surface = CustomDialogSurface(frame: NSRect(x: 0, y: 0, width: 760, height: 500))
         panel.contentView = surface
         let content = surface.contentView
         let palette = MindmapTheme.palette(for: content.effectiveAppearance)
 
-        let title = NSTextField(labelWithString: "Ältere Stände")
+        let title = NSTextField(labelWithString: "Verlauf · \(state.currentDocument.title)")
         title.font = NSFont.systemFont(ofSize: 17, weight: .bold)
-        title.textColor = palette.textOnGlass.nsColor
+        title.textColor = MindmapTheme.textOnGlass
+        title.lineBreakMode = .byTruncatingTail
+        title.yieldToLayout()
         title.isSelectable = false
         title.translatesAutoresizingMaskIntoConstraints = false
 
         statusLabel.font = NSFont.systemFont(ofSize: 12)
-        statusLabel.textColor = palette.textOnGlassSecondary.nsColor
+        statusLabel.textColor = MindmapTheme.textOnGlassSecondary
         statusLabel.lineBreakMode = .byTruncatingTail
         statusLabel.yieldToLayout()
         statusLabel.isSelectable = false
@@ -540,26 +546,42 @@ final class HistorySheetController: NSWindowController {
         previewContainer.layer?.borderColor = palette.borderSubtle.cgColor
         previewContainer.translatesAutoresizingMaskIntoConstraints = false
 
-        let closeBtn = CustomButton(title: "Schließen", style: .pillNeutral, cornerRadius: 17) { [weak self] in
-            self?.closeSheet()
-        }
-        closeBtn.horizontalPadding = 16
-        closeBtn.translatesAutoresizingMaskIntoConstraints = false
+        previewHeadLabel.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        previewHeadLabel.textColor = MindmapTheme.text
+        previewHeadLabel.isSelectable = false
+        previewHeadLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        missingCountLabel.font = NSFont.systemFont(ofSize: 11.5, weight: .medium)
+        missingCountLabel.textColor = MindmapTheme.danger
+        missingCountLabel.alignment = .right
+        missingCountLabel.isSelectable = false
+        missingCountLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        previewContainer.addSubview(previewHeadLabel)
+        previewContainer.addSubview(missingCountLabel)
+
+        closeButton.onClick = { [weak self] in self?.closeSheet() }
+        closeButton.horizontalPadding = 16
+        closeButton.translatesAutoresizingMaskIntoConstraints = false
 
         restoreButton.horizontalPadding = 16
         restoreButton.isEnabled = false
         restoreButton.translatesAutoresizingMaskIntoConstraints = false
         restoreButton.onClick = { [weak self] in self?.handleRestore() }
 
+        closeButton.nextKeyView = restoreButton
+        restoreButton.nextKeyView = closeButton
+
         retryButton.isHidden = true
         retryButton.translatesAutoresizingMaskIntoConstraints = false
 
-        for view in [title, statusLabel, retryButton, scrollView, previewContainer, closeBtn, restoreButton] {
+        for view in [title, statusLabel, retryButton, scrollView, previewContainer, closeButton, restoreButton] {
             content.addSubview(view)
         }
 
         NSLayoutConstraint.activate([
             title.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: retryButton.leadingAnchor, constant: -12),
             title.topAnchor.constraint(equalTo: content.topAnchor, constant: 20),
 
             statusLabel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
@@ -573,25 +595,31 @@ final class HistorySheetController: NSWindowController {
             scrollView.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
             scrollView.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 12),
             scrollView.bottomAnchor.constraint(equalTo: restoreButton.topAnchor, constant: -16),
-            scrollView.widthAnchor.constraint(equalToConstant: 260),
+            scrollView.widthAnchor.constraint(equalToConstant: 265),
 
             previewContainer.leadingAnchor.constraint(equalTo: scrollView.trailingAnchor, constant: 14),
             previewContainer.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
             previewContainer.topAnchor.constraint(equalTo: scrollView.topAnchor),
             previewContainer.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor),
 
+            previewHeadLabel.leadingAnchor.constraint(equalTo: previewContainer.leadingAnchor, constant: 12),
+            previewHeadLabel.topAnchor.constraint(equalTo: previewContainer.topAnchor, constant: 10),
+
+            missingCountLabel.trailingAnchor.constraint(equalTo: previewContainer.trailingAnchor, constant: -12),
+            missingCountLabel.centerYAnchor.constraint(equalTo: previewHeadLabel.centerYAnchor),
+
             restoreButton.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
             restoreButton.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -18),
             restoreButton.heightAnchor.constraint(equalToConstant: 34),
 
-            closeBtn.trailingAnchor.constraint(equalTo: restoreButton.leadingAnchor, constant: -8),
-            closeBtn.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -18),
-            closeBtn.heightAnchor.constraint(equalToConstant: 34)
+            closeButton.trailingAnchor.constraint(equalTo: restoreButton.leadingAnchor, constant: -8),
+            closeButton.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -18),
+            closeButton.heightAnchor.constraint(equalToConstant: 34)
         ])
     }
 
     private func loadVersions() {
-        statusLabel.stringValue = "Ältere Stände werden geladen…"
+        statusLabel.stringValue = "Verlauf wird geladen…"
         retryButton.isHidden = true
         state.listHistory { [weak self] result in
             guard let self = self else { return }
@@ -602,9 +630,9 @@ final class HistorySheetController: NSWindowController {
                 self.versions = list
                 self.rebuildRows()
                 if let first = list.first {
-                    self.selectVersion(first.versionId)
+                    self.selectVersion(first)
                 } else {
-                    self.statusLabel.stringValue = "Für diese Mindmap sind noch keine älteren Stände gespeichert."
+                    self.statusLabel.stringValue = "Noch keine älteren Stände gespeichert."
                 }
             }
         }
@@ -617,56 +645,82 @@ final class HistorySheetController: NSWindowController {
     }
 
     private func rebuildRows() {
-        for r in rowViews { r.removeFromSuperview() }
-        rowViews.removeAll(keepingCapacity: true)
+        for r in listItems { r.removeFromSuperview() }
+        listItems.removeAll(keepingCapacity: true)
 
         if !versions.isEmpty {
-            statusLabel.stringValue = "\(versions.count) gespeicherte Revision(en) (maximal die letzten 20 Stände)"
+            statusLabel.stringValue = "\(versions.count) gespeicherte Stände"
         }
-        for ver in versions {
-            let formattedDate = MindmapIdentifiers.formatGermanDateTime(ver.savedAt)
-            let row = SheetListRow(
-                title: "Revision \(ver.revision) · \(ver.nodeCount) Knoten",
-                subtitle: formattedDate,
-                isSelected: ver.versionId == selectedVersionId
-            ) { [weak self] in
-                self?.selectVersion(ver.versionId)
+        let groups = VersionCompare.groupByDay(versions)
+        for group in groups {
+            let header = NSTextField(labelWithString: group.dayLabel.uppercased())
+            header.font = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
+            header.textColor = MindmapTheme.textOnGlassSecondary
+            header.isSelectable = false
+            docView.addSubview(header)
+            listItems.append(header)
+
+            for ver in group.versions {
+                let timeText = MindmapIdentifiers.parseISOTimestamp(ver.savedAt).map { MindmapIdentifiers.formatGermanTime($0) } ?? ver.savedAt
+                let changes = VersionCompare.changesText(for: ver.changesAfter)
+                let subtitle = changes ?? "\(ver.nodeCount) Knoten"
+                let titleStr = changes != nil ? "\(timeText) · \(ver.nodeCount) Knoten" : timeText
+                let row = SheetListRow(
+                    title: titleStr,
+                    subtitle: subtitle,
+                    isSelected: ver.versionId == selectedVersionId
+                ) { [weak self] in
+                    self?.selectVersion(ver)
+                }
+                docView.addSubview(row)
+                listItems.append(row)
             }
-            docView.addSubview(row)
-            rowViews.append(row)
         }
         layoutRows()
     }
 
-    private func selectVersion(_ versionId: String) {
-        selectedVersionId = versionId
+    private func selectVersion(_ ver: HistoryVersionInfo) {
+        selectedVersionId = ver.versionId
         selectedDocument = nil
         restoreButton.isEnabled = false
         retryButton.isHidden = true
         previewView?.removeFromSuperview()
+        previewView = nil
+        previewHeadLabel.stringValue = "Stand von \(MindmapIdentifiers.formatGermanMoment(ver.savedAt))"
+        missingCountLabel.stringValue = ""
         rebuildRows()
 
-        state.fetchHistoryVersion(versionId: versionId) { [weak self] result in
-            guard let self = self, self.selectedVersionId == versionId else { return }
+        state.fetchHistoryVersion(versionId: ver.versionId) { [weak self] result in
+            guard let self = self, self.selectedVersionId == ver.versionId else { return }
             let doc: MindmapDocument
             switch result {
             case .success(let version): doc = version
             case .failure(let error):
-                self.showProblem(error.userText("Dieser Stand konnte nicht geladen werden.")) { $0.selectVersion(versionId) }
+                self.showProblem(error.userText("Dieser Stand konnte nicht geladen werden.")) { $0.selectVersion(ver) }
                 return
             }
             self.selectedDocument = doc
             self.restoreButton.isEnabled = true
-            let preview = MindmapMiniPreviewView(document: doc, added: [], changed: [])
+            let preview = TreePreviewView(
+                document: doc,
+                comparingWith: self.state.currentDocument,
+                mode: .history,
+                onBringBack: { [weak self] nodeId in
+                    self?.state.restoreBranch(from: doc, nodeId: nodeId)
+                    self?.closeSheet()
+                }
+            )
             preview.translatesAutoresizingMaskIntoConstraints = false
             self.previewContainer.addSubview(preview)
             NSLayoutConstraint.activate([
-                preview.leadingAnchor.constraint(equalTo: self.previewContainer.leadingAnchor, constant: 10),
-                preview.trailingAnchor.constraint(equalTo: self.previewContainer.trailingAnchor, constant: -10),
-                preview.topAnchor.constraint(equalTo: self.previewContainer.topAnchor, constant: 10),
-                preview.bottomAnchor.constraint(equalTo: self.previewContainer.bottomAnchor, constant: -10)
+                preview.leadingAnchor.constraint(equalTo: self.previewContainer.leadingAnchor, constant: 8),
+                preview.trailingAnchor.constraint(equalTo: self.previewContainer.trailingAnchor, constant: -8),
+                preview.topAnchor.constraint(equalTo: self.previewHeadLabel.bottomAnchor, constant: 8),
+                preview.bottomAnchor.constraint(equalTo: self.previewContainer.bottomAnchor, constant: -8)
             ])
             self.previewView = preview
+            let missingCount = preview.missingCount
+            self.missingCountLabel.stringValue = missingCount > 0 ? "\(missingCount) fehlen heute" : ""
         }
     }
 
@@ -684,9 +738,15 @@ final class HistorySheetController: NSWindowController {
     private func layoutRows() {
         let width = max(180, scrollView.contentView.bounds.width)
         var y: CGFloat = 2
-        for row in rowViews {
-            row.frame = NSRect(x: 4, y: y, width: width - 8, height: 48)
-            y += 53
+        for item in listItems {
+            if item is SheetListRow {
+                item.frame = NSRect(x: 4, y: y, width: width - 8, height: 48)
+                y += 52
+            } else {
+                y += 4
+                item.frame = NSRect(x: 8, y: y, width: width - 16, height: 16)
+                y += 20
+            }
         }
         docView.frame = NSRect(x: 0, y: 0, width: width, height: max(scrollView.contentView.bounds.height, y + 6))
     }

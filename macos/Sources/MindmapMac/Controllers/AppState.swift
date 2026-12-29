@@ -1368,6 +1368,14 @@ final class AppState {
         }
     }
 
+    /// Brings back a lost branch from an older version as a single undoable edit (S6-06 / DESIGN.md §8.2a).
+    func restoreBranch(from version: MindmapDocument, nodeId: String) {
+        let next = VersionCompare.restoreBranch(into: currentDocument, from: version, nodeId: nodeId)
+        guard next != currentDocument else { return }
+        applyDocumentEdit(next, select: nodeId, actionName: "Ast zurückholen")
+        postUndoToast(message: "Ast zurückgeholt")
+    }
+
     func importDocument(_ doc: MindmapDocument, skippedCount: Int = 0, completion: ((MindmapDocument) -> Void)? = nil) {
         sendOpenChanges()
         openRequest += 1

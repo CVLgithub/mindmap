@@ -1,111 +1,208 @@
 import AppKit
 import MindmapCore
 
-// MARK: - Mini Preview Canvas for Conflict Dialog
+// MARK: - Readable Indented Tree Preview (History, Conflict & Trash, S6-06)
 
-final class MindmapMiniPreviewView: NSView {
-    private let document: MindmapDocument
-    private let highlightedAdded: Set<String>
-    private let highlightedChanged: Set<String>
+final class TreePreviewView: NSView {
+    private let scrollView = OverlayScrollView()
+    private let docView = FlippedDocumentView()
+    private let previewData: TreePreviewData
+    private let onBringBack: ((String) -> Void)?
+    private var rowViews: [NSView] = []
 
-    init(document: MindmapDocument, added: Set<String>, changed: Set<String>) {
-        self.document = document
-        self.highlightedAdded = added
-        self.highlightedChanged = changed
+    init(
+        document: MindmapDocument,
+        comparingWith other: MindmapDocument? = nil,
+        mode: VersionCompare.PreviewMode = .plain,
+        onBringBack: ((String) -> Void)? = nil
+    ) {
+        self.previewData = VersionCompare.buildTreePreview(for: document, comparingWith: other, mode: mode)
+        self.onBringBack = onBringBack
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = 10
         layer?.cornerCurve = .continuous
+
+        docView.autoresizingMask = [.width]
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.documentView = docView
+        scrollView.onResize = { [weak self] in self?.layoutRows() }
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(scrollView)
+        NSLayoutConstraint.activate([
+            scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scrollView.topAnchor.constraint(equalTo: topAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+
+        buildRows()
+        applyColors()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
+
+    var missingCount: Int {
+        previewData.rows.filter { $0.marker == .removed }.count
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyColors()
+        buildRows()
+    }
+
+    private func applyColors() {
+        let palette = MindmapTheme.palette(for: effectiveAppearance)
+        layer?.backgroundColor = palette.canvas.cgColor
+    }
+
+    private func buildRows() {
+        for v in rowViews { v.removeFromSuperview() }
+        rowViews.removeAll(keepingCapacity: true)
+
+        let palette = MindmapTheme.palette(for: effectiveAppearance)
+        for row in previewData.rows {
+            let rowView = TreePreviewRowView(
+                row: row,
+                palette: palette,
+                onBringBack: (row.isMissingTop && onBringBack != nil) ? { [weak self] in
+                    self?.onBringBack?(row.nodeId)
+                } : nil
+            )
+            docView.addSubview(rowView)
+            rowViews.append(rowView)
+        }
+        if previewData.omittedCount > 0 {
+            let more = NSTextField(labelWithString: "… und \(previewData.omittedCount) weitere Knoten")
+            more.font = NSFont.systemFont(ofSize: 11.5)
+            more.textColor = palette.textSecondary.nsColor
+            more.isSelectable = false
+            docView.addSubview(more)
+            rowViews.append(more)
+        }
+        layoutRows()
+
+        if let firstMissing = previewData.firstMissingRowIndex, firstMissing < rowViews.count {
+            let target = rowViews[firstMissing].frame
+            DispatchQueue.main.async { [weak self] in
+                self?.docView.scrollToVisible(target.insetBy(dx: 0, dy: -8))
+            }
+        }
+    }
+
+    private func layoutRows() {
+        let width = max(160, scrollView.contentView.bounds.width)
+        var y: CGFloat = 6
+        for row in rowViews {
+            let h: CGFloat = (row is TreePreviewRowView) ? 26 : 20
+            let insetX: CGFloat = (row is TreePreviewRowView) ? 6 : 12
+            row.frame = NSRect(x: insetX, y: y, width: width - insetX * 2, height: h)
+            y += h + 2
+        }
+        docView.frame = NSRect(x: 0, y: 0, width: width, height: max(scrollView.contentView.bounds.height, y + 6))
+    }
+}
+
+private final class TreePreviewRowView: NSView {
+    private let row: TreePreviewRow
+    private let markerLabel = NSTextField(labelWithString: "")
+    private let textLabel = NSTextField(labelWithString: "")
+    private let bringBackButton: CustomButton?
+
+    init(row: TreePreviewRow, palette: MindmapPalette, onBringBack: (() -> Void)?) {
+        self.row = row
+        if let onBringBack = onBringBack {
+            let btn = CustomButton(title: "Ast zurückholen", style: .pillNeutral, cornerRadius: 9, onClick: onBringBack)
+            btn.horizontalPadding = 8
+            self.bringBackButton = btn
+        } else {
+            self.bringBackButton = nil
+        }
+        super.init(frame: .zero)
+
+        wantsLayer = true
+        layer?.cornerRadius = 6
+
+        markerLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .bold)
+        markerLabel.alignment = .center
+        markerLabel.isSelectable = false
+        markerLabel.stringValue = row.markerSymbol
+
+        let bullet: String
+        if let checked = row.taskChecked {
+            bullet = checked ? "✓ " : "○ "
+        } else {
+            bullet = row.depth == 0 ? "" : "· "
+        }
+        let fullText = bullet + row.text
+        let font = NSFont.systemFont(ofSize: row.depth == 0 ? 12.5 : 12, weight: row.depth == 0 ? .semibold : .regular)
+
+        let fg: NSColor
+        switch row.marker {
+        case .unchanged:
+            fg = palette.text.nsColor
+            layer?.backgroundColor = NSColor.clear.cgColor
+        case .added:
+            fg = palette.successText.nsColor
+            markerLabel.textColor = palette.successText.nsColor
+            layer?.backgroundColor = palette.successSoft.cgColor
+        case .changed:
+            fg = palette.accentText.nsColor
+            markerLabel.textColor = palette.accentText.nsColor
+            layer?.backgroundColor = palette.accentSoft.cgColor
+        case .removed:
+            fg = palette.danger.nsColor
+            markerLabel.textColor = palette.danger.nsColor
+            layer?.backgroundColor = palette.dangerSoft.cgColor
+        }
+
+        let attrs: [NSAttributedString.Key: Any] = row.marker == .removed
+            ? [.font: font, .foregroundColor: fg, .strikethroughStyle: NSUnderlineStyle.single.rawValue]
+            : [.font: font, .foregroundColor: fg]
+        textLabel.attributedStringValue = NSAttributedString(string: fullText, attributes: attrs)
+        textLabel.lineBreakMode = .byTruncatingTail
+        textLabel.isSelectable = false
+
+        addSubview(markerLabel)
+        addSubview(textLabel)
+        if let btn = bringBackButton { addSubview(btn) }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
 
     override var isFlipped: Bool { true }
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let palette = MindmapTheme.palette(for: effectiveAppearance)
+    override func layout() {
+        super.layout()
+        let w = bounds.width
+        let h = bounds.height
+        let indent = CGFloat(min(row.depth, 6)) * 14
+        let markerW: CGFloat = 14
+        markerLabel.frame = NSRect(x: 4 + indent, y: floor((h - 16) / 2), width: markerW, height: 16)
 
-        ctx.setFillColor(palette.canvas.cgColor)
-        ctx.fill(bounds)
-
-        let box = LayoutEngine.boundingBox(of: document)
-        let pad: CGFloat = 14
-        let availW = max(20, bounds.width - pad * 2)
-        let availH = max(20, bounds.height - pad * 2)
-        let scale = min(availW / max(80, CGFloat(box.width)), availH / max(50, CGFloat(box.height)))
-        let originX = bounds.midX - CGFloat(box.midX) * scale
-        let originY = bounds.midY - CGFloat(box.midY) * scale
-
-        let visible = MindmapOperations.visibleNodeIds(in: document)
-        var rects: [String: CGRect] = [:]
-        for id in visible {
-            if let node = document.nodes[id] {
-                let r = LayoutEngine.nodeRect(for: node)
-                rects[id] = CGRect(
-                    x: originX + CGFloat(r.left) * scale,
-                    y: originY + CGFloat(r.top) * scale,
-                    width: max(8, CGFloat(r.width) * scale),
-                    height: max(5, CGFloat(r.height) * scale)
-                )
-            }
+        var trailingW: CGFloat = 6
+        if let btn = bringBackButton {
+            let bw = min(130, ceil(btn.intrinsicContentSize.width))
+            btn.frame = NSRect(x: w - bw - 4, y: floor((h - 20) / 2), width: bw, height: 20)
+            trailingW = bw + 10
         }
-
-        ctx.setLineWidth(max(0.8, 1.4 * scale))
-        ctx.setLineCap(.round)
-        for id in visible {
-            guard let node = document.nodes[id],
-                  let pid = node.parentId,
-                  let pr = rects[pid],
-                  let cr = rects[id] else { continue }
-            let color = MindmapOperations.effectiveColor(in: document, for: id) ?? .slate
-            let tokens = MindmapTheme.branchTokens(for: color, appearance: effectiveAppearance)
-            ctx.setStrokeColor(tokens.line.cgColor)
-            ctx.beginPath()
-            ctx.move(to: CGPoint(x: pr.midX, y: pr.midY))
-            ctx.addLine(to: CGPoint(x: cr.midX, y: cr.midY))
-            ctx.strokePath()
-        }
-
-        for id in visible {
-            guard let rect = rects[id] else { continue }
-            let radius = min(4, rect.height / 2)
-            let path = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
-            let fill = (id == document.rootId) ? palette.nodeRootBg : palette.surface
-            ctx.addPath(path)
-            ctx.setFillColor(fill.cgColor)
-            ctx.fillPath()
-
-            if highlightedAdded.contains(id) {
-                ctx.addPath(path)
-                ctx.setStrokeColor(palette.success.cgColor)
-                ctx.setLineWidth(1.5)
-                ctx.strokePath()
-            } else if highlightedChanged.contains(id) {
-                ctx.addPath(path)
-                ctx.setStrokeColor(palette.nodeSelectedRing.cgColor)
-                ctx.setLineWidth(1.5)
-                ctx.strokePath()
-            } else {
-                ctx.addPath(path)
-                ctx.setStrokeColor(palette.borderMedium.cgColor)
-                ctx.setLineWidth(0.7)
-                ctx.strokePath()
-            }
-        }
+        let textX = 4 + indent + markerW + 2
+        textLabel.frame = NSRect(x: textX, y: floor((h - 16) / 2), width: max(20, w - textX - trailingW), height: 16)
     }
 }
 
-// MARK: - Conflict Dialog Sheet (CustomDialogPanel + CustomButton pills, ZERO Aqua!)
+// MARK: - Conflict Dialog Sheet (CustomDialogPanel + Readable TreePreviewView, S6-06)
 
 final class ConflictSheetController: NSWindowController {
-    private static let size = NSSize(width: 740, height: 486)
+    private static let size = NSSize(width: 760, height: 520)
 
     private let state: AppState
     private let onClose: () -> Void
 
     private let messageLabel = NSTextField(wrappingLabelWithString: "Diese Mindmap wurde auf einem anderen Gerät geändert, während du hier gearbeitet hast. Wähle, was gelten soll.")
-    private let summaryLabel = NSTextField(labelWithString: "")
+    private let summaryLabel = NSTextField(wrappingLabelWithString: "")
     private let columns = NSStackView()
     private var buttons: [CustomButton] = []
     private var shownConflict: MapConflict?
@@ -128,8 +225,6 @@ final class ConflictSheetController: NSWindowController {
     func present(from host: NSWindow) {
         guard let panel = window as? CustomDialogPanel else { return }
         panel.beginAsSheet(of: host, completion: nil)
-        // The other device may have gone on since the conflict was reported. A failure does not matter
-        // here, it is checked again before every action.
         state.refreshConflict { [weak self] result in
             if case .success(true) = result { self?.showNewest(message: "Die andere Fassung wurde inzwischen noch geändert.") }
         }
@@ -139,16 +234,15 @@ final class ConflictSheetController: NSWindowController {
         let surface = CustomDialogSurface(frame: NSRect(origin: .zero, size: Self.size))
         panel.contentView = surface
         let content = surface.contentView
-        let palette = MindmapTheme.palette(for: content.effectiveAppearance)
 
         let title = NSTextField(labelWithString: "Zwei Fassungen")
         title.font = NSFont.systemFont(ofSize: 17, weight: .bold)
-        title.textColor = palette.textOnGlass.nsColor
+        title.textColor = MindmapTheme.textOnGlass
         title.isSelectable = false
         title.translatesAutoresizingMaskIntoConstraints = false
 
         messageLabel.font = NSFont.systemFont(ofSize: 13)
-        messageLabel.textColor = palette.textOnGlassSecondary.nsColor
+        messageLabel.textColor = MindmapTheme.textOnGlassSecondary
         messageLabel.isSelectable = false
         messageLabel.translatesAutoresizingMaskIntoConstraints = false
 
@@ -158,8 +252,9 @@ final class ConflictSheetController: NSWindowController {
         columns.translatesAutoresizingMaskIntoConstraints = false
 
         summaryLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
-        summaryLabel.textColor = palette.textOnGlassSecondary.nsColor
-        summaryLabel.lineBreakMode = .byTruncatingTail
+        summaryLabel.textColor = MindmapTheme.textOnGlassSecondary
+        summaryLabel.maximumNumberOfLines = 2
+        summaryLabel.cell?.truncatesLastVisibleLine = true
         summaryLabel.yieldToLayout()
         summaryLabel.isSelectable = false
         summaryLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -177,6 +272,10 @@ final class ConflictSheetController: NSWindowController {
             self?.choose(.keepBoth)
         }
         buttons = [laterBtn, useServerBtn, keepMineBtn, keepBothBtn]
+
+        for idx in buttons.indices {
+            buttons[idx].nextKeyView = buttons[(idx + 1) % buttons.count]
+        }
 
         for btn in buttons {
             btn.horizontalPadding = 14
@@ -196,13 +295,12 @@ final class ConflictSheetController: NSWindowController {
 
             columns.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
             columns.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
-            // Room for two lines of text, so that nothing moves when a problem takes its place.
             columns.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 54),
-            columns.heightAnchor.constraint(equalToConstant: 268),
+            columns.heightAnchor.constraint(equalToConstant: 290),
 
             summaryLabel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
             summaryLabel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
-            summaryLabel.topAnchor.constraint(equalTo: columns.bottomAnchor, constant: 12),
+            summaryLabel.topAnchor.constraint(equalTo: columns.bottomAnchor, constant: 10),
 
             laterBtn.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
             laterBtn.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20),
@@ -223,28 +321,28 @@ final class ConflictSheetController: NSWindowController {
         shownConflict = conflict
         let local = conflict.localDocument
         let other = conflict.details.serverMap
-        let diff = MindmapOperations.diffDocuments(local: local, server: other)
+        let cmp = VersionCompare.compare(here: local, there: other)
         let palette = MindmapTheme.palette(for: columns.effectiveAppearance)
+
+        let localTime = MindmapIdentifiers.formatGermanMoment(local.updatedAt)
+        let otherTime = MindmapIdentifiers.formatGermanMoment(other.updatedAt)
 
         for card in columns.arrangedSubviews { card.removeFromSuperview() }
         for card in [
-            makeVersionCard(heading: "Dieses Gerät", doc: local, added: diff.addedIds, changed: diff.changedIds, palette: palette),
-            makeVersionCard(heading: "Andere Fassung", doc: other, added: diff.removedIds, changed: diff.changedIds, palette: palette)
+            makeVersionCard(heading: "Dieser Mac, \(localTime)", doc: local, other: other, palette: palette),
+            makeVersionCard(heading: "Server, \(otherTime)", doc: other, other: local, palette: palette)
         ] {
             columns.addArrangedSubview(card)
             card.heightAnchor.constraint(equalTo: columns.heightAnchor).isActive = true
         }
-        summaryLabel.stringValue = diff.previewTitles.isEmpty
-            ? diff.summaryText
-            : "\(diff.summaryText) — \(diff.previewTitles.joined(separator: " · "))"
+        summaryLabel.stringValue = cmp.summary
     }
 
     private func showNewest(message: String) {
-        // Without a conflict there is nothing to decide any more, e.g. because the map was deleted.
         guard let conflict = state.currentConflict else { return close() }
         show(conflict)
         messageLabel.stringValue = message
-        messageLabel.textColor = MindmapTheme.palette(for: messageLabel.effectiveAppearance).textOnGlass.nsColor
+        messageLabel.textColor = MindmapTheme.textOnGlass
     }
 
     private var isBusy: Bool { !(buttons.first?.isEnabled ?? true) }
@@ -275,8 +373,7 @@ final class ConflictSheetController: NSWindowController {
     private func makeVersionCard(
         heading: String,
         doc: MindmapDocument,
-        added: Set<String>,
-        changed: Set<String>,
+        other: MindmapDocument,
         palette: MindmapPalette
     ) -> NSView {
         let card = NSView()
@@ -290,17 +387,18 @@ final class ConflictSheetController: NSWindowController {
 
         let title = NSTextField(labelWithString: heading)
         title.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
-        title.textColor = palette.text.nsColor
+        title.textColor = MindmapTheme.text
+        title.lineBreakMode = .byTruncatingTail
         title.isSelectable = false
         title.translatesAutoresizingMaskIntoConstraints = false
 
-        let meta = NSTextField(labelWithString: "Geändert \(MindmapIdentifiers.formatGermanMoment(doc.updatedAt)) · \(doc.nodes.count) Knoten")
-        meta.font = NSFont.systemFont(ofSize: 11.5)
-        meta.textColor = palette.textSecondary.nsColor
+        let meta = NSTextField(labelWithString: "\(doc.nodes.count) Knoten · + nur hier · ~ verschieden")
+        meta.font = NSFont.systemFont(ofSize: 11)
+        meta.textColor = MindmapTheme.textSecondary
         meta.isSelectable = false
         meta.translatesAutoresizingMaskIntoConstraints = false
 
-        let preview = MindmapMiniPreviewView(document: doc, added: added, changed: changed)
+        let preview = TreePreviewView(document: doc, comparingWith: other, mode: .conflict)
         preview.translatesAutoresizingMaskIntoConstraints = false
 
         card.addSubview(title)
@@ -309,13 +407,15 @@ final class ConflictSheetController: NSWindowController {
 
         NSLayoutConstraint.activate([
             title.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14),
+            title.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
             title.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
             meta.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14),
+            meta.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
             meta.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 2),
-            preview.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
-            preview.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
-            preview.topAnchor.constraint(equalTo: meta.bottomAnchor, constant: 10),
-            preview.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12)
+            preview.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 10),
+            preview.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -10),
+            preview.topAnchor.constraint(equalTo: meta.bottomAnchor, constant: 8),
+            preview.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -10)
         ])
         return card
     }
