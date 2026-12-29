@@ -9,6 +9,7 @@ import {
   type SketchStroke,
 } from '../utils/sketch';
 import { errorText } from '../utils/errorText';
+import { kuerzel } from '../utils/format';
 import { ConfirmDialog } from './Dialogs';
 import { DialogShell } from './DialogShell';
 import { IconBrush, IconClose, IconEraser, IconTrash, IconUndo } from './Icons';
@@ -382,7 +383,7 @@ export function SketchEditorModal({
               onClick={handleUndo}
               disabled={undoStack.length === 0}
               aria-label="Rückgängig"
-              title="Rückgängig (⌘Z)"
+              title={`Rückgängig (${kuerzel('mod+Z')})`}
             >
               <IconUndo size={18} />
             </button>

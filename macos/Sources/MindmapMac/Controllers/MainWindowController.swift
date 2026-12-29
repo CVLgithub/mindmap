@@ -1561,7 +1561,7 @@ final class MainWindowController: NSWindowController,
                         self.toastView.show(message: "Speichern fehlgeschlagen: \(error.localizedDescription)")
                     }
                 case .failure(let err):
-                    self.toastView.show(message: err.localizedDescriptionGerman)
+                    self.toastView.show(message: err.userText("Sicherung hat nicht geklappt."))
                 }
             }
         }
@@ -1992,9 +1992,12 @@ final class MainWindowController: NSWindowController,
     }
 
     func sidebarDidRequestPermanentDeleteTrash(item: TrashItem) {
+        let message = item.nodeCount <= 1
+            ? "„\(item.title)“ wird endgültig entfernt. Das lässt sich nicht rückgängig machen."
+            : "„\(item.title)“ und alle \(item.nodeCount) Knoten werden entfernt. Das lässt sich nicht rückgängig machen."
         confirm(
             title: "Endgültig löschen?",
-            message: "„\(item.title)“ und alle \(item.nodeCount) Knoten werden entfernt. Das lässt sich nicht rückgängig machen.",
+            message: message,
             confirmTitle: "Löschen"
         ) { [weak self] confirmed in
             if confirmed { self?.state.deleteTrashPermanently(id: item.id) }

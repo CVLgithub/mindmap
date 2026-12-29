@@ -167,7 +167,9 @@ export function TrashView({
         title="Endgültig löschen?"
         description={
           confirmItem
-            ? `„${confirmItem.title}“ und alle ${confirmItem.nodeCount} Knoten werden entfernt. Das lässt sich nicht rückgängig machen.`
+            ? confirmItem.nodeCount <= 1
+              ? `„${confirmItem.title}“ wird endgültig entfernt. Das lässt sich nicht rückgängig machen.`
+              : `„${confirmItem.title}“ und alle ${confirmItem.nodeCount} Knoten werden entfernt. Das lässt sich nicht rückgängig machen.`
             : ''
         }
         confirmLabel="Löschen"

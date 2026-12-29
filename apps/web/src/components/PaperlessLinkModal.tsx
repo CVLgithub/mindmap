@@ -117,7 +117,7 @@ export function PaperlessLinkModal({
           </p>
           <p className="mm-paperless-notice-meta">
             {!status.configured
-              ? 'In der Server-Konfiguration ist noch kein PAPERLESS_TOKEN hinterlegt.'
+              ? 'Paperless ist auf dem Server noch nicht eingerichtet.'
               : status.error || `Keine Antwort von ${status.baseUrl}.`}
           </p>
         </div>

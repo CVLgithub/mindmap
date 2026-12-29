@@ -585,8 +585,8 @@ private final class SidebarMapRowView: NSView {
             toolTip = "\(summary.title)\nOffline nicht verfügbar"
             for view in [dotView, titleLabel, countLabel] { view.alphaValue = 0.45 }
         } else {
-            let modified = SidebarDateFormat.shortDateTime(summary.updatedAt)
-            toolTip = modified.isEmpty ? summary.title : "\(summary.title)\nGeändert am \(modified)"
+            let modified = MindmapIdentifiers.formatGermanMoment(summary.updatedAt)
+            toolTip = modified.isEmpty ? summary.title : "\(summary.title)\nGeändert: \(modified)"
         }
         applyColors()
     }

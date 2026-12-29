@@ -26,6 +26,7 @@ export function errorText(error: unknown, fallback: string): string {
   if (error instanceof ApiError) {
     const known = BY_CODE[error.code];
     if (known) return known;
+    if (error.status === 404) return 'Diese Mindmap gibt es nicht mehr.';
     if (error.status === 413) return BY_CODE.body_too_large!;
     if (error.status >= 500) return `${fallback} Der Server hatte einen Fehler.`;
   }

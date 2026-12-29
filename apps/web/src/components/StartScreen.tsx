@@ -1,7 +1,7 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { MapSummary } from '../api/client';
 import type { ThemePreference } from '../state/storage';
-import { formatRelativeTime, getBranchDotVar } from '../utils/format';
+import { formatRelativeTime, getBranchDotVar, isTouchDevice, kuerzel } from '../utils/format';
 import { keepInPlace } from '../utils/keepInPlace';
 import {
   IconCheck,
@@ -332,8 +332,8 @@ export function StartScreen({
             type="button"
             className="mm-search-global-btn"
             onClick={() => onOpenGlobalSearch(query)}
-            aria-label="Volltextsuche in allen Mindmaps"
-            title="Volltextsuche in allen Mindmaps (⌘K)"
+            aria-label="In allen Mindmaps suchen"
+            title={isTouchDevice() ? 'In allen Mindmaps suchen' : `In allen Mindmaps suchen (${kuerzel('mod+K')})`}
           >
             Alle
           </button>

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import type { MindmapNode, NodeColorId } from '@mindmap/core';
-import { BRANCH_COLORS, getBranchDotVar } from '../utils/format';
+import { BRANCH_COLORS, getBranchDotVar, kuerzel } from '../utils/format';
 import { closeOnClickOrEscape } from '../utils/closeMenu';
 import { Menu, MenuItem } from './Menu';
 import { softDisabled } from '../utils/softDisabled';
@@ -110,7 +110,7 @@ export function DesktopContextBar({
         className={`mm-ctxbar-btn${isChecked ? ' is-active' : ''}`}
         {...softDisabled(none, onToggleChecked)}
         aria-label={checkedLabel}
-        title={`${checkedLabel} (⌘↵)`}
+        title={`${checkedLabel} (${kuerzel('mod+Enter')})`}
       >
         <IconCheckCircle size={16} />
       </button>
@@ -119,13 +119,13 @@ export function DesktopContextBar({
         <button
           type="button"
           className="mm-ctxbar-btn"
-          {...softDisabled(none || isRoot, (e) => {
+          {...softDisabled(none, (e) => {
             e.stopPropagation();
             setColorOpen((v) => !v);
           })}
           aria-label="Astfarbe wählen"
           aria-expanded={colorOpen}
-          title={isRoot ? 'Astfarbe (nur für Äste)' : 'Astfarbe (1–8, 0)'}
+          title="Astfarbe (1–8, 0)"
         >
           <span
             className="mm-ctxbar-color-dot"
@@ -133,7 +133,7 @@ export function DesktopContextBar({
           />
         </button>
 
-        {colorOpen && node && !isRoot && (
+        {colorOpen && node && (
           <div
             className="mm-popover mm-menu-surface mm-color-popover"
             role="radiogroup"
@@ -180,7 +180,7 @@ export function DesktopContextBar({
         className="mm-ctxbar-btn"
         {...softDisabled(!hasChildren, onToggleCollapse)}
         aria-label={collapseLabel}
-        title={hasChildren ? `${collapseLabel} (${collapsed ? '⌘→' : '⌘←'})` : 'Keine Unterknoten'}
+        title={hasChildren ? `${collapseLabel} (${kuerzel(collapsed ? 'mod+Right' : 'mod+Left')})` : 'Keine Unterknoten'}
       >
         {collapsed ? <IconExpand size={16} /> : <IconCollapse size={16} />}
       </button>
@@ -190,7 +190,7 @@ export function DesktopContextBar({
         className="mm-ctxbar-btn"
         {...softDisabled(none, onStartConnect)}
         aria-label="Querverbindung anlegen"
-        title="Querverbindung anlegen (⌘L)"
+        title={`Querverbindung anlegen (${kuerzel('mod+L')})`}
       >
         <IconLink size={16} />
       </button>
@@ -303,14 +303,14 @@ export function NodeContextMenu({
         <MenuItem
           icon={node.collapsed ? <IconExpand size={15} /> : <IconCollapse size={15} />}
           label={node.collapsed ? 'Ausklappen' : 'Einklappen'}
-          shortcut={node.collapsed ? '⌘→' : '⌘←'}
+          shortcut={kuerzel(node.collapsed ? 'mod+Right' : 'mod+Left')}
           onSelect={onToggleCollapse}
         />
       )}
       <MenuItem
         icon={<IconLink size={15} />}
         label="Querverbindung anlegen"
-        shortcut="⌘L"
+        shortcut={kuerzel('mod+L')}
         onSelect={onStartConnect}
       />
 
@@ -319,7 +319,7 @@ export function NodeContextMenu({
       <MenuItem
         icon={<IconCheckCircle size={15} />}
         label={node.task?.checked ? 'Als offen markieren' : 'Als erledigt markieren'}
-        shortcut="⌘↵"
+        shortcut={kuerzel('mod+Enter')}
         onSelect={onToggleChecked}
       />
       <MenuItem
@@ -330,7 +330,7 @@ export function NodeContextMenu({
       <MenuItem
         icon={<IconInspector size={15} />}
         label="Details"
-        shortcut="⌥⌘I"
+        shortcut={kuerzel('mod+alt+I')}
         onSelect={onOpenInspector}
       />
 

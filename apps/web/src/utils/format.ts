@@ -203,3 +203,63 @@ export function isMacPlatform(): boolean {
   const plat = nav.userAgentData?.platform || navigator.platform || navigator.userAgent || '';
   return /mac|iphone|ipad|ipod/i.test(plat);
 }
+
+export function isTouchDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.matchMedia?.('(pointer: coarse)').matches ?? false;
+}
+
+/** Formats a German singular/plural count, e.g. anzahl(1, 'Knoten', 'Knoten') or anzahl(2, 'Anhang', 'Anhänge'). */
+export function anzahl(count: number, einzahl: string, mehrzahl: string): string {
+  return count === 1 ? `1 ${einzahl}` : `${count} ${mehrzahl}`;
+}
+
+/**
+ * Formats a keyboard shortcut for the active OS (S7-09).
+ * Input tokens separated by '+': mod, alt, shift, Enter, Left, Right, Up, Down, Backspace, or key char.
+ * Example: kuerzel('mod+alt+S') -> '⌥⌘S' on macOS, 'Strg+Alt+S' on Windows/Linux.
+ */
+export function kuerzel(combo: string, mac: boolean = isMacPlatform()): string {
+  const parts = combo.split('+').map((p) => p.trim()).filter(Boolean);
+  if (mac) {
+    // macOS conventional modifier order: ⌃ ⌥ ⇧ ⌘
+    const mods: string[] = [];
+    const rest: string[] = [];
+    for (const p of parts) {
+      const low = p.toLowerCase();
+      if (low === 'ctrl') mods.push('⌃');
+      else if (low === 'alt') mods.push('⌥');
+      else if (low === 'shift') mods.push('⇧');
+      else if (low === 'mod') mods.push('⌘');
+      else if (low === 'enter') rest.push('↵');
+      else if (low === 'left') rest.push('←');
+      else if (low === 'right') rest.push('→');
+      else if (low === 'up') rest.push('↑');
+      else if (low === 'down') rest.push('↓');
+      else if (low === 'backspace') rest.push('⌫');
+      else if (low === 'plus') rest.push('+');
+      else if (low === 'minus') rest.push('−');
+      else rest.push(p);
+    }
+    const order = ['⌃', '⌥', '⇧', '⌘'];
+    mods.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+    return [...mods, ...rest].join('');
+  }
+  return parts
+    .map((p) => {
+      const low = p.toLowerCase();
+      if (low === 'mod' || low === 'ctrl') return 'Strg';
+      if (low === 'alt') return 'Alt';
+      if (low === 'shift') return 'Umschalt';
+      if (low === 'enter') return 'Enter';
+      if (low === 'left') return '←';
+      if (low === 'right') return '→';
+      if (low === 'up') return '↑';
+      if (low === 'down') return '↓';
+      if (low === 'backspace') return 'Entf';
+      if (low === 'plus') return '+';
+      if (low === 'minus') return '−';
+      return p;
+    })
+    .join('+');
+}

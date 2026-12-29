@@ -233,7 +233,9 @@ final class PaperlessSearchSheetController: NSWindowController {
             return
         }
 
-        statusLabel.stringValue = "\(response.results.count) Dokument(e) gefunden · ↑/↓ wählen, ↵ verknüpfen"
+        let count = response.results.count
+        let noun = count == 1 ? "Dokument" : "Dokumente"
+        statusLabel.stringValue = "\(count) \(noun) gefunden · ↑/↓ wählen, ↵ verknüpfen"
         let entries = response.results.map { item -> SearchResultsListView.Entry in
             var metaParts: [String] = []
             if let corr = item.correspondent, !corr.isEmpty { metaParts.append(corr) }

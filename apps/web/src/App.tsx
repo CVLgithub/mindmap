@@ -1091,13 +1091,13 @@ export function App(): React.ReactElement {
   const handleStartConnect = useCallback(
     (fromId: string) => {
       setConnectFromId(fromId);
-      showToast('Tippe auf das Ziel', {
+      showToast(isMobile ? 'Tippe auf das Ziel' : 'Klicke auf den Zielknoten', {
         actionLabel: 'Abbrechen',
         onAction: () => setConnectFromId(null),
         persistent: true,
       });
     },
-    [showToast],
+    [isMobile, showToast],
   );
 
   const handleCompleteConnect = useCallback(

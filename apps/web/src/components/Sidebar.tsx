@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { MapSummary } from '../api/client';
 import { mapSections, mapsByTitle } from '../state/mapList';
-import { getBranchDotVar } from '../utils/format';
+import { getBranchDotVar, isTouchDevice, kuerzel } from '../utils/format';
 import { keepInPlace } from '../utils/keepInPlace';
 import { mapActions, type MapActionHandlers } from './mapActions';
 import { Menu, MenuItem } from './Menu';
@@ -168,7 +168,7 @@ export function Sidebar({
           className="mm-sidebar-add-btn"
           onClick={onCreateMap}
           aria-label="Neue Mindmap"
-          title="Neue Mindmap (⌥⌘N)"
+          title={`Neue Mindmap (${kuerzel('mod+alt+N')})`}
         >
           <IconPlus size={16} />
         </button>
@@ -179,8 +179,8 @@ export function Sidebar({
           type="button"
           className="mm-sidebar-search-btn"
           onClick={() => onOpenGlobalSearch(query)}
-          aria-label="Alle Mindmaps durchsuchen"
-          title="Alle Mindmaps durchsuchen (⌘K)"
+          aria-label="In allen Mindmaps suchen"
+          title={`In allen Mindmaps suchen (${kuerzel('mod+K')})`}
         >
           <IconSearch size={14} />
         </button>
@@ -195,8 +195,8 @@ export function Sidebar({
               onOpenGlobalSearch(query);
             }
           }}
-          placeholder="Suchen (⌘K)"
-          aria-label="In Seitenleiste suchen oder Enter für globale Suche"
+          placeholder={isTouchDevice() ? 'Suchen' : `Suchen (${kuerzel('mod+K')})`}
+          aria-label="In Seitenleiste suchen oder Enter für Suche in allen Mindmaps"
         />
       </div>
 

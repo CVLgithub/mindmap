@@ -5,7 +5,7 @@ import type { MapViewMode, ThemePreference } from '../state/storage';
 import { softDisabled } from '../utils/softDisabled';
 import { Sheet } from './Sheet';
 import { Menu, MenuItem } from './Menu';
-import { formatZoomPercent } from '../utils/format';
+import { formatZoomPercent, kuerzel } from '../utils/format';
 import {
   IconChevronLeft,
   IconDownload,
@@ -422,7 +422,7 @@ export function Topbar({
           className={`mm-glass-btn mm-glass-btn--circle${sidebarOpen ? ' is-active' : ''}`}
           onClick={onToggleSidebar}
           aria-label={sidebarOpen ? 'Seitenleiste ausblenden' : 'Seitenleiste einblenden'}
-          title="Seitenleiste (⌥⌘S)"
+          title={`Seitenleiste (${kuerzel('mod+alt+S')})`}
         >
           <IconSidebar size={17} />
         </button>
@@ -499,7 +499,7 @@ export function Topbar({
           onMouseDown={keepEditorFocus}
           {...softDisabled(!canUndo, onUndo)}
           aria-label="Rückgängig"
-          title="Rückgängig (⌘Z)"
+          title={`Rückgängig (${kuerzel('mod+Z')})`}
         >
           <IconUndo size={17} />
         </button>
@@ -509,7 +509,7 @@ export function Topbar({
           onMouseDown={keepEditorFocus}
           {...softDisabled(!canRedo, onRedo)}
           aria-label="Wiederholen"
-          title="Wiederholen (⇧⌘Z)"
+          title={`Wiederholen (${kuerzel('mod+shift+Z')})`}
         >
           <IconRedo size={17} />
         </button>
@@ -521,7 +521,7 @@ export function Topbar({
           className="mm-glass-btn mm-glass-btn--circle"
           onClick={onZoomOut}
           aria-label="Verkleinern"
-          title="Verkleinern (⌘−)"
+          title={`Verkleinern (${kuerzel('mod+minus')})`}
         >
           <IconMinus size={16} />
         </button>
@@ -561,7 +561,7 @@ export function Topbar({
           className="mm-glass-btn mm-glass-btn--circle"
           onClick={onZoomIn}
           aria-label="Vergrößern"
-          title="Vergrößern (⌘+)"
+          title={`Vergrößern (${kuerzel('mod+plus')})`}
         >
           <IconPlus size={16} />
         </button>
@@ -634,7 +634,7 @@ export function Topbar({
               <MenuItem
                 icon={<IconSearch size={15} />}
                 label="Alle durchsuchen"
-                shortcut="⌘K"
+                shortcut={kuerzel('mod+K')}
                 onSelect={onOpenGlobalSearch}
               />
               <MenuItem icon={<IconHistory size={15} />} label="Verlauf…" onSelect={onOpenHistory} />
@@ -652,7 +652,7 @@ export function Topbar({
           className={`mm-glass-btn mm-glass-btn--circle${inspectorOpen ? ' is-active' : ''}`}
           onClick={onToggleInspector}
           aria-label={inspectorOpen ? 'Details ausblenden' : 'Details einblenden'}
-          title="Details (⌥⌘I)"
+          title={`Details (${kuerzel('mod+alt+I')})`}
         >
           <IconInspector size={17} />
         </button>

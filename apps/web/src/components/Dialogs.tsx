@@ -78,6 +78,8 @@ export function ShortcutsDialog({
   const mac = isMacPlatform();
   const mod = mac ? '⌘' : 'Strg';
   const alt = mac ? '⌥' : 'Alt';
+  const shift = mac ? '⇧' : 'Umschalt';
+  const enter = mac ? '↵' : 'Enter';
 
   useEffect(() => {
     if (!open) return;
@@ -92,31 +94,34 @@ export function ShortcutsDialog({
 
   const leftCol: Array<{ label: string; keys: string[] }> = [
     { label: 'Kind anlegen, auch im Editor', keys: ['Tab'] },
-    { label: 'Geschwister danach', keys: ['↵'] },
-    { label: 'Geschwister davor', keys: ['⇧', '↵'] },
-    { label: 'Bearbeiten', keys: ['Leertaste'] },
-    { label: 'Bearbeiten (alt.)', keys: ['F2'] },
+    { label: 'Daneben anlegen, darunter', keys: [enter] },
+    { label: 'Daneben anlegen, darüber', keys: [shift, enter] },
+    { label: 'Bearbeiten', keys: ['Leertaste oder F2'] },
+    { label: 'Text ersetzen', keys: ['Einfach lostippen'] },
     { label: 'Übernehmen / Abwählen', keys: ['Esc'] },
-    { label: 'Zeilenumbruch im Editor', keys: ['⇧', '↵'] },
+    { label: 'Zeilenumbruch im Editor', keys: [shift, enter] },
     { label: 'Ansicht verschieben', keys: ['Leertaste', 'Ziehen'] },
     { label: 'Navigieren', keys: ['←', '→', '↑', '↓'] },
-    { label: 'Erledigt umschalten', keys: [mod, '↵'] },
+    { label: 'Einrücken / Ausrücken (Gliederung)', keys: ['Tab', `${shift}+Tab`] },
+    { label: 'Erledigt umschalten', keys: [mod, enter] },
     { label: 'Einklappen / Ausklappen', keys: [mod, '← / →'] },
+    { label: 'Bereich wechseln', keys: ['F6', `${shift}+F6`] },
   ];
 
   const rightCol: Array<{ label: string; keys: string[] }> = [
-    { label: 'Farbe setzen', keys: ['1 – 8'] },
-    { label: 'Keine Farbe', keys: ['0'] },
-    { label: 'Querverbindung', keys: [mod, 'L'] },
-    { label: 'Knoten löschen', keys: ['⌫ / Entf'] },
+    { label: 'Farbe setzen / keine Farbe', keys: ['1 – 8', '0'] },
+    { label: 'Querverbindung anlegen', keys: [mod, 'L'] },
+    { label: 'Knoten löschen', keys: [mac ? '⌫ / Entf' : 'Entf / Rück'] },
     { label: 'Rückgängig', keys: [mod, 'Z'] },
     { label: 'Wiederholen', keys: mac ? ['⇧', '⌘', 'Z'] : ['Strg', 'Y'] },
     { label: 'Zoomen / 100 %', keys: [mod, '+ / − / 0'] },
-    { label: 'Einpassen', keys: ['⇧', '1'] },
-    { label: 'Suchen', keys: [mod, 'F'] },
-    { label: 'Seitenleiste / Inspektor', keys: [alt, mod, 'S / I'] },
+    { label: 'Einpassen', keys: [shift, '1'] },
+    { label: 'In dieser Mindmap suchen', keys: [mod, 'F'] },
+    { label: 'In allen Mindmaps suchen', keys: [mod, 'K'] },
+    { label: 'Seitenleiste / Details', keys: [alt, mod, 'S / I'] },
     { label: 'Neue Mindmap', keys: [alt, mod, 'N'] },
-    { label: 'Text als Knoten einfügen', keys: [mod, 'V'] },
+    { label: 'Neue Schnellnotiz', keys: [shift, alt, mod, 'N'] },
+    { label: 'Text oder Bild einfügen', keys: [mod, 'V'] },
     { label: 'Tastenkürzel', keys: ['?'] },
   ];
 

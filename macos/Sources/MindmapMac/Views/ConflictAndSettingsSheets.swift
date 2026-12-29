@@ -742,7 +742,7 @@ final class ShortcutsHelpSheetController: NSWindowController {
 
     init(onDismiss: @escaping () -> Void) {
         self.onDismiss = onDismiss
-        let panel = CustomDialogPanel(size: NSSize(width: 580, height: 400), title: "Tastenkürzel")
+        let panel = CustomDialogPanel(size: NSSize(width: 620, height: 470), title: "Tastenkürzel")
         super.init(window: panel)
         panel.onCancel = { [weak self] in self?.closeSheet() }
         panel.onConfirm = { [weak self] in self?.closeSheet() }
@@ -757,7 +757,7 @@ final class ShortcutsHelpSheetController: NSWindowController {
     }
 
     private func buildUI(in panel: CustomDialogPanel) {
-        let surface = CustomDialogSurface(frame: NSRect(x: 0, y: 0, width: 580, height: 420))
+        let surface = CustomDialogSurface(frame: NSRect(x: 0, y: 0, width: 620, height: 470))
         panel.contentView = surface
         let content = surface.contentView
 
@@ -768,27 +768,31 @@ final class ShortcutsHelpSheetController: NSWindowController {
         title.translatesAutoresizingMaskIntoConstraints = false
 
         let leftPairs: [(String, String)] = [
-            ("Unterknoten anlegen", "Tab"),
-            ("Geschwister danach / davor", "↵ / ⇧↵"),
+            ("Kind anlegen", "Tab"),
+            ("Daneben anlegen, darunter / darüber", "↵ / ⇧↵"),
             ("Knoten bearbeiten", "Leertaste / F2"),
+            ("Übernehmen / Abwählen", "Esc"),
             ("Zeilenumbruch im Knoten", "⇧↵"),
             ("Navigieren", "← → ↑ ↓"),
             ("Erledigt umschalten", "⌘↵"),
             ("Einklappen / Ausklappen", "⌘← / ⌘→"),
             ("Astfarbe setzen", "1–8, 0 = keine"),
-            ("Kopieren / Duplizieren", "⌘C / ⌘D")
+            ("Kopieren / Duplizieren", "⌘C / ⌘D"),
+            ("Bild aus Zwischenablage", "⇧⌘V")
         ]
 
         let rightPairs: [(String, String)] = [
             ("In dieser Mindmap suchen", "⌘F"),
-            ("Alle Mindmaps durchsuchen", "⌘K"),
-            ("Querverbindung ziehen", "⌘L"),
+            ("In allen Mindmaps suchen", "⌘K"),
+            ("Querverbindung anlegen", "⌘L"),
             ("Knoten löschen", "⌫"),
             ("Rückgängig / Wiederholen", "⌘Z / ⇧⌘Z"),
             ("Zoom + / − / 100 %", "⌘+ / ⌘− / ⌘0"),
-            ("Einpassen", "⇧1"),
+            ("Einpassen", "⇧1 / ⌥⌘0"),
             ("Neue Mindmap / Schnellnotiz", "⌘N / ⇧⌘N"),
-            ("Seitenleiste / Inspektor", "⌥⌘S / ⌥⌘I")
+            ("Jetzt sichern / Drucken", "⌘S / ⌘P"),
+            ("Mindmap / Gliederung", "⌥⌘O"),
+            ("Seitenleiste / Details / Einstellungen", "⌥⌘S / ⌥⌘I / ⌘,")
         ]
 
         let col1 = makeColumn(pairs: leftPairs)

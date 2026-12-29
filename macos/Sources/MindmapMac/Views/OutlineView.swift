@@ -523,7 +523,10 @@ private final class OutlineRowView: NSView {
         var badgeParts: [String] = []
         if progress.total > 0 { badgeParts.append(progress.label) }
         if hiddenCount > 0 { badgeParts.append("+\(hiddenCount)") }
-        if !node.attachments.isEmpty { badgeParts.append("\(node.attachments.count) Anhang") }
+        if !node.attachments.isEmpty {
+            let n = node.attachments.count
+            badgeParts.append(n == 1 ? "1 Anhang" : "\(n) Anhänge")
+        }
         if !node.paperlessLinks.isEmpty { badgeParts.append("\(node.paperlessLinks.count) Dok.") }
         badgeLabel.stringValue = badgeParts.joined(separator: " · ")
         badgeLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
