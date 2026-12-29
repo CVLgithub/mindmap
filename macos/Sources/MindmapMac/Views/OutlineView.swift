@@ -18,6 +18,9 @@ protocol OutlineViewDelegate: AnyObject {
     func outlineDidOutdentNode(_ nodeId: String) -> Bool
     func outlineDidDeleteNode(_ nodeId: String)
     func outlineDidRequestShortcutsHelp()
+    func outlineDidRequestCopy()
+    func outlineDidRequestCut()
+    func outlineDidRequestPaste()
 }
 
 /// Indented tree Outline View ("Gliederung") with full keyboard navigation, inline creation/editing,
@@ -99,6 +102,10 @@ final class OutlineView: NSView {
         guard let sel = selectedNodeId else { return }
         scrollToRow(nodeId: sel)
     }
+
+    @objc func copy(_ sender: Any?) { delegate?.outlineDidRequestCopy() }
+    @objc func cut(_ sender: Any?) { delegate?.outlineDidRequestCut() }
+    @objc func paste(_ sender: Any?) { delegate?.outlineDidRequestPaste() }
 
     private func scrollToRow(nodeId: String) {
         guard let row = rowViews.first(where: { $0.nodeId == nodeId }) else { return }

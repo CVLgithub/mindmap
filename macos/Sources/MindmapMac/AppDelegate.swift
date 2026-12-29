@@ -132,6 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         editMenu.addItem(withTitle: "Ausschneiden", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         editMenu.addItem(withTitle: "Kopieren", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         editMenu.addItem(withTitle: "Einsetzen", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        addItem(to: editMenu, title: "Knoten duplizieren", action: #selector(menuDuplicateNode), key: "d")
         addItem(to: editMenu, title: "Bild aus Zwischenablage anhängen", action: #selector(menuPasteImage), key: "V", modifiers: [.command, .shift])
         editMenu.addItem(withTitle: "Alles auswählen", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editMenu.addItem(.separator())
@@ -210,23 +211,99 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         menu.addItem(item)
     }
 
-    // MARK: - Menu Dispatch
+    // MARK: - Menu Validation & Dispatch (S5-11)
 
-    /// These have nothing to work on while no map is open.
-    private static let mapActions: Set<Selector> = [
-        #selector(AppDelegate.menuExportMarkdown), #selector(AppDelegate.menuExportFreeplane), #selector(AppDelegate.menuExportPNG),
-        #selector(AppDelegate.menuExportPDF), #selector(AppDelegate.menuShowHistory), #selector(AppDelegate.menuPasteImage),
+    /// Actions that mutate the open map and must be disabled behind any modal sheet.
+    private static let mutatingMapActions: Set<Selector> = [
+        #selector(AppDelegate.menuNewMap), #selector(AppDelegate.menuQuickNote),
+        #selector(AppDelegate.menuImportMarkdown), #selector(AppDelegate.menuImportFreeplane),
+        #selector(AppDelegate.menuPasteImage), #selector(AppDelegate.menuDuplicateNode),
+        #selector(AppDelegate.menuAddChild), #selector(AppDelegate.menuAddSibling),
+        #selector(AppDelegate.menuEditNode), #selector(AppDelegate.menuToggleDone),
+        #selector(AppDelegate.menuToggleCollapse), #selector(AppDelegate.menuStartCrossLink),
+        #selector(AppDelegate.menuAttachImage), #selector(AppDelegate.menuDrawSketch),
+        #selector(AppDelegate.menuLinkPaperless), #selector(AppDelegate.menuDeleteNode)
+    ]
+
+    private static let requiresMapActions: Set<Selector> = [
+        #selector(AppDelegate.menuExportMarkdown), #selector(AppDelegate.menuExportFreeplane),
+        #selector(AppDelegate.menuExportPNG), #selector(AppDelegate.menuExportPDF),
+        #selector(AppDelegate.menuShowHistory), #selector(AppDelegate.menuPasteImage),
         #selector(AppDelegate.menuFindInMap), #selector(AppDelegate.menuFindNext), #selector(AppDelegate.menuFindPrevious),
-        #selector(AppDelegate.menuAddChild), #selector(AppDelegate.menuAddSibling), #selector(AppDelegate.menuEditNode), #selector(AppDelegate.menuToggleDone),
-        #selector(AppDelegate.menuToggleCollapse), #selector(AppDelegate.menuStartCrossLink), #selector(AppDelegate.menuAttachImage),
-        #selector(AppDelegate.menuDrawSketch), #selector(AppDelegate.menuLinkPaperless), #selector(AppDelegate.menuDeleteNode),
-        #selector(AppDelegate.menuToggleDisplayMode), #selector(AppDelegate.menuToggleInspector)
+        #selector(AppDelegate.menuDuplicateNode),
+        #selector(AppDelegate.menuAddChild), #selector(AppDelegate.menuAddSibling), #selector(AppDelegate.menuEditNode),
+        #selector(AppDelegate.menuToggleDone), #selector(AppDelegate.menuToggleCollapse), #selector(AppDelegate.menuStartCrossLink),
+        #selector(AppDelegate.menuAttachImage), #selector(AppDelegate.menuDrawSketch), #selector(AppDelegate.menuLinkPaperless),
+        #selector(AppDelegate.menuDeleteNode), #selector(AppDelegate.menuToggleDisplayMode), #selector(AppDelegate.menuToggleInspector),
+        #selector(AppDelegate.menuZoomIn), #selector(AppDelegate.menuZoomOut), #selector(AppDelegate.menuZoomReset), #selector(AppDelegate.menuFit)
+    ]
+
+    private static let requiresSelectionActions: Set<Selector> = [
+        #selector(AppDelegate.menuAddChild), #selector(AppDelegate.menuAddSibling), #selector(AppDelegate.menuEditNode),
+        #selector(AppDelegate.menuToggleDone), #selector(AppDelegate.menuToggleCollapse), #selector(AppDelegate.menuStartCrossLink),
+        #selector(AppDelegate.menuAttachImage), #selector(AppDelegate.menuDrawSketch), #selector(AppDelegate.menuLinkPaperless),
+        #selector(AppDelegate.menuDeleteNode), #selector(AppDelegate.menuDuplicateNode)
+    ]
+
+    private static let forbiddenOnRootActions: Set<Selector> = [
+        #selector(AppDelegate.menuAddSibling), #selector(AppDelegate.menuDeleteNode),
+        #selector(AppDelegate.menuToggleCollapse), #selector(AppDelegate.menuDuplicateNode)
     ]
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        guard let action = menuItem.action, Self.mapActions.contains(action) else { return true }
-        return state.isMapOpen
+        guard let action = menuItem.action else { return true }
+        let sheetOpen = mainWindowController?.hasOpenSheet ?? false
+
+        // Toggle checkmarks with fixed titles so menus never jump (S5-11).
+        if action == #selector(AppDelegate.menuToggleSidebar) {
+            menuItem.state = state.isSidebarVisible ? .on : .off
+            return !sheetOpen
+        }
+        if action == #selector(AppDelegate.menuToggleInspector) {
+            menuItem.state = (mainWindowController?.isInspectorShown ?? false) ? .on : .off
+            return state.isMapOpen && !sheetOpen
+        }
+        if action == #selector(AppDelegate.menuToggleGlass) {
+            menuItem.state = GlassEnvironment.shared.isWanted ? .on : .off
+            return true
+        }
+
+        // Dynamic undo/redo action names (S5-11).
+        if action == #selector(AppDelegate.menuUndo) {
+            if let name = mainWindowController?.activeUndoActionName {
+                menuItem.title = "Rückgängig: \(name)"
+            } else {
+                menuItem.title = "Rückgängig"
+            }
+            return mainWindowController?.canUndoActiveContext ?? false
+        }
+        if action == #selector(AppDelegate.menuRedo) {
+            if let name = mainWindowController?.activeRedoActionName {
+                menuItem.title = "Wiederholen: \(name)"
+            } else {
+                menuItem.title = "Wiederholen"
+            }
+            return mainWindowController?.canRedoActiveContext ?? false
+        }
+
+        if sheetOpen && Self.mutatingMapActions.contains(action) { return false }
+        if sheetOpen && (action == #selector(AppDelegate.menuShowHistory) || action == #selector(AppDelegate.menuGlobalSearch) || action == #selector(AppDelegate.menuFindInMap)) {
+            return false
+        }
+        if Self.requiresMapActions.contains(action) && !state.isMapOpen { return false }
+
+        if Self.requiresSelectionActions.contains(action) {
+            guard let selId = state.selectedNodeId, let selNode = state.currentDocument.nodes[selId] else {
+                return false
+            }
+            let isRoot = (selId == state.currentDocument.rootId)
+            if isRoot && Self.forbiddenOnRootActions.contains(action) { return false }
+            if action == #selector(AppDelegate.menuToggleCollapse) && selNode.childIds.isEmpty { return false }
+        }
+        return true
     }
+
+    @objc private func menuDuplicateNode() { mainWindowController?.duplicateSelectedNode() }
 
     @objc private func menuOpenSettings() { mainWindowController?.openServerSettings() }
     @objc private func menuNewMap() { mainWindowController?.createNewMap() }

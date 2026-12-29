@@ -988,6 +988,49 @@ final class AppState {
         applyDocumentEdit(next, actionName: collapsed ? "Einklappen" : "Ausklappen")
     }
 
+    func expandAllNodes() {
+        freshlyCreatedNodeId = nil
+        var updated = currentDocument
+        var changed = false
+        let now = MindmapIdentifiers.isoTimestamp()
+        for (id, var node) in updated.nodes where node.collapsed {
+            node.collapsed = false
+            node.updatedAt = now
+            updated.nodes[id] = node
+            changed = true
+        }
+        guard changed else { return }
+        updated.updatedAt = now
+        applyDocumentEdit(LayoutEngine.computeLayout(updated), actionName: "Alles ausklappen")
+    }
+
+    @discardableResult
+    func duplicateNode(_ nodeId: String) -> String? {
+        freshlyCreatedNodeId = nil
+        guard let res = MindmapOperations.duplicateNode(in: currentDocument, nodeId: nodeId) else { return nil }
+        applyDocumentEdit(res.document, select: res.newNodeId, actionName: "Duplizieren")
+        return res.newNodeId
+    }
+
+    @discardableResult
+    func pasteSubtree(into parentId: String, clipboard: MindmapOperations.SubtreeClipboard) -> String? {
+        freshlyCreatedNodeId = nil
+        guard let res = MindmapOperations.pasteSubtree(into: currentDocument, parentId: parentId, clipboard: clipboard) else {
+            return nil
+        }
+        applyDocumentEdit(res.document, select: res.newRootId, actionName: "Einsetzen")
+        return res.newRootId
+    }
+
+    @discardableResult
+    func pastePlainText(into parentId: String, text: String) -> Int {
+        freshlyCreatedNodeId = nil
+        let res = MindmapOperations.pasteTextLines(into: currentDocument, parentId: parentId, text: text)
+        guard res.insertedCount > 0 else { return 0 }
+        applyDocumentEdit(res.document, select: res.firstInsertedId, actionName: "Einsetzen")
+        return res.insertedCount
+    }
+
     func setNodeColor(_ nodeId: String, color: NodeColorId?) {
         freshlyCreatedNodeId = nil
         let next = MindmapOperations.setNodeColor(in: currentDocument, nodeId: nodeId, color: color)

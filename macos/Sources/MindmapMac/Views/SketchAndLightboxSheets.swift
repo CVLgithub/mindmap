@@ -187,6 +187,7 @@ private final class SketchDrawingView: NSView {
     override var mouseDownCanMoveWindow: Bool { false }
 
     var canUndo: Bool { !undoStack.isEmpty }
+    var canRedo: Bool { !redoStack.isEmpty }
 
     func undo() { step(from: &undoStack, to: &redoStack) }
     func redo() { step(from: &redoStack, to: &undoStack) }
@@ -527,6 +528,8 @@ final class SketchSheetController: NSWindowController {
         }
     }
 
+    var canUndo: Bool { drawingView.canUndo && !isSaving }
+    var canRedo: Bool { drawingView.canRedo && !isSaving }
     func undo() { drawingView.undo() }
     func redo() { drawingView.redo() }
 

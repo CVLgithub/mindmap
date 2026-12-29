@@ -1316,16 +1316,30 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         animateCamera(to: target, animated: !GlassEnvironment.isMotionReduced)
     }
 
-    // MARK: - Context Menu (Right-Click)
+    // MARK: - Context Menu (Right-Click, S5-11)
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let point = convert(event.locationInWindow, from: nil)
         guard let nodeId = hitNode(at: point), let node = document.nodes[nodeId] else {
-            return nil
+            let menu = NSMenu(title: "Mindmap")
+            menu.autoenablesItems = false
+            func addCanvasItem(_ title: String, action: Selector, enabled: Bool = true) {
+                let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+                item.target = self
+                item.isEnabled = enabled
+                menu.addItem(item)
+            }
+            addCanvasItem("Neuer Ast", action: #selector(ctxAddMainBranch(_:)))
+            addCanvasItem("Einsetzen", action: #selector(ctxPaste(_:)), enabled: hasPasteableContent())
+            menu.addItem(.separator())
+            addCanvasItem("Einpassen", action: #selector(ctxFit(_:)))
+            addCanvasItem("Alles ausklappen", action: #selector(ctxExpandAll(_:)))
+            return menu
         }
         delegate?.canvasDidSelectNode(nodeId)
 
         let menu = NSMenu(title: "Knoten")
+        menu.autoenablesItems = false
         func addItem(_ title: String, action: Selector, key: String = "", enabled: Bool = true) {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
             item.target = self
@@ -1338,6 +1352,11 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         menu.addItem(.separator())
         addItem("Unterknoten anlegen", action: #selector(ctxAddChild(_:)))
         addItem("Geschwisterknoten anlegen", action: #selector(ctxAddSibling(_:)), enabled: nodeId != document.rootId)
+        addItem("Duplizieren", action: #selector(ctxDuplicate(_:)), enabled: nodeId != document.rootId)
+        menu.addItem(.separator())
+        addItem("Kopieren", action: #selector(ctxCopy(_:)))
+        addItem("Ausschneiden", action: #selector(ctxCut(_:)), enabled: nodeId != document.rootId)
+        addItem("Einsetzen", action: #selector(ctxPaste(_:)), enabled: hasPasteableContent())
         menu.addItem(.separator())
         addItem(node.task == nil ? "Als Aufgabe markieren" : "Checkbox entfernen", action: #selector(ctxToggleTask(_:)))
         if node.task != nil {
@@ -1371,6 +1390,23 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         addItem("Löschen", action: #selector(ctxDeleteNode(_:)), enabled: nodeId != document.rootId)
         return menu
     }
+
+    private func hasPasteableContent() -> Bool {
+        let pb = NSPasteboard.general
+        let custom = NSPasteboard.PasteboardType("de.cvl.mindmap.subtree")
+        return pb.data(forType: custom) != nil
+            || pb.data(forType: .png) != nil
+            || pb.data(forType: .tiff) != nil
+            || (pb.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+    }
+
+    @objc private func ctxAddMainBranch(_ sender: NSMenuItem) { delegate?.canvasDidRequestAddMainBranch() }
+    @objc private func ctxFit(_ sender: NSMenuItem) { delegate?.canvasDidRequestFit() }
+    @objc private func ctxExpandAll(_ sender: NSMenuItem) { delegate?.canvasDidRequestExpandAll() }
+    @objc private func ctxCopy(_ sender: NSMenuItem) { delegate?.canvasDidRequestCopy() }
+    @objc private func ctxCut(_ sender: NSMenuItem) { delegate?.canvasDidRequestCut() }
+    @objc private func ctxPaste(_ sender: NSMenuItem) { delegate?.canvasDidRequestPaste() }
+    @objc private func ctxDuplicate(_ sender: NSMenuItem) { delegate?.canvasDidRequestDuplicate() }
 
     @objc private func ctxEditNode(_ sender: NSMenuItem) {
         if let id = sender.representedObject as? String { beginInlineEditing(nodeId: id) }
@@ -1727,21 +1763,21 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         finishInlineEditing(commit: true)
     }
 
-    // MARK: - Etappe 3: Clipboard Image Paste (⌘V on selected node)
+    // MARK: - Clipboard Actions (⌘C, ⌘X, ⌘V on Canvas, S5-11)
+
+    @objc func copy(_ sender: Any?) {
+        guard editingNodeId == nil else { return }
+        delegate?.canvasDidRequestCopy()
+    }
+
+    @objc func cut(_ sender: Any?) {
+        guard editingNodeId == nil else { return }
+        delegate?.canvasDidRequestCut()
+    }
 
     @objc func paste(_ sender: Any?) {
-        guard editingNodeId == nil, let nodeId = selectedNodeId else { return }
-        let pb = NSPasteboard.general
-        if let png = pb.data(forType: .png), !png.isEmpty {
-            delegate?.canvasDidPasteImage(nodeId: nodeId, data: png)
-            return
-        }
-        if let tiff = pb.data(forType: .tiff),
-           let rep = NSBitmapImageRep(data: tiff),
-           let png = rep.representation(using: .png, properties: [:]) {
-            delegate?.canvasDidPasteImage(nodeId: nodeId, data: png)
-            return
-        }
+        guard editingNodeId == nil else { return }
+        delegate?.canvasDidRequestPaste()
     }
 
     // MARK: - Etappe 5: Full-Canvas PNG (2x) & PDF Export

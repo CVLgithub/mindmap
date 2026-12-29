@@ -561,6 +561,16 @@ final class MainWindowController: NSWindowController,
 
         undoButton.isEnabled = state.history.canUndo
         redoButton.isEnabled = state.history.canRedo
+        if let name = state.history.undoActionName {
+            undoButton.toolTip = "Rückgängig: \(name) (⌘Z)"
+        } else {
+            undoButton.toolTip = "Rückgängig (⌘Z)"
+        }
+        if let name = state.history.redoActionName {
+            redoButton.toolTip = "Wiederholen: \(name) (⇧⌘Z)"
+        } else {
+            redoButton.toolTip = "Wiederholen (⇧⌘Z)"
+        }
         inspectorToggleButton.isActive = isInspectorVisible
         sidebarToggleButton.isActive = state.isSidebarVisible
 
@@ -793,6 +803,114 @@ final class MainWindowController: NSWindowController,
         guard let editor = NSApp.keyWindow?.firstResponder as? NSTextView, editor.isEditable else { return false }
         if let undoManager = editor.undoManager { step(undoManager) }
         return true
+    }
+
+    var hasOpenSheet: Bool { window?.attachedSheet != nil }
+    var isInspectorShown: Bool { isInspectorVisible }
+    var isSketchOpen: Bool { activeSketchSheet != nil }
+    var canUndoActiveContext: Bool {
+        if let sketch = activeSketchSheet { return sketch.canUndo }
+        if let editor = NSApp.keyWindow?.firstResponder as? NSTextView, editor.isEditable {
+            return editor.undoManager?.canUndo ?? false
+        }
+        return window?.attachedSheet == nil && state.history.canUndo
+    }
+    var canRedoActiveContext: Bool {
+        if let sketch = activeSketchSheet { return sketch.canRedo }
+        if let editor = NSApp.keyWindow?.firstResponder as? NSTextView, editor.isEditable {
+            return editor.undoManager?.canRedo ?? false
+        }
+        return window?.attachedSheet == nil && state.history.canRedo
+    }
+    var activeUndoActionName: String? {
+        if activeSketchSheet != nil { return nil }
+        if let editor = NSApp.keyWindow?.firstResponder as? NSTextView, editor.isEditable {
+            return editor.undoManager?.undoActionName.isEmpty == false ? editor.undoManager?.undoActionName : nil
+        }
+        return state.history.undoActionName
+    }
+    var activeRedoActionName: String? {
+        if activeSketchSheet != nil { return nil }
+        if let editor = NSApp.keyWindow?.firstResponder as? NSTextView, editor.isEditable {
+            return editor.undoManager?.redoActionName.isEmpty == false ? editor.undoManager?.redoActionName : nil
+        }
+        return state.history.redoActionName
+    }
+
+    private static let subtreePasteboardType = NSPasteboard.PasteboardType("de.cvl.mindmap.subtree")
+
+    @objc func copySelectedNode() {
+        guard state.isMapOpen, let sel = state.selectedNodeId,
+              let clip = MindmapOperations.copySubtree(in: state.currentDocument, nodeId: sel) else { return }
+        let plain = MindmapOperations.serializeSubtreeAsText(in: state.currentDocument, nodeId: sel)
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(plain, forType: .string)
+        if let data = try? JSONEncoder().encode(clip) {
+            pb.setData(data, forType: Self.subtreePasteboardType)
+        }
+    }
+
+    @objc func cutSelectedNode() {
+        guard state.isMapOpen, let sel = state.selectedNodeId, sel != state.currentDocument.rootId else { return }
+        copySelectedNode()
+        state.deleteNode(sel)
+    }
+
+    @objc func pasteIntoSelectedNode() {
+        guard state.isMapOpen else { return }
+        commitPendingEdits()
+        let target = state.selectedNodeId ?? state.currentDocument.rootId
+        let pb = NSPasteboard.general
+
+        // 1. Native mindmap subtree clipboard
+        if let data = pb.data(forType: Self.subtreePasteboardType),
+           let clip = try? JSONDecoder().decode(MindmapOperations.SubtreeClipboard.self, from: data),
+           let newId = state.pasteSubtree(into: target, clipboard: clip) {
+            if displayMode == .mindmap { canvasView.reveal(nodeId: newId, insets: visibleCanvasInsets()) }
+            return
+        }
+
+        // 2. Image in clipboard
+        if let png = pb.data(forType: .png), !png.isEmpty {
+            let imgSize = NSImage(data: png)?.size
+            state.attachImage(to: target, data: png, filename: "zwischenablage.png", mimeType: "image/png", size: imgSize)
+            return
+        }
+        if let tiff = pb.data(forType: .tiff),
+           let rep = NSBitmapImageRep(data: tiff),
+           let png = rep.representation(using: .png, properties: [:]) {
+            let imgSize = NSImage(data: png)?.size
+            state.attachImage(to: target, data: png, filename: "zwischenablage.png", mimeType: "image/png", size: imgSize)
+            return
+        }
+
+        // 3. Plain text -> indented child nodes (max 500 lines, one undo step)
+        if let text = pb.string(forType: .string), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let inserted = state.pastePlainText(into: target, text: text)
+            if inserted > 0 {
+                revealSelectedNodeIfNeeded()
+                let label = inserted == 1 ? "1 Knoten eingefügt" : "\(inserted) Knoten eingefügt"
+                toastView.show(message: label)
+            }
+        }
+    }
+
+    @objc func duplicateSelectedNode() {
+        commitPendingEdits()
+        guard state.isMapOpen, let sel = state.selectedNodeId, sel != state.currentDocument.rootId else { return }
+        if let newId = state.duplicateNode(sel) {
+            if displayMode == .mindmap {
+                canvasView.reveal(nodeId: newId, insets: visibleCanvasInsets())
+            } else {
+                outlineView.scrollToSelectedRow()
+            }
+        }
+    }
+
+    @objc func expandAllNodes() {
+        commitPendingEdits()
+        state.expandAllNodes()
     }
 
     @objc func performUndo() {
@@ -1550,11 +1668,11 @@ final class MainWindowController: NSWindowController,
         let imgSize = NSImage(data: data)?.size
         state.attachImage(to: nodeId, data: data, filename: "zwischenablage.png", mimeType: "image/png", size: imgSize)
     }
-    func canvasDidRequestCopy() {}
-    func canvasDidRequestCut() {}
-    func canvasDidRequestPaste() {}
-    func canvasDidRequestDuplicate() {}
-    func canvasDidRequestExpandAll() {}
+    func canvasDidRequestCopy() { copySelectedNode() }
+    func canvasDidRequestCut() { cutSelectedNode() }
+    func canvasDidRequestPaste() { pasteIntoSelectedNode() }
+    func canvasDidRequestDuplicate() { duplicateSelectedNode() }
+    func canvasDidRequestExpandAll() { expandAllNodes() }
     func canvasDidRequestAddMainBranch() { toolbarDidAddMainBranch() }
 
     // MARK: - OutlineViewDelegate
@@ -1575,6 +1693,9 @@ final class MainWindowController: NSWindowController,
     func outlineDidOutdentNode(_ nodeId: String) -> Bool { state.outdentNode(nodeId) }
     func outlineDidDeleteNode(_ nodeId: String) { state.deleteNode(nodeId) }
     func outlineDidRequestShortcutsHelp() { showShortcutsHelp() }
+    func outlineDidRequestCopy() { copySelectedNode() }
+    func outlineDidRequestCut() { cutSelectedNode() }
+    func outlineDidRequestPaste() { pasteIntoSelectedNode() }
 
     // MARK: - SidebarViewDelegate
 
