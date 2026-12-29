@@ -50,8 +50,10 @@ import {
   nodeAfterHistoryStep,
   outdentTarget,
   outlineArrowKey,
+  visibleNode,
 } from './state/treeSelection';
 import { JUMP_MIN_ZOOM } from './utils/camera';
+import { MAX_PASTE_LINES, parsePastedText } from './utils/pasteText';
 import { DOCK_BAR_HEIGHT, placeDock } from './utils/dock';
 import { StartScreen } from './components/StartScreen';
 import { TrashView } from './components/TrashView';
@@ -172,6 +174,8 @@ export function App(): React.ReactElement {
 
   // Canvas interaction state
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const lastSelectedIdRef = useRef<string | null>(null);
+  if (selectedNodeId) lastSelectedIdRef.current = selectedNodeId;
   const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
   const [editingInitialText, setEditingInitialText] = useState<string | null>(null);
   const [editingDraft, setEditingDraft] = useState<string>('');
@@ -973,11 +977,37 @@ export function App(): React.ReactElement {
     [activeDoc, session, showToast],
   );
 
-  // Global clipboard paste for images when a node is selected (Etappe 3)
+  /** A dialog that takes over the keyboard. The help and the context menu still allow a few keys. */
+  const dialogOpen =
+    session.conflictDialogOpen ||
+    saveProblemOpen ||
+    editingCrossLink !== null ||
+    sketchState !== null ||
+    paperlessNodeId !== null ||
+    globalSearchOpen ||
+    importExportOpen ||
+    historyOpen ||
+    lightboxState !== null;
+
+  const handlePasteText = useCallback(
+    (nodeId: string, text: string) => {
+      const lines = parsePastedText(text);
+      if (lines.length === 0) return;
+      if (lines.length > MAX_PASTE_LINES) {
+        showToast(`Zu viele Zeilen, höchstens ${MAX_PASTE_LINES}. Nutze „Import & Export“.`);
+        return;
+      }
+      session.addPastedNodes(nodeId, lines);
+      showToast(lines.length === 1 ? 'Knoten eingefügt' : `${lines.length} Knoten eingefügt`);
+    },
+    [session, showToast],
+  );
+
+  // Pasting on a selected node: an image becomes an attachment, each line of text a child
   useEffect(() => {
     if (view !== 'map' || !activeDoc || !selectedNodeId) return;
     const onPaste = (e: ClipboardEvent) => {
-      if (editingNodeId !== null) return;
+      if (editingNodeId !== null || dialogOpen || shortcutsOpen || contextMenu) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -1000,14 +1030,29 @@ export function App(): React.ReactElement {
               blob,
               'Bild aus Zwischenablage eingefügt',
             );
-            break;
+            return;
           }
         }
+      }
+      const text = e.clipboardData?.getData('text/plain');
+      if (text) {
+        e.preventDefault();
+        handlePasteText(selectedNodeId, text);
       }
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
-  }, [activeDoc, editingNodeId, handleUploadImageFile, selectedNodeId, view]);
+  }, [
+    activeDoc,
+    contextMenu,
+    dialogOpen,
+    editingNodeId,
+    handlePasteText,
+    handleUploadImageFile,
+    selectedNodeId,
+    shortcutsOpen,
+    view,
+  ]);
 
   // Global Cmd/Ctrl+K shortcut for global search from any view
   useEffect(() => {
@@ -1076,15 +1121,7 @@ export function App(): React.ReactElement {
       if (
         inInput ||
         editingNodeId !== null ||
-        session.conflictDialogOpen ||
-        saveProblemOpen ||
-        editingCrossLink ||
-        sketchState !== null ||
-        paperlessNodeId !== null ||
-        globalSearchOpen ||
-        importExportOpen ||
-        historyOpen ||
-        lightboxState !== null
+        dialogOpen
       ) {
         return;
       }
@@ -1103,6 +1140,7 @@ export function App(): React.ReactElement {
         } else if (searchOpen) {
           e.preventDefault();
           setSearchOpen(false);
+          setSearchQuery('');
         } else if (shortcutsOpen) {
           e.preventDefault();
           setShortcutsOpen(false);
@@ -1114,6 +1152,9 @@ export function App(): React.ReactElement {
         }
         return;
       }
+
+      // Typing must not change the node behind the help or a menu
+      if (shortcutsOpen || contextMenu) return;
 
       // A button of the outline reached with the keyboard keeps its own keys
       if (inOutline && target?.closest('button') && (e.key === 'Enter' || e.key === ' ')) return;
@@ -1154,13 +1195,24 @@ export function App(): React.ReactElement {
       }
 
       // Node-dependent shortcuts
-      if (!selectedNodeId) {
-        if (e.key === 'Tab' || e.key === 'Enter') {
+      if (!selectedNodeId || !activeDoc.nodes[selectedNodeId]) {
+        // The first key only brings the last selection back, it never changes anything
+        const selects = ['Tab', 'Enter', 'F2'].includes(e.key) || /^Arrow|^.$/u.test(e.key);
+        if (selects && !mod && !e.altKey) {
           e.preventDefault();
-          setSelectedNodeId(activeDoc.rootId);
+          const last = lastSelectedIdRef.current;
+          const nodeId = visibleNode(activeDoc, last && activeDoc.nodes[last] ? last : activeDoc.rootId);
+          setSelectedNodeId(nodeId);
+          canvasRef.current?.panToNode(nodeId);
         }
         return;
       }
+
+      // The node may have been scrolled out of view since it was selected
+      const startEditing = (char?: string) => {
+        handleStartEditing(selectedNodeId, char);
+        canvasRef.current?.panToNode(selectedNodeId);
+      };
 
       if (e.key === 'Tab') {
         e.preventDefault();
@@ -1188,7 +1240,7 @@ export function App(): React.ReactElement {
 
       if (e.key === 'F2') {
         e.preventDefault();
-        handleStartEditing(selectedNodeId);
+        startEditing();
         return;
       }
 
@@ -1270,7 +1322,7 @@ export function App(): React.ReactElement {
       // Printable character starts editing and replaces text (DESIGN.md §6.4)
       if (!mod && !e.altKey && e.key.length === 1 && !e.ctrlKey) {
         e.preventDefault();
-        handleStartEditing(selectedNodeId, e.key);
+        startEditing(e.key);
       }
     };
 
@@ -1280,6 +1332,7 @@ export function App(): React.ReactElement {
       if (nodeId) {
         e.preventDefault();
         handleStartEditing(nodeId);
+        canvasRef.current?.panToNode(nodeId);
       }
     };
 
@@ -1297,10 +1350,9 @@ export function App(): React.ReactElement {
     activeDoc,
     connectFromId,
     contextMenu,
+    dialogOpen,
     dismissToast,
-    editingCrossLink,
     editingNodeId,
-    globalSearchOpen,
     handleAddChild,
     handleAddSibling,
     handleCreateMap,
@@ -1311,15 +1363,10 @@ export function App(): React.ReactElement {
     handleStartConnect,
     handleStartEditing,
     handleUndo,
-    historyOpen,
-    importExportOpen,
-    lightboxState,
-    paperlessNodeId,
     searchOpen,
     selectedNodeId,
     session,
     shortcutsOpen,
-    sketchState,
     view,
     viewMode,
   ]);

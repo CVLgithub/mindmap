@@ -3,6 +3,7 @@ import { needsDecision, type SaveStatus } from '../state/mapSaver';
 import { SAVE_STATUS_LABEL, saveStatusHint } from '../state/saveStatusText';
 import type { ThemePreference } from '../state/storage';
 import { softDisabled } from '../utils/softDisabled';
+import { closeOnClickOrEscape } from '../utils/closeMenu';
 import { formatZoomPercent } from '../utils/format';
 import {
   IconChevronLeft,
@@ -155,13 +156,11 @@ export function Topbar({
 
   useEffect(() => {
     if (!zoomMenuOpen && !themeMenuOpen && !desktopMoreOpen) return;
-    const onDocClick = () => {
+    return closeOnClickOrEscape(() => {
       setZoomMenuOpen(false);
       setThemeMenuOpen(false);
       setDesktopMoreOpen(false);
-    };
-    window.addEventListener('click', onDocClick);
-    return () => window.removeEventListener('click', onDocClick);
+    });
   }, [zoomMenuOpen, themeMenuOpen, desktopMoreOpen]);
 
   const commitTitle = () => {

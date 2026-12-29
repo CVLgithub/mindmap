@@ -678,6 +678,7 @@ Glaszahl Desktop: Seitenleiste + Topbar (beide Kapseln = 1 Gruppe) + Kontextleis
 | In dieser Mindmap suchen | ⌘F |
 | Neue Mindmap / Schnellnotiz | ⌥⌘N / ⇧⌥⌘N (⌘N gehört im Browser dem Browser) |
 | Seitenleiste / Inspektor | ⌥⌘S / ⌥⌘I |
+| Text als Knoten einfügen | ⌘V auf gewähltem Knoten |
 | Tastenkürzel zeigen | ? |
 
 **Schreibfluss** (Canvas und Gliederung gleich, wo nicht anders genannt):
@@ -690,6 +691,10 @@ Glaszahl Desktop: Seitenleiste + Topbar (beide Kapseln = 1 Gruppe) + Kontextleis
 - Gliederung im Editor: ↵ übernimmt und legt die nächste Zeile an. Tab / ⇧Tab rückt ein / aus, der Editor bleibt dabei offen; beim ersten Kind legt Tab ein Kind an.
 
 **Suche und Sprünge:** ⌘F durchsucht alle Knoten in Baumreihenfolge, auch in eingeklappten Ästen. Beim Anspringen (⌘F, ⌘K, Öffnen mit Ziel) klappen die Äste darüber auf; das ist kein Undo-Schritt. Der Knoten wird gewählt und ins Bild geholt. Ein Zoom unter 75 % steigt dabei auf 75 %, sonst bleibt er. Beim Tippen in der Suche springt die Karte erst nach 250 ms Pause.
+
+**Einfügen von Text:** Jede Zeile wird ein Kind des gewählten Knotens, Einrückung ergibt Ebenen. Listenzeichen („-“, „•“, „1.“) am Zeilenanfang entfallen, „[ ]“ und „[x]“ werden Checkboxen. Ein Undo-Schritt, höchstens 500 Zeilen.
+
+**Ohne Auswahl** holt die erste Taste (Pfeile, Tab, ↵, F2, ein Zeichen) nur den zuletzt gewählten Knoten zurück und ändert nichts. Beginnt das Bearbeiten per Taste, kommt der Knoten ins Bild. Bei offener Tastenhilfe oder offenem Menü wirkt nur Esc; Esc schließt Menüs und behält die Auswahl.
 
 **Strg + Mausrad:** Eine Raste zoomt um etwa ein Fünftel, nie mehr. Zwei-Finger-Zoom am Trackpad bleibt stufenlos.
 

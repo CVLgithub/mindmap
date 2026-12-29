@@ -44,6 +44,7 @@ import { MapSaver, type ConflictState, type SaveState, type SaveStatus } from '.
 import { applyNodeText, type OpenEdit } from './nodeText';
 import { expandAncestors, nodeAfterDelete } from './treeSelection';
 import { formatDayMonth, pickNextBranchColor } from '../utils/format';
+import { insertPastedLines, type PastedLine } from '../utils/pasteText';
 
 export type { ConflictState, SaveStatus } from './mapSaver';
 
@@ -393,6 +394,14 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
       return createdId;
     },
     [commitChange, trackNewNode],
+  );
+
+  /** Adds pasted text as nodes, in one undo step. */
+  const addPastedNodes = useCallback(
+    (parentId: string, lines: PastedLine[]) => {
+      commitChange((current) => insertPastedLines(current, parentId, lines, pickNextBranchColor));
+    },
+    [commitChange],
   );
 
   const writeNodeText = useCallback(
@@ -820,6 +829,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     applyMeasuredSizes,
     addChildNode,
     addSiblingNode,
+    addPastedNodes,
     saveNodeDraft,
     commitNodeText,
     renameMapTitle,

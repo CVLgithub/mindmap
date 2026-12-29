@@ -144,6 +144,7 @@ export function ShortcutsDialog({
     { label: 'Suchen', keys: [mod, 'F'] },
     { label: 'Seitenleiste / Inspektor', keys: [alt, mod, 'S / I'] },
     { label: 'Neue Mindmap', keys: [alt, mod, 'N'] },
+    { label: 'Text als Knoten einfügen', keys: [mod, 'V'] },
     { label: 'Tastenkürzel', keys: ['?'] },
   ];
 

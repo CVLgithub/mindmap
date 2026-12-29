@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import type { MindmapNode, NodeColorId } from '@mindmap/core';
 import { BRANCH_COLORS, getBranchDotVar } from '../utils/format';
+import { closeOnClickOrEscape } from '../utils/closeMenu';
 import { softDisabled } from '../utils/softDisabled';
 import {
   IconAddChild,
@@ -67,9 +68,7 @@ export function DesktopContextBar({
 
   useEffect(() => {
     if (!colorOpen) return;
-    const close = () => setColorOpen(false);
-    window.addEventListener('click', close);
-    return () => window.removeEventListener('click', close);
+    return closeOnClickOrEscape(() => setColorOpen(false));
   }, [colorOpen]);
 
   const none = node === null;
@@ -270,16 +269,7 @@ export function NodeContextMenu({
   onDelete,
 }: NodeContextMenuProps): React.ReactElement {
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    const onClick = () => onClose();
-    window.addEventListener('keydown', onKey);
-    window.addEventListener('click', onClick);
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      window.removeEventListener('click', onClick);
-    };
+    return closeOnClickOrEscape(onClose);
   }, [onClose]);
 
   // Clamp position inside viewport
