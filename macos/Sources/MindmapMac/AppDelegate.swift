@@ -135,6 +135,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         addItem(to: editMenu, title: "Bild aus Zwischenablage anhängen", action: #selector(menuPasteImage), key: "V", modifiers: [.command, .shift])
         editMenu.addItem(withTitle: "Alles auswählen", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editMenu.addItem(.separator())
+        addItem(to: editMenu, title: "In dieser Mindmap suchen…", action: #selector(menuFindInMap), key: "f")
+        addItem(to: editMenu, title: "Weitersuchen", action: #selector(menuFindNext), key: "g")
+        addItem(to: editMenu, title: "Vorheriges Ergebnis", action: #selector(menuFindPrevious), key: "G", modifiers: [.command, .shift])
         addItem(to: editMenu, title: "Alle Mindmaps durchsuchen…", action: #selector(menuGlobalSearch), key: "k")
         editItem.submenu = editMenu
         mainMenu.addItem(editItem)
@@ -213,6 +216,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private static let mapActions: Set<Selector> = [
         #selector(AppDelegate.menuExportMarkdown), #selector(AppDelegate.menuExportFreeplane), #selector(AppDelegate.menuExportPNG),
         #selector(AppDelegate.menuExportPDF), #selector(AppDelegate.menuShowHistory), #selector(AppDelegate.menuPasteImage),
+        #selector(AppDelegate.menuFindInMap), #selector(AppDelegate.menuFindNext), #selector(AppDelegate.menuFindPrevious),
         #selector(AppDelegate.menuAddChild), #selector(AppDelegate.menuAddSibling), #selector(AppDelegate.menuEditNode), #selector(AppDelegate.menuToggleDone),
         #selector(AppDelegate.menuToggleCollapse), #selector(AppDelegate.menuStartCrossLink), #selector(AppDelegate.menuAttachImage),
         #selector(AppDelegate.menuDrawSketch), #selector(AppDelegate.menuLinkPaperless), #selector(AppDelegate.menuDeleteNode),
@@ -238,6 +242,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc private func menuUndo() { mainWindowController?.performUndo() }
     @objc private func menuRedo() { mainWindowController?.performRedo() }
     @objc private func menuPasteImage() { mainWindowController?.pasteImageFromClipboard() }
+    @objc private func menuFindInMap() { mainWindowController?.openInMapSearch() }
+    @objc private func menuFindNext() { mainWindowController?.findNextInMap() }
+    @objc private func menuFindPrevious() { mainWindowController?.findPreviousInMap() }
     @objc private func menuGlobalSearch() { mainWindowController?.openGlobalSearch() }
     @objc private func menuAddChild() { mainWindowController?.addChildToSelected() }
     @objc private func menuAddSibling() { mainWindowController?.addSiblingToSelected() }

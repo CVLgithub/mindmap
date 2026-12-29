@@ -598,3 +598,128 @@ final class ToastView: NSView {
         isHovered = false
     }
 }
+
+// MARK: - In-Map Search Bar (⌘F, opaque surface to keep NSVisualEffectView budget <= 5, S5-09)
+
+final class InMapSearchBarView: NSView {
+    let searchBox = PaddedTextFieldBox(placeholder: "In dieser Mindmap suchen…", showSearchIcon: true, isOnGlass: false)
+    private let countLabel = NSTextField(labelWithString: "")
+    private let prevBtn = CustomButton(title: "‹", tooltip: "Vorheriges Ergebnis (⇧⌘G)", style: .glassSubtle, cornerRadius: 8)
+    private let nextBtn = CustomButton(title: "›", tooltip: "Nächstes Ergebnis (⌘G)", style: .glassSubtle, cornerRadius: 8)
+    private let closeBtn = CustomButton(icon: .close, iconSize: 11, tooltip: "Suche schließen (Esc)", style: .glassSubtle, cornerRadius: 8)
+
+    var onQueryChange: ((String) -> Void)?
+    var onNext: (() -> Void)?
+    var onPrevious: (() -> Void)?
+    var onClose: (() -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = 14
+        layer?.cornerCurve = .continuous
+        layer?.borderWidth = 1
+        layer?.shadowOpacity = 0.16
+        layer?.shadowRadius = 10
+        layer?.shadowOffset = CGSize(width: 0, height: -4)
+        isHidden = true
+
+        searchBox.onChange = { [weak self] q in self?.onQueryChange?(q) }
+        searchBox.onReturn = { [weak self] in
+            if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
+                self?.onPrevious?()
+            } else {
+                self?.onNext?()
+            }
+        }
+        searchBox.onEscape = { [weak self] in self?.onClose?() }
+        searchBox.translatesAutoresizingMaskIntoConstraints = false
+
+        countLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
+        countLabel.alignment = .right
+        countLabel.isSelectable = false
+        countLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        countLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        prevBtn.fixedSize = NSSize(width: 24, height: 24)
+        prevBtn.onClick = { [weak self] in self?.onPrevious?() }
+        prevBtn.translatesAutoresizingMaskIntoConstraints = false
+
+        nextBtn.fixedSize = NSSize(width: 24, height: 24)
+        nextBtn.onClick = { [weak self] in self?.onNext?() }
+        nextBtn.translatesAutoresizingMaskIntoConstraints = false
+
+        closeBtn.fixedSize = NSSize(width: 24, height: 24)
+        closeBtn.onClick = { [weak self] in self?.onClose?() }
+        closeBtn.translatesAutoresizingMaskIntoConstraints = false
+
+        for view in [searchBox, countLabel, prevBtn, nextBtn, closeBtn] {
+            addSubview(view)
+        }
+
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 42),
+            widthAnchor.constraint(equalToConstant: 340),
+
+            searchBox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            searchBox.centerYAnchor.constraint(equalTo: centerYAnchor),
+            searchBox.heightAnchor.constraint(equalToConstant: 30),
+
+            countLabel.leadingAnchor.constraint(equalTo: searchBox.trailingAnchor, constant: 8),
+            countLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            countLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 54),
+
+            prevBtn.leadingAnchor.constraint(equalTo: countLabel.trailingAnchor, constant: 6),
+            prevBtn.centerYAnchor.constraint(equalTo: centerYAnchor),
+            prevBtn.widthAnchor.constraint(equalToConstant: 24),
+            prevBtn.heightAnchor.constraint(equalToConstant: 24),
+
+            nextBtn.leadingAnchor.constraint(equalTo: prevBtn.trailingAnchor, constant: 2),
+            nextBtn.centerYAnchor.constraint(equalTo: centerYAnchor),
+            nextBtn.widthAnchor.constraint(equalToConstant: 24),
+            nextBtn.heightAnchor.constraint(equalToConstant: 24),
+
+            closeBtn.leadingAnchor.constraint(equalTo: nextBtn.trailingAnchor, constant: 2),
+            closeBtn.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            closeBtn.centerYAnchor.constraint(equalTo: centerYAnchor),
+            closeBtn.widthAnchor.constraint(equalToConstant: 24),
+            closeBtn.heightAnchor.constraint(equalToConstant: 24)
+        ])
+
+        applyColors()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
+
+    func updateCount(currentIndex: Int, total: Int, hasQuery: Bool) {
+        if !hasQuery {
+            countLabel.stringValue = ""
+        } else if total == 0 {
+            countLabel.stringValue = "0 Treffer"
+        } else {
+            countLabel.stringValue = "\(currentIndex + 1) von \(total)"
+        }
+        prevBtn.isEnabled = total > 0
+        nextBtn.isEnabled = total > 0
+    }
+
+    func focusField() {
+        window?.makeFirstResponder(searchBox.textField)
+        searchBox.textField.currentEditor()?.selectAll(nil)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyColors()
+    }
+
+    private func applyColors() {
+        let isDark = MindmapTheme.isDark(effectiveAppearance)
+        let palette = MindmapTheme.palette(for: effectiveAppearance)
+        layer?.backgroundColor = GlassKind.bar.solid(isDark: isDark).cgColor
+        layer?.borderColor = palette.borderMedium.cgColor
+        layer?.shadowColor = NSColor.black.cgColor
+        countLabel.textColor = palette.textSecondary.nsColor
+        searchBox.applyColors()
+    }
+}

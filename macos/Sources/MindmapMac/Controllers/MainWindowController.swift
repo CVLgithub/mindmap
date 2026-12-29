@@ -30,7 +30,13 @@ final class MainWindowController: NSWindowController,
     private let inspectorView = InspectorView()
     private let bottomToolbar = FloatingToolbarView()
     private let toastView = ToastView()
+    private let inMapSearchBar = InMapSearchBarView()
     private let placeholderView = MapPlaceholderView()
+
+    // In-map search state (⌘F, S5-09)
+    private var inMapSearchMatches: [String] = []
+    private var inMapSearchIndex: Int = 0
+    private var inMapSearchDebounce: DispatchWorkItem?
 
     // Leading topbar controls
     private let sidebarToggleButton: CustomButton
@@ -160,6 +166,12 @@ final class MainWindowController: NSWindowController,
         bottomToolbar.delegate = self
         bottomToolbar.translatesAutoresizingMaskIntoConstraints = false
 
+        inMapSearchBar.translatesAutoresizingMaskIntoConstraints = false
+        inMapSearchBar.onQueryChange = { [weak self] q in self?.handleInMapSearchQueryChanged(q) }
+        inMapSearchBar.onNext = { [weak self] in self?.findNextInMap() }
+        inMapSearchBar.onPrevious = { [weak self] in self?.findPreviousInMap() }
+        inMapSearchBar.onClose = { [weak self] in self?.closeInMapSearch() }
+
         topbarBackdrop.translatesAutoresizingMaskIntoConstraints = false
         leadingCapsule.translatesAutoresizingMaskIntoConstraints = false
         trailingCapsule.translatesAutoresizingMaskIntoConstraints = false
@@ -179,6 +191,7 @@ final class MainWindowController: NSWindowController,
         root.addSubview(trailingCapsule)
         root.addSubview(bottomToolbar)
         root.addSubview(inspectorView)
+        root.addSubview(inMapSearchBar)
         root.addSubview(toastView)
 
         setupLeadingCapsule()
@@ -265,6 +278,9 @@ final class MainWindowController: NSWindowController,
             inspectorView.topAnchor.constraint(equalTo: trailingCapsule.bottomAnchor, constant: gap),
             inspectorView.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -64),
             inspectorView.widthAnchor.constraint(equalToConstant: DesignMetrics.inspectorWidth),
+
+            inMapSearchBar.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -gap),
+            inMapSearchBar.topAnchor.constraint(equalTo: trailingCapsule.bottomAnchor, constant: 8),
 
             toastView.centerXAnchor.constraint(equalTo: bottomToolbar.centerXAnchor),
             toastView.bottomAnchor.constraint(equalTo: bottomToolbar.topAnchor, constant: -10)
@@ -353,10 +369,12 @@ final class MainWindowController: NSWindowController,
             // The buttons always mean the map. Text that is still open becomes the last step.
             self?.commitPendingEdits()
             self?.state.undo()
+            self?.revealSelectedNodeIfNeeded()
         }
         redoButton.onClick = { [weak self] in
             self?.commitPendingEdits()
             self?.state.redo()
+            self?.revealSelectedNodeIfNeeded()
         }
         themeButton.onClick = { [weak self] in self?.showThemeMenu() }
         helpButton.onClick = { [weak self] in self?.showShortcutsHelp() }
@@ -538,7 +556,7 @@ final class MainWindowController: NSWindowController,
             button.isEnabled = isMapOpen
         }
         updatePlaceholder()
-        if isMapOpen, doc.id != fittedMapId { fitCanvasToVisibleArea() }
+        if isMapOpen, doc.id != fittedMapId { canvasView.applyInitialView(insets: visibleCanvasInsets()) }
         fittedMapId = isMapOpen ? doc.id : nil
 
         undoButton.isEnabled = state.history.canUndo
@@ -619,10 +637,10 @@ final class MainWindowController: NSWindowController,
         window?.makeFirstResponder(displayMode == .mindmap ? canvasView : outlineView)
     }
 
-    /// True while the keyboard is in a text of the open map, not in the search of the sidebar.
+    /// True while the keyboard is in a text of the open map, not in the search of the sidebar or ⌘F bar.
     private var isEditingMapText: Bool {
         guard let editor = window?.firstResponder as? NSTextView, editor.isEditable else { return false }
-        return !editor.isDescendant(of: sidebarView)
+        return !editor.isDescendant(of: sidebarView) && !editor.isDescendant(of: inMapSearchBar)
     }
 
     // MARK: - Quitting
@@ -746,6 +764,7 @@ final class MainWindowController: NSWindowController,
         syncAllViews()
         // Otherwise the hidden canvas could keep the keyboard and delete nodes with Backspace.
         window?.makeFirstResponder(mode == .mindmap ? canvasView : outlineView)
+        revealSelectedNodeIfNeeded()
     }
 
     @objc func toggleDisplayMode() {
@@ -780,28 +799,46 @@ final class MainWindowController: NSWindowController,
         if let sketch = activeSketchSheet { return sketch.undo() }
         if inEditedText({ if $0.canUndo { $0.undo() } }) { return }
         // Never change the map behind a dialog.
-        if window?.attachedSheet == nil { state.undo() }
+        if window?.attachedSheet == nil {
+            state.undo()
+            revealSelectedNodeIfNeeded()
+        }
     }
 
     @objc func performRedo() {
         if let sketch = activeSketchSheet { return sketch.redo() }
         if inEditedText({ if $0.canRedo { $0.redo() } }) { return }
-        if window?.attachedSheet == nil { state.redo() }
+        if window?.attachedSheet == nil {
+            state.redo()
+            revealSelectedNodeIfNeeded()
+        }
     }
 
     @objc func addChildToSelected() {
         commitPendingEdits()
         guard let target = state.selectedNodeId ?? Optional(state.currentDocument.rootId) else { return }
-        if let newId = state.addChild(to: target), displayMode == .mindmap {
-            canvasView.beginInlineEditing(nodeId: newId)
+        if let newId = state.addChild(to: target) {
+            if displayMode == .mindmap {
+                canvasView.reveal(nodeId: newId, insets: visibleCanvasInsets())
+                canvasView.beginInlineEditing(nodeId: newId)
+                canvasView.reveal(nodeId: newId, insets: visibleCanvasInsets())
+            } else {
+                outlineView.beginEditing(nodeId: newId)
+            }
         }
     }
 
     @objc func addSiblingToSelected() {
         commitPendingEdits()
         guard let target = state.selectedNodeId else { return }
-        if let newId = state.addSibling(of: target), displayMode == .mindmap {
-            canvasView.beginInlineEditing(nodeId: newId)
+        if let newId = state.addSibling(of: target) {
+            if displayMode == .mindmap {
+                canvasView.reveal(nodeId: newId, insets: visibleCanvasInsets())
+                canvasView.beginInlineEditing(nodeId: newId)
+                canvasView.reveal(nodeId: newId, insets: visibleCanvasInsets())
+            } else {
+                outlineView.beginEditing(nodeId: newId)
+            }
         }
     }
 
@@ -812,8 +849,88 @@ final class MainWindowController: NSWindowController,
     }
 
     @objc func editSelectedNode() {
-        guard let target = state.selectedNodeId, displayMode == .mindmap else { return }
-        canvasView.beginInlineEditing(nodeId: target)
+        guard let target = state.selectedNodeId else { return }
+        if displayMode == .mindmap {
+            canvasView.reveal(nodeId: target, insets: visibleCanvasInsets())
+            canvasView.beginInlineEditing(nodeId: target)
+        } else {
+            outlineView.beginEditing(nodeId: target)
+        }
+    }
+
+    // MARK: - Reveal & In-Map Search (⌘F, S5-09)
+
+    func revealSelectedNodeIfNeeded(minZoom: CGFloat = 0) {
+        guard let sel = state.selectedNodeId else { return }
+        if displayMode == .mindmap {
+            canvasView.reveal(nodeId: sel, insets: visibleCanvasInsets(), minZoom: minZoom)
+        } else {
+            outlineView.scrollToSelectedRow()
+        }
+    }
+
+    func jumpToNode(_ nodeId: String, minZoom: CGFloat = CGFloat(CameraMath.jumpMinZoom)) {
+        guard state.revealAndSelectNode(nodeId) else { return }
+        if displayMode == .mindmap {
+            canvasView.reveal(nodeId: nodeId, insets: visibleCanvasInsets(), minZoom: minZoom)
+        } else {
+            outlineView.scrollToSelectedRow()
+        }
+    }
+
+    @objc func openInMapSearch() {
+        guard state.isMapOpen else { return }
+        commitPendingEdits()
+        inMapSearchBar.isHidden = false
+        updateInMapSearchResults(jump: false)
+        inMapSearchBar.focusField()
+    }
+
+    @objc func closeInMapSearch() {
+        inMapSearchDebounce?.cancel()
+        inMapSearchBar.isHidden = true
+        window?.makeFirstResponder(displayMode == .mindmap ? canvasView : outlineView)
+    }
+
+    private func handleInMapSearchQueryChanged(_ query: String) {
+        inMapSearchDebounce?.cancel()
+        updateInMapSearchResults(jump: false)
+        guard !inMapSearchMatches.isEmpty else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, !self.inMapSearchMatches.isEmpty else { return }
+            self.jumpToNode(self.inMapSearchMatches[self.inMapSearchIndex])
+        }
+        inMapSearchDebounce = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+    }
+
+    private func updateInMapSearchResults(jump: Bool) {
+        let q = inMapSearchBar.searchBox.stringValue
+        let trimmed = q.trimmingCharacters(in: .whitespacesAndNewlines)
+        inMapSearchMatches = MindmapOperations.searchNodes(in: state.currentDocument, query: trimmed)
+        inMapSearchIndex = 0
+        inMapSearchBar.updateCount(currentIndex: 0, total: inMapSearchMatches.count, hasQuery: !trimmed.isEmpty)
+        if jump, let first = inMapSearchMatches.first {
+            jumpToNode(first)
+        }
+    }
+
+    @objc func findNextInMap() {
+        inMapSearchDebounce?.cancel()
+        if inMapSearchBar.isHidden { openInMapSearch(); return }
+        guard !inMapSearchMatches.isEmpty else { return }
+        inMapSearchIndex = (inMapSearchIndex + 1) % inMapSearchMatches.count
+        inMapSearchBar.updateCount(currentIndex: inMapSearchIndex, total: inMapSearchMatches.count, hasQuery: true)
+        jumpToNode(inMapSearchMatches[inMapSearchIndex])
+    }
+
+    @objc func findPreviousInMap() {
+        inMapSearchDebounce?.cancel()
+        if inMapSearchBar.isHidden { openInMapSearch(); return }
+        guard !inMapSearchMatches.isEmpty else { return }
+        inMapSearchIndex = (inMapSearchIndex - 1 + inMapSearchMatches.count) % inMapSearchMatches.count
+        inMapSearchBar.updateCount(currentIndex: inMapSearchIndex, total: inMapSearchMatches.count, hasQuery: true)
+        jumpToNode(inMapSearchMatches[inMapSearchIndex])
     }
 
     @objc func toggleSelectedTaskChecked() {
@@ -850,6 +967,7 @@ final class MainWindowController: NSWindowController,
         inspectorToggleButton.isActive = isInspectorVisible
         updateOutlineIfVisible()
         window?.contentView?.layoutSubtreeIfNeeded()
+        if isInspectorVisible { revealSelectedNodeIfNeeded() }
     }
 
     @objc func toggleGlassEffect() {
@@ -1002,7 +1120,15 @@ final class MainWindowController: NSWindowController,
         let sheet = GlobalSearchSheetController(state: state) { [weak self] hit in
             self?.activeGlobalSearchSheet = nil
             guard let self = self, let hit = hit else { return }
-            self.state.openMap(id: hit.mapId, selecting: hit.nodeId)
+            let sameMap = self.state.isMapOpen && self.state.currentDocument.id == hit.mapId
+            self.state.openMap(id: hit.mapId, selecting: hit.nodeId) { [weak self] in
+                guard let self = self else { return }
+                if sameMap {
+                    self.jumpToNode(hit.nodeId, minZoom: CGFloat(CameraMath.jumpMinZoom))
+                } else {
+                    self.jumpToNode(hit.nodeId, minZoom: CGFloat(CameraMath.jumpMinZoom))
+                }
+            }
         }
         activeGlobalSearchSheet = sheet
         sheet.present(from: win)
@@ -1423,13 +1549,22 @@ final class MainWindowController: NSWindowController,
 
     // MARK: - OutlineViewDelegate
 
-    func outlineDidSelectNode(_ nodeId: String) { state.selectNode(nodeId) }
+    func outlineDidSelectNode(_ nodeId: String?) { state.selectNode(nodeId) }
     func outlineDidRenameNode(_ nodeId: String, text: String) { state.renameNode(nodeId, text: text) }
+    func outlineDidDiscardEmptyFreshNode(_ nodeId: String) { state.discardFreshEmptyNode(nodeId) }
+    func outlineIsFreshEmptyNode(_ nodeId: String) -> Bool { state.isFreshEmptyNode(nodeId) }
+    func outlineDidRejectEmptyRename() { toastView.show(message: "Leerer Text nicht übernommen") }
+    func outlineLastSelectedNodeId() -> String? { state.lastSelectedNodeId }
     func outlineDidToggleTaskChecked(_ nodeId: String) { state.toggleTaskChecked(nodeId) }
     func outlineDidToggleCollapse(_ nodeId: String) { state.toggleCollapse(nodeId) }
-    func outlineDidAddChild(parentId: String) { _ = state.addChild(to: parentId) }
-    func outlineDidAddSibling(siblingId: String) { _ = state.addSibling(of: siblingId) }
+    func outlineDidSetCollapsed(_ nodeId: String, collapsed: Bool) { state.setCollapsed(nodeId, collapsed: collapsed) }
+    func outlineDidSetColor(_ nodeId: String, color: NodeColorId?) { state.setNodeColor(nodeId, color: color) }
+    func outlineDidAddChild(parentId: String) -> String? { state.addChild(to: parentId) }
+    func outlineDidAddSibling(siblingId: String, before: Bool) -> String? { state.addSibling(of: siblingId, before: before) }
+    func outlineDidIndentNode(_ nodeId: String) -> Bool { state.indentNode(nodeId) }
+    func outlineDidOutdentNode(_ nodeId: String) -> Bool { state.outdentNode(nodeId) }
     func outlineDidDeleteNode(_ nodeId: String) { state.deleteNode(nodeId) }
+    func outlineDidRequestShortcutsHelp() { showShortcutsHelp() }
 
     // MARK: - SidebarViewDelegate
 

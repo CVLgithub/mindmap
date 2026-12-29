@@ -777,6 +777,23 @@ final class AppState {
         notifyChange()
     }
 
+    /// Expands collapsed ancestors of `nodeId` so a search hit or link target becomes visible,
+    /// without adding an undo step (DESIGN.md §6.4, S5-09).
+    @discardableResult
+    func revealAndSelectNode(_ nodeId: String) -> Bool {
+        guard currentDocument.nodes[nodeId] != nil else { return false }
+        let expanded = MindmapOperations.expandAncestors(of: nodeId, in: currentDocument)
+        if expanded.didExpand {
+            currentDocument = expanded.document
+            history.replaceCurrent(expanded.document)
+            saveCurrentDocument()
+        }
+        selectedNodeId = nodeId
+        lastSelectedNodeId = nodeId
+        notifyChange()
+        return true
+    }
+
     private func selectIfPresent(_ nodeId: String?) {
         if let nodeId = nodeId, currentDocument.nodes[nodeId] != nil {
             selectedNodeId = nodeId
@@ -939,6 +956,22 @@ final class AppState {
             return false
         }
         applyDocumentEdit(next, select: nodeId, actionName: "Verschieben")
+        return true
+    }
+
+    @discardableResult
+    func indentNode(_ nodeId: String) -> Bool {
+        freshlyCreatedNodeId = nil
+        guard let next = MindmapOperations.indentNode(in: currentDocument, nodeId: nodeId) else { return false }
+        applyDocumentEdit(next, select: nodeId, actionName: "Einrücken")
+        return true
+    }
+
+    @discardableResult
+    func outdentNode(_ nodeId: String) -> Bool {
+        freshlyCreatedNodeId = nil
+        guard let next = MindmapOperations.outdentNode(in: currentDocument, nodeId: nodeId) else { return false }
+        applyDocumentEdit(next, select: nodeId, actionName: "Ausrücken")
         return true
     }
 
