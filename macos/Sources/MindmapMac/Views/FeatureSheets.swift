@@ -479,7 +479,7 @@ final class HistorySheetController: NSWindowController {
     private let statusLabel = NSTextField(labelWithString: "Verlauf wird geladen…")
     private let scrollView = OverlayScrollView()
     private let docView = FlippedDocumentView()
-    private let previewContainer = NSView()
+    private let previewContainer = DynamicSurfaceCardView(cornerRadius: 12)
     private let previewHeadLabel = NSTextField(labelWithString: "")
     private let missingCountLabel = NSTextField(labelWithString: "")
     private var previewView: TreePreviewView?
@@ -516,7 +516,6 @@ final class HistorySheetController: NSWindowController {
         let surface = CustomDialogSurface(frame: NSRect(x: 0, y: 0, width: 760, height: 500))
         panel.contentView = surface
         let content = surface.contentView
-        let palette = MindmapTheme.palette(for: content.effectiveAppearance)
 
         let title = NSTextField(labelWithString: "Verlauf · \(state.currentDocument.title)")
         title.font = NSFont.systemFont(ofSize: 17, weight: .bold)
@@ -539,11 +538,6 @@ final class HistorySheetController: NSWindowController {
         scrollView.onResize = { [weak self] in self?.layoutRows() }
         scrollView.translatesAutoresizingMaskIntoConstraints = false
 
-        previewContainer.wantsLayer = true
-        previewContainer.layer?.cornerRadius = 12
-        previewContainer.layer?.backgroundColor = palette.surface.cgColor
-        previewContainer.layer?.borderWidth = 1
-        previewContainer.layer?.borderColor = palette.borderSubtle.cgColor
         previewContainer.translatesAutoresizingMaskIntoConstraints = false
 
         previewHeadLabel.font = NSFont.systemFont(ofSize: 12, weight: .semibold)

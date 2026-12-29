@@ -376,13 +376,8 @@ final class ConflictSheetController: NSWindowController {
         other: MindmapDocument,
         palette: MindmapPalette
     ) -> NSView {
-        let card = NSView()
-        card.wantsLayer = true
-        card.layer?.cornerRadius = 14
+        let card = DynamicSurfaceCardView(cornerRadius: 14)
         card.layer?.cornerCurve = .continuous
-        card.layer?.backgroundColor = palette.surface.cgColor
-        card.layer?.borderWidth = 1
-        card.layer?.borderColor = palette.borderSubtle.cgColor
         card.translatesAutoresizingMaskIntoConstraints = false
 
         let title = NSTextField(labelWithString: heading)
@@ -1074,7 +1069,7 @@ final class TrashPreviewSheetController: NSWindowController {
     private let onDelete: () -> Void
     private let onDismiss: () -> Void
 
-    private let previewContainer = NSView()
+    private let previewContainer = DynamicSurfaceCardView(cornerRadius: 12)
     private let statusLabel = NSTextField(wrappingLabelWithString: "Vorschau wird geladen…")
     private var previewView: TreePreviewView?
 
@@ -1122,8 +1117,6 @@ final class TrashPreviewSheetController: NSWindowController {
         subtitleLabel.isSelectable = false
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        previewContainer.wantsLayer = true
-        previewContainer.layer?.cornerRadius = 12
         previewContainer.layer?.masksToBounds = true
         previewContainer.translatesAutoresizingMaskIntoConstraints = false
 

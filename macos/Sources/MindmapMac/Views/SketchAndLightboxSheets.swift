@@ -391,11 +391,10 @@ final class SketchSheetController: NSWindowController {
         let surface = CustomDialogSurface(frame: NSRect(origin: .zero, size: Self.panelSize))
         panel.contentView = surface
         let content = surface.contentView
-        let palette = MindmapTheme.palette(for: content.effectiveAppearance)
 
         let title = NSTextField(labelWithString: "Skizze zeichnen")
         title.font = NSFont.systemFont(ofSize: 17, weight: .bold)
-        title.textColor = palette.textOnGlass.nsColor
+        title.textColor = MindmapTheme.textOnGlass
         title.isSelectable = false
         title.translatesAutoresizingMaskIntoConstraints = false
 
@@ -629,65 +628,120 @@ private final class SketchColorDot: NSView {
     }
 }
 
-// MARK: - Attachment Lightbox Sheet (CustomDialogPanel)
+// MARK: - Attachment Lightbox Sheet (CustomDialogPanel, dynamic size, SVG & multi-image nav)
 
 final class AttachmentLightboxSheetController: NSWindowController {
     enum Action {
         case close
-        case editSketch
-        case remove
+        case editSketch(NodeAttachment)
+        case remove(NodeAttachment)
     }
 
+    private let attachments: [NodeAttachment]
+    private var currentIndex: Int
+    private let imageProvider: (NodeAttachment) -> NSImage?
+    private let browserURLProvider: (NodeAttachment) -> URL?
     private let onAction: (Action) -> Void
 
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let counterLabel = NSTextField(labelWithString: "")
+    private let prevBtn: CustomButton
+    private let nextBtn: CustomButton
+    private let frameBox = DynamicSurfaceCardView(cornerRadius: 12)
+    private let imgView = NSImageView()
+    private let statusLabel = NSTextField(wrappingLabelWithString: "")
+    private let openInBrowserBtn: CustomButton
+    private let editBtn: CustomButton
+    private var observer: NSObjectProtocol?
+
+    private var currentAttachment: NodeAttachment {
+        attachments[max(0, min(currentIndex, attachments.count - 1))]
+    }
+
     init(
-        attachment: NodeAttachment,
-        image: NSImage?,
+        attachments: [NodeAttachment],
+        initialIndex: Int,
+        hostSize: NSSize,
+        imageProvider: @escaping (NodeAttachment) -> NSImage?,
+        browserURLProvider: @escaping (NodeAttachment) -> URL?,
         onAction: @escaping (Action) -> Void
     ) {
+        self.attachments = attachments
+        self.currentIndex = max(0, min(initialIndex, max(0, attachments.count - 1)))
+        self.imageProvider = imageProvider
+        self.browserURLProvider = browserURLProvider
         self.onAction = onAction
-        let panel = CustomDialogPanel(size: NSSize(width: 680, height: 500), title: attachment.alt ?? attachment.filename)
+
+        self.prevBtn = CustomButton(title: "◀", tooltip: "Vorheriges Bild (←)", style: .pillNeutral, cornerRadius: 13)
+        self.nextBtn = CustomButton(title: "▶", tooltip: "Nächstes Bild (→)", style: .pillNeutral, cornerRadius: 13)
+        self.openInBrowserBtn = CustomButton(title: "Im Browser öffnen", style: .pillPrimary, cornerRadius: 16)
+        self.editBtn = CustomButton(icon: .sketch, iconSize: 13, title: "Weiterbearbeiten", style: .pillNeutral, cornerRadius: 17)
+
+        let firstAtt = attachments[self.currentIndex]
+        let firstImg = imageProvider(firstAtt)
+        let panelSize = Self.preferredPanelSize(for: firstImg, attachment: firstAtt, hostSize: hostSize)
+        let panel = CustomDialogPanel(size: panelSize, title: firstAtt.alt ?? firstAtt.filename)
         super.init(window: panel)
+
         panel.onCancel = { [weak self] in self?.finish(.close) }
         panel.onConfirm = { [weak self] in self?.finish(.close) }
+        panel.onLeftArrow = { [weak self] in self?.step(by: -1) }
+        panel.onRightArrow = { [weak self] in self?.step(by: 1) }
 
-        let surface = CustomDialogSurface(frame: NSRect(x: 0, y: 0, width: 680, height: 500))
+        let surface = CustomDialogSurface(frame: NSRect(origin: .zero, size: panelSize))
         panel.contentView = surface
         let content = surface.contentView
-        let palette = MindmapTheme.palette(for: content.effectiveAppearance)
 
-        let title = NSTextField(labelWithString: attachment.alt?.isEmpty == false ? (attachment.alt ?? attachment.filename) : attachment.filename)
-        title.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
-        title.textColor = palette.textOnGlass.nsColor
-        title.lineBreakMode = .byTruncatingMiddle
-        title.yieldToLayout()
-        title.isSelectable = false
-        title.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
+        titleLabel.textColor = MindmapTheme.textOnGlass
+        titleLabel.lineBreakMode = .byTruncatingMiddle
+        titleLabel.yieldToLayout()
+        titleLabel.isSelectable = false
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        let frameBox = NSView()
-        frameBox.wantsLayer = true
-        frameBox.layer?.cornerRadius = 12
-        frameBox.layer?.backgroundColor = palette.surface.cgColor
-        frameBox.layer?.borderWidth = 1
-        frameBox.layer?.borderColor = palette.borderSubtle.cgColor
+        counterLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        counterLabel.textColor = MindmapTheme.textOnGlassSecondary
+        counterLabel.alignment = .right
+        counterLabel.isSelectable = false
+        counterLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        prevBtn.fixedSize = NSSize(width: 28, height: 26)
+        prevBtn.translatesAutoresizingMaskIntoConstraints = false
+        prevBtn.onClick = { [weak self] in self?.step(by: -1) }
+
+        nextBtn.fixedSize = NSSize(width: 28, height: 26)
+        nextBtn.translatesAutoresizingMaskIntoConstraints = false
+        nextBtn.onClick = { [weak self] in self?.step(by: 1) }
+
         frameBox.translatesAutoresizingMaskIntoConstraints = false
 
-        let imgView = NSImageView()
-        imgView.image = image
-        imgView.imageScaling = .scaleProportionallyUpOrDown
-        // A large photo must never stretch the sheet to its own size.
+        // Never enlarge small images beyond 100% (runde-6 kleine Punkte).
+        imgView.imageScaling = .scaleProportionallyDown
         imgView.yieldToLayout()
         imgView.translatesAutoresizingMaskIntoConstraints = false
-        frameBox.addSubview(imgView)
+
+        statusLabel.font = NSFont.systemFont(ofSize: 13)
+        statusLabel.textColor = MindmapTheme.textSecondary
+        statusLabel.alignment = .center
+        statusLabel.isSelectable = false
+        statusLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        openInBrowserBtn.horizontalPadding = 16
+        openInBrowserBtn.translatesAutoresizingMaskIntoConstraints = false
+        openInBrowserBtn.onClick = { [weak self] in self?.openCurrentInBrowser() }
+
+        for sub in [imgView, statusLabel, openInBrowserBtn] {
+            frameBox.addSubview(sub)
+        }
 
         let removeBtn = CustomButton(icon: .trash, iconSize: 13, title: "Entfernen", style: .pillDanger, cornerRadius: 17) { [weak self] in
-            self?.finish(.remove)
+            guard let self = self else { return }
+            self.finish(.remove(self.currentAttachment))
         }
-        let editBtn = CustomButton(icon: .sketch, iconSize: 13, title: "Weiterbearbeiten", style: .pillNeutral, cornerRadius: 17) { [weak self] in
-            self?.finish(.editSketch)
+        editBtn.onClick = { [weak self] in
+            guard let self = self else { return }
+            self.finish(.editSketch(self.currentAttachment))
         }
-        editBtn.isHidden = (attachment.type != .sketch)
-
         let closeBtn = CustomButton(title: "Schließen", style: .pillPrimary, cornerRadius: 17) { [weak self] in
             self?.finish(.close)
         }
@@ -698,24 +752,45 @@ final class AttachmentLightboxSheetController: NSWindowController {
             btn.heightAnchor.constraint(equalToConstant: 34).isActive = true
         }
 
-        for view in [title, frameBox, removeBtn, editBtn, closeBtn] {
+        for view in [titleLabel, prevBtn, counterLabel, nextBtn, frameBox, removeBtn, editBtn, closeBtn] {
             content.addSubview(view)
         }
 
         NSLayoutConstraint.activate([
-            title.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
-            title.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
-            title.topAnchor.constraint(equalTo: content.topAnchor, constant: 20),
+            titleLabel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+            titleLabel.topAnchor.constraint(equalTo: content.topAnchor, constant: 20),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: prevBtn.leadingAnchor, constant: -10),
+
+            nextBtn.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            nextBtn.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+            nextBtn.widthAnchor.constraint(equalToConstant: 28),
+            nextBtn.heightAnchor.constraint(equalToConstant: 26),
+
+            counterLabel.trailingAnchor.constraint(equalTo: nextBtn.leadingAnchor, constant: -6),
+            counterLabel.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+
+            prevBtn.trailingAnchor.constraint(equalTo: counterLabel.leadingAnchor, constant: -6),
+            prevBtn.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+            prevBtn.widthAnchor.constraint(equalToConstant: 28),
+            prevBtn.heightAnchor.constraint(equalToConstant: 26),
 
             frameBox.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
             frameBox.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
-            frameBox.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 12),
+            frameBox.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 12),
             frameBox.bottomAnchor.constraint(equalTo: closeBtn.topAnchor, constant: -16),
 
             imgView.leadingAnchor.constraint(equalTo: frameBox.leadingAnchor, constant: 12),
             imgView.trailingAnchor.constraint(equalTo: frameBox.trailingAnchor, constant: -12),
             imgView.topAnchor.constraint(equalTo: frameBox.topAnchor, constant: 12),
             imgView.bottomAnchor.constraint(equalTo: frameBox.bottomAnchor, constant: -12),
+
+            statusLabel.leadingAnchor.constraint(equalTo: frameBox.leadingAnchor, constant: 24),
+            statusLabel.trailingAnchor.constraint(equalTo: frameBox.trailingAnchor, constant: -24),
+            statusLabel.centerYAnchor.constraint(equalTo: frameBox.centerYAnchor, constant: -14),
+
+            openInBrowserBtn.centerXAnchor.constraint(equalTo: frameBox.centerXAnchor),
+            openInBrowserBtn.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 12),
+            openInBrowserBtn.heightAnchor.constraint(equalToConstant: 32),
 
             removeBtn.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
             removeBtn.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -18),
@@ -726,9 +801,89 @@ final class AttachmentLightboxSheetController: NSWindowController {
             editBtn.trailingAnchor.constraint(equalTo: closeBtn.leadingAnchor, constant: -8),
             editBtn.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -18)
         ])
+
+        refreshCurrent()
+
+        observer = NotificationCenter.default.addObserver(
+            forName: AppState.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.refreshCurrent()
+        }
+    }
+
+    deinit {
+        if let observer = observer {
+            NotificationCenter.default.removeObserver(observer)
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
+
+    private static func preferredPanelSize(
+        for image: NSImage?,
+        attachment: NodeAttachment,
+        hostSize: NSSize
+    ) -> NSSize {
+        let maxW = max(520, floor(hostSize.width * 0.9))
+        let maxH = max(400, floor(hostSize.height * 0.9))
+        let rawW = image?.size.width ?? CGFloat(attachment.width ?? 680)
+        let rawH = image?.size.height ?? CGFloat(attachment.height ?? 500)
+        let desiredW = max(440, min(maxW, rawW + 72))
+        let desiredH = max(340, min(maxH, rawH + 128))
+        return NSSize(width: desiredW, height: desiredH)
+    }
+
+    private func step(by delta: Int) {
+        guard attachments.count > 1 else { return }
+        currentIndex = (currentIndex + delta + attachments.count) % attachments.count
+        refreshCurrent()
+    }
+
+    private func refreshCurrent() {
+        let att = currentAttachment
+        let displayName = (att.alt?.isEmpty == false) ? (att.alt ?? att.filename) : att.filename
+        titleLabel.stringValue = displayName
+        window?.title = displayName
+
+        let multiple = attachments.count > 1
+        prevBtn.isHidden = !multiple
+        nextBtn.isHidden = !multiple
+        counterLabel.isHidden = !multiple
+        if multiple {
+            counterLabel.stringValue = "\(currentIndex + 1) / \(attachments.count)"
+        }
+
+        editBtn.isHidden = (att.type != .sketch)
+
+        let isExternalSVG = (att.type == .image && att.mimeType == "image/svg+xml")
+        if isExternalSVG {
+            imgView.image = nil
+            imgView.isHidden = true
+            statusLabel.stringValue = "\(att.filename)\nSVG-Grafiken werden im Browser in voller Schärfe angezeigt."
+            statusLabel.isHidden = false
+            openInBrowserBtn.isHidden = (browserURLProvider(att) == nil)
+            return
+        }
+
+        openInBrowserBtn.isHidden = true
+        if let image = imageProvider(att) {
+            imgView.image = image
+            imgView.isHidden = false
+            statusLabel.isHidden = true
+        } else {
+            imgView.image = nil
+            imgView.isHidden = true
+            statusLabel.stringValue = "Bild wird geladen…"
+            statusLabel.isHidden = false
+        }
+    }
+
+    private func openCurrentInBrowser() {
+        guard let url = browserURLProvider(currentAttachment) else { return }
+        NSWorkspace.shared.open(url)
+    }
 
     func present(from host: NSWindow) {
         guard let panel = window as? CustomDialogPanel else { return }
@@ -736,6 +891,10 @@ final class AttachmentLightboxSheetController: NSWindowController {
     }
 
     private func finish(_ action: Action) {
+        if let observer = observer {
+            NotificationCenter.default.removeObserver(observer)
+            self.observer = nil
+        }
         if let win = window, let parent = win.sheetParent {
             parent.endSheet(win)
         } else {

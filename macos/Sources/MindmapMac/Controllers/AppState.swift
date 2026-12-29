@@ -881,7 +881,7 @@ final class AppState {
         let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return }
         if isMapOpen, currentDocument.id == id {
-            renameCurrentMap(to: cleaned)
+            renameCurrentMap(title: cleaned)
             return
         }
         if isDemoMode {
@@ -1465,7 +1465,29 @@ final class AppState {
         }
     }
 
+    func assetBrowserURL(mapId: String, attachment: NodeAttachment) -> URL? {
+        let key = assetCacheKey(mapId: mapId, filename: attachment.filename)
+        if !isDemoMode, let base = URL(string: serverURLString),
+           let encodedMap = mapId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+           let encodedFile = attachment.filename.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) {
+            return base.appendingPathComponent("api/maps/\(encodedMap)/assets/\(encodedFile)")
+        }
+        if let data = assetDataCache[key] ?? demoStore.loadAssetData(mapId: mapId, filename: attachment.filename) {
+            let safeName = attachment.filename.replacingOccurrences(of: "/", with: "-")
+            let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent(safeName)
+            if (try? data.write(to: tempURL, options: .atomic)) != nil {
+                return tempURL
+            }
+        }
+        return nil
+    }
+
     private func decodeImage(data: Data, attachment: NodeAttachment) -> NSImage? {
+        // External SVG images (not our editable sketches) cannot be drawn by SketchSVGCodec
+        // and appear as blank white rectangles if passed through NSImage; Lightbox offers "Im Browser öffnen".
+        if attachment.type == .image && attachment.mimeType == "image/svg+xml" {
+            return nil
+        }
         if attachment.type == .sketch || attachment.mimeType == "image/svg+xml" {
             if let svg = String(data: data, encoding: .utf8),
                let rendered = SketchSVGCodec.renderImage(svg: svg) {

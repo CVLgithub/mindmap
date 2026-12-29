@@ -1121,6 +1121,9 @@ final class CustomDialogPanel: NSPanel {
     var onCancel: (() -> Void)?
     /// ⌘↩, also while a control inside has the keyboard.
     var onCommandReturn: (() -> Void)?
+    /// Left/Right arrows (e.g. Lightbox prev/next image).
+    var onLeftArrow: (() -> Void)?
+    var onRightArrow: (() -> Void)?
 
     override var canBecomeKey: Bool { true }
 
@@ -1178,9 +1181,37 @@ final class CustomDialogPanel: NSPanel {
             onConfirm?()
         case 53:
             cancelOperation(nil)
+        case 123:
+            if let onLeftArrow = onLeftArrow { onLeftArrow() } else { super.keyDown(with: event) }
+        case 124:
+            if let onRightArrow = onRightArrow { onRightArrow() } else { super.keyDown(with: event) }
         default:
             super.keyDown(with: event)
         }
+    }
+}
+
+/// Opaque card view inside dialogs whose surface and border colors update live on light/dark changes.
+final class DynamicSurfaceCardView: NSView {
+    init(cornerRadius: CGFloat = 12) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = cornerRadius
+        layer?.borderWidth = 1
+        applyColors()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyColors()
+    }
+
+    private func applyColors() {
+        let palette = MindmapTheme.palette(for: effectiveAppearance)
+        layer?.backgroundColor = palette.surface.cgColor
+        layer?.borderColor = palette.borderSubtle.cgColor
     }
 }
 

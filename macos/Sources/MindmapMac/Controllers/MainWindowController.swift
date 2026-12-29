@@ -1143,22 +1143,71 @@ final class MainWindowController: NSWindowController,
     func attachImage(to nodeId: String) {
         guard let win = window else { return }
         let panel = NSOpenPanel()
-        panel.title = "Bild anhängen"
-        panel.allowsMultipleSelection = false
+        panel.message = "Bilder anhängen"
+        panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
-        panel.allowedFileTypes = ["png", "jpg", "jpeg", "webp", "gif"]
+        panel.allowedFileTypes = ["png", "jpg", "jpeg", "webp", "gif", "heic", "heif", "svg"]
         panel.beginSheetModal(for: win) { [weak self] response in
-            guard response == .OK, let url = panel.url, let data = try? Data(contentsOf: url) else { return }
-            let ext = url.pathExtension.lowercased()
-            let mime: String
-            switch ext {
-            case "jpg", "jpeg": mime = "image/jpeg"
-            case "webp": mime = "image/webp"
-            case "gif": mime = "image/gif"
-            default: mime = "image/png"
+            guard let self = self, response == .OK else { return }
+            var unreadableCount = 0
+            for url in panel.urls {
+                guard let rawData = try? Data(contentsOf: url), !rawData.isEmpty else {
+                    unreadableCount += 1
+                    continue
+                }
+                let ext = url.pathExtension.lowercased()
+                if ext == "svg" {
+                    self.state.attachImage(
+                        to: nodeId,
+                        data: rawData,
+                        filename: url.lastPathComponent,
+                        mimeType: "image/svg+xml",
+                        size: nil
+                    )
+                    continue
+                }
+                guard let image = NSImage(data: rawData), image.size.width > 0, image.size.height > 0 else {
+                    unreadableCount += 1
+                    continue
+                }
+                if ext == "heic" || ext == "heif" {
+                    guard let tiff = image.tiffRepresentation,
+                          let rep = NSBitmapImageRep(data: tiff),
+                          let jpegData = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.88]) else {
+                        unreadableCount += 1
+                        continue
+                    }
+                    let baseName = url.deletingPathExtension().lastPathComponent
+                    self.state.attachImage(
+                        to: nodeId,
+                        data: jpegData,
+                        filename: "\(baseName).jpg",
+                        mimeType: "image/jpeg",
+                        size: image.size
+                    )
+                } else {
+                    let mime: String
+                    switch ext {
+                    case "jpg", "jpeg": mime = "image/jpeg"
+                    case "webp": mime = "image/webp"
+                    case "gif": mime = "image/gif"
+                    default: mime = "image/png"
+                    }
+                    self.state.attachImage(
+                        to: nodeId,
+                        data: rawData,
+                        filename: url.lastPathComponent,
+                        mimeType: mime,
+                        size: image.size
+                    )
+                }
             }
-            let imgSize = NSImage(data: data)?.size
-            self?.state.attachImage(to: nodeId, data: data, filename: url.lastPathComponent, mimeType: mime, size: imgSize)
+            if unreadableCount > 0 {
+                let msg = unreadableCount == 1
+                    ? "Bild konnte nicht gelesen werden."
+                    : "\(unreadableCount) Bilder konnten nicht gelesen werden."
+                self.toastView.show(message: msg)
+            }
         }
     }
 
@@ -1217,16 +1266,30 @@ final class MainWindowController: NSWindowController,
 
     private func openAttachmentLightbox(nodeId: String, attachment: NodeAttachment) {
         guard let win = window, activeLightboxSheet == nil else { return }
-        let img = state.cachedImage(mapId: state.currentDocument.id, attachment: attachment)
-        let sheet = AttachmentLightboxSheetController(attachment: attachment, image: img) { [weak self] action in
+        let mapId = state.currentDocument.id
+        let nodeAttachments = state.currentDocument.nodes[nodeId]?.attachments ?? [attachment]
+        let list = nodeAttachments.isEmpty ? [attachment] : nodeAttachments
+        let startIdx = list.firstIndex(where: { $0.id == attachment.id }) ?? 0
+
+        let sheet = AttachmentLightboxSheetController(
+            attachments: list,
+            initialIndex: startIdx,
+            hostSize: win.frame.size,
+            imageProvider: { [weak self] att in
+                self?.state.cachedImage(mapId: mapId, attachment: att)
+            },
+            browserURLProvider: { [weak self] att in
+                self?.state.assetBrowserURL(mapId: mapId, attachment: att)
+            }
+        ) { [weak self] action in
             self?.activeLightboxSheet = nil
             switch action {
             case .close:
                 break
-            case .editSketch:
-                self?.openSketchEditor(for: nodeId, existing: attachment)
-            case .remove:
-                self?.state.removeAttachment(from: nodeId, attachment: attachment)
+            case .editSketch(let att):
+                self?.openSketchEditor(for: nodeId, existing: att)
+            case .remove(let att):
+                self?.state.removeAttachment(from: nodeId, attachment: att)
             }
         }
         activeLightboxSheet = sheet
