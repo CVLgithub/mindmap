@@ -350,10 +350,20 @@ Theme-Schalter: `data-theme` auf `<html>` mit `system | light | dark` (Wert `sys
   }
 }
 @media (prefers-contrast: more) {
+  :root, [data-theme="dark"], [data-theme="light"] {
+    --mm-node-border: var(--mm-border-control);
+    --mm-text-secondary: var(--mm-text);
+    --mm-text-tertiary: var(--mm-text);
+    --mm-text-on-glass-secondary: var(--mm-text-on-glass);
+    --mm-node-text-done: var(--mm-text);
+    --mm-edge-done-opacity: 1;
+  }
   .mm-glass, .mm-glass--panel, .mm-glass--sheet {
     -webkit-backdrop-filter: none; backdrop-filter: none;
     background: var(--mm-glass-solid); border: 1px solid var(--mm-border-strong);
   }
+  /* Hauptäste erhalten --mm-branch-line als Rahmen, Auswahlring 3 px.
+     Bei forced-colors: active erhalten aktive Knoten und Listenzeilen einen 3 px / 2 px Highlight-Outline. */
 }
 ```
 
@@ -477,7 +487,7 @@ d  = "M P0 C P1 P2 P3"
 | Hauptast → Ebene 2 | 2 px | `--mm-branch-line` |
 | ab Ebene 3 | 1,5 px | `--mm-branch-line` |
 
-`stroke-linecap: round; fill: none; vector-effect: non-scaling-stroke` erst ab Zoom < 0,5 (sonst skaliert die Stärke mit). Erledigte Teilbäume: Linie Deckkraft 0,55. Der Ast endet sichtbar am Knotenrand (Knoten liegen darüber, deckend).
+`stroke-linecap: round; fill: none; vector-effect: non-scaling-stroke` erst ab Zoom < 0,5 (sonst skaliert die Stärke mit). Erledigte Teilbäume: Linie Deckkraft 0,85 hell (Kontrast 2,55–3,45 auf Canvas; bei „Kontrast erhöhen“ 1,0) und 0,70 dunkel (Kontrast 3,52–4,84 auf Canvas). Erledigter Text auf Hauptästen nutzt `--mm-text-secondary` (hell 5,30–5,56, dunkel 6,25–6,81), Kästchenränder auf Hauptästen nutzen `--mm-branch-line` (hell 3,07–4,33, dunkel 5,12–7,18). Platzhalter in Suche und Notiz nutzen `--mm-text-secondary` (hell 5,55–6,04, dunkel 7,04), Suchmarkierungen `--mm-text` (hell 14,3, dunkel 10,7). Der Ast endet sichtbar am Knotenrand (Knoten liegen darüber, deckend).
 
 ### 4.4 Querverbindungen
 

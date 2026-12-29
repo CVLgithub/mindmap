@@ -490,7 +490,10 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             let colorId = MindmapOperations.effectiveColor(in: document, for: id) ?? .slate
             let branchTokens = MindmapTheme.branchTokens(for: colorId, appearance: effectiveAppearance)
             let completed = MindmapOperations.isSubtreeCompleted(in: document, nodeId: id)
-            let strokeColor = completed ? branchTokens.line.withAlpha(0.55) : branchTokens.line
+            let highContrast = GlassEnvironment.shared.isHighContrast
+            let isDarkCanvas = MindmapTheme.isDark(effectiveAppearance)
+            let doneAlpha: CGFloat = highContrast ? 1.0 : (isDarkCanvas ? 0.70 : 0.85)
+            let strokeColor = completed ? branchTokens.line.withAlpha(doneAlpha) : branchTokens.line
 
             let baseWidth: CGFloat = (depth == 1) ? 3.0 : (depth == 2 ? 2.0 : 1.5)
             // Keep strokes legible when zoomed far out (< 0.5)
@@ -661,6 +664,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         let borderWidth: CGFloat
         let textColor: RGBAColor
 
+        let highContrast = GlassEnvironment.shared.isHighContrast
         if isDropTarget {
             bgColor = palette.nodeDropBg
             borderColor = palette.nodeDropBorder
@@ -673,17 +677,19 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             textColor = palette.nodeRootText
         } else if depth == 1 {
             bgColor = branchTokens.fill
-            borderColor = branchTokens.border
+            borderColor = highContrast ? branchTokens.line : branchTokens.border
             borderWidth = 1.5
-            textColor = node.task?.checked == true ? palette.nodeTextDone : branchTokens.text
+            let doneTextColor = highContrast ? palette.text : palette.textSecondary
+            textColor = node.task?.checked == true ? doneTextColor : branchTokens.text
         } else {
             bgColor = isSelected ? palette.nodeSelectedBg : palette.nodeBg
-            borderColor = palette.nodeBorder
+            borderColor = highContrast ? palette.borderControl : palette.nodeBorder
             borderWidth = 1.0
-            textColor = node.task?.checked == true ? palette.nodeTextDone : palette.nodeText
+            let doneTextColor = highContrast ? palette.text : palette.nodeTextDone
+            textColor = node.task?.checked == true ? doneTextColor : palette.nodeText
         }
 
-        // Selection ring (2 pt canvas gap + 2 pt accent ring)
+        // Selection ring (2 pt canvas gap + accent ring; 3 pt in high contrast, S7-07)
         if isSelected {
             let ringRect = rect.insetBy(dx: -3.5, dy: -3.5)
             let ringRadius = min(radius + 3.5, ringRect.height / 2)
@@ -691,7 +697,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             ctx.saveGState()
             ctx.addPath(ringPath)
             ctx.setStrokeColor(palette.nodeSelectedRing.cgColor)
-            ctx.setLineWidth(2.2)
+            ctx.setLineWidth(highContrast ? 3.0 : 2.2)
             ctx.strokePath()
             ctx.restoreGState()
         }
@@ -780,7 +786,8 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
                 ctx.strokePath()
             } else {
                 ctx.addPath(cbPath)
-                ctx.setStrokeColor(palette.borderControl.cgColor)
+                let cbStroke = (depth == 1 || highContrast) ? branchTokens.line : palette.borderControl
+                ctx.setStrokeColor(cbStroke.cgColor)
                 ctx.setLineWidth(1.5)
                 ctx.strokePath()
             }

@@ -353,7 +353,8 @@ textarea:focus-visible {
 }
 
 .mm-search-input::placeholder {
-  color: var(--mm-text-tertiary);
+  color: var(--mm-text-secondary);
+  opacity: 1;
 }
 
 /* In the header, so that the list stays where it is when the connection comes and goes */
@@ -684,6 +685,14 @@ textarea:focus-visible {
   display: none;
 }
 
+.mm-trash-empty-desktop.mm-btn--danger-ghost {
+  color: var(--mm-text);
+}
+
+.mm-trash-empty-desktop.mm-btn--danger-ghost svg {
+  color: var(--mm-danger);
+}
+
 .mm-trash-row {
   position: relative;
   display: flex;
@@ -904,7 +913,7 @@ textarea:focus-visible {
 }
 
 .mm-edge.is-done {
-  opacity: 0.55;
+  opacity: var(--mm-edge-done-opacity, 0.85);
 }
 
 /* Cross-links (DESIGN.md §4.4) */
@@ -1204,6 +1213,10 @@ textarea:focus-visible {
   color: var(--mm-node-text-done);
 }
 
+.mm-node--branch.is-done .mm-node-text {
+  color: var(--mm-text-secondary);
+}
+
 .mm-node--root.is-done .mm-node-text {
   opacity: 0.72;
 }
@@ -1362,6 +1375,10 @@ button.mm-node-note-icon::after {
 .mm-node-checkbox.is-checked .mm-node-checkbox-box {
   background: var(--mm-success);
   border-color: var(--mm-success);
+}
+
+.mm-node--branch .mm-node-checkbox:not(.is-checked) .mm-node-checkbox-box {
+  border-color: var(--mm-branch-line);
 }
 
 .mm-node-checkbox-svg path {
@@ -2604,6 +2621,11 @@ button.mm-node-note-icon::after {
   font-size: var(--mm-text-callout);
   line-height: 19px;
   resize: vertical;
+}
+
+.mm-inspector-textarea::placeholder {
+  color: var(--mm-text-secondary);
+  opacity: 1;
 }
 
 .mm-text-btn {
@@ -4130,9 +4152,34 @@ button.mm-node-note-icon::after {
 
 .mm-search-mark {
   background: var(--mm-accent-soft);
-  color: var(--mm-accent-text);
+  color: var(--mm-text);
   border-radius: 3px;
   padding: 0 2px;
+}
+
+@media (prefers-contrast: more) {
+  .mm-node--branch {
+    border-color: var(--mm-branch-line);
+  }
+
+  .mm-node.is-selected {
+    box-shadow:
+      0 0 0 3px var(--mm-node-selected-ring),
+      var(--mm-shadow-node-hover);
+  }
+}
+
+@media (forced-colors: active) {
+  .mm-node.is-selected {
+    outline: 3px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  .mm-sidebar-row.is-active,
+  .mm-outline-row.is-selected {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }
 
 /* Import & Export Modal */

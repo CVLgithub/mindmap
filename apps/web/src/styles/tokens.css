@@ -112,6 +112,7 @@
   --mm-node-drop-border: #0a6ad6;
   --mm-node-drop-insert: #0a6ad6;
   --mm-node-ghost-opacity: 0.55;
+  --mm-edge-done-opacity: 0.85;
 
   /* Standard-Astfarbe (Schiefer / keine Farbe) */
   --mm-branch-text: #525d6b;
@@ -313,6 +314,7 @@
 
   --mm-accent: #0a6ad6;
   --mm-accent-hover: #1a78e6;
+  --mm-edge-done-opacity: 0.70;
   --mm-accent-text: #4c9bff;
   --mm-accent-soft: rgba(76, 155, 255, 0.20);
   --mm-accent-ring: rgba(76, 155, 255, 0.45);
@@ -476,6 +478,7 @@
 
     --mm-accent: #0a6ad6;
     --mm-accent-hover: #1a78e6;
+    --mm-edge-done-opacity: 0.70;
     --mm-accent-text: #4c9bff;
     --mm-accent-soft: rgba(76, 155, 255, 0.20);
     --mm-accent-ring: rgba(76, 155, 255, 0.45);
@@ -647,6 +650,17 @@
 }
 
 @media (prefers-contrast: more) {
+  :root,
+  [data-theme="dark"],
+  [data-theme="light"] {
+    --mm-node-border: var(--mm-border-control);
+    --mm-text-secondary: var(--mm-text);
+    --mm-text-tertiary: var(--mm-text);
+    --mm-text-on-glass-secondary: var(--mm-text-on-glass);
+    --mm-node-text-done: var(--mm-text);
+    --mm-edge-done-opacity: 1;
+  }
+
   .mm-glass,
   .mm-glass--panel,
   .mm-glass--sheet {
