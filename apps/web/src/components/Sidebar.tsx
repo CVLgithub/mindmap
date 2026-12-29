@@ -15,6 +15,8 @@ interface SidebarProps {
   open: boolean;
   maps: MapSummary[];
   metaById: Record<string, MapMetaCache>;
+  /** Maps with changes that could not be sent yet. */
+  stuckMapIds: ReadonlySet<string>;
   activeMapId: string | null;
   trashCount: number;
   onSelectMap: (id: string) => void;
@@ -31,6 +33,7 @@ export function Sidebar({
   open,
   maps,
   metaById,
+  stuckMapIds,
   activeMapId,
   trashCount,
   onSelectMap,
@@ -87,6 +90,14 @@ export function Sidebar({
             aria-hidden="true"
           />
           <span className="mm-sidebar-row-title">{m.title}</span>
+          {stuckMapIds.has(m.id) && (
+            <span
+              className="mm-status-dot mm-status-dot--offline"
+              role="img"
+              aria-label="Noch nicht übertragen"
+              title="Noch nicht übertragen"
+            />
+          )}
           {meta && meta.taskTotal > 0 && (
             <span className="mm-sidebar-row-meta">
               {meta.taskDone}/{meta.taskTotal}

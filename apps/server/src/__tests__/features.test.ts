@@ -546,6 +546,9 @@ describe('Etappe 3–5 Server Features (Assets, Paperless, Search, ZIP, History 
       });
       expect(expMd.statusCode).toBe(200);
       expect(expMd.headers['content-type']).toContain('text/markdown');
+      expect(expMd.headers['content-disposition']).toBe(
+        `attachment; filename="mechanik-i.md"; filename*=UTF-8''Mechanik%20I.md`,
+      );
       expect(expMd.body).toContain('# Mechanik I');
 
       const impMd = await app.inject({

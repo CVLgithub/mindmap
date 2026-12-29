@@ -574,6 +574,20 @@ textarea:focus-visible {
   color: var(--mm-text-on-glass);
 }
 
+/* Has the focus while the next text field is on its way, see utils/keyboard.ts */
+.mm-keyboard-holder {
+  position: fixed;
+  top: 40%;
+  left: 50%;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  font-size: 16px;
+  pointer-events: none;
+}
+
 /* Trash View */
 .mm-trash-header {
   display: flex;

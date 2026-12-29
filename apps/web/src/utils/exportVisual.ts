@@ -6,6 +6,7 @@ import {
   type MindmapNode,
   type NodeColorId,
 } from '@mindmap/core';
+import { fileNameOf } from './downloadMap';
 import { computeEffectiveColors, computeNodeDepths } from './format';
 
 interface ExportPalette {
@@ -468,7 +469,7 @@ export async function exportMindmapAsPng(doc: MindmapDocument): Promise<void> {
           reject(new Error('PNG konnte nicht erzeugt werden.'));
           return;
         }
-        triggerBlobDownload(blob, `${doc.id}.png`);
+        triggerBlobDownload(blob, fileNameOf(doc, 'png'));
         resolve();
       },
       'image/png',
@@ -589,5 +590,5 @@ export async function exportMindmapAsPdf(doc: MindmapDocument): Promise<void> {
   }
   const jpegBytes = decodeBase64ToBytes(dataUrl.slice(commaIdx + 1));
   const pdfBlob = buildSingleImagePdf(jpegBytes, canvas.width, canvas.height);
-  triggerBlobDownload(pdfBlob, `${doc.id}.pdf`);
+  triggerBlobDownload(pdfBlob, fileNameOf(doc, 'pdf'));
 }

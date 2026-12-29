@@ -22,6 +22,8 @@ import { Menu, MenuItem } from './Menu';
 export interface StartScreenProps {
   maps: MapSummary[];
   metaById: Record<string, MapMetaCache>;
+  /** Maps with changes that could not be sent yet. */
+  stuckMapIds: ReadonlySet<string>;
   trashCount: number;
   lastOpenedMapId: string | null;
   loading: boolean;
@@ -42,6 +44,7 @@ export interface StartScreenProps {
 export function StartScreen({
   maps,
   metaById,
+  stuckMapIds,
   trashCount,
   lastOpenedMapId,
   loading,
@@ -124,8 +127,10 @@ export function StartScreen({
           <span className="mm-list-row-text">
             <span className="mm-list-row-title">{map.title}</span>
             <span className="mm-list-row-meta">
-              {formatRelativeTime(map.updatedAt)} · {map.nodeCount}{' '}
-              {map.nodeCount === 1 ? 'Knoten' : 'Knoten'}
+              {stuckMapIds.has(map.id)
+                ? 'Noch nicht übertragen'
+                : formatRelativeTime(map.updatedAt)}{' '}
+              · {map.nodeCount} Knoten
             </span>
           </span>
           {hasTasks && meta && (

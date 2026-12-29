@@ -200,6 +200,11 @@ async function requestJson<T>(
   return data as T;
 }
 
+/** Lets the request outlive the page. Browsers reject this above 64 KB. */
+function keepalive(body: string, options?: { keepalive: boolean }): { keepalive?: true } {
+  return options?.keepalive && new Blob([body]).size < 60_000 ? { keepalive: true } : {};
+}
+
 export async function getHealth(): Promise<{ status: string; formatVersion: number }> {
   return requestJson('/api/health');
 }
@@ -209,15 +214,16 @@ export async function listMaps(): Promise<MapSummary[]> {
   return data.maps;
 }
 
-export async function createMap(input?: {
-  id?: string;
-  title?: string;
-  map?: MindmapDocument;
-}): Promise<MindmapDocument> {
-  const data = await requestJson<{ map: MindmapDocument }>('/api/maps', {
-    method: 'POST',
-    body: JSON.stringify(input ?? {}),
-  });
+export async function createMap(
+  input: { id?: string; title?: string; map?: MindmapDocument },
+  options?: { keepalive: boolean },
+): Promise<MindmapDocument> {
+  const body = JSON.stringify(input);
+  const data = await requestJson<{ map: MindmapDocument }>(
+    '/api/maps',
+    { method: 'POST', body, ...keepalive(body, options) },
+    TIMEOUT_MS + body.length / SAVE_CHARS_PER_MS,
+  );
   return data.map;
 }
 
@@ -243,8 +249,7 @@ export async function saveMap(
     {
       method: 'PUT',
       body,
-      // Lets the request outlive the page. Browsers reject this above 64 KB.
-      ...(options?.keepalive && new Blob([body]).size < 60_000 ? { keepalive: true } : {}),
+      ...keepalive(body, options),
     },
     TIMEOUT_MS + body.length / SAVE_CHARS_PER_MS,
   );

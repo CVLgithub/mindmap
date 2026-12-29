@@ -46,6 +46,23 @@ class FakeServer {
     return answer;
   };
 
+  create = async (doc: MindmapDocument): Promise<MindmapDocument> => {
+    if (this.offline) throw new ApiNetworkError();
+    this.received.push(`neu: ${text(doc)}`);
+    if (this.maps.has(doc.id)) throw new ApiError(409, 'already_exists', 'exists');
+    const created = this.add({ ...doc, revision: 1 });
+    if (this.loseNextAnswer) {
+      this.loseNextAnswer = false;
+      throw new ApiNetworkError();
+    }
+    return created;
+  };
+
+  load = async (id: string): Promise<MindmapDocument> => {
+    if (this.offline) throw new ApiNetworkError();
+    return this.maps.get(id)!;
+  };
+
   private apply(id: string, doc: MindmapDocument, expected: number): MindmapDocument | Error {
     const current = this.maps.get(id)!;
     if (current.revision !== expected) {
@@ -98,6 +115,8 @@ let statuses: string[];
 const start = () =>
   new MapSaver({
     save: server.save,
+    create: server.create,
+    load: server.load,
     store,
     onChange: (state) => statuses.push(state.status),
   });
@@ -458,5 +477,67 @@ describe('MapSaver: conflicts', () => {
     saver.discard('m');
     expect(store.load('m')).toBeNull();
     expect(saver.unsent('m')).toBeNull();
+  });
+});
+
+describe('MapSaver: maps created on this device', () => {
+  const fresh = () => createMindmap({ id: 'neu', title: 'Neue Mindmap' });
+  const isWaiting = () => saver.waiting().map((w) => [w.doc.id, w.isNew, w.stuck]);
+
+  it('creates the map at once and sends later changes as usual', async () => {
+    const doc = fresh();
+    saver.create(doc);
+    expect(store.load('neu')!.isNew).toBe(true);
+    expect(saver.isOnServer('neu')).toBe(false);
+    await settle();
+    expect(saver.isOnServer('neu')).toBe(true);
+    expect(saver.waiting()).toEqual([]);
+    saver.change(write(doc, 'Klausur'));
+    await settle(500);
+    expect(server.received).toEqual(['neu: Neue Mindmap', 'Klausur']);
+    expect(server.maps.get('neu')!.revision).toBe(2);
+    expect(store.load('neu')).toBeNull();
+  });
+
+  it('keeps the text without connection, over a restart, and creates one map later', async () => {
+    server.offline = true;
+    const doc = fresh();
+    saver.create(doc);
+    saver.change(write(doc, 'Klausur'));
+    await settle(500);
+    expect(saver.state('neu').status).toBe('offline');
+    expect(isWaiting()).toEqual([['neu', true, true]]);
+
+    saver = start();
+    expect(text(saver.unsent('neu')!.doc)).toBe('Klausur');
+    server.offline = false;
+    saver.resume();
+    await settle();
+    expect(server.received).toEqual(['neu: Klausur']);
+    expect(store.load('neu')).toBeNull();
+  });
+
+  it('continues without a conflict if the answer to creating it was lost', async () => {
+    server.loseNextAnswer = true;
+    const doc = fresh();
+    saver.create(doc);
+    saver.change(write(doc, 'Klausur'));
+    await settle(5000);
+    expect(server.received).toEqual(['neu: Neue Mindmap', 'neu: Klausur', 'Klausur']);
+    expect(text(server.maps.get('neu')!)).toBe('Klausur');
+    expect(saver.state('neu').status).toBe('saved');
+  });
+
+  it('reports a conflict if the map was changed elsewhere after a lost answer', async () => {
+    server.loseNextAnswer = true;
+    const doc = fresh();
+    saver.create(doc);
+    saver.change(write(doc, 'Vom iPhone'));
+    await settle();
+    await server.save('neu', write(server.maps.get('neu')!, 'Vom Mac'), 1);
+    await settle(5000);
+    expect(saver.state('neu').status).toBe('conflict');
+    expect(text(server.maps.get('neu')!)).toBe('Vom Mac');
+    expect(text(saver.unsent('neu')!.doc)).toBe('Vom iPhone');
   });
 });

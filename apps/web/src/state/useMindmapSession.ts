@@ -5,6 +5,7 @@ import {
   addCrossLink,
   addSibling,
   computeLayout,
+  createMindmap,
   deleteNode,
   duplicateSubtree,
   moveNode,
@@ -42,6 +43,7 @@ import {
   saveSentHashes,
 } from './storage';
 import { MapSaver, type ConflictState, type SaveState, type SaveStatus } from './mapSaver';
+import { newMapId, summaryOf, type WaitingMap } from './mapList';
 import { applyNodeText, type OpenEdit } from './nodeText';
 import { removeAttachment } from './attachments';
 import { expandAncestors, nodeAfterDelete } from './treeSelection';
@@ -93,6 +95,9 @@ const isGone = (err: unknown): boolean => err instanceof ApiError && err.status 
 const connectionProblem = (err: unknown): 'offline' | 'retrying' =>
   err instanceof ApiNetworkError && err.status === null ? 'offline' : 'retrying';
 
+const keepIfEqual = <T,>(prev: T, next: T): T =>
+  JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
+
 export function useMindmapSession(callbacks: SessionCallbacks) {
   const [doc, setDoc] = useState<MindmapDocument | null>(null);
   /** The map being loaded; the previous one stays on screen until then. */
@@ -103,6 +108,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
   const [conflict, setConflict] = useState<ConflictState | null>(null);
   const [conflictDialogOpen, setConflictDialogOpen] = useState<boolean>(false);
   const [needingDecision, setNeedingDecision] = useState<MapNeedingDecision[]>([]);
+  const [waitingMaps, setWaitingMaps] = useState<WaitingMap[]>([]);
   const [canUndo, setCanUndo] = useState<boolean>(false);
   const [canRedo, setCanRedo] = useState<boolean>(false);
 
@@ -129,18 +135,24 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
   }, []);
 
   const saverRef = useRef<MapSaver | null>(null);
-  const refreshNeedingDecision = useCallback(() => {
+  const refreshUnsent = useCallback(() => {
     const next = saverRef.current!.waitingForDecision().map(({ state, doc: local }) => ({
       mapId: state.mapId,
       title: local.title,
       status: state.status,
       rejectedWith: state.rejectedWith,
     }));
-    setNeedingDecision((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+    setNeedingDecision((prev) => keepIfEqual(prev, next));
+    const waiting = saverRef.current!.waiting().map(({ doc: local, isNew, stuck }) => ({
+      summary: summaryOf(local),
+      isNew,
+      stuck,
+    }));
+    setWaitingMaps((prev) => keepIfEqual(prev, waiting));
   }, []);
 
   const handleSaveState = (state: SaveState, saved?: MindmapDocument) => {
-    refreshNeedingDecision();
+    refreshUnsent();
     if (saved) {
       saveOfflineCache(saved);
       callbacksRef.current.onMapSaved?.(saved);
@@ -176,6 +188,9 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     () =>
       new MapSaver({
         save: saveMap,
+        create: (created, options) =>
+          createMap({ id: created.id, title: created.title, map: created }, options),
+        load: getMap,
         store: {
           save: savePending,
           load: loadPending,
@@ -202,6 +217,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     };
     const onVisibility = () => (document.visibilityState === 'hidden' ? hide() : send());
     send();
+    refreshUnsent();
     window.addEventListener('online', send);
     window.addEventListener('pagehide', hide);
     window.addEventListener('beforeunload', onBeforeUnload);
@@ -212,7 +228,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
       window.removeEventListener('beforeunload', onBeforeUnload);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [saver]);
+  }, [refreshUnsent, saver]);
 
   const loadDocumentIntoSession = useCallback(
     (loaded: MindmapDocument) => {
@@ -249,7 +265,8 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
   /** Checks a map that is already on screen. It is only replaced as long as nothing was changed. */
   const refreshOpenMap = useCallback(async () => {
     const shown = latestDocRef.current;
-    if (!shown) return;
+    // A map that is only on this device would look like a deleted one
+    if (!shown || !saver.isOnServer(shown.id)) return;
     const token = openTokenRef.current;
     const untouched = () =>
       token === openTokenRef.current &&
@@ -342,6 +359,21 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
       }
     },
     [dropDocument, loadDocumentIntoSession, refreshOpenMap, saver],
+  );
+
+  /** A new map on this device, at once on screen. It goes to the server in the background. */
+  const createLocalMap = useCallback(
+    (title: string): MindmapDocument => {
+      openTokenRef.current += 1;
+      if (latestDocRef.current) void saver.flush(latestDocRef.current.id);
+      setLoadError(null);
+      setConflictDialogOpen(false);
+      const created = createMindmap({ id: newMapId(), title });
+      saver.create(created);
+      loadDocumentIntoSession(created);
+      return created;
+    },
+    [loadDocumentIntoSession, saver],
   );
 
   const closeMap = useCallback(() => {
@@ -769,7 +801,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     (serverDoc: MindmapDocument) => {
       saver.discard(serverDoc.id);
       saver.track(serverDoc.id, serverDoc.revision);
-      refreshNeedingDecision();
+      refreshUnsent();
       // The answer may come after another map was opened
       if (latestDocRef.current?.id === serverDoc.id) {
         loadDocumentIntoSession(serverDoc);
@@ -777,19 +809,28 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
       }
       callbacksRef.current.onMapSaved?.(serverDoc);
     },
-    [loadDocumentIntoSession, refreshNeedingDecision, saver],
+    [loadDocumentIntoSession, refreshUnsent, saver],
   );
 
   /** Sends what is left of a map. Returns false if something could not be saved. */
   const flushMap = useCallback((mapId: string) => saver.flush(mapId), [saver]);
 
+  /** For files, which need the map on the server. Waits if it is just being created there. */
+  const ensureOnServer = useCallback(
+    async (mapId: string): Promise<void> => {
+      if (!saver.isOnServer(mapId)) await saver.flush(mapId);
+      if (!saver.isOnServer(mapId)) throw new ApiNetworkError();
+    },
+    [saver],
+  );
+
   /** Forgets a map that was deleted, with everything unsent. */
   const forgetMap = useCallback(
     (mapId: string) => {
       saver.discard(mapId);
-      refreshNeedingDecision();
+      refreshUnsent();
     },
-    [refreshNeedingDecision, saver],
+    [refreshUnsent, saver],
   );
 
   /** For a map that was deleted elsewhere: keeps the local version as a new map. */
@@ -859,6 +900,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     canUndo,
     canRedo,
     openMap,
+    createLocalMap,
     closeMap,
     undo,
     redo,
@@ -891,7 +933,9 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     resolveConflictKeepServer,
     flushMap,
     forgetMap,
+    ensureOnServer,
     needingDecision,
+    waitingMaps,
     saveOpenMapAsNew,
   };
 }

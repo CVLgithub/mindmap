@@ -546,9 +546,10 @@ Viewport: `<meta name="viewport" content="width=device-width, initial-scale=1, v
 └───────────────────────────────┘ safe-bottom + 8
 ```
 
-- **„Neue Mindmap“** (gefüllt, `--mm-accent`, Text Weiß 17/600): legt eine Map an, öffnet den Canvas, Zentralknoten steht im Bearbeiten-Modus mit Tastatur. **1 Tap bis zum Tippen.**
+- **„Neue Mindmap“** (gefüllt, `--mm-accent`, Text Weiß 17/600): legt eine Map auf dem Gerät an, öffnet den Canvas, Zentralknoten steht im Bearbeiten-Modus mit Tastatur. **1 Tap bis zum Tippen**, ohne auf den Server zu warten und auch ohne Netz. Die Map geht im Hintergrund an den Server.
 - **„Schnellnotiz“** (Tönung `--mm-glass-btn`, Text `--mm-text-on-glass`): hängt einen neuen Hauptast an die Map „Schnellnotizen“ und öffnet direkt den Editor. **1 Tap bis zum Tippen.**
 - Zeile antippen öffnet die Map. Wischen nach links: „Papierkorb“ (rot, 88 px breit). Langes Drücken: Kontextmenü (Umbenennen, Duplizieren, In den Papierkorb).
+- Änderungen, die noch nicht beim Server sind: Meta beginnt mit „Noch nicht übertragen“ statt der Zeit; in der Seitenleiste steht dafür ein Punkt `--mm-warn`. Eine neue Map, die der Server noch gar nicht kennt, erklärt bei Bild, Skizze, Duplizieren und Löschen: „Geht erst mit Verbindung. Diese Mindmap ist noch nicht übertragen.“
 - Leerer Zustand: zentriert „Noch keine Mindmap“ (Headline) + „Tippe unten auf Neue Mindmap.“ (Body, secondary). Keine Illustration.
 - Papierkorb-Ansicht: Kopf „Papierkorb“ (Title 22) mit Zurück; Zeilen wie oben, Meta „Gelöscht am 27.12. · endgültig am 26.01.“; Wischen nach rechts = „Wiederherstellen“ (Akzent), nach links = „Löschen“ (rot, mit Abfrage, Abschnitt 8.3). Unten Glas-Leiste mit einem Knopf „Papierkorb leeren“ (Text `--mm-text-on-glass`, Symbol rot) – nur sichtbar, wenn nicht leer.
 

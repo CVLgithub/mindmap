@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { MindmapDocument } from '@mindmap/core';
+import { fileNameOf } from '../utils/downloadMap';
 import {
   exportFreeplaneUrl,
   exportMarkdownUrl,
@@ -159,7 +160,7 @@ export function ImportExportModal({
               <div className="mm-io-grid">
                 <a
                   href={exportMarkdownUrl(activeDoc.id)}
-                  download={`${activeDoc.id}.md`}
+                  download={fileNameOf(activeDoc, 'md')}
                   className="mm-io-card"
                 >
                   <IconDownload size={18} />
@@ -169,7 +170,7 @@ export function ImportExportModal({
 
                 <a
                   href={exportFreeplaneUrl(activeDoc.id)}
-                  download={`${activeDoc.id}.mm`}
+                  download={fileNameOf(activeDoc, 'mm')}
                   className="mm-io-card"
                 >
                   <IconDownload size={18} />

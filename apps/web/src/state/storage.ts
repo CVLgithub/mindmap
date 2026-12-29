@@ -21,6 +21,8 @@ export interface PendingSaveEntry {
   doc: MindmapDocument;
   expectedRevision: number;
   savedLocallyAt: string;
+  /** Created on this device, the server does not have it yet. */
+  isNew?: boolean;
   /** Changes with every write, so one tab never removes what another tab stored. */
   stamp?: string;
   /** Fingerprints of versions that were sent since the last confirmed save, see contentHash. */

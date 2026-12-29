@@ -49,9 +49,12 @@ import {
   outlineArrowKey,
   visibleNode,
 } from './state/treeSelection';
+import { summaryOf, withWaitingMaps } from './state/mapList';
 import { addAttachment, replaceAttachment } from './state/attachments';
 import { useImageUploads } from './state/useImageUploads';
 import { JUMP_MIN_ZOOM } from './utils/camera';
+import { holdKeyboard } from './utils/keyboard';
+import { ignoreSecondTap } from './utils/doubleTap';
 import { useIsMobile } from './utils/screen';
 import { MAX_PASTE_LINES, parsePastedText } from './utils/pasteText';
 import { DOCK_BAR_HEIGHT, placeDock } from './utils/dock';
@@ -95,6 +98,9 @@ import { Toast, type ToastItem } from './components/Toast';
 
 type AppView = 'home' | 'map' | 'trash';
 
+/** Longer than React needs to render the editor that takes the focus. */
+const KEYBOARD_HANDOVER_MS = 300;
+
 const QUICK_NOTES_ID = 'schnellnotizen';
 const QUICK_NOTES_TITLE = 'Schnellnotizen';
 
@@ -131,7 +137,7 @@ export function App(): React.ReactElement {
   const isMobile = useIsMobile();
 
   const [view, setView] = useState<AppView>(() => parseHashRoute().view);
-  const [maps, setMaps] = useState<MapSummary[]>([]);
+  const [serverMaps, setMaps] = useState<MapSummary[]>([]);
   const [mapsLoading, setMapsLoading] = useState<boolean>(true);
   const [mapsOffline, setMapsOffline] = useState<boolean>(false);
   const [trashItems, setTrashItems] = useState<TrashItem[]>([]);
@@ -277,14 +283,7 @@ export function App(): React.ReactElement {
     const meta = saveMapMetaFromDoc(saved);
     setMetaById((prev) => ({ ...prev, [saved.id]: meta }));
     setMaps((prev) => {
-      const summary: MapSummary = {
-        id: saved.id,
-        title: saved.title,
-        createdAt: saved.createdAt,
-        updatedAt: saved.updatedAt,
-        revision: saved.revision,
-        nodeCount: Object.keys(saved.nodes).length,
-      };
+      const summary = summaryOf(saved);
       const idx = prev.findIndex((m) => m.id === saved.id);
       if (idx === -1) {
         return [summary, ...prev];
@@ -316,6 +315,23 @@ export function App(): React.ReactElement {
       }
     },
   });
+
+  const { waitingMaps } = session;
+  const maps = useMemo(() => withWaitingMaps(serverMaps, waitingMaps), [serverMaps, waitingMaps]);
+  const stuckMapIds = useMemo(
+    () => new Set(waitingMaps.filter((m) => m.stuck).map((m) => m.summary.id)),
+    [waitingMaps],
+  );
+
+  /** For what needs the map on the server. Explains it and returns true if the map is not there yet. */
+  const isOnlyHere = useCallback(
+    (mapId: string): boolean => {
+      const waits = waitingMaps.some((m) => m.summary.id === mapId && m.isNew && m.stuck);
+      if (waits) showToast('Geht erst mit Verbindung. Diese Mindmap ist noch nicht übertragen.');
+      return waits;
+    },
+    [showToast, waitingMaps],
+  );
 
   /** Returns false if the edited node was new, stayed empty and is gone again. */
   const handleCommitEdit = useCallback(
@@ -438,6 +454,13 @@ export function App(): React.ReactElement {
     return ++navigationRef.current;
   }, [commitActiveEditIfAny]);
 
+  const enterMap = useCallback((mapId: string) => {
+    setView('map');
+    setHashRoute('map', mapId);
+    setLastOpenedMapId(mapId);
+    setLastOpenedMapIdState(mapId);
+  }, []);
+
   // Open a map by id
   const handleOpenMap = useCallback(
     async (
@@ -445,17 +468,13 @@ export function App(): React.ReactElement {
       options?: {
         preloaded?: MindmapDocument;
         selectNodeId?: string;
-        startEditing?: boolean;
       },
     ) => {
       leavePage();
-      setView('map');
-      setHashRoute('map', mapId);
-      setLastOpenedMapId(mapId);
-      setLastOpenedMapIdState(mapId);
+      enterMap(mapId);
 
       const wasOpen = session.doc?.id === mapId;
-      setOpenFocusNodeId(options?.startEditing ? null : options?.selectNodeId ?? null);
+      setOpenFocusNodeId(options?.selectNodeId ?? null);
 
       const loaded = await session.openMap(mapId, {
         preloaded: options?.preloaded,
@@ -463,10 +482,7 @@ export function App(): React.ReactElement {
         nodeId: options?.selectNodeId,
       });
       if (loaded) {
-        if (options?.startEditing) {
-          const targetNode = options.selectNodeId ?? loaded.rootId;
-          beginEdit(targetNode, loaded.nodes[targetNode]?.text ?? '');
-        } else if (options?.selectNodeId !== undefined) {
+        if (options?.selectNodeId !== undefined) {
           endEdit();
           if (wasOpen) {
             revealNode(options.selectNodeId);
@@ -482,7 +498,7 @@ export function App(): React.ReactElement {
         }
       }
     },
-    [beginEdit, endEdit, isMobile, leavePage, maps, revealNode, session],
+    [endEdit, enterMap, isMobile, leavePage, maps, revealNode, session],
   );
 
   // Initial load + URL hash restore
@@ -532,22 +548,18 @@ export function App(): React.ReactElement {
     return () => window.removeEventListener('popstate', onPopState);
   }, [handleGoHome, handleOpenMap, handleOpenTrash, session, view]);
 
-  // 1-Tap: Neue Mindmap -> opens canvas with root node immediately in edit mode!
-  const handleCreateMap = useCallback(async () => {
-    const navigation = ++navigationRef.current;
-    try {
-      const created = await createMap({ title: 'Neue Mindmap' });
-      updateMapSummaryFromDoc(created);
-      if (navigation !== navigationRef.current) return;
-      await handleOpenMap(created.id, {
-        preloaded: created,
-        selectNodeId: created.rootId,
-        startEditing: true,
-      });
-    } catch {
-      showToast('Neue Mindmap konnte nicht erstellt werden.');
-    }
-  }, [handleOpenMap, showToast, updateMapSummaryFromDoc]);
+  /** One tap to a new map with its first text being edited, also without connection. */
+  const handleCreateMap = useCallback(() => {
+    ignoreSecondTap();
+    const keyboard = holdKeyboard();
+    leavePage();
+    const created = session.createLocalMap('Neue Mindmap');
+    updateMapSummaryFromDoc(created);
+    enterMap(created.id);
+    setOpenFocusNodeId(null);
+    beginEdit(created.rootId, created.title);
+    window.setTimeout(keyboard.release, KEYBOARD_HANDOVER_MS);
+  }, [beginEdit, enterMap, leavePage, session, updateMapSummaryFromDoc]);
 
   // 1-Tap: Schnellnotiz -> opens/creates "Schnellnotizen", adds a main branch & starts editing!
   const handleQuickNote = useCallback(async () => {
@@ -580,10 +592,7 @@ export function App(): React.ReactElement {
         await session.openMap(targetDoc.id, { preloaded: targetDoc });
       }
 
-      setView('map');
-      setHashRoute('map', targetDoc.id);
-      setLastOpenedMapId(targetDoc.id);
-      setLastOpenedMapIdState(targetDoc.id);
+      enterMap(targetDoc.id);
 
       const newNodeId = session.addChildNode(targetDoc.rootId, '');
       if (newNodeId) {
@@ -595,6 +604,7 @@ export function App(): React.ReactElement {
     }
   }, [
     beginNewNode,
+    enterMap,
     isMobile,
     leavePage,
     maps,
@@ -607,6 +617,7 @@ export function App(): React.ReactElement {
   const handleDeleteMapFromList = useCallback(
     async (map: MapSummary) => {
       commitActiveEditIfAny();
+      if (isOnlyHere(map.id)) return;
       if (!(await session.flushMap(map.id))) {
         showToast('Noch nicht übertragene Änderungen. Bitte öffne die Mindmap zuerst.');
         return;
@@ -646,6 +657,7 @@ export function App(): React.ReactElement {
     [
       commitActiveEditIfAny,
       handleGoHome,
+      isOnlyHere,
       lastOpenedMapId,
       session,
       showToast,
@@ -655,8 +667,12 @@ export function App(): React.ReactElement {
 
   const handleDuplicateMap = useCallback(
     async (map: MapSummary) => {
+      if (isOnlyHere(map.id)) return;
       try {
-        await session.flushMap(map.id);
+        if (!(await session.flushMap(map.id))) {
+          showToast('Diese Mindmap hat noch nicht übertragene Änderungen.');
+          return;
+        }
         const source = await getMap(map.id);
         const copy = await createMap({
           title: `${source.title} (Kopie)`,
@@ -668,7 +684,7 @@ export function App(): React.ReactElement {
         showToast('Duplizieren fehlgeschlagen.');
       }
     },
-    [session, showToast, updateMapSummaryFromDoc],
+    [isOnlyHere, session, showToast, updateMapSummaryFromDoc],
   );
 
   const handleRestoreTrashItem = useCallback(
@@ -968,6 +984,7 @@ export function App(): React.ReactElement {
       : `„${maps.find((m) => m.id === mapId)?.title ?? 'Andere Mindmap'}“`;
 
   const { start: uploadImage, uploadsOf } = useImageUploads({
+    ensureOnServer: session.ensureOnServer,
     changeMap: session.changeMap,
     onAdded: (mapId) => {
       const label = mapLabel(mapId);
@@ -990,16 +1007,17 @@ export function App(): React.ReactElement {
   const openSketch = useCallback(
     (nodeId: string, existing: NodeAttachment | null = null) => {
       const mapId = session.doc?.id;
-      if (!mapId) return;
+      if (!mapId || isOnlyHere(mapId)) return;
       const url = existing && assetUrl(mapId, existing.filename, Date.now());
       setSketchState({ mapId, nodeId, existing, url });
     },
-    [session.doc?.id],
+    [isOnlyHere, session.doc?.id],
   );
 
   const handleSaveSketch = async (svg: string, width: number, height: number) => {
     if (!sketchState) return;
     const { mapId, nodeId, existing } = sketchState;
+    await session.ensureOnServer(mapId);
     // Always a new file, so that undo, older versions and copies of the node keep the previous drawing
     const { attachment } = await createSketchAsset(mapId, svg, width, height);
     const added = await session.changeMap(mapId, (doc) =>
@@ -1014,11 +1032,11 @@ export function App(): React.ReactElement {
 
   const triggerImagePicker = useCallback(
     (nodeId: string, useCamera: boolean) => {
-      if (!activeDoc) return;
+      if (!activeDoc || isOnlyHere(activeDoc.id)) return;
       imageTargetRef.current = { mapId: activeDoc.id, nodeId };
       (useCamera ? cameraInputRef : imageInputRef).current?.click();
     },
-    [activeDoc],
+    [activeDoc, isOnlyHere],
   );
 
   /** The file stays on the server: undo and older versions need it. */
@@ -1146,7 +1164,7 @@ export function App(): React.ReactElement {
         if (e.shiftKey) {
           void handleQuickNote();
         } else {
-          void handleCreateMap();
+          handleCreateMap();
         }
         return;
       }
@@ -1452,13 +1470,14 @@ export function App(): React.ReactElement {
           maps={maps}
           metaById={metaById}
           trashCount={trashItems.length}
+          stuckMapIds={stuckMapIds}
           lastOpenedMapId={lastOpenedMapId}
           loading={mapsLoading}
           offline={mapsOffline}
           theme={theme}
           onSetTheme={setTheme}
           onOpenMap={(id) => void handleOpenMap(id)}
-          onCreateMap={() => void handleCreateMap()}
+          onCreateMap={() => handleCreateMap()}
           onQuickNote={() => void handleQuickNote()}
           onDeleteMap={(m) => void handleDeleteMapFromList(m)}
           onDuplicateMap={(m) => void handleDuplicateMap(m)}
@@ -1619,10 +1638,11 @@ export function App(): React.ReactElement {
                   open={sidebarOpen}
                   maps={maps}
                   metaById={metaById}
+                  stuckMapIds={stuckMapIds}
                   activeMapId={session.openingMapId ?? activeDoc.id}
                   trashCount={trashItems.length}
                   onSelectMap={(id) => void handleOpenMap(id)}
-                  onCreateMap={() => void handleCreateMap()}
+                  onCreateMap={() => handleCreateMap()}
                   onQuickNote={() => void handleQuickNote()}
                   onDeleteMap={(m) => void handleDeleteMapFromList(m)}
                   onOpenTrash={handleOpenTrash}

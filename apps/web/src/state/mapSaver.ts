@@ -58,6 +58,9 @@ export interface MapSaverOptions {
     expectedRevision: number,
     options: { keepalive: boolean },
   ) => Promise<MindmapDocument>;
+  /** Puts a map on the server that was created on this device. */
+  create: (doc: MindmapDocument, options: { keepalive: boolean }) => Promise<MindmapDocument>;
+  load: (mapId: string) => Promise<MindmapDocument>;
   store: PendingStore;
   /** `saved` is the server's answer if this change of state is a successful save. */
   onChange?: (state: SaveState, saved?: MindmapDocument) => void;
@@ -69,6 +72,8 @@ interface Entry {
   doc: MindmapDocument | null;
   /** Server revision the local version is based on. */
   revision: number;
+  /** The server does not have this map yet. */
+  isNew: boolean;
   /** Counts local changes; the map is dirty while it is ahead of `syncedVersion`. */
   version: number;
   syncedVersion: number;
@@ -115,6 +120,18 @@ export class MapSaver {
       ...this.createEntry(mapId, revision),
       problem,
     });
+  }
+
+  /**
+   * Takes over a map that was just created on this device and sends it right away. Its id has to be
+   * random, so that no other device ever uses the same one.
+   */
+  create(doc: MindmapDocument): void {
+    const entry = this.createEntry(doc.id, doc.revision);
+    entry.isNew = true;
+    this.entries.set(doc.id, entry);
+    this.change(doc);
+    void this.send(entry);
   }
 
   change(doc: MindmapDocument): void {
@@ -165,6 +182,11 @@ export class MapSaver {
     return entry?.doc && isDirty(entry) ? { doc: entry.doc } : null;
   }
 
+  /** False if the map exists only on this device so far. */
+  isOnServer(mapId: string): boolean {
+    return !this.entry(mapId)?.isNew;
+  }
+
   state(mapId: string): SaveState {
     const entry = this.entries.get(mapId);
     if (!entry) return { mapId, status: 'saved', conflict: null, rejectedWith: null };
@@ -178,6 +200,15 @@ export class MapSaver {
           }
         : null;
     return { mapId, status: this.status(entry), conflict, rejectedWith: entry.rejectedWith };
+  }
+
+  /** Maps with changes that are only on this device. */
+  waiting(): Array<{ doc: MindmapDocument; isNew: boolean; stuck: boolean }> {
+    return [...this.entries.values()].flatMap((entry) =>
+      entry.doc && isDirty(entry)
+        ? [{ doc: entry.doc, isNew: entry.isNew, stuck: this.isStuck(entry) }]
+        : [],
+    );
   }
 
   /** Maps whose changes will not reach the server without a decision of the user. */
@@ -216,6 +247,7 @@ export class MapSaver {
       mapId,
       doc: null,
       revision,
+      isNew: false,
       version: 0,
       syncedVersion: 0,
       sent: [],
@@ -242,6 +274,7 @@ export class MapSaver {
     const entry = this.createEntry(mapId, stored.expectedRevision);
     entry.doc = stored.doc;
     entry.version = 1;
+    entry.isNew = stored.isNew ?? false;
     entry.stamp = stored.stamp ?? null;
     entry.sent = stored.sent ?? [];
     entry.slow = true;
@@ -254,6 +287,10 @@ export class MapSaver {
     if (entry.problem === 'deleted' || entry.problem === 'failed') return entry.problem;
     if (entry.problem) return entry.stored ? entry.problem : 'unsecured';
     return isDirty(entry) && entry.slow ? 'saving' : 'saved';
+  }
+
+  private isStuck(entry: Entry): boolean {
+    return entry.problem !== null || entry.conflict !== null;
   }
 
   private notify(entry: Entry, saved?: MindmapDocument): void {
@@ -269,6 +306,7 @@ export class MapSaver {
       mapId: entry.mapId,
       doc: entry.doc,
       expectedRevision: entry.revision,
+      ...(entry.isNew ? { isNew: true } : {}),
       savedLocallyAt: new Date().toISOString(),
       stamp: entry.stamp,
       sent: entry.sent,
@@ -302,11 +340,15 @@ export class MapSaver {
         this.options.store.saveSent(entry.mapId, entry.sent);
       }
       try {
-        const saved = await this.options.save(entry.mapId, doc, entry.revision, { keepalive });
+        const saved = entry.isNew
+          ? await this.options.create(doc, { keepalive })
+          : await this.options.save(entry.mapId, doc, entry.revision, { keepalive });
         if (this.entries.get(entry.mapId) !== entry) return;
         this.confirm(entry, version, saved);
-      } catch (error) {
+      } catch (caught) {
+        const error = isAlreadyThere(entry, caught) ? await this.findExisting(entry) : caught;
         if (this.entries.get(entry.mapId) !== entry) return;
+        if (error === null) continue;
         if (error instanceof ApiConflictError) {
           // The answer to an earlier attempt may have been lost: then the server has our own version
           const serverHash = contentHash(error.serverMap);
@@ -327,7 +369,27 @@ export class MapSaver {
     }
   }
 
+  /**
+   * The answer to creating the map was lost. Untouched since, it is certainly our own version, because
+   * the id comes from this device: null, and newer changes go out as usual.
+   */
+  private async findExisting(entry: Entry): Promise<unknown> {
+    try {
+      const existing = await this.options.load(entry.mapId);
+      if (this.entries.get(entry.mapId) !== entry) return null;
+      entry.isNew = false;
+      entry.revision = existing.revision;
+      this.persist(entry);
+      return existing.revision === 1
+        ? null
+        : new ApiConflictError(existing, existing.revision, entry.revision);
+    } catch (error) {
+      return error;
+    }
+  }
+
   private confirm(entry: Entry, version: number, saved: MindmapDocument): void {
+    entry.isNew = false;
     entry.revision = saved.revision;
     entry.syncedVersion = version;
     entry.sent = [];
@@ -372,6 +434,9 @@ export class MapSaver {
     entry.slowTimer = null;
   }
 }
+
+const isAlreadyThere = (entry: Entry, error: unknown): boolean =>
+  entry.isNew && error instanceof ApiError && error.code === 'already_exists';
 
 /** After a conflict or for a deleted map every attempt has the same result. */
 function canSend(entry: Entry): boolean {

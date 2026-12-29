@@ -11,6 +11,7 @@ import {
   generateMarkdown,
   importFromFreeplaneXml,
   parseMarkdownToMindmap,
+  slugifyTitle,
 } from '@mindmap/core';
 import {
   AlreadyExistsError,
@@ -47,6 +48,13 @@ function readMultipartField(
     return (candidate as MultipartValue<string>).value;
   }
   return undefined;
+}
+
+/** Header for a download named after the map. The plain name is for old browsers and has no umlauts. */
+function attachment(title: string, extension: string): string {
+  const name = `${title.replace(/[\\/:*?"<>|\p{Cc}\p{Cs}]/gu, '-').trim() || 'Mindmap'}.${extension}`;
+  const encoded = encodeURIComponent(name).replace(/['()]/g, (c) => `%${c.charCodeAt(0).toString(16)}`);
+  return `attachment; filename="${slugifyTitle(title)}.${extension}"; filename*=UTF-8''${encoded}`;
 }
 
 function parseOptionalPositiveNumber(value: string | number | undefined): number | undefined {
@@ -478,7 +486,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       const md = generateMarkdown(map);
       return reply
         .header('Content-Type', 'text/markdown; charset=utf-8')
-        .header('Content-Disposition', `attachment; filename="${map.id}.md"`)
+        .header('Content-Disposition', attachment(map.title, 'md'))
         .send(md);
     },
   );
@@ -490,7 +498,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       const xml = exportToFreeplaneXml(map);
       return reply
         .header('Content-Type', 'application/xml; charset=utf-8')
-        .header('Content-Disposition', `attachment; filename="${map.id}.mm"`)
+        .header('Content-Disposition', attachment(map.title, 'mm'))
         .send(xml);
     },
   );

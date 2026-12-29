@@ -14,6 +14,8 @@ export interface ImageUpload {
 }
 
 interface Options {
+  /** Throws if the server does not have the map yet. */
+  ensureOnServer: (mapId: string) => Promise<void>;
   changeMap: (
     mapId: string,
     change: (doc: MindmapDocument) => MindmapDocument,
@@ -54,6 +56,7 @@ export function useImageUploads(options: Options): {
       busyOrDone = true;
       put(false);
       try {
+        await optionsRef.current.ensureOnServer(mapId);
         attachment ??= (await uploadImageAsset(mapId, file)).attachment;
         const added = attachment;
         const changed = await optionsRef.current.changeMap(mapId, (doc) =>
