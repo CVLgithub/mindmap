@@ -3,10 +3,9 @@ import Foundation
 import MindmapCore
 
 enum SaveStatus: Equatable {
-    case saved(Date?)
-    case saving
-    case offlineSaved
-    case conflict(ConflictDetails)
+    /// Demo maps live in memory only.
+    case demo
+    case server(MapSaveStatus, savedAt: Date?, error: MindmapAPIError?)
 }
 
 /// Class box for the toast closure: a class instance survives `userInfo` (NSDictionary) and `as?`
@@ -19,12 +18,13 @@ final class ToastAction {
     }
 }
 
-/// Central application state coordinating DemoStore, MindmapAPIClient, DraftCache and UndoHistory.
+/// Central application state coordinating DemoStore, ServerSession and UndoHistory.
 /// Strictly main-thread callbacks via `DispatchQueue.main` (no Swift Concurrency).
 final class AppState {
     static let didChangeNotification = Notification.Name("MindmapAppStateDidChange")
     static let appearanceDidChangeNotification = Notification.Name("MindmapAppearanceDidChange")
     static let toastNotification = Notification.Name("MindmapToastNotification")
+    static let saveStatusNotification = Notification.Name("MindmapSaveStatusNotification")
     static let conflictDetectedNotification = Notification.Name("MindmapConflictDetectedNotification")
 
     private enum Keys {
@@ -35,7 +35,6 @@ final class AppState {
     }
 
     private let demoStore = DemoStore()
-    private let draftCache = DraftCache()
 
     private var assetDataCache: [String: Data] = [:]
     private var assetImageCache: [String: NSImage] = [:]
@@ -51,19 +50,21 @@ final class AppState {
         }
     }
 
-    private var apiClient: MindmapAPIClient?
+    /// Nil in demo mode and while the address is not valid.
+    private var session: ServerSession?
+    private var apiClient: MindmapAPIClient? { session?.client }
 
     private(set) var mapSummaries: [MapSummary] = []
     private(set) var trashItems: [TrashItem] = []
     private(set) var currentDocument: MindmapDocument
     private(set) var history: UndoHistory<MindmapDocument>
     private(set) var selectedNodeId: String?
-    private(set) var saveStatus: SaveStatus = .saved(Date())
-    private(set) var lastErrorMessage: String?
+    private(set) var saveStatus: SaveStatus = .demo
 
-    private var autosaveWorkItem: DispatchWorkItem?
-    private var savingIndicatorWorkItem: DispatchWorkItem?
-    private var expectedRevision: Int = 1
+    /// Late answers must not open or list anything any more: only the last request counts.
+    private var openRequest = 0
+    private var listRequest = 0
+    private var savedAt: Date?
 
     init() {
         let defaults = UserDefaults.standard
@@ -94,9 +95,8 @@ final class AppState {
         self.currentDocument = firstDoc
         self.history = UndoHistory(initial: firstDoc, capacity: 200)
         self.selectedNodeId = firstDoc.rootId
-        self.expectedRevision = firstDoc.revision
 
-        rebuildAPIClient()
+        startSession()
         loadInitialData()
     }
 
@@ -112,13 +112,13 @@ final class AppState {
 
     func activateDemoModeForScreenshots() {
         isDemoMode = true
+        startSession()
         mapSummaries = demoStore.listMaps()
         trashItems = demoStore.listTrash()
         if let mechanik = demoStore.getMap(id: "demo-mechanik-1") {
             setCurrentDocument(mechanik, resetHistory: true)
             selectedNodeId = "b_dyn"
         }
-        saveStatus = .saved(Date())
         notifyChange()
     }
 
@@ -133,12 +133,13 @@ final class AppState {
     }
 
     func updateConnectionSettings(serverURL: String, demoMode: Bool) {
+        sendOpenChanges()
         let trimmed = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
         serverURLString = trimmed.isEmpty ? MindmapAPIClient.defaultBaseURLString : trimmed
         isDemoMode = demoMode
         UserDefaults.standard.set(serverURLString, forKey: Keys.serverURL)
         UserDefaults.standard.set(isDemoMode, forKey: Keys.demoMode)
-        rebuildAPIClient()
+        startSession()
         loadInitialData()
     }
 
@@ -154,8 +155,15 @@ final class AppState {
         }
     }
 
-    private func rebuildAPIClient() {
-        apiClient = MindmapAPIClient(baseURLString: serverURLString)
+    /// The previous session sends once more and then only keeps its changes on this Mac.
+    private func startSession() {
+        session?.saver.close()
+        session = isDemoMode ? nil : ServerSession(address: serverURLString)
+        openRequest += 1
+        listRequest += 1
+        session?.saver.onChange = { [weak self] state, saved in
+            self?.handleSaveState(state, saved: saved)
+        }
     }
 
     // MARK: - Loading & Sync
@@ -169,36 +177,32 @@ final class AppState {
             } else if let first = mapSummaries.first, let doc = demoStore.getMap(id: first.id) {
                 setCurrentDocument(doc, resetHistory: true)
             }
-            saveStatus = .saved(Date())
             notifyChange()
             return
         }
 
-        guard let client = apiClient else {
-            lastErrorMessage = "Ungültige Server-Adresse."
-            saveStatus = .offlineSaved
+        guard let session = session else {
+            postToast(message: "Ungültige Server-Adresse.", actionTitle: nil, action: nil)
             notifyChange()
             return
         }
 
-        // Attempt to flush any locally cached offline drafts first.
-        syncPendingDrafts(client: client)
+        session.saver.resume()
 
-        client.listMaps { [weak self] result in
+        listRequest += 1
+        let request = listRequest
+        session.client.listMaps { [weak self] result in
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                guard let self = self, self.listRequest == request else { return }
                 switch result {
                 case .success(let maps):
                     self.mapSummaries = maps
-                    self.lastErrorMessage = nil
                     if let first = maps.first {
                         self.openMap(id: first.id)
                     } else {
                         self.createNewMap(title: "Meine erste Mindmap")
                     }
                 case .failure(let err):
-                    self.lastErrorMessage = err.localizedDescriptionGerman
-                    self.saveStatus = .offlineSaved
                     self.postToast(message: err.localizedDescriptionGerman, actionTitle: nil, action: nil)
                     self.notifyChange()
                 }
@@ -225,142 +229,76 @@ final class AppState {
         }
     }
 
-    private func syncPendingDrafts(client: MindmapAPIClient) {
-        let drafts = draftCache.allDrafts()
-        for draft in drafts {
-            if draft.isNewMap {
-                client.createMap(title: draft.map.title, id: draft.map.id, map: draft.map) { [weak self] result in
-                    DispatchQueue.main.async {
-                        if case .success = result {
-                            self?.draftCache.removeDraft(for: draft.map.id)
-                        }
-                    }
-                }
-            } else {
-                client.saveMap(draft.map, expectedRevision: draft.expectedRevision) { [weak self] result in
-                    DispatchQueue.main.async {
-                        guard let self = self else { return }
-                        switch result {
-                        case .success(let saved):
-                            self.draftCache.removeDraft(for: draft.map.id)
-                            if saved.id == self.currentDocument.id {
-                                self.expectedRevision = saved.revision
-                                self.currentDocument.revision = saved.revision
-                                self.history.replaceCurrent(self.currentDocument)
-                                self.saveStatus = .saved(Date())
-                                self.notifyChange()
-                            }
-                        case .failure(.conflict(let details)):
-                            if draft.map.id == self.currentDocument.id {
-                                self.saveStatus = .conflict(details)
-                                self.notifyConflict(details)
-                                self.notifyChange()
-                            }
-                        case .failure:
-                            break
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     // MARK: - Map Lifecycle
 
     /// `completion` runs once after the map has really been opened (server answers take their time).
     func openMap(id: String, selecting nodeId: String? = nil, completion: (() -> Void)? = nil) {
-        if isDemoMode {
-            guard let doc = demoStore.getMap(id: id) else { return }
+        sendOpenChanges()
+        openRequest += 1
+
+        guard let session = session else {
+            guard isDemoMode, let doc = demoStore.getMap(id: id) else { return }
             setCurrentDocument(doc, resetHistory: true)
             selectIfPresent(nodeId)
-            saveStatus = .saved(Date())
             notifyChange()
             completion?()
             return
         }
 
-        var hasOpened = false
-
-        if let draft = draftCache.loadDraft(for: id) {
-            setCurrentDocument(draft.map, resetHistory: true)
-            expectedRevision = draft.expectedRevision
+        // Unsent changes come first, also while they are being sent right now. If the map was changed
+        // elsewhere in the meantime, sending them reports the conflict.
+        func openUnsent() -> Bool {
+            guard let unsent = session.saver.unsent(mapId: id) else { return false }
+            setCurrentDocument(unsent, resetHistory: true)
             selectIfPresent(nodeId)
-            saveStatus = .offlineSaved
             notifyChange()
-            hasOpened = true
             completion?()
+            session.saver.flush(mapId: id)
+            return true
         }
+        if openUnsent() { return }
 
-        apiClient?.getMap(id: id) { [weak self] result in
+        let request = openRequest
+        session.client.getMap(id: id) { [weak self] result in
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                guard let self = self, self.openRequest == request else { return }
                 switch result {
-                case .success(let serverDoc):
-                    if let draft = self.draftCache.loadDraft(for: id) {
-                        if serverDoc.revision != draft.expectedRevision {
-                            let details = ConflictDetails(
-                                serverMap: serverDoc,
-                                serverRevision: serverDoc.revision,
-                                expectedRevision: draft.expectedRevision
-                            )
-                            self.saveStatus = .conflict(details)
-                            self.notifyConflict(details)
-                            self.notifyChange()
-                        } else {
-                            self.scheduleAutosave(immediate: true)
-                        }
-                    } else {
-                        self.setCurrentDocument(serverDoc, resetHistory: true)
-                        self.selectIfPresent(nodeId)
-                        self.saveStatus = .saved(Date())
-                        self.notifyChange()
-                        if !hasOpened { completion?() }
-                    }
-                case .failure(let err):
-                    self.lastErrorMessage = err.localizedDescriptionGerman
-                    self.saveStatus = .offlineSaved
+                case .success(let document):
+                    if openUnsent() { return }
+                    self.showFromServer(document)
+                    self.selectIfPresent(nodeId)
                     self.notifyChange()
+                    completion?()
+                case .failure(let err):
+                    self.postToast(message: err.localizedDescriptionGerman, actionTitle: nil, action: nil)
                 }
             }
         }
     }
 
+    /// Shows a version the server has right now, as a map without unsent changes.
+    private func showFromServer(_ document: MindmapDocument) {
+        session?.saver.track(mapId: document.id, revision: document.revision)
+        savedAt = MindmapIdentifiers.parseISOTimestamp(document.updatedAt)
+        setCurrentDocument(document, resetHistory: true)
+    }
+
+    /// A new map is on screen at once and goes to the server in the background.
     func createNewMap(title: String = "Neue Mindmap", completion: ((MindmapDocument) -> Void)? = nil) {
+        sendOpenChanges()
+        openRequest += 1
+        let doc: MindmapDocument
         if isDemoMode {
-            let doc = demoStore.createMap(title: title)
+            doc = demoStore.createMap(title: title)
             mapSummaries = demoStore.listMaps()
-            setCurrentDocument(doc, resetHistory: true)
-            saveStatus = .saved(Date())
-            notifyChange()
-            completion?(doc)
-            return
+        } else {
+            doc = MindmapOperations.createMindmap(title: title)
+            session?.saver.create(doc)
+            savedAt = nil
         }
-
-        let localDoc = MindmapOperations.createMindmap(title: title)
-        setCurrentDocument(localDoc, resetHistory: true)
+        setCurrentDocument(doc, resetHistory: true)
         notifyChange()
-
-        apiClient?.createMap(title: localDoc.title, id: localDoc.id, map: localDoc) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                switch result {
-                case .success(let created):
-                    self.setCurrentDocument(created, resetHistory: true)
-                    self.draftCache.removeDraft(for: created.id)
-                    self.saveStatus = .saved(Date())
-                    self.refreshMapListOnly()
-                    self.notifyChange()
-                    completion?(created)
-                case .failure(let err):
-                    try? self.draftCache.saveDraft(PendingDraft(map: localDoc, expectedRevision: 1, isNewMap: true))
-                    self.saveStatus = .offlineSaved
-                    self.lastErrorMessage = err.localizedDescriptionGerman
-                    self.postToast(message: "Offline erstellt – wird später synchronisiert.", actionTitle: nil, action: nil)
-                    self.notifyChange()
-                    completion?(localDoc)
-                }
-            }
-        }
+        completion?(doc)
     }
 
     func createQuickNote(completion: ((String) -> Void)? = nil) {
@@ -409,12 +347,29 @@ final class AppState {
             return
         }
 
-        apiClient?.deleteMap(id: id) { [weak self] result in
+        guard let session = session else { return }
+        // What is still unsent belongs into the trash with the rest of the map.
+        session.saver.flush(mapId: id) { [weak self] isComplete in
+            guard let self = self else { return }
+            guard isComplete else {
+                self.postToast(
+                    message: "Noch nicht übertragene Änderungen. Bitte öffne die Mindmap zuerst.",
+                    actionTitle: nil,
+                    action: nil
+                )
+                return
+            }
+            self.deleteOnServer(id: id, session: session)
+        }
+    }
+
+    private func deleteOnServer(id: String, session: ServerSession) {
+        session.client.deleteMap(id: id) { [weak self] result in
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                guard let self = self, self.session === session else { return }
                 switch result {
                 case .success(let trashed):
-                    self.draftCache.removeDraft(for: id)
+                    session.saver.discard(mapId: id)
                     self.refreshMapListOnly()
                     self.refreshTrash()
                     if self.currentDocument.id == id {
@@ -441,12 +396,15 @@ final class AppState {
             return
         }
 
+        sendOpenChanges()
+        openRequest += 1
+        let request = openRequest
         apiClient?.restoreTrash(id: id) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 switch result {
                 case .success(let restored):
-                    self.setCurrentDocument(restored.map, resetHistory: true)
+                    if self.openRequest == request { self.showFromServer(restored.map) }
                     self.refreshMapListOnly()
                     self.refreshTrash()
                     self.postToast(message: "Mindmap wiederhergestellt", actionTitle: nil, action: nil)
@@ -479,9 +437,11 @@ final class AppState {
     }
 
     private func refreshMapListOnly() {
+        listRequest += 1
+        let request = listRequest
         apiClient?.listMaps { [weak self] result in
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                guard let self = self, self.listRequest == request else { return }
                 if case .success(let maps) = result {
                     self.mapSummaries = maps
                     self.notifyChange()
@@ -503,7 +463,7 @@ final class AppState {
 
     private func setCurrentDocument(_ doc: MindmapDocument, resetHistory: Bool) {
         currentDocument = doc
-        expectedRevision = doc.revision
+        saveStatus = currentSaveStatus()
         if resetHistory {
             history.reset(to: doc)
             selectedNodeId = doc.rootId
@@ -519,7 +479,7 @@ final class AppState {
         } else if let sel = selectedNodeId, next.nodes[sel] == nil {
             selectedNodeId = next.rootId
         }
-        scheduleAutosave(immediate: false)
+        saveCurrentDocument()
         notifyChange()
     }
 
@@ -960,8 +920,7 @@ final class AppState {
                 guard let self = self else { return }
                 switch result {
                 case .success(let restored):
-                    self.setCurrentDocument(restored, resetHistory: true)
-                    self.saveStatus = .saved(Date())
+                    if self.currentDocument.id == mapId { self.showFromServer(restored) }
                     self.refreshMapListOnly()
                     self.postToast(message: "Stand wiederhergestellt (Revision \(restored.revision))", actionTitle: nil, action: nil)
                     self.notifyChange()
@@ -975,11 +934,12 @@ final class AppState {
     }
 
     func importDocument(_ doc: MindmapDocument, completion: ((MindmapDocument) -> Void)? = nil) {
+        sendOpenChanges()
+        openRequest += 1
         if isDemoMode {
             let stored = demoStore.importMap(doc)
             mapSummaries = demoStore.listMaps()
             setCurrentDocument(stored, resetHistory: true)
-            saveStatus = .saved(Date())
             postToast(message: "„\(stored.title)“ importiert", actionTitle: nil, action: nil)
             notifyChange()
             completion?(stored)
@@ -990,8 +950,7 @@ final class AppState {
                 guard let self = self else { return }
                 switch result {
                 case .success(let created):
-                    self.setCurrentDocument(created, resetHistory: true)
-                    self.saveStatus = .saved(Date())
+                    self.showFromServer(created)
                     self.refreshMapListOnly()
                     self.postToast(message: "„\(created.title)“ importiert", actionTitle: nil, action: nil)
                     self.notifyChange()
@@ -1025,7 +984,7 @@ final class AppState {
         if let sel = selectedNodeId, previous.nodes[sel] == nil {
             selectedNodeId = previous.rootId
         }
-        scheduleAutosave(immediate: false)
+        saveCurrentDocument()
         notifyChange()
     }
 
@@ -1035,81 +994,55 @@ final class AppState {
         if let sel = selectedNodeId, next.nodes[sel] == nil {
             selectedNodeId = next.rootId
         }
-        scheduleAutosave(immediate: false)
+        saveCurrentDocument()
         notifyChange()
     }
 
     // MARK: - Autosave & Conflict Resolution
 
-    private func scheduleAutosave(immediate: Bool) {
-        autosaveWorkItem?.cancel()
-        savingIndicatorWorkItem?.cancel()
-
-        let docSnapshot = currentDocument
+    private func saveCurrentDocument() {
         if isDemoMode {
-            let saved = demoStore.saveMap(docSnapshot)
-            expectedRevision = saved.revision
+            let saved = demoStore.saveMap(currentDocument)
             currentDocument.revision = saved.revision
             history.replaceCurrent(currentDocument)
             mapSummaries = demoStore.listMaps()
-            saveStatus = .saved(Date())
-            return
+        } else {
+            session?.saver.change(currentDocument)
         }
-
-        // Always persist local draft immediately so nothing can be lost on crash/disconnect.
-        try? draftCache.saveDraft(PendingDraft(map: docSnapshot, expectedRevision: expectedRevision))
-
-        let work = DispatchWorkItem { [weak self] in
-            self?.performServerSave()
-        }
-        autosaveWorkItem = work
-        let delay: TimeInterval = immediate ? 0.0 : 0.65
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
-    private func performServerSave() {
-        guard !isDemoMode, let client = apiClient else { return }
-        let docToSave = currentDocument
-        let rev = expectedRevision
+    /// Leaving a map must not wait for the pause after typing.
+    private func sendOpenChanges() {
+        session?.saver.flush(mapId: currentDocument.id)
+    }
 
-        // Delay "Speichert…" indicator by 400ms (DESIGN.md §8.1) to prevent flicker on fast LAN saves.
-        let indicator = DispatchWorkItem { [weak self] in
-            guard let self = self else { return }
-            if case .conflict = self.saveStatus { return }
-            self.saveStatus = .saving
-            self.notifyChange()
-        }
-        savingIndicatorWorkItem = indicator
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: indicator)
+    private func currentSaveStatus() -> SaveStatus {
+        guard let session = session else { return .demo }
+        let state = session.saver.state(mapId: currentDocument.id)
+        return .server(state.status, savedAt: savedAt, error: state.error)
+    }
 
-        client.saveMap(docToSave, expectedRevision: rev) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                self.savingIndicatorWorkItem?.cancel()
-                switch result {
-                case .success(let saved):
-                    self.draftCache.removeDraft(for: saved.id)
-                    self.expectedRevision = saved.revision
-                    if self.currentDocument.id == saved.id {
-                        self.currentDocument.revision = saved.revision
-                        self.history.replaceCurrent(self.currentDocument)
-                    }
-                    self.saveStatus = .saved(Date())
-                    self.refreshMapListOnly()
-                    self.notifyChange()
-
-                case .failure(.conflict(let details)):
-                    self.saveStatus = .conflict(details)
-                    self.notifyConflict(details)
-                    self.notifyChange()
-
-                case .failure(let err):
-                    self.lastErrorMessage = err.localizedDescriptionGerman
-                    self.saveStatus = .offlineSaved
-                    self.notifyChange()
-                }
+    /// Maps that were left are still being sent, but only the open one shows its status.
+    private func handleSaveState(_ state: MapSaveState, saved: MindmapDocument?) {
+        if let saved = saved {
+            if saved.id == currentDocument.id {
+                savedAt = Date()
+                currentDocument.revision = saved.revision
+                history.replaceCurrent(currentDocument)
             }
+            refreshMapListOnly()
         }
+        guard state.mapId == currentDocument.id else { return }
+        let before = saveStatus
+        saveStatus = currentSaveStatus()
+        guard saveStatus != before else { return }
+        NotificationCenter.default.post(name: Self.saveStatusNotification, object: self)
+        if let conflict = state.conflict { notifyConflict(conflict) }
+    }
+
+    /// The conflict of the open map.
+    var currentConflict: MapConflict? {
+        return session?.saver.state(mapId: currentDocument.id).conflict
     }
 
     enum ConflictResolution {
@@ -1118,42 +1051,28 @@ final class AppState {
         case useServer
     }
 
-    func resolveConflict(_ resolution: ConflictResolution, details: ConflictDetails) {
+    func resolveConflict(_ resolution: ConflictResolution, conflict: MapConflict) {
+        guard let session = session else { return }
         switch resolution {
         case .keepBoth:
-            // Save server version as a copy ("Titel (andere Fassung, 29.12.)"), then overwrite primary with local.
-            let dateTag = MindmapIdentifiers.formatGermanShortDate()
-            var copy = details.serverMap
-            copy.id = MindmapIdentifiers.generateId(prefix: "map")
-            copy.title = "\(details.serverMap.title) (andere Fassung, \(dateTag))"
-            copy.revision = 1
-            if isDemoMode {
-                _ = demoStore.saveMap(copy)
-                mapSummaries = demoStore.listMaps()
-                saveStatus = .saved(Date())
-                notifyChange()
-                return
-            }
-            apiClient?.createMap(title: copy.title, id: copy.id, map: copy) { [weak self] _ in
+            // Save the other version as a copy ("Titel (andere Fassung, 29.12.)"), then keep this one.
+            let other = conflict.details.serverMap
+            let title = "\(other.title) (andere Fassung, \(MindmapIdentifiers.formatGermanShortDate()))"
+            session.client.createMap(title: title, id: MindmapIdentifiers.generateId(prefix: "map"), map: other) { result in
                 DispatchQueue.main.async {
-                    guard let self = self else { return }
-                    self.expectedRevision = details.serverRevision
-                    self.saveStatus = .saving
-                    self.scheduleAutosave(immediate: true)
+                    if case .success = result { session.saver.keepLocal(mapId: conflict.mapId) { _ in } }
                 }
             }
 
         case .keepMine:
-            expectedRevision = details.serverRevision
-            saveStatus = .saving
-            scheduleAutosave(immediate: true)
-            notifyChange()
+            session.saver.keepLocal(mapId: conflict.mapId) { _ in }
 
         case .useServer:
-            draftCache.removeDraft(for: currentDocument.id)
-            setCurrentDocument(details.serverMap, resetHistory: true)
-            saveStatus = .saved(Date())
-            notifyChange()
+            session.saver.discard(mapId: conflict.mapId)
+            if currentDocument.id == conflict.mapId {
+                showFromServer(conflict.details.serverMap)
+                notifyChange()
+            }
         }
     }
 
@@ -1163,11 +1082,11 @@ final class AppState {
         NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
     }
 
-    private func notifyConflict(_ details: ConflictDetails) {
+    private func notifyConflict(_ conflict: MapConflict) {
         NotificationCenter.default.post(
             name: Self.conflictDetectedNotification,
             object: self,
-            userInfo: ["details": details]
+            userInfo: ["conflict": conflict]
         )
     }
 

@@ -1,0 +1,45 @@
+import Foundation
+import MindmapCore
+
+/// Everything that belongs to one server address: the client, and the changes waiting for this server.
+/// Another address gets another session, so nothing ever goes to the wrong server.
+final class ServerSession {
+    let address: String
+    let client: MindmapAPIClient
+    let saver: MapSaver
+
+    /// Nil if the address is not a valid URL.
+    init?(address: String) {
+        guard let client = MindmapAPIClient(baseURLString: address) else { return nil }
+        self.address = address
+        self.client = client
+        let drafts = DraftCache(server: address)
+        drafts.adoptDraftsWithoutServer()
+        saver = MapSaver(transport: ClientTransport(client: client), store: drafts)
+    }
+}
+
+/// Hands the answers of the client over on the main queue, where everything else runs.
+private final class ClientTransport: MapTransport {
+    private let client: MindmapAPIClient
+
+    init(client: MindmapAPIClient) {
+        self.client = client
+    }
+
+    private func onMain(_ completion: @escaping Completion) -> Completion {
+        return { result in DispatchQueue.main.async { completion(result) } }
+    }
+
+    func save(_ document: MindmapDocument, expectedRevision: Int, completion: @escaping Completion) {
+        client.saveMap(document, expectedRevision: expectedRevision, completion: onMain(completion))
+    }
+
+    func create(_ document: MindmapDocument, completion: @escaping Completion) {
+        client.createMap(title: document.title, id: document.id, map: document, completion: onMain(completion))
+    }
+
+    func load(mapId: String, completion: @escaping Completion) {
+        client.getMap(id: mapId, completion: onMain(completion))
+    }
+}

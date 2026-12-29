@@ -8,7 +8,7 @@ final class SaveStatusIndicatorView: NSView {
     private let statusLabel = NSTextField(labelWithString: "Gespeichert")
     var onConflictClick: (() -> Void)?
 
-    private var currentStatus: SaveStatus = .saved(Date())
+    private var currentStatus: SaveStatus = .demo
     private var isClickable = false
 
     override init(frame frameRect: NSRect) {
@@ -66,36 +66,22 @@ final class SaveStatusIndicatorView: NSView {
         let title: String
 
         switch currentStatus {
-        case .saved(let date):
+        case .demo:
             title = "Gespeichert"
             isClickable = false
             dotView.kind = .filledCircle(palette.success)
-            if let date = date {
-                let df = DateFormatter()
-                df.locale = Locale(identifier: "de_DE")
-                df.dateFormat = "HH:mm"
-                toolTip = "Zuletzt gespeichert um \(df.string(from: date))"
-            } else {
-                toolTip = "Alle Änderungen gespeichert"
+            toolTip = nil
+
+        case .server(let status, let savedAt, let error):
+            title = status.label
+            toolTip = status.hint(savedAt: savedAt, error: error)
+            isClickable = status == .conflict
+            switch status {
+            case .saved: dotView.kind = .filledCircle(palette.success)
+            case .saving: dotView.kind = .ring(palette.accent)
+            case .disconnected, .offline, .retrying: dotView.kind = .halfCircle(palette.warn)
+            case .unsecured, .failed, .deleted, .conflict: dotView.kind = .triangle(palette.danger)
             }
-
-        case .saving:
-            title = "Speichert…"
-            isClickable = false
-            dotView.kind = .ring(palette.accent)
-            toolTip = "Änderungen werden übertragen"
-
-        case .offlineSaved:
-            title = "Offline gespeichert"
-            isClickable = false
-            dotView.kind = .halfCircle(palette.warn)
-            toolTip = "Auf diesem Gerät gesichert. Wird übertragen, sobald der Server erreichbar ist."
-
-        case .conflict:
-            title = "Konflikt"
-            isClickable = true
-            dotView.kind = .triangle(palette.danger)
-            toolTip = "Diese Mindmap wurde woanders geändert. Klicken zum Vergleichen."
         }
 
         // Neutral text on glass (DESIGN.md §2.2: never colored text on glass)

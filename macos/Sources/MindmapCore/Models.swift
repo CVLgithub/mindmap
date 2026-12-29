@@ -393,6 +393,17 @@ public struct MapSummary: Codable, Equatable {
         self.revision = revision
         self.nodeCount = nodeCount
     }
+
+    public init(_ document: MindmapDocument) {
+        self.init(
+            id: document.id,
+            title: document.title,
+            createdAt: document.createdAt,
+            updatedAt: document.updatedAt,
+            revision: document.revision,
+            nodeCount: document.nodes.count
+        )
+    }
 }
 
 public struct TrashItem: Codable, Equatable {
@@ -589,6 +600,13 @@ public enum MindmapIdentifiers {
         let df = DateFormatter()
         df.locale = Locale(identifier: "de_DE")
         df.dateFormat = "dd.MM.yyyy, HH:mm"
+        return df.string(from: date)
+    }
+
+    public static func formatGermanTime(_ date: Date) -> String {
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "de_DE")
+        df.dateFormat = "HH:mm"
         return df.string(from: date)
     }
 

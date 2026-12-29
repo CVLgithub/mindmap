@@ -280,9 +280,7 @@ final class MainWindowController: NSWindowController,
 
         saveStatusView.setContentCompressionResistancePriority(.required, for: .horizontal)
         saveStatusView.onConflictClick = { [weak self] in
-            if case .conflict(let details) = self?.state.saveStatus {
-                self?.presentConflictSheet(details: details)
-            }
+            if let conflict = self?.state.currentConflict { self?.presentConflictSheet(conflict) }
         }
 
         // An editable text field has no intrinsic width, so the title sets it (between 80 and 200 pt),
@@ -363,6 +361,12 @@ final class MainWindowController: NSWindowController,
         )
         NotificationCenter.default.addObserver(
             self,
+            selector: #selector(handleSaveStatusDidChange),
+            name: AppState.saveStatusNotification,
+            object: state
+        )
+        NotificationCenter.default.addObserver(
+            self,
             selector: #selector(handleToastNotification(_:)),
             name: AppState.toastNotification,
             object: state
@@ -403,6 +407,11 @@ final class MainWindowController: NSWindowController,
 
     @objc private func handleStateDidChange() {
         syncAllViews()
+    }
+
+    /// Much more frequent than other changes, and nothing else on screen depends on it.
+    @objc private func handleSaveStatusDidChange() {
+        saveStatusView.update(status: state.saveStatus)
     }
 
     private func syncAllViews() {
@@ -921,12 +930,12 @@ final class MainWindowController: NSWindowController,
         }
     }
 
-    private func presentConflictSheet(details: ConflictDetails) {
+    private func presentConflictSheet(_ conflict: MapConflict) {
         guard let win = window, activeConflictSheet == nil else { return }
-        let sheet = ConflictSheetController(localDoc: state.currentDocument, details: details) { [weak self] choice in
+        let sheet = ConflictSheetController(localDoc: conflict.localDocument, details: conflict.details) { [weak self] choice in
             self?.activeConflictSheet = nil
             if let resolution = choice {
-                self?.state.resolveConflict(resolution, details: details)
+                self?.state.resolveConflict(resolution, conflict: conflict)
             }
         }
         activeConflictSheet = sheet
@@ -941,9 +950,11 @@ final class MainWindowController: NSWindowController,
     }
 
     @objc private func handleConflictNotification(_ note: Notification) {
-        guard let details = note.userInfo?["details"] as? ConflictDetails else { return }
+        guard let conflict = note.userInfo?["conflict"] as? MapConflict else { return }
         toastView.show(message: "Diese Mindmap wurde woanders geändert.", actionTitle: "Ansehen") { [weak self] in
-            self?.presentConflictSheet(details: details)
+            // Meanwhile the user may have changed more or opened another map.
+            guard let self = self, let current = self.state.currentConflict, current.mapId == conflict.mapId else { return }
+            self.presentConflictSheet(current)
         }
     }
 

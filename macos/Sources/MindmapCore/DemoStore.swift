@@ -15,16 +15,7 @@ public final class DemoStore {
     public func listMaps() -> [MapSummary] {
         maps.values
             .sorted { $0.updatedAt > $1.updatedAt }
-            .map { doc in
-                MapSummary(
-                    id: doc.id,
-                    title: doc.title,
-                    createdAt: doc.createdAt,
-                    updatedAt: doc.updatedAt,
-                    revision: doc.revision,
-                    nodeCount: doc.nodes.count
-                )
-            }
+            .map(MapSummary.init)
     }
 
     public func getMap(id: String) -> MindmapDocument? {

@@ -27,6 +27,9 @@ public enum MindmapAPIError: Error, Equatable {
     case server(Int, String)
     case decoding(String)
 
+    /// Short form of `MindmapAPIClient.tlsErrorMessage`, which only fits into the settings.
+    public static let untrustedCertificate = "Dem Zertifikat des Servers wird nicht vertraut."
+
     public var localizedDescriptionGerman: String {
         switch self {
         case .invalidURL(let url):
