@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   addChild,
@@ -136,5 +139,28 @@ describe('parseMarkdownToMindmap', () => {
     const back = parseMarkdownToMindmap(generateMarkdown(doc));
     expect(tree(back)).toEqual(tree(doc));
     expect(links(back)).toEqual(links(doc));
+  });
+
+  it('matches all shared markdown import fixtures used by Web and macOS', () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const fixturePath = resolve(here, '../../test-fixtures/markdown-import-cases.json');
+    const data = JSON.parse(readFileSync(fixturePath, 'utf8')) as {
+      cases: Array<{
+        name: string;
+        markdown: string;
+        title?: string;
+        expectedTitle: string;
+        expectedTree: unknown;
+        expectedLinks: string[][];
+      }>;
+    };
+    expect(data.cases.length).toBeGreaterThanOrEqual(10);
+    for (const testCase of data.cases) {
+      const doc = parseMarkdownToMindmap(testCase.markdown, { title: testCase.title });
+      expect(validateDocument(doc).valid, testCase.name).toBe(true);
+      expect(doc.title, testCase.name).toBe(testCase.expectedTitle);
+      expect(tree(doc), testCase.name).toEqual(testCase.expectedTree);
+      expect(links(doc), testCase.name).toEqual(testCase.expectedLinks);
+    }
   });
 });

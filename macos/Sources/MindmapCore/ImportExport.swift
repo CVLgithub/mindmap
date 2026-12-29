@@ -3,10 +3,503 @@ import Foundation
 import FoundationXML
 #endif
 
+/// Plain-text line parsed into a hierarchy level and optional task checkbox, matching `packages/core/src/textLines.ts`.
+public struct ParsedTextLine: Equatable {
+    public let text: String
+    public let depth: Int
+    public let task: NodeTask?
+
+    public init(text: String, depth: Int, task: NodeTask?) {
+        self.text = text
+        self.depth = depth
+        self.task = task
+    }
+}
+
+public enum TextLines {
+    private static let listMarkRegex = try! NSRegularExpression(pattern: #"^(?:[-*+•◦▪–]|\d{1,3}[.)])\s+"#)
+    private static let checkboxRegex = try! NSRegularExpression(pattern: #"^\[([ xX])\]\s+"#)
+
+    public static func measureIndent(_ space: String) -> Int {
+        var count = 0
+        for ch in space {
+            count += (ch == "\t") ? (4 - (count % 4)) : 1
+        }
+        return count
+    }
+
+    public static func matchListMarkPrefix(in text: String) -> String? {
+        let ns = text as NSString
+        guard let m = listMarkRegex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) else {
+            return nil
+        }
+        return ns.substring(with: m.range)
+    }
+
+    public static func matchCheckbox(in text: String) -> (checked: Bool, length: Int)? {
+        let ns = text as NSString
+        guard let m = checkboxRegex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) else {
+            return nil
+        }
+        let mark = ns.substring(with: m.range(at: 1))
+        return (checked: mark != " ", length: m.range.length)
+    }
+
+    /// Parses plain text without Markdown structure into indented lines, stripping list marks and checkboxes.
+    public static func parseTextLines(_ text: String) -> [ParsedTextLine] {
+        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        let lines = normalized.components(separatedBy: "\n")
+        var result: [ParsedTextLine] = []
+        var indents: [Int] = []
+
+        for line in lines {
+            let (space, rest) = splitLeadingWhitespace(line)
+            var content = rest
+            if let prefix = matchListMarkPrefix(in: content) {
+                content = String(content.dropFirst(prefix.count))
+            }
+            content = content.trimmingCharacters(in: .whitespacesAndNewlines)
+            var task: NodeTask? = nil
+            if let cb = matchCheckbox(in: content) {
+                task = NodeTask(checked: cb.checked)
+                let ns = content as NSString
+                content = ns.substring(from: min(cb.length, ns.length))
+            }
+            if content.isEmpty || matchListMarkPrefix(in: content + " ") != nil {
+                continue
+            }
+
+            let indent = measureIndent(space)
+            while let last = indents.last, last >= indent {
+                indents.removeLast()
+            }
+            result.append(ParsedTextLine(text: content, depth: indents.count, task: task))
+            indents.append(indent)
+        }
+        return result
+    }
+
+    fileprivate static func splitLeadingWhitespace(_ line: String) -> (space: String, rest: String) {
+        var idx = line.startIndex
+        while idx < line.endIndex, line[idx] == " " || line[idx] == "\t" {
+            idx = line.index(after: idx)
+        }
+        return (String(line[..<idx]), String(line[idx...]))
+    }
+}
+
 /// Markdown and Freeplane (`.mm`) import/export compatible with `@mindmap/core` and `FORMAT.md`.
 public enum ImportExport {
 
-    // MARK: - Markdown Import
+    // MARK: - Text File Decoding (UTF-8 -> UTF-16 BOM -> Windows-1252)
+
+    /// Decodes a text file trying UTF-8, UTF-16 with BOM, then Windows-1252. Rejects binary files.
+    public static func decodeTextData(_ data: Data) -> String? {
+        if data.isEmpty { return "" }
+
+        // 1. UTF-16 with BOM (check before UTF-8 since UTF-16 fails UTF-8 anyway)
+        if data.count >= 2 {
+            let b0 = data[data.startIndex]
+            let b1 = data[data.index(after: data.startIndex)]
+            if b0 == 0xFE && b1 == 0xFF {
+                return String(data: data, encoding: .utf16BigEndian)?.strippingBOM()
+            }
+            if b0 == 0xFF && b1 == 0xFE {
+                return String(data: data, encoding: .utf16LittleEndian)?.strippingBOM()
+            }
+        }
+
+        // 2. UTF-8 (reject binary files containing NUL bytes)
+        if !data.contains(0), let utf8 = String(data: data, encoding: .utf8) {
+            return utf8.strippingBOM()
+        }
+
+        // 3. Windows-1252 fallback (reject binary files with NUL or excessive non-text control bytes)
+        if !looksLikeBinary(data), let cp1252 = String(data: data, encoding: .windowsCP1252) {
+            return cp1252.strippingBOM()
+        }
+
+        return nil
+    }
+
+    private static func looksLikeBinary(_ data: Data) -> Bool {
+        var controlCount = 0
+        let sampleCount = min(data.count, 4096)
+        for byte in data.prefix(sampleCount) {
+            if byte == 0 { return true }
+            // Allow tab (9), LF (10), VT (11), FF (12), CR (13)
+            if byte < 32 && !(byte >= 9 && byte <= 13) {
+                controlCount += 1
+            }
+        }
+        return controlCount * 20 > sampleCount
+    }
+
+    // MARK: - Markdown & Plain Text Import (matches packages/core/src/importMarkdown.ts)
+
+    private final class ParsedItem {
+        var text: String
+        var task: NodeTask?
+        var note: [String]
+        var children: [ParsedItem]
+
+        init(text: String, task: NodeTask? = nil) {
+            self.text = text
+            self.task = task
+            self.note = []
+            self.children = []
+        }
+    }
+
+    private struct OpenItem {
+        let item: ParsedItem
+        let indent: Int
+        let contentIndent: Int
+        let isMarkdown: Bool
+    }
+
+    private struct ParsedMarkdown {
+        let root: ParsedItem
+        let title: String?
+        let links: [String]
+    }
+
+    private static let headingRegex = try! NSRegularExpression(pattern: #"^(#{1,6})\s+(.+)$"#)
+    private static let fenceRegex = try! NSRegularExpression(pattern: #"^(`{3,}|~{3,})"#)
+    private static let ruleRegex = try! NSRegularExpression(pattern: #"^([-*_])(?:\s*\1){2,}$"#)
+    private static let yamlEndRegex = try! NSRegularExpression(pattern: #"^(?:---|\.\.\.)\s*$"#)
+    private static let yamlLineRegex = try! NSRegularExpression(pattern: #"^(?:\s|#|-\s|[\w-]+\s*:|$)"#)
+    private static let linkEntryRegex = try! NSRegularExpression(pattern: #"^[-*+]\s+(.+)$"#)
+    private static let linkArrowPresenceRegex = try! NSRegularExpression(pattern: #"(?:^|\s)(?:→|->)(?:\s|$)"#)
+    private static let arrowSplitRegex = try! NSRegularExpression(pattern: #"\s+(?:→|->)\s+"#)
+    private static let markdownMarkRegex = try! NSRegularExpression(pattern: #"^(?:[-*+]|\d+\.)$"#)
+    private static let quoteRegex = try! NSRegularExpression(pattern: #"^>\s?(.*)$"#)
+    private static let linkSections: Set<String> = ["querverbindungen", "cross-links", "crosslinks"]
+
+    private static func matches(_ regex: NSRegularExpression, in text: String) -> Bool {
+        let ns = text as NSString
+        return regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) != nil
+    }
+
+    private static func firstMatch(_ regex: NSRegularExpression, in text: String) -> NSTextCheckingResult? {
+        let ns = text as NSString
+        return regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length))
+    }
+
+    private static func indentOf(_ line: String) -> Int {
+        TextLines.measureIndent(TextLines.splitLeadingWhitespace(line).space)
+    }
+
+    private static func outdent(_ line: String, count: Int) -> String {
+        var rest = Substring(line)
+        var removed = 0
+        while removed < count, let ch = rest.first, ch == " " || ch == "\t" {
+            removed += (ch == " ") ? 1 : 2
+            rest = rest.dropFirst()
+        }
+        return String(rest)
+    }
+
+    private static func trimTrailingWhitespace(_ line: String) -> String {
+        var end = line.endIndex
+        while end > line.startIndex {
+            let prev = line.index(before: end)
+            if line[prev] == " " || line[prev] == "\t" {
+                end = prev
+            } else {
+                break
+            }
+        }
+        return String(line[..<end])
+    }
+
+    private static func afterFrontmatter(_ lines: [String]) -> Int {
+        guard let first = lines.first, first.trimmingCharacters(in: .whitespaces) == "---" else { return 0 }
+        var end = -1
+        for i in 1..<lines.count {
+            if matches(yamlEndRegex, in: lines[i]) {
+                end = i
+                break
+            }
+        }
+        guard end > 0 else { return 0 }
+        let isYaml = lines[1..<end].allSatisfy { matches(yamlLineRegex, in: $0) }
+        return isYaml ? end + 1 : 0
+    }
+
+    private static func closingFence(lines: [String], start: Int, mark: String, indent: Int) -> Int {
+        guard let fenceChar = mark.first else { return -1 }
+        var i = start
+        while i < lines.count {
+            let trimmed = lines[i].trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty {
+                i += 1
+                continue
+            }
+            let lineIndent = indentOf(lines[i])
+            if lineIndent < indent { return -1 }
+            let isFence = trimmed.count >= mark.count && trimmed.allSatisfy { $0 == fenceChar }
+            if isFence && lineIndent == indent { return i }
+            i += 1
+        }
+        return -1
+    }
+
+    private static func linkSection(lines: [String], start: Int) -> (entries: [String], end: Int)? {
+        var entries: [String] = []
+        var i = start
+        while i < lines.count {
+            let trimmed = lines[i].trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty {
+                i += 1
+                continue
+            }
+            if matches(headingRegex, in: trimmed) { break }
+            let ns = trimmed as NSString
+            guard let match = linkEntryRegex.firstMatch(in: trimmed, range: NSRange(location: 0, length: ns.length)) else {
+                return nil
+            }
+            let entry = ns.substring(with: match.range(at: 1))
+            guard matches(linkArrowPresenceRegex, in: entry) else { return nil }
+            entries.append(entry.trimmingCharacters(in: .whitespaces))
+            i += 1
+        }
+        return entries.isEmpty ? nil : (entries: entries, end: i)
+    }
+
+    private static func parseStructure(lines: [String], start: Int) -> ParsedMarkdown? {
+        let root = ParsedItem(text: "")
+        var title: String? = nil
+        var links: [String] = []
+        var sections: [(level: Int, item: ParsedItem)] = [(level: 0, item: root)]
+        var open: [OpenItem] = []
+        var isStructured = false
+        var isFirst = true
+        var afterBlank = false
+        var inParagraph = false
+
+        var i = start
+        while i < lines.count {
+            let line = lines[i]
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty {
+                afterBlank = true
+                inParagraph = false
+                i += 1
+                continue
+            }
+            let indent = indentOf(line)
+            let top = open.last
+            let isInside = top != nil && indent >= top!.contentIndent
+            let owner: OpenItem? = (top != nil && (isInside || !afterBlank)) ? top : nil
+            let section = sections[sections.count - 1].item
+            let wasFirst = isFirst
+            let wasAfterBlank = afterBlank
+            let wasInParagraph = inParagraph
+            isFirst = false
+            afterBlank = false
+            inParagraph = false
+
+            func addToNote(_ text: [String]) {
+                if wasAfterBlank && !section.note.isEmpty { section.note.append("") }
+                section.note.append(contentsOf: text)
+                open = []
+            }
+
+            if !isInside && indent <= 3, let headingMatch = firstMatch(headingRegex, in: trimmed) {
+                isStructured = true
+                open = []
+                let ns = trimmed as NSString
+                let level = headingMatch.range(at: 1).length
+                let text = ns.substring(with: headingMatch.range(at: 2)).trimmingCharacters(in: .whitespaces)
+                if wasFirst && level == 1 {
+                    title = text
+                    i += 1
+                    continue
+                }
+                if linkSections.contains(text.lowercased()), let linked = linkSection(lines: lines, start: i + 1) {
+                    links.append(contentsOf: linked.entries)
+                    i = linked.end
+                    continue
+                }
+                while let last = sections.last, last.level >= level {
+                    sections.removeLast()
+                }
+                let item = ParsedItem(text: text)
+                sections[sections.count - 1].item.children.append(item)
+                sections.append((level: level, item: item))
+                i += 1
+                continue
+            }
+
+            if let fenceMatch = firstMatch(fenceRegex, in: trimmed) {
+                let mark = (trimmed as NSString).substring(with: fenceMatch.range(at: 1))
+                let fenceEnd = closingFence(lines: lines, start: i + 1, mark: mark, indent: indent)
+                if fenceEnd > 0 {
+                    let block = lines[i...fenceEnd].map { outdent($0, count: indent) }
+                    if let owner = owner {
+                        owner.item.text += "\n" + block.joined(separator: "\n")
+                    } else {
+                        addToNote(block)
+                    }
+                    i = fenceEnd + 1
+                    continue
+                }
+            }
+
+            let rest = TextLines.splitLeadingWhitespace(line).rest
+            let rawMark = TextLines.matchListMarkPrefix(in: rest)
+            let mark = rawMark?.trimmingCharacters(in: .whitespaces)
+            let isMarkdown = mark.map { matches(markdownMarkRegex, in: $0) } ?? false
+            let startsWithDigitNotOne: Bool = {
+                guard let m = mark, let first = m.first, first.isNumber else { return false }
+                if first == "1", m.count >= 2 {
+                    let second = m[m.index(after: m.startIndex)]
+                    if !second.isNumber { return false }
+                }
+                return true
+            }()
+            let isListItem: Bool = {
+                guard mark != nil else { return false }
+                if !(isMarkdown || !(top?.isMarkdown ?? false) || indent != top?.contentIndent) {
+                    return false
+                }
+                if wasInParagraph && startsWithDigitNotOne {
+                    return false
+                }
+                return true
+            }()
+
+            if isListItem, let mark = mark {
+                isStructured = true
+                let afterMark = String(rest.dropFirst(mark.count))
+                let body = TextLines.splitLeadingWhitespace(afterMark).rest
+                let task: NodeTask?
+                let itemText: String
+                if let cb = TextLines.matchCheckbox(in: body + " ") {
+                    task = NodeTask(checked: cb.checked)
+                    let ns = body as NSString
+                    itemText = ns.substring(from: min(cb.length, ns.length))
+                } else {
+                    task = nil
+                    itemText = body
+                }
+                let item = ParsedItem(text: itemText, task: task)
+                while let last = open.last, last.indent >= indent {
+                    open.removeLast()
+                }
+                (open.last?.item ?? section).children.append(item)
+                let contentIndent = indent + 2
+                open.append(OpenItem(item: item, indent: indent, contentIndent: contentIndent, isMarkdown: isMarkdown))
+
+                if let itemFence = firstMatch(fenceRegex, in: body) {
+                    let fMark = (body as NSString).substring(with: itemFence.range(at: 1))
+                    let end = closingFence(lines: lines, start: i + 1, mark: fMark, indent: contentIndent)
+                    if end > 0 {
+                        let extra = lines[(i + 1)...end].map { outdent($0, count: contentIndent) }
+                        item.text = ([item.text] + extra).joined(separator: "\n")
+                        i = end + 1
+                        continue
+                    }
+                }
+                i += 1
+                continue
+            }
+
+            if let quoteMatch = firstMatch(quoteRegex, in: rest) {
+                let quoteText = (rest as NSString).substring(with: quoteMatch.range(at: 1))
+                if let owner = owner {
+                    owner.item.note.append(quoteText)
+                } else {
+                    addToNote([quoteText])
+                }
+                i += 1
+                continue
+            }
+
+            if let owner = owner {
+                owner.item.text += "\n" + outdent(line, count: owner.contentIndent)
+            } else if matches(ruleRegex, in: trimmed) {
+                open = []
+            } else {
+                addToNote([trimTrailingWhitespace(line)])
+                inParagraph = true
+            }
+            i += 1
+        }
+        return isStructured ? ParsedMarkdown(root: root, title: title, links: links) : nil
+    }
+
+    private static func parsePlainText(_ lines: [String]) -> ParsedMarkdown {
+        let root = ParsedItem(text: "")
+        var path: [ParsedItem] = [root]
+        for entry in TextLines.parseTextLines(lines.joined(separator: "\n")) {
+            let item = ParsedItem(text: entry.text, task: entry.task)
+            path[entry.depth].children.append(item)
+            if path.count > entry.depth + 1 {
+                path.removeSubrange((entry.depth + 1)...)
+            }
+            path.append(item)
+        }
+        return ParsedMarkdown(root: root, title: nil, links: [])
+    }
+
+    private static func findLink(entry: String, idsByText: [String: [String]]) -> (fromId: String, toId: String, label: String)? {
+        let ns = entry as NSString
+        let matches = arrowSplitRegex.matches(in: entry, range: NSRange(location: 0, length: ns.length))
+        for match in matches {
+            let fromText = ns.substring(to: match.range.location).trimmingCharacters(in: .whitespaces)
+            guard let fromIds = idsByText[fromText], let fromId = fromIds.first else { continue }
+            let right = ns.substring(from: match.range.location + match.range.length).trimmingCharacters(in: .whitespaces)
+            var candidates: [(to: String, label: String)] = [(to: right, label: "")]
+            if right.hasSuffix(")") {
+                let rightNS = right as NSString
+                var searchEnd = rightNS.length
+                while searchEnd > 0 {
+                    let found = rightNS.range(of: " (", options: .backwards, range: NSRange(location: 0, length: searchEnd))
+                    guard found.location != NSNotFound && found.location > 0 else { break }
+                    let toPart = rightNS.substring(to: found.location).trimmingCharacters(in: .whitespaces)
+                    let labelStart = found.location + 2
+                    let labelLen = rightNS.length - 1 - labelStart
+                    let labelPart = labelLen >= 0
+                        ? rightNS.substring(with: NSRange(location: labelStart, length: labelLen)).trimmingCharacters(in: .whitespaces)
+                        : ""
+                    candidates.append((to: toPart, label: labelPart))
+                    searchEnd = found.location
+                }
+            }
+            for cand in candidates {
+                if let toId = idsByText[cand.to]?.first(where: { $0 != fromId }) {
+                    return (fromId: fromId, toId: toId, label: cand.label)
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func splitByArrow(_ entry: String) -> [String] {
+        let ns = entry as NSString
+        let matches = arrowSplitRegex.matches(in: entry, range: NSRange(location: 0, length: ns.length))
+        var parts: [String] = []
+        var cursor = 0
+        for m in matches {
+            parts.append(ns.substring(with: NSRange(location: cursor, length: m.range.location - cursor)))
+            cursor = m.range.location + m.range.length
+        }
+        parts.append(ns.substring(from: cursor))
+        return parts
+    }
+
+    private static func stripEdgeArrows(_ text: String) -> String {
+        var s = text.trimmingCharacters(in: .whitespaces)
+        for prefix in ["→", "->"] {
+            if s.hasPrefix(prefix) { s = String(s.dropFirst(prefix.count)) }
+        }
+        for suffix in ["→", "->"] {
+            if s.hasSuffix(suffix) { s = String(s.dropLast(suffix.count)) }
+        }
+        return s.trimmingCharacters(in: .whitespaces)
+    }
 
     public static func parseMarkdownToMindmap(
         _ markdown: String,
@@ -14,28 +507,21 @@ public enum ImportExport {
         title: String? = nil,
         now: String = MindmapIdentifiers.isoTimestamp()
     ) -> MindmapDocument {
-        let normalized = markdown.replacingOccurrences(of: "\r\n", with: "\n")
-        let lines = normalized.components(separatedBy: "\n")
+        let cleaned = markdown.strippingBOM()
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let lines = cleaned.components(separatedBy: "\n")
+        let start = afterFrontmatter(lines)
+        let parsed = parseStructure(lines: lines, start: start) ?? parsePlainText(Array(lines[start...]))
 
-        var rootText = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        var rootNoteLines: [String] = []
-        var inCrossLinks = false
-        var crossLinkRawLines: [String] = []
+        let mapTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+            ?? parsed.title
+            ?? "Importierte Mindmap"
+        parsed.root.text = parsed.title ?? mapTitle
 
-        struct ParsedBullet {
-            let id: String
-            let indent: Int
-            var text: String
-            let task: NodeTask?
-            var noteLines: [String]
-            var children: [String]
-            var parentId: String?
-        }
-
-        var bullets: [String: ParsedBullet] = [:]
-        var rootChildIds: [String] = []
-        var stack: [(indent: Int, id: String)] = []
-        var lastNodeId: String? = nil
+        let rootId = "root"
+        var nodes: [String: MindmapNode] = [:]
+        var idsByText: [String: [String]] = [:]
         var idCounter = 0
 
         func nextNodeId() -> String {
@@ -43,192 +529,99 @@ public enum ImportExport {
             return "n_\(idCounter)"
         }
 
-        for rawLine in lines {
-            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
-            if trimmed.isEmpty { continue }
-
-            // Section header for cross-links; every other `## ` heading becomes a main branch (as in the web app).
-            if trimmed.hasPrefix("## ") {
-                let heading = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
-                inCrossLinks = ["querverbindungen", "cross-links", "crosslinks"].contains(heading.lowercased())
-                if !inCrossLinks && !heading.isEmpty {
-                    let headingId = nextNodeId()
-                    bullets[headingId] = ParsedBullet(
-                        id: headingId, indent: -1, text: heading, task: nil,
-                        noteLines: [], children: [], parentId: nil
-                    )
-                    rootChildIds.append(headingId)
-                    stack = [(indent: -1, id: headingId)]
-                    lastNodeId = headingId
-                }
-                continue
-            }
-
-            // Root heading `# Title`
-            if trimmed.hasPrefix("# ") && rootText.isEmpty && stack.isEmpty {
-                rootText = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
-                continue
-            }
-
-            if inCrossLinks {
-                if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
-                    crossLinkRawLines.append(String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces))
-                }
-                continue
-            }
-
-            // Blockquote note line `> ...`
-            if trimmed.hasPrefix(">") {
-                let noteBody: String
-                if trimmed.hasPrefix("> ") {
-                    noteBody = String(trimmed.dropFirst(2))
-                } else {
-                    noteBody = String(trimmed.dropFirst(1))
-                }
-                if let lastId = lastNodeId, var item = bullets[lastId] {
-                    item.noteLines.append(noteBody)
-                    bullets[lastId] = item
-                } else {
-                    rootNoteLines.append(noteBody)
-                }
-                continue
-            }
-
-            // Bullet line (`- `, `* `, `1. `)
-            let expanded = rawLine.replacingOccurrences(of: "\t", with: "  ")
-            var leadingSpaces = 0
-            for ch in expanded {
-                if ch == " " { leadingSpaces += 1 } else { break }
-            }
-            let afterIndent = String(expanded.dropFirst(leadingSpaces))
-
-            if let parsed = parseBulletLine(afterIndent) {
-                let nodeId = nextNodeId()
-                while let top = stack.last, top.indent >= leadingSpaces {
-                    stack.removeLast()
-                }
-                let parentId = stack.last?.id
-                let item = ParsedBullet(
-                    id: nodeId,
-                    indent: leadingSpaces,
-                    text: parsed.text,
-                    task: parsed.task,
-                    noteLines: [],
-                    children: [],
-                    parentId: parentId
-                )
-                bullets[nodeId] = item
-                if let pid = parentId, var parent = bullets[pid] {
-                    parent.children.append(nodeId)
-                    bullets[pid] = parent
-                } else {
-                    rootChildIds.append(nodeId)
-                }
-                stack.append((indent: leadingSpaces, id: nodeId))
-                lastNodeId = nodeId
-                continue
-            }
-
-            // Continuation line for the previous bullet
-            if let lastId = lastNodeId, var item = bullets[lastId] {
-                item.text += "\n" + trimmed
-                bullets[lastId] = item
-            } else if rootText.isEmpty {
-                rootText = trimmed
-            }
+        func register(_ nodeId: String, text: String) {
+            let key = singleLine(text)
+            idsByText[key, default: []].append(nodeId)
         }
 
-        let effectiveTitle = rootText.isEmpty ? "Importierte Mindmap" : rootText
-        let rootId = "root"
-        var nodes: [String: MindmapNode] = [:]
-
-        nodes[rootId] = MindmapNode(
-            id: rootId,
-            parentId: nil,
-            childIds: rootChildIds,
-            text: effectiveTitle,
-            color: nil,
-            collapsed: false,
-            side: .center,
-            task: nil,
-            position: .zero,
-            size: LayoutEngine.estimateNodeSize(text: effectiveTitle, depth: 0),
-            attachments: [],
-            paperlessLinks: [],
-            note: rootNoteLines.isEmpty ? nil : rootNoteLines.joined(separator: "\n"),
-            createdAt: now,
-            updatedAt: now
-        )
-
-        // Assign colors to top-level branches
-        var topLevelColors: [String: NodeColorId] = [:]
-        for (idx, cid) in rootChildIds.enumerated() {
-            topLevelColors[cid] = NodeColorId.allCases[idx % NodeColorId.allCases.count]
+        func lighterSide(left: (count: Int, size: Int), right: (count: Int, size: Int)) -> NodeSide {
+            if left.count != right.count {
+                return right.count < left.count ? .right : .left
+            }
+            return right.size <= left.size ? .right : .left
         }
 
-        for (_, item) in bullets {
-            let parent = item.parentId ?? rootId
-            let color = topLevelColors[item.id]
-            nodes[item.id] = MindmapNode(
-                id: item.id,
-                parentId: parent,
-                childIds: item.children,
+        @discardableResult
+        func build(_ item: ParsedItem, nodeId: String, parentId: String?, side: NodeSide, color: NodeColorId?) -> Int {
+            var childIds: [String] = []
+            var totalSize = 1
+            var leftWeight = (count: 0, size: 0)
+            var rightWeight = (count: 0, size: 0)
+
+            for (idx, child) in item.children.enumerated() {
+                let childSide: NodeSide
+                if side == .left || side == .right {
+                    childSide = side
+                } else {
+                    childSide = lighterSide(left: leftWeight, right: rightWeight)
+                }
+                let childColor: NodeColorId? = (parentId == nil)
+                    ? NodeColorId.allCases[idx % NodeColorId.allCases.count]
+                    : nil
+                let childId = nextNodeId()
+                childIds.append(childId)
+                let childSize = build(child, nodeId: childId, parentId: nodeId, side: childSide, color: childColor)
+                if childSide == .left {
+                    leftWeight.count += 1
+                    leftWeight.size += childSize
+                } else {
+                    rightWeight.count += 1
+                    rightWeight.size += childSize
+                }
+                totalSize += childSize
+            }
+
+            let noteText = item.note.isEmpty ? nil : item.note.joined(separator: "\n")
+            nodes[nodeId] = MindmapNode(
+                id: nodeId,
+                parentId: parentId,
+                childIds: childIds,
                 text: item.text,
                 color: color,
                 collapsed: false,
-                side: nil,
+                side: side,
                 task: item.task,
                 position: .zero,
                 size: CanvasSize(width: 140, height: 42),
                 attachments: [],
                 paperlessLinks: [],
-                note: item.noteLines.isEmpty ? nil : item.noteLines.joined(separator: "\n"),
+                note: noteText,
                 createdAt: now,
                 updatedAt: now
             )
+            register(nodeId, text: item.text)
+            return totalSize
         }
 
-        // Parse cross-links (`A → B (Label)` or `A -> B (Label)`)
-        var textToId: [String: String] = [:]
-        for (nid, node) in nodes {
-            let key = singleLine(node.text)
-            if textToId[key] == nil { textToId[key] = nid }
-        }
+        build(parsed.root, nodeId: rootId, parentId: nil, side: .center, color: nil)
 
         var crossLinks: [CrossLink] = []
+        var unresolved: [String] = []
         var linkCounter = 0
-        for raw in crossLinkRawLines {
-            let arrow: String
-            if raw.contains(" → ") {
-                arrow = " → "
-            } else if raw.contains(" -> ") {
-                arrow = " -> "
-            } else {
-                continue
-            }
-            let parts = raw.components(separatedBy: arrow)
-            guard parts.count == 2 else { continue }
-            let fromName = parts[0].trimmingCharacters(in: .whitespaces)
-            var toPart = parts[1].trimmingCharacters(in: .whitespaces)
-            var label = ""
-            if toPart.hasSuffix(")"), let openIdx = toPart.lastIndex(of: "(") {
-                let candidateLabel = String(toPart[toPart.index(after: openIdx)..<toPart.index(before: toPart.endIndex)])
-                let candidateTo = String(toPart[..<openIdx]).trimmingCharacters(in: .whitespaces)
-                if !candidateTo.isEmpty {
-                    toPart = candidateTo
-                    label = candidateLabel
-                }
-            }
-            if let fromId = textToId[fromName], let toId = textToId[toPart], fromId != toId {
+
+        for entry in parsed.links {
+            if let found = findLink(entry: entry, idsByText: idsByText) {
                 linkCounter += 1
-                crossLinks.append(CrossLink(id: "link_\(linkCounter)", fromId: fromId, toId: toId, label: label, color: nil))
+                crossLinks.append(CrossLink(
+                    id: "link_\(linkCounter)",
+                    fromId: found.fromId,
+                    toId: found.toId,
+                    label: found.label,
+                    color: nil
+                ))
+            } else {
+                let parts = splitByArrow(entry)
+                let hasMissingEndpoint = parts.contains { idsByText[stripEdgeArrows($0)] == nil }
+                if hasMissingEndpoint {
+                    unresolved.append(entry)
+                }
             }
         }
 
         var doc = MindmapDocument(
             formatVersion: mindmapFormatVersion,
             id: id,
-            title: effectiveTitle,
+            title: mapTitle,
             createdAt: now,
             updatedAt: now,
             revision: 1,
@@ -237,28 +630,59 @@ public enum ImportExport {
             nodes: nodes,
             crossLinks: crossLinks
         )
+
+        if !unresolved.isEmpty, var rootNode = doc.nodes[rootId] {
+            let branchId = nextNodeId()
+            let usedColors = rootNode.childIds.compactMap { doc.nodes[$0]?.color }
+            let branchColor = NodeColorId.nextBranchColor(usedColors: usedColors)
+            let rightCount = rootNode.childIds.filter { doc.nodes[$0]?.side != .left }.count
+            let leftCount = rootNode.childIds.count - rightCount
+            let branchSide: NodeSide = rightCount <= leftCount ? .right : .left
+            var branchChildren: [String] = []
+            for text in unresolved {
+                let cid = nextNodeId()
+                branchChildren.append(cid)
+                doc.nodes[cid] = MindmapNode(
+                    id: cid,
+                    parentId: branchId,
+                    childIds: [],
+                    text: text,
+                    color: nil,
+                    collapsed: false,
+                    side: branchSide,
+                    task: nil,
+                    position: .zero,
+                    size: CanvasSize(width: 140, height: 42),
+                    attachments: [],
+                    paperlessLinks: [],
+                    note: nil,
+                    createdAt: now,
+                    updatedAt: now
+                )
+            }
+            doc.nodes[branchId] = MindmapNode(
+                id: branchId,
+                parentId: rootId,
+                childIds: branchChildren,
+                text: "Querverbindungen",
+                color: branchColor,
+                collapsed: false,
+                side: branchSide,
+                task: nil,
+                position: .zero,
+                size: CanvasSize(width: 140, height: 42),
+                attachments: [],
+                paperlessLinks: [],
+                note: nil,
+                createdAt: now,
+                updatedAt: now
+            )
+            rootNode.childIds.append(branchId)
+            doc.nodes[rootId] = rootNode
+        }
+
         doc = recalculateAllNodeSizes(doc)
         return LayoutEngine.computeLayout(doc)
-    }
-
-    private static func parseBulletLine(_ line: String) -> (text: String, task: NodeTask?)? {
-        var rest: String? = nil
-        if line.hasPrefix("- ") || line.hasPrefix("* ") {
-            rest = String(line.dropFirst(2))
-        } else if let dotRange = line.range(of: ". ") {
-            let prefix = line[..<dotRange.lowerBound]
-            if !prefix.isEmpty && prefix.allSatisfy({ $0.isNumber }) {
-                rest = String(line[dotRange.upperBound...])
-            }
-        }
-        guard let body = rest else { return nil }
-        if body.hasPrefix("[x] ") || body.hasPrefix("[X] ") {
-            return (String(body.dropFirst(4)), NodeTask(checked: true))
-        }
-        if body.hasPrefix("[ ] ") {
-            return (String(body.dropFirst(4)), NodeTask(checked: false))
-        }
-        return (body, nil)
     }
 
     // MARK: - Freeplane XML Export (`.mm`)
@@ -279,6 +703,14 @@ public enum ImportExport {
             number += 1
         }
         return name
+    }
+
+    /// Dated ZIP backup filename, e.g. `Mindmap-Sicherung 2026-12-29.zip`.
+    public static func backupZipFileName(date: Date = Date()) -> String {
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.dateFormat = "yyyy-MM-dd"
+        return "Mindmap-Sicherung \(df.string(from: date)).zip"
     }
 
     public static func exportToFreeplaneXml(_ doc: MindmapDocument) -> String {
@@ -357,15 +789,33 @@ public enum ImportExport {
 
     // MARK: - Freeplane XML Import (`.mm`, Foundation.XMLParser)
 
-    public enum ImportError: Error, LocalizedError {
-        case invalidXml(String)
+    public enum ImportError: Error, LocalizedError, Equatable {
+        case unreadableText
+        case invalidXml(line: Int)
         case missingRootNode
 
         public var errorDescription: String? {
             switch self {
-            case .invalidXml(let msg): return "Ungültige Freeplane-Datei: \(msg)"
-            case .missingRootNode: return "Keine Wurzel in der Freeplane-Datei gefunden."
+            case .unreadableText:
+                return "Diese Datei ist keine lesbare Textdatei."
+            case .invalidXml(let line):
+                if line > 0 {
+                    return "Die Datei ist beschädigt oder keine Freeplane-Karte (Zeile \(line))."
+                }
+                return "Die Datei ist beschädigt oder keine Freeplane-Karte."
+            case .missingRootNode:
+                return "Die Datei ist beschädigt oder keine Freeplane-Karte."
             }
+        }
+    }
+
+    public struct FreeplaneImportResult: Equatable {
+        public let document: MindmapDocument
+        public let skippedLinks: Int
+
+        public init(document: MindmapDocument, skippedLinks: Int) {
+            self.document = document
+            self.skippedLinks = skippedLinks
         }
     }
 
@@ -375,15 +825,24 @@ public enum ImportExport {
         title: String? = nil,
         now: String = MindmapIdentifiers.isoTimestamp()
     ) throws -> MindmapDocument {
+        try importFromFreeplaneXmlWithReport(xml, id: id, title: title, now: now).document
+    }
+
+    public static func importFromFreeplaneXmlWithReport(
+        _ xml: String,
+        id: String = MindmapIdentifiers.generateId(prefix: "map"),
+        title: String? = nil,
+        now: String = MindmapIdentifiers.isoTimestamp()
+    ) throws -> FreeplaneImportResult {
         guard let data = xml.data(using: .utf8) else {
-            throw ImportError.invalidXml("UTF-8-Kodierung fehlgeschlagen.")
+            throw ImportError.unreadableText
         }
         let delegate = FreeplaneXMLDelegate(now: now)
         let parser = XMLParser(data: data)
         parser.delegate = delegate
-        guard parser.parse() else {
-            let msg = parser.parserError?.localizedDescription ?? "XML-Syntaxfehler"
-            throw ImportError.invalidXml(msg)
+        let ok = parser.parse()
+        if !ok || parser.parserError != nil || delegate.hadParseError {
+            throw ImportError.invalidXml(line: delegate.errorLine > 0 ? delegate.errorLine : parser.lineNumber)
         }
         guard let rootId = delegate.rootId, !delegate.nodes.isEmpty else {
             throw ImportError.missingRootNode
@@ -391,23 +850,28 @@ public enum ImportExport {
 
         var nodes = delegate.nodes
         var crossLinks: [CrossLink] = []
+        var skippedLinks = 0
         var linkCounter = 0
         for raw in delegate.pendingLinks {
-            // `fromRawId` already is the resolved node id; mapping it again would break duplicate source ids.
             let fromId = raw.fromRawId
             let toId = delegate.idMap[raw.toRawId] ?? raw.toRawId
             if fromId != toId, nodes[fromId] != nil, nodes[toId] != nil {
                 linkCounter += 1
                 crossLinks.append(CrossLink(id: "link_\(linkCounter)", fromId: fromId, toId: toId, label: raw.label, color: raw.color))
+            } else {
+                skippedLinks += 1
             }
         }
 
-        let effectiveTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-            ?? nodes[rootId]?.text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-            ?? "Importierte Mindmap"
+        let fallbackTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        let rootTextTrimmed = nodes[rootId]?.text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        let effectiveTitle = fallbackTitle ?? rootTextTrimmed ?? "Importierte Mindmap"
 
         if var root = nodes[rootId] {
             root.side = .center
+            if rootTextTrimmed == nil {
+                root.text = effectiveTitle
+            }
             nodes[rootId] = root
         }
 
@@ -424,7 +888,7 @@ public enum ImportExport {
             crossLinks: crossLinks
         )
         doc = recalculateAllNodeSizes(doc)
-        return LayoutEngine.computeLayout(doc)
+        return FreeplaneImportResult(document: LayoutEngine.computeLayout(doc), skippedLinks: skippedLinks)
     }
 
     // MARK: - XML & Size Helpers
@@ -497,6 +961,8 @@ private final class FreeplaneXMLDelegate: NSObject, XMLParserDelegate {
     var nodes: [String: MindmapNode] = [:]
     var idMap: [String: String] = [:]
     var pendingLinks: [(fromRawId: String, toRawId: String, label: String, color: NodeColorId?)] = []
+    var hadParseError = false
+    var errorLine = 0
 
     private var nodeStack: [String] = []
     private var idCounter = 0
@@ -593,7 +1059,6 @@ private final class FreeplaneXMLDelegate: NSObject, XMLParserDelegate {
             pendingLinks.append((fromRawId: currentId, toRawId: dest, label: label, color: color))
 
         case "richcontent":
-            // NOTE = note, NODE = formatted node text (Freeplane then writes no TEXT attribute)
             let type = attributeDict["TYPE"]?.uppercased()
             if type == "NOTE" || type == "NODE" {
                 richContentIsNodeText = (type == "NODE")
@@ -611,6 +1076,11 @@ private final class FreeplaneXMLDelegate: NSObject, XMLParserDelegate {
         default:
             break
         }
+    }
+
+    func parser(_ parser: XMLParser, parseErrorOccurred parseError: Error) {
+        hadParseError = true
+        if errorLine == 0 { errorLine = parser.lineNumber }
     }
 
     func parser(_ parser: XMLParser, foundCharacters string: String) {
@@ -669,5 +1139,12 @@ private final class FreeplaneXMLDelegate: NSObject, XMLParserDelegate {
 private extension String {
     var nilIfEmpty: String? {
         isEmpty ? nil : self
+    }
+
+    func strippingBOM() -> String {
+        if hasPrefix("\u{FEFF}") {
+            return String(dropFirst())
+        }
+        return self
     }
 }

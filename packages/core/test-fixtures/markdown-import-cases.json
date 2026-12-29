@@ -1,0 +1,177 @@
+{
+  "cases": [
+    {
+      "name": "headings_and_nested_lists",
+      "markdown": "# Reibung\n## Haftreibung\n- Boden\n  - Reifen\n### Beispiel\n- Kiste\n## Gleitreibung\n# Federkraft\n#### Hooke\n* Dehnung",
+      "expectedTitle": "Reibung",
+      "expectedTree": {
+        "Reibung": [
+          {
+            "Haftreibung": [
+              { "Boden": ["Reifen"] },
+              { "Beispiel": ["Kiste"] }
+            ]
+          },
+          "Gleitreibung",
+          {
+            "Federkraft": [
+              { "Hooke": ["Dehnung"] }
+            ]
+          }
+        ]
+      },
+      "expectedLinks": []
+    },
+    {
+      "name": "running_text_into_notes",
+      "markdown": "# Reibung\nEin Einstieg\nüber zwei Zeilen.\n\nNoch ein Absatz.\n## Haftung\nText dazu\n\n- Punkt\n  mit zweiter Zeile\n\nDanach.",
+      "expectedTitle": "Reibung",
+      "expectedTree": {
+        "Reibung | Ein Einstieg\nüber zwei Zeilen.\n\nNoch ein Absatz.": [
+          {
+            "Haftung | Text dazu\n\nDanach.": [
+              "Punkt\nmit zweiter Zeile"
+            ]
+          }
+        ]
+      },
+      "expectedLinks": []
+    },
+    {
+      "name": "word_processor_marks_and_tabs",
+      "markdown": "# T\n•\tErstens\n\t◦ Genauer\n– Zweitens\n1) Drittens\n2) Viertens",
+      "expectedTitle": "T",
+      "expectedTree": {
+        "T": [
+          { "Erstens": ["Genauer"] },
+          "Zweitens",
+          "Drittens",
+          "Viertens"
+        ]
+      },
+      "expectedLinks": []
+    },
+    {
+      "name": "plain_text_without_structure",
+      "markdown": "Kräfte\n  Reibung\n  Feder\nEnergie",
+      "expectedTitle": "Importierte Mindmap",
+      "expectedTree": {
+        "Importierte Mindmap": [
+          { "Kräfte": ["Reibung", "Feder"] },
+          "Energie"
+        ]
+      },
+      "expectedLinks": []
+    },
+    {
+      "name": "plain_text_with_fallback_title",
+      "title": "notizen",
+      "markdown": "Weg\nZeit",
+      "expectedTitle": "notizen",
+      "expectedTree": {
+        "notizen": ["Weg", "Zeit"]
+      },
+      "expectedLinks": []
+    },
+    {
+      "name": "yaml_frontmatter_skipped",
+      "markdown": "---\ntags: [physik]\ndate: 2026-01-01\n---\n# Optik\n- Linse",
+      "expectedTitle": "Optik",
+      "expectedTree": {
+        "Optik": ["Linse"]
+      },
+      "expectedLinks": []
+    },
+    {
+      "name": "text_between_rules_kept_as_note",
+      "markdown": "---\nKein Kopf, sondern Text\n---\n- Linse",
+      "expectedTitle": "Importierte Mindmap",
+      "expectedTree": {
+        "Importierte Mindmap | Kein Kopf, sondern Text": ["Linse"]
+      },
+      "expectedLinks": []
+    },
+    {
+      "name": "code_blocks_kept_intact",
+      "markdown": "# Code\n- Beispiel\n  ```sh\n  # kein Titel\n\n  - keine Liste\n  ```\n- Danach\n\n```\n## auch keiner\n```",
+      "expectedTitle": "Code",
+      "expectedTree": {
+        "Code | ```\n## auch keiner\n```": [
+          "Beispiel\n```sh\n# kein Titel\n\n- keine Liste\n```",
+          "Danach"
+        ]
+      },
+      "expectedLinks": []
+    },
+    {
+      "name": "unclosed_fence_is_ordinary_text",
+      "markdown": "# Code\n- a\n  ```\n- b",
+      "expectedTitle": "Code",
+      "expectedTree": {
+        "Code": ["a\n```", "b"]
+      },
+      "expectedLinks": []
+    },
+    {
+      "name": "numbers_in_sentences_not_list",
+      "markdown": "# T\nDas war im Jahr\n2024. Danach kam\n12. Mai und mehr",
+      "expectedTitle": "T",
+      "expectedTree": "T | Das war im Jahr\n2024. Danach kam\n12. Mai und mehr",
+      "expectedLinks": []
+    },
+    {
+      "name": "tasks_and_blockquotes",
+      "markdown": "# Übung\n- [x] Aufgabe 1\n  > Hinweis 1\n- [ ] Aufgabe 2\n  - [X] Teil a",
+      "expectedTitle": "Übung",
+      "expectedTree": {
+        "Übung": [
+          "[x] Aufgabe 1 | Hinweis 1",
+          { "[ ] Aufgabe 2": ["[x] Teil a"] }
+        ]
+      },
+      "expectedLinks": []
+    },
+    {
+      "name": "cross_links_and_unresolved_kept",
+      "markdown": "# T\n- A\n- B\n## Querverbindungen\n- A → B (weil)\n- A → Fehlt",
+      "expectedTitle": "T",
+      "expectedTree": {
+        "T": [
+          "A",
+          "B",
+          { "Querverbindungen": ["A → Fehlt"] }
+        ]
+      },
+      "expectedLinks": [
+        ["A", "B", "weil"]
+      ]
+    },
+    {
+      "name": "ordinary_list_under_querverbindungen",
+      "markdown": "# T\n## Querverbindungen\n- Physik\n  - Mathe",
+      "expectedTitle": "T",
+      "expectedTree": {
+        "T": [
+          {
+            "Querverbindungen": [
+              { "Physik": ["Mathe"] }
+            ]
+          }
+        ]
+      },
+      "expectedLinks": []
+    },
+    {
+      "name": "bom_and_crlf_and_plus_bullets",
+      "markdown": "\uFEFF# Wellen\r\n+ Interferenz\r\n  + Beugung\r\n- Polarisation",
+      "expectedTitle": "Wellen",
+      "expectedTree": {
+        "Wellen": [
+          { "Interferenz": ["Beugung"] },
+          "Polarisation"
+        ]
+      },
+      "expectedLinks": []
+    }
+  ]
+}
