@@ -1446,7 +1446,7 @@ final class MainWindowController: NSWindowController,
 
     @objc func printCurrentMap() {
         commitPendingEdits()
-        guard let win = window, state.isMapOpen else { return }
+        guard window != nil, state.isMapOpen else { return }
         let doc = state.currentDocument
         state.preloadAttachments(for: doc) { [weak self] missing in
             guard let self = self, let win = self.window else { return }

@@ -742,7 +742,7 @@ final class ShortcutsHelpSheetController: NSWindowController {
 
     init(onDismiss: @escaping () -> Void) {
         self.onDismiss = onDismiss
-        let panel = CustomDialogPanel(size: NSSize(width: 620, height: 470), title: "Tastenkürzel")
+        let panel = CustomDialogPanel(size: NSSize(width: 660, height: 500), title: "Tastenkürzel")
         super.init(window: panel)
         panel.onCancel = { [weak self] in self?.closeSheet() }
         panel.onConfirm = { [weak self] in self?.closeSheet() }
@@ -757,7 +757,7 @@ final class ShortcutsHelpSheetController: NSWindowController {
     }
 
     private func buildUI(in panel: CustomDialogPanel) {
-        let surface = CustomDialogSurface(frame: NSRect(x: 0, y: 0, width: 620, height: 470))
+        let surface = CustomDialogSurface(frame: NSRect(x: 0, y: 0, width: 660, height: 500))
         panel.contentView = surface
         let content = surface.contentView
 
@@ -792,7 +792,8 @@ final class ShortcutsHelpSheetController: NSWindowController {
             ("Neue Mindmap / Schnellnotiz", "⌘N / ⇧⌘N"),
             ("Jetzt sichern / Drucken", "⌘S / ⌘P"),
             ("Mindmap / Gliederung", "⌥⌘O"),
-            ("Seitenleiste / Details / Einstellungen", "⌥⌘S / ⌥⌘I / ⌘,")
+            ("Seitenleiste / Details", "⌥⌘S / ⌥⌘I"),
+            ("Einstellungen", "⌘,")
         ]
 
         let col1 = makeColumn(pairs: leftPairs)
@@ -841,13 +842,17 @@ final class ShortcutsHelpSheetController: NSWindowController {
             let left = NSTextField(labelWithString: action)
             left.font = NSFont.systemFont(ofSize: 12.5)
             left.textColor = MindmapTheme.textOnGlass
+            left.lineBreakMode = .byTruncatingTail
             left.isSelectable = false
+            left.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             left.translatesAutoresizingMaskIntoConstraints = false
 
             let badge = NSTextField(labelWithString: key)
             badge.font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
             badge.textColor = MindmapTheme.textOnGlassSecondary
             badge.isSelectable = false
+            badge.setContentCompressionResistancePriority(.required, for: .horizontal)
+            badge.setContentHuggingPriority(.required, for: .horizontal)
             badge.translatesAutoresizingMaskIntoConstraints = false
 
             row.addSubview(left)
@@ -855,6 +860,7 @@ final class ShortcutsHelpSheetController: NSWindowController {
             NSLayoutConstraint.activate([
                 row.heightAnchor.constraint(equalToConstant: 20),
                 left.leadingAnchor.constraint(equalTo: row.leadingAnchor),
+                left.trailingAnchor.constraint(lessThanOrEqualTo: badge.leadingAnchor, constant: -10),
                 left.centerYAnchor.constraint(equalTo: row.centerYAnchor),
                 badge.trailingAnchor.constraint(equalTo: row.trailingAnchor),
                 badge.centerYAnchor.constraint(equalTo: row.centerYAnchor)
