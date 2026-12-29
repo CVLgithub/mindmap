@@ -263,6 +263,24 @@ public enum ImportExport {
 
     // MARK: - Freeplane XML Export (`.mm`)
 
+    /// File name for a map, without characters Finder or the system cannot handle. `isTaken` decides about
+    /// numbers behind the name, so that nothing gets overwritten.
+    public static func fileName(for title: String, extension ext: String, isTaken: (String) -> Bool = { _ in false }) -> String {
+        let forbidden = CharacterSet(charactersIn: "/:\\").union(.controlCharacters).union(.newlines)
+        var base = title.components(separatedBy: forbidden).joined(separator: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        while base.hasPrefix(".") { base.removeFirst() }
+        base = String(base.prefix(80)).trimmingCharacters(in: .whitespaces)
+        if base.isEmpty { base = "Mindmap" }
+        var name = "\(base).\(ext)"
+        var number = 2
+        while isTaken(name) {
+            name = "\(base) \(number).\(ext)"
+            number += 1
+        }
+        return name
+    }
+
     public static func exportToFreeplaneXml(_ doc: MindmapDocument) -> String {
         guard let root = doc.nodes[doc.rootId] else {
             return "<map version=\"freeplane 1.11.5\"/>\n"

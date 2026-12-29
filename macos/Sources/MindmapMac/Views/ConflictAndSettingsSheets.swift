@@ -301,10 +301,13 @@ final class ServerSettingsSheetController: NSWindowController {
     private let demoToggle = CustomToggleSwitch(title: "Lokalen Demo-Modus verwenden (ohne Server)")
     private let statusLabel = NSTextField(wrappingLabelWithString: "")
     private let testButton: CustomButton
+    private let onSave: (_ address: String, _ demoMode: Bool) -> Void
     private let onDismiss: () -> Void
 
-    init(state: AppState, onDismiss: @escaping () -> Void) {
+    /// `onSave` runs after the sheet is gone, so that a question can take its place.
+    init(state: AppState, onSave: @escaping (_ address: String, _ demoMode: Bool) -> Void, onDismiss: @escaping () -> Void) {
         self.state = state
+        self.onSave = onSave
         self.onDismiss = onDismiss
         self.testButton = CustomButton(title: "Verbindung testen", style: .pillNeutral, cornerRadius: 16)
 
@@ -425,8 +428,8 @@ final class ServerSettingsSheetController: NSWindowController {
     }
 
     private func handleSave() {
-        state.updateConnectionSettings(serverURL: urlBox.stringValue, demoMode: demoToggle.isOn)
         closeSheet()
+        onSave(urlBox.stringValue, demoToggle.isOn)
     }
 
     private func closeSheet() {

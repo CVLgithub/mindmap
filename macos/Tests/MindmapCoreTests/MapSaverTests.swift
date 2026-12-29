@@ -770,3 +770,54 @@ final class DraftCacheTests: XCTestCase {
         XCTAssertFalse(cache.save(PendingDraft(map: MindmapOperations.createMindmap(id: "m", title: "Eins"), expectedRevision: 1)))
     }
 }
+
+// MARK: - List of maps and demo maps
+
+final class MapListTests: XCTestCase {
+    private func summary(_ id: String, _ updatedAt: String, title: String = "T") -> MapSummary {
+        return MapSummary(id: id, title: title, createdAt: updatedAt, updatedAt: updatedAt, revision: 1, nodeCount: 1)
+    }
+
+    private func document(_ id: String, _ title: String, _ updatedAt: String) -> MindmapDocument {
+        return MindmapOperations.createMindmap(id: id, title: title, now: updatedAt)
+    }
+
+    func testMapsThatAreOnlyHereAndNewerVersionsAreListed() {
+        let server = [summary("b", "2026-12-28T10:00:00.000Z"), summary("a", "2026-12-27T10:00:00.000Z", title: "Alt")]
+        let list = MapList.merged(server, waiting: [
+            WaitingMap(document: document("a", "Umbenannt", "2026-12-29T09:00:00.000Z"), isNew: false),
+            WaitingMap(document: document("neu", "Offline angelegt", "2026-12-29T10:00:00.000Z"), isNew: true)
+        ])
+        XCTAssertEqual(list.map { $0.id }, ["neu", "a", "b"])
+        XCTAssertEqual(list.map { $0.title }, ["Offline angelegt", "Umbenannt", "T"])
+        XCTAssertEqual(MapList.merged(server, waiting: []), server)
+    }
+
+    func testSavedVersionMovesUp() {
+        let server = [summary("b", "2026-12-28T10:00:00.000Z"), summary("a", "2026-12-27T10:00:00.000Z")]
+        let list = MapList.updating(server, with: document("a", "Neu", "2026-12-29T09:00:00.000Z"))
+        XCTAssertEqual(list.map { $0.id }, ["a", "b"])
+        XCTAssertEqual(list[0].title, "Neu")
+    }
+
+    func testDemoStoreKnowsWhatWouldBeLost() {
+        let store = DemoStore()
+        XCTAssertTrue(store.changedMaps.isEmpty)
+        let created = store.createMap(title: "Eigene")
+        XCTAssertEqual(store.changedMaps.map { $0.title }, ["Eigene"])
+        store.deleteMap(id: created.id)
+        XCTAssertTrue(store.changedMaps.isEmpty)
+        if let first = store.listMaps().first.flatMap({ store.getMap(id: $0.id) }) { _ = store.saveMap(first) }
+        XCTAssertEqual(store.changedMaps.count, 1)
+        store.forgetChanges()
+        XCTAssertTrue(store.changedMaps.isEmpty)
+    }
+
+    func testFileNamesAreSafeAndNeverOverwrite() {
+        XCTAssertEqual(ImportExport.fileName(for: "Kraft/Weg: Übung", extension: "mm"), "Kraft-Weg- Übung.mm")
+        XCTAssertEqual(ImportExport.fileName(for: " ..\n", extension: "mm"), "-.mm")
+        XCTAssertEqual(ImportExport.fileName(for: "", extension: "mm"), "Mindmap.mm")
+        let taken: Set<String> = ["Mechanik.mm", "Mechanik 2.mm"]
+        XCTAssertEqual(ImportExport.fileName(for: "Mechanik", extension: "mm") { taken.contains($0) }, "Mechanik 3.mm")
+    }
+}

@@ -7,6 +7,17 @@ public final class DemoStore {
     private var trash: [String: (item: TrashItem, document: MindmapDocument)] = [:]
     private var historyByMap: [String: [(info: HistoryVersionInfo, document: MindmapDocument)]] = [:]
     private var assetsByKey: [String: Data] = [:]
+    private var changedIds: Set<String> = []
+
+    /// Maps the user made or changed. They exist only as long as the app runs.
+    public var changedMaps: [MindmapDocument] {
+        return changedIds.compactMap { maps[$0] }.sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    /// The user has exported the changed maps or does not want them.
+    public func forgetChanges() {
+        changedIds.removeAll()
+    }
 
     public init() {
         seedDemoMaps()
@@ -26,6 +37,7 @@ public final class DemoStore {
         let mapId = id ?? MindmapIdentifiers.generateId(prefix: "map")
         let doc = MindmapOperations.createMindmap(id: mapId, title: title)
         maps[doc.id] = doc
+        changedIds.insert(doc.id)
         return doc
     }
 
@@ -37,6 +49,7 @@ public final class DemoStore {
         next.revision = (maps[doc.id]?.revision ?? 0) + 1
         next.updatedAt = MindmapIdentifiers.isoTimestamp()
         maps[next.id] = next
+        changedIds.insert(next.id)
         return next
     }
 
@@ -51,6 +64,7 @@ public final class DemoStore {
         next.id = targetId
         next.updatedAt = MindmapIdentifiers.isoTimestamp()
         maps[targetId] = next
+        changedIds.insert(targetId)
         return next
     }
 
