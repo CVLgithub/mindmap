@@ -82,10 +82,10 @@ final class InspectorView: NSView, NSTextViewDelegate {
     override init(frame frameRect: NSRect) {
         closeButton = CustomButton(icon: .close, iconSize: 13, tooltip: "Inspektor schließen (⌥⌘I)", style: .glassSubtle, cornerRadius: 12)
         greekToggleButton = CustomButton(title: "αβγ", tooltip: "Griechische Buchstaben anzeigen", style: .glassSubtle, cornerRadius: 7)
-        addImageButton = CustomButton(icon: .image, iconSize: 12, title: "Bild", tooltip: "Bild anhängen", style: .glassSubtle, cornerRadius: 9)
-        addSketchButton = CustomButton(icon: .sketch, iconSize: 12, title: "Skizze", tooltip: "Skizze zeichnen", style: .glassSubtle, cornerRadius: 9)
-        addPaperlessButton = CustomButton(icon: .document, iconSize: 12, title: "Dokument", tooltip: "Paperless-Dokument verknüpfen", style: .glassSubtle, cornerRadius: 9)
-        addLinkButton = CustomButton(icon: .crossLink, iconSize: 12, title: "Verbinden", tooltip: "Querverbindung anlegen (⌘L)", style: .glassSubtle, cornerRadius: 9)
+        addImageButton = CustomButton(icon: .image, iconSize: 13, title: "Bild", tooltip: "Bild anhängen", style: .glassSubtle, cornerRadius: 9)
+        addSketchButton = CustomButton(icon: .sketch, iconSize: 13, title: "Skizze", tooltip: "Skizze zeichnen", style: .glassSubtle, cornerRadius: 9)
+        addPaperlessButton = CustomButton(icon: .document, iconSize: 13, title: "Verknüpfen", tooltip: "Paperless-Dokument verknüpfen", style: .glassSubtle, cornerRadius: 9)
+        addLinkButton = CustomButton(icon: .crossLink, iconSize: 13, title: "Neu", tooltip: "Querverbindung anlegen (⌘L)", style: .glassSubtle, cornerRadius: 9)
         super.init(frame: frameRect)
 
         wantsLayer = true
@@ -573,10 +573,13 @@ final class InspectorView: NSView, NSTextViewDelegate {
         collapseToggle.frame = NSRect(x: pad, y: y, width: innerW, height: 24)
         y += 36
 
-        // Etappe 3: Attachments
-        attachmentsLabel.frame = NSRect(x: pad, y: y + 4, width: innerW - 134, height: 16)
-        addImageButton.frame = NSRect(x: width - pad - 130, y: y, width: 60, height: 26)
-        addSketchButton.frame = NSRect(x: width - pad - 66, y: y, width: 66, height: 26)
+        // Etappe 3: Attachments (size buttons from their intrinsicContentSize so text never truncates)
+        let sketchW = ceil(addSketchButton.intrinsicContentSize.width)
+        let imageW = ceil(addImageButton.intrinsicContentSize.width)
+        let attButtonsW = imageW + 6 + sketchW
+        attachmentsLabel.frame = NSRect(x: pad, y: y + 4, width: max(40, innerW - attButtonsW - 6), height: 16)
+        addSketchButton.frame = NSRect(x: width - pad - sketchW, y: y, width: sketchW, height: 26)
+        addImageButton.frame = NSRect(x: width - pad - sketchW - 6 - imageW, y: y, width: imageW, height: 26)
         y += 32
         for row in attachmentRowViews {
             let h: CGFloat = (row is InspectorItemRow) ? 30 : 18
@@ -586,8 +589,9 @@ final class InspectorView: NSView, NSTextViewDelegate {
         y += 10
 
         // Etappe 4: Paperless
-        paperlessLabel.frame = NSRect(x: pad, y: y + 4, width: innerW - 102, height: 16)
-        addPaperlessButton.frame = NSRect(x: width - pad - 96, y: y, width: 96, height: 26)
+        let paperlessBtnW = ceil(addPaperlessButton.intrinsicContentSize.width)
+        paperlessLabel.frame = NSRect(x: pad, y: y + 4, width: max(40, innerW - paperlessBtnW - 6), height: 16)
+        addPaperlessButton.frame = NSRect(x: width - pad - paperlessBtnW, y: y, width: paperlessBtnW, height: 26)
         y += 32
         for row in paperlessRowViews {
             let h: CGFloat = (row is InspectorItemRow) ? 30 : 18
@@ -597,8 +601,9 @@ final class InspectorView: NSView, NSTextViewDelegate {
         y += 10
 
         // Cross-links
-        linksLabel.frame = NSRect(x: pad, y: y + 4, width: innerW - 104, height: 16)
-        addLinkButton.frame = NSRect(x: width - pad - 96, y: y, width: 96, height: 26)
+        let linkBtnW = ceil(addLinkButton.intrinsicContentSize.width)
+        linksLabel.frame = NSRect(x: pad, y: y + 4, width: max(40, innerW - linkBtnW - 6), height: 16)
+        addLinkButton.frame = NSRect(x: width - pad - linkBtnW, y: y, width: linkBtnW, height: 26)
         y += 32
         for row in linkRowViews {
             let h: CGFloat = (row is InspectorItemRow) ? 30 : 18

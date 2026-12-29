@@ -137,7 +137,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     func fitToBounds(insets: NSEdgeInsets) {
         guard bounds.width > 40, bounds.height > 40 else { return }
         let box = LayoutEngine.boundingBox(of: document)
-        let pad: CGFloat = 48
+        let pad: CGFloat = 36
         let availW = max(120, bounds.width - insets.left - insets.right - pad * 2)
         let availH = max(120, bounds.height - insets.top - insets.bottom - pad * 2)
 
@@ -205,18 +205,25 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         )
     }
 
-    private func viewRect(for node: MindmapNode) -> CGRect {
+    private func worldRect(for node: MindmapNode) -> CGRect {
         let r = LayoutEngine.nodeRect(for: node)
-        let tl = canvasToView(CanvasPoint(x: r.left, y: r.top))
-        return CGRect(
-            x: tl.x,
-            y: tl.y,
-            width: CGFloat(r.width) * zoomScale,
-            height: CGFloat(r.height) * zoomScale
+        return CGRect(x: CGFloat(r.left), y: CGFloat(r.top), width: CGFloat(r.width), height: CGFloat(r.height))
+    }
+
+    private func worldRectToViewRect(_ rect: CGRect) -> CGRect {
+        CGRect(
+            x: rect.minX * zoomScale + canvasOrigin.x,
+            y: rect.minY * zoomScale + canvasOrigin.y,
+            width: rect.width * zoomScale,
+            height: rect.height * zoomScale
         )
     }
 
-    // MARK: - Drawing
+    private func viewRect(for node: MindmapNode) -> CGRect {
+        worldRectToViewRect(worldRect(for: node))
+    }
+
+    // MARK: - Drawing (1.0x World-Coordinate Space inside CGContext Transform)
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
@@ -231,7 +238,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         ctx.setFillColor(palette.canvas.cgColor)
         ctx.fill(dirtyRect)
 
-        // 2. 24 pt dot grid (DESIGN.md §4.1)
+        // 2. 24 pt dot grid (DESIGN.md §4.1) in view coordinates
         drawDotGrid(in: ctx, dirtyRect: dirtyRect, palette: palette)
 
         let visible = MindmapOperations.visibleNodeIds(in: document)
@@ -241,21 +248,36 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         attachmentViewRects.removeAll(keepingCapacity: true)
         paperlessChipRects.removeAll(keepingCapacity: true)
 
+        var nodeWorldRects: [String: CGRect] = [:]
         for id in visible {
             if let node = document.nodes[id] {
-                nodeViewRects[id] = viewRect(for: node)
+                let wr = worldRect(for: node)
+                nodeWorldRects[id] = wr
+                nodeViewRects[id] = worldRectToViewRect(wr)
             }
         }
 
+        // Enter uniform 1.0x world-coordinate transform so text, badges, thumbnails and chips
+        // scale 100% proportionally at every zoom level (25%..300%) and never overflow their node box!
+        ctx.saveGState()
+        ctx.translateBy(x: canvasOrigin.x, y: canvasOrigin.y)
+        ctx.scaleBy(x: zoomScale, y: zoomScale)
+
         // 3. Parent -> Child cubic Bézier branches
-        drawBranches(in: ctx, visibleIds: visible, palette: palette)
+        drawBranches(in: ctx, visibleIds: visible, worldRects: nodeWorldRects, palette: palette)
 
         // 4. Cross-links (dashed + pill labels)
-        drawCrossLinks(in: ctx, visibleIds: visible, palette: palette)
+        drawCrossLinks(in: ctx, visibleIds: visible, worldRects: nodeWorldRects, palette: palette)
 
         // 5. Active cross-link preview line
-        if let fromId = linkingFromNodeId, let fromRect = nodeViewRects[fromId] {
-            drawCrossLinkPreview(in: ctx, fromRect: fromRect, toPoint: currentPointerInView, palette: palette)
+        if let fromId = linkingFromNodeId, let fromWorldRect = nodeWorldRects[fromId] {
+            let pointerWorld = viewToCanvas(currentPointerInView)
+            drawCrossLinkPreview(
+                in: ctx,
+                fromRect: fromWorldRect,
+                toPoint: CGPoint(x: CGFloat(pointerWorld.x), y: CGFloat(pointerWorld.y)),
+                palette: palette
+            )
         }
 
         // 6. Nodes (root last so it sits cleanly above connecting edges)
@@ -265,39 +287,42 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             return a < b
         }
         for id in orderedIds {
-            guard let node = document.nodes[id], let rect = nodeViewRects[id] else { continue }
-            drawNode(node, in: rect, ctx: ctx, palette: palette)
+            guard let node = document.nodes[id], let wr = nodeWorldRects[id] else { continue }
+            drawNode(node, in: wr, ctx: ctx, palette: palette)
         }
 
         // 7. Dragged node ghost
-        if isDraggingNode, let dragId = draggingNodeId, let node = document.nodes[dragId], let origRect = nodeViewRects[dragId] {
+        if isDraggingNode, let dragId = draggingNodeId, let node = document.nodes[dragId], let origWorld = nodeWorldRects[dragId] {
+            let dragWorld = viewToCanvas(dragCurrentPoint)
             let ghostRect = CGRect(
-                x: dragCurrentPoint.x - origRect.width / 2,
-                y: dragCurrentPoint.y - origRect.height / 2,
-                width: origRect.width,
-                height: origRect.height
+                x: CGFloat(dragWorld.x) - origWorld.width / 2,
+                y: CGFloat(dragWorld.y) - origWorld.height / 2,
+                width: origWorld.width,
+                height: origWorld.height
             )
             ctx.saveGState()
             ctx.setAlpha(0.55)
             drawNode(node, in: ghostRect, ctx: ctx, palette: palette, isGhost: true)
             ctx.restoreGState()
         }
+
+        ctx.restoreGState()
     }
 
     private func drawDotGrid(in ctx: CGContext, dirtyRect: NSRect, palette: MindmapPalette) {
         guard zoomScale > 0.35 else { return }
         let fadeAlpha: CGFloat = zoomScale >= 0.5 ? 1.0 : max(0, (zoomScale - 0.35) / 0.15)
         let step = DesignMetrics.gridSpacing * zoomScale
-        guard step >= 8 else { return }
+        guard step >= 7 else { return }
 
         let startCol = Int(floor((dirtyRect.minX - canvasOrigin.x) / step))
         let endCol = Int(ceil((dirtyRect.maxX - canvasOrigin.x) / step))
         let startRow = Int(floor((dirtyRect.minY - canvasOrigin.y) / step))
         let endRow = Int(ceil((dirtyRect.maxY - canvasOrigin.y) / step))
 
-        let showMajor = zoomScale >= 0.75
-        let dotRadius = max(0.7, 0.75 * zoomScale)
-        let majorRadius = max(1.0, 1.05 * zoomScale)
+        let showMajor = zoomScale >= 0.70
+        let dotRadius = max(0.85, 0.90 * zoomScale)
+        let majorRadius = max(1.15, 1.25 * zoomScale)
 
         let minorColor = palette.canvasDot.withAlpha(palette.canvasDot.alpha * Double(fadeAlpha)).cgColor
         let majorColor = palette.canvasDotMajor.withAlpha(palette.canvasDotMajor.alpha * Double(fadeAlpha)).cgColor
@@ -316,7 +341,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         ctx.restoreGState()
     }
 
-    private func drawBranches(in ctx: CGContext, visibleIds: Set<String>, palette: MindmapPalette) {
+    private func drawBranches(in ctx: CGContext, visibleIds: Set<String>, worldRects: [String: CGRect], palette: MindmapPalette) {
         ctx.saveGState()
         ctx.setLineCap(.round)
 
@@ -324,8 +349,8 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             guard let node = document.nodes[id],
                   let parentId = node.parentId,
                   visibleIds.contains(parentId),
-                  let parentRect = nodeViewRects[parentId],
-                  let childRect = nodeViewRects[id] else {
+                  let parentRect = worldRects[parentId],
+                  let childRect = worldRects[id] else {
                 continue
             }
 
@@ -344,10 +369,11 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             let strokeColor = completed ? branchTokens.line.withAlpha(0.55) : branchTokens.line
 
             let baseWidth: CGFloat = (depth == 1) ? 3.0 : (depth == 2 ? 2.0 : 1.5)
-            let lineWidth = zoomScale < 0.5 ? baseWidth * 0.5 : baseWidth * zoomScale
+            // Keep strokes legible when zoomed far out (< 0.5)
+            let lineWidth = zoomScale < 0.5 ? (baseWidth * 0.5 / max(0.25, zoomScale)) : baseWidth
 
             ctx.setStrokeColor(strokeColor.cgColor)
-            ctx.setLineWidth(max(1.0, lineWidth))
+            ctx.setLineWidth(lineWidth)
             ctx.beginPath()
             ctx.move(to: p0)
             ctx.addCurve(to: p3, control1: p1, control2: p2)
@@ -357,36 +383,36 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         ctx.restoreGState()
     }
 
-    private func drawCrossLinks(in ctx: CGContext, visibleIds: Set<String>, palette: MindmapPalette) {
-        let rootRect = nodeViewRects[document.rootId]
+    private func drawCrossLinks(in ctx: CGContext, visibleIds: Set<String>, worldRects: [String: CGRect], palette: MindmapPalette) {
+        let rootRect = worldRects[document.rootId]
 
         for link in document.crossLinks {
             guard visibleIds.contains(link.fromId),
                   visibleIds.contains(link.toId),
-                  let fromRect = nodeViewRects[link.fromId],
-                  let toRect = nodeViewRects[link.toId] else {
+                  let fromRect = worldRects[link.fromId],
+                  let toRect = worldRects[link.toId] else {
                 continue
             }
 
             // Anchor on free top or bottom side midpoints (never left/right sides occupied by tree branches).
-            let rootMidY = rootRect?.midY ?? bounds.midY
-            let bothBelowRoot = (fromRect.midY > rootMidY + 32 * zoomScale) && (toRect.midY > rootMidY + 32 * zoomScale)
+            let rootMidY = rootRect?.midY ?? 0
+            let bothBelowRoot = (fromRect.midY > rootMidY + 32) && (toRect.midY > rootMidY + 32)
             let archDownward = bothBelowRoot
 
             let p0 = CGPoint(x: fromRect.midX, y: archDownward ? fromRect.maxY : fromRect.minY)
             let p3 = CGPoint(x: toRect.midX, y: archDownward ? toRect.maxY : toRect.minY)
             let dist = hypot(p3.x - p0.x, p3.y - p0.y)
-            var lift = max(64 * zoomScale, dist * 0.22)
+            var lift = max(64, dist * 0.22)
 
             // Extra clearance when spanning horizontally across the central root node.
             if let rr = rootRect {
                 let minX = min(p0.x, p3.x)
                 let maxX = max(p0.x, p3.x)
                 if minX < rr.midX && maxX > rr.midX {
-                    let neededY = archDownward ? (rr.maxY + 42 * zoomScale) : (rr.minY - 42 * zoomScale)
+                    let neededY = archDownward ? (rr.maxY + 42) : (rr.minY - 42)
                     let baseMidY = (p0.y + p3.y) / 2
                     let clearance = archDownward ? max(0, neededY - baseMidY) : max(0, baseMidY - neededY)
-                    lift = max(lift, clearance + 28 * zoomScale)
+                    lift = max(lift, clearance + 28)
                 }
             }
 
@@ -403,9 +429,9 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
 
             ctx.saveGState()
             ctx.setStrokeColor(strokeColor.cgColor)
-            ctx.setLineWidth(max(1.2, 1.5 * zoomScale))
+            ctx.setLineWidth(1.5)
             ctx.setLineCap(.round)
-            ctx.setLineDash(phase: 0, lengths: [6 * zoomScale, 4 * zoomScale])
+            ctx.setLineDash(phase: 0, lengths: [6, 4])
             ctx.beginPath()
             ctx.move(to: p0)
             ctx.addCurve(to: p3, control1: p1, control2: p2)
@@ -415,7 +441,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             let tangentX = p3.x - p2.x
             let tangentY = p3.y - p2.y
             let angle = atan2(tangentY, tangentX)
-            let arrowLen = 8 * zoomScale
+            let arrowLen: CGFloat = 8
             let spread: CGFloat = .pi / 6.0
             let leftWing = CGPoint(x: p3.x - arrowLen * cos(angle - spread), y: p3.y - arrowLen * sin(angle - spread))
             let rightWing = CGPoint(x: p3.x - arrowLen * cos(angle + spread), y: p3.y - arrowLen * sin(angle + spread))
@@ -432,14 +458,14 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             let trimmed = link.label.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
                 let mid = cubicBezierPoint(t: 0.5, p0: p0, p1: p1, p2: p2, p3: p3)
-                let font = NSFont.systemFont(ofSize: max(9.5, 12 * zoomScale), weight: .medium)
+                let font = NSFont.systemFont(ofSize: 12, weight: .medium)
                 let attrs: [NSAttributedString.Key: Any] = [
                     .font: font,
                     .foregroundColor: palette.linkLabelText.nsColor
                 ]
                 let textSize = (trimmed as NSString).size(withAttributes: attrs)
-                let pillW = textSize.width + 16 * zoomScale
-                let pillH = textSize.height + 6 * zoomScale
+                let pillW = textSize.width + 16
+                let pillH = textSize.height + 6
                 let pillRect = CGRect(x: mid.x - pillW / 2, y: mid.y - pillH / 2, width: pillW, height: pillH)
                 let pillPath = CGPath(roundedRect: pillRect, cornerWidth: pillH / 2, cornerHeight: pillH / 2, transform: nil)
 
@@ -454,7 +480,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
                 ctx.restoreGState()
 
                 let textRect = CGRect(
-                    x: pillRect.minX + 8 * zoomScale,
+                    x: pillRect.minX + 8,
                     y: pillRect.minY + (pillH - textSize.height) / 2,
                     width: textSize.width,
                     height: textSize.height
@@ -478,6 +504,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         ctx.restoreGState()
     }
 
+    /// Draws a node in pure 1.0x world coordinates (CGContext handles all zoom scaling uniformly).
     private func drawNode(
         _ node: MindmapNode,
         in rect: CGRect,
@@ -498,7 +525,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         } else {
             baseRadius = DesignMetrics.radiusSubNode
         }
-        let radius = min(baseRadius * zoomScale, rect.height / 2, rect.width / 2)
+        let radius = min(baseRadius, rect.height / 2, rect.width / 2)
         let nodePath = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
 
         // Determine node colors according to DESIGN.md §3.3 & §4.2
@@ -545,11 +572,11 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             ctx.restoreGState()
         }
 
-        // Node fill + subtle shadow
+        // Node fill + subtle shadow (CGContext shadow offsets/blur use base pixel space)
         ctx.saveGState()
         ctx.setShadow(
-            offset: CGSize(width: 0, height: isDark ? 2 : 1.5),
-            blur: isDark ? 8 : 5,
+            offset: CGSize(width: 0, height: (isDark ? 2 : 1.5) * zoomScale),
+            blur: (isDark ? 8 : 5) * zoomScale,
             color: RGBAColor.black(isDark ? 0.35 : 0.08).cgColor
         )
         ctx.addPath(nodePath)
@@ -564,7 +591,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             ctx.addPath(nodePath)
             ctx.clip()
             ctx.setFillColor(ownTokens.line.cgColor)
-            ctx.fill(CGRect(x: rect.minX, y: rect.minY, width: max(2.5, 3.0 * zoomScale), height: rect.height))
+            ctx.fill(CGRect(x: rect.minX, y: rect.minY, width: 3.0, height: rect.height))
             ctx.restoreGState()
         }
 
@@ -581,26 +608,36 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             ctx.restoreGState()
         }
 
-        // Content insets
-        let padH: CGFloat = (depth == 0 ? 20 : (depth == 1 ? 16 : 12)) * zoomScale
-        let padV: CGFloat = (depth == 0 ? 14 : (depth == 1 ? 10 : 8)) * zoomScale
+        // Clip all interior elements cleanly to the node's rounded box so nothing can ever spill out.
+        ctx.saveGState()
+        ctx.addPath(nodePath)
+        ctx.clip()
+
+        let padH: CGFloat = (depth == 0 ? 20 : (depth == 1 ? 16 : 12))
+        let padV: CGFloat = (depth == 0 ? 14 : (depth == 1 ? 10 : 8))
         var contentMinX = rect.minX + padH
         var contentMaxX = rect.maxX - padH
 
-        // Optional checkbox (18x18 scaled)
+        let hasAttachments = !node.attachments.isEmpty
+        let hasPaperless = !node.paperlessLinks.isEmpty
+        let reservedBelowH: CGFloat = (hasAttachments ? 84 : 0) + (hasPaperless ? CGFloat(min(node.paperlessLinks.count, 2)) * 26 + 4 : 0)
+        let textAreaHeight = max(22, rect.height - padV * 2 - reservedBelowH)
+        let textAreaTop = rect.minY + padV
+        let headerMidY = (hasAttachments || hasPaperless) ? (textAreaTop + textAreaHeight / 2) : rect.midY
+
+        // Optional checkbox (18x18 world pt)
         if let task = node.task {
-            let cbSize = 18 * zoomScale
+            let cbSize: CGFloat = 18
             let cbRect = CGRect(
                 x: contentMinX,
-                y: rect.midY - cbSize / 2,
+                y: headerMidY - cbSize / 2,
                 width: cbSize,
                 height: cbSize
             )
             if !isGhost {
-                checkboxViewRects[node.id] = cbRect.insetBy(dx: -5, dy: -5)
+                checkboxViewRects[node.id] = worldRectToViewRect(cbRect).insetBy(dx: -5, dy: -5)
             }
-            let cbRadius = 5 * zoomScale
-            let cbPath = CGPath(roundedRect: cbRect, cornerWidth: cbRadius, cornerHeight: cbRadius, transform: nil)
+            let cbPath = CGPath(roundedRect: cbRect, cornerWidth: 5, cornerHeight: 5, transform: nil)
 
             ctx.saveGState()
             if task.checked {
@@ -609,7 +646,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
                 ctx.fillPath()
 
                 ctx.setStrokeColor(palette.successCheckmark.cgColor)
-                ctx.setLineWidth(max(1.4, 2.0 * zoomScale))
+                ctx.setLineWidth(2.0)
                 ctx.setLineCap(.round)
                 ctx.setLineJoin(.round)
                 ctx.beginPath()
@@ -620,18 +657,18 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             } else {
                 ctx.addPath(cbPath)
                 ctx.setStrokeColor(palette.borderControl.cgColor)
-                ctx.setLineWidth(max(1.0, 1.5 * zoomScale))
+                ctx.setLineWidth(1.5)
                 ctx.strokePath()
             }
             ctx.restoreGState()
 
-            contentMinX = cbRect.maxX + 8 * zoomScale
+            contentMinX = cbRect.maxX + 8
         }
 
         // Optional progress pill ("3/5") on right side of node
         let progress = MindmapOperations.taskProgress(in: document, for: node.id)
         if progress.total > 0 {
-            let pillFont = NSFont.monospacedDigitSystemFont(ofSize: max(8, 11 * zoomScale), weight: .semibold)
+            let pillFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
             let pillTextColor = progress.isAllDone ? palette.successText : palette.textSecondary
             let pillBgColor = progress.isAllDone ? palette.successSoft : palette.pill
             let pillStr = progress.label as NSString
@@ -640,11 +677,11 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
                 .foregroundColor: pillTextColor.nsColor
             ]
             let textSize = pillStr.size(withAttributes: pillAttrs)
-            let pillH = max(14, 20 * zoomScale)
-            let pillW = textSize.width + 14 * zoomScale
+            let pillH: CGFloat = 20
+            let pillW = textSize.width + 14
             let pillRect = CGRect(
                 x: contentMaxX - pillW,
-                y: rect.midY - pillH / 2,
+                y: headerMidY - pillH / 2,
                 width: pillW,
                 height: pillH
             )
@@ -662,20 +699,14 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
                 height: textSize.height
             )
             pillStr.draw(in: drawRect, withAttributes: pillAttrs)
-            contentMaxX = pillRect.minX - 8 * zoomScale
+            contentMaxX = pillRect.minX - 8
         }
 
-        // Node text (with Etappe 2 typographic math rendering + error badge) + Etappe 3 thumbnails + Etappe 4 Paperless chips
-        let hasAttachments = !node.attachments.isEmpty
-        let hasPaperless = !node.paperlessLinks.isEmpty
-        let reservedBelowH: CGFloat = (hasAttachments ? 82 * zoomScale : 0) + (hasPaperless ? CGFloat(min(node.paperlessLinks.count, 2)) * 22 * zoomScale + 4 * zoomScale : 0)
-        let textAreaHeight = max(14, rect.height - padV * 2 - reservedBelowH)
-        let textAreaTop = rect.minY + padV
-
+        // Node text (with Etappe 2 typographic math rendering + error badge)
         if editingNodeId != node.id || isGhost {
-            let fontSize: CGFloat = (depth == 0 ? 21 : (depth == 1 ? 17 : 16)) * zoomScale
+            let fontSize: CGFloat = (depth == 0 ? 21 : (depth == 1 ? 17 : 16))
             let fontWeight: NSFont.Weight = depth == 0 ? .semibold : (depth == 1 ? .semibold : .regular)
-            let baseFont = NSFont.systemFont(ofSize: max(8, fontSize), weight: fontWeight)
+            let baseFont = NSFont.systemFont(ofSize: fontSize, weight: fontWeight)
             let para = NSMutableParagraphStyle()
             para.lineBreakMode = .byWordWrapping
             para.alignment = depth == 0 && node.task == nil && progress.total == 0 ? .center : .left
@@ -730,7 +761,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
                 ])
             }
 
-            let availW = max(12, contentMaxX - contentMinX)
+            let availW = max(16, contentMaxX - contentMinX)
             let measured = attributed.boundingRect(
                 with: NSSize(width: availW, height: textAreaHeight + 24),
                 options: [.usesLineFragmentOrigin, .usesFontLeading]
@@ -741,8 +772,8 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
 
             if hasDisplayMath && mathErrors.isEmpty {
                 let tintBg = (depth == 0) ? RGBAColor.white(0.10) : palette.surfaceSubtle.withAlpha(0.7)
-                let boxRect = textRect.insetBy(dx: -4 * zoomScale, dy: -2 * zoomScale)
-                let boxPath = CGPath(roundedRect: boxRect, cornerWidth: 6 * zoomScale, cornerHeight: 6 * zoomScale, transform: nil)
+                let boxRect = textRect.insetBy(dx: -4, dy: -2)
+                let boxPath = CGPath(roundedRect: boxRect, cornerWidth: 6, cornerHeight: 6, transform: nil)
                 ctx.saveGState()
                 ctx.addPath(boxPath)
                 ctx.setFillColor(tintBg.cgColor)
@@ -752,33 +783,33 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
 
             attributed.draw(with: textRect, options: [.usesLineFragmentOrigin, .usesFontLeading])
 
-            // Calm math syntax error badge if any formula in this node has invalid LaTeX (never crashes)
+            // Calm math syntax error badge if any formula has invalid LaTeX
             if !mathErrors.isEmpty && !isGhost {
                 let errText = "Formelfehler" as NSString
-                let errFont = NSFont.systemFont(ofSize: max(7.5, 10 * zoomScale), weight: .semibold)
+                let errFont = NSFont.systemFont(ofSize: 10, weight: .semibold)
                 let errAttrs: [NSAttributedString.Key: Any] = [.font: errFont, .foregroundColor: palette.danger.nsColor]
                 let eSize = errText.size(withAttributes: errAttrs)
-                let eRect = CGRect(x: rect.maxX - eSize.width - 14 * zoomScale, y: rect.minY + 3 * zoomScale, width: eSize.width + 10 * zoomScale, height: eSize.height + 3 * zoomScale)
+                let eRect = CGRect(x: rect.maxX - eSize.width - 14, y: rect.minY + 3, width: eSize.width + 10, height: eSize.height + 3)
                 let ePath = CGPath(roundedRect: eRect, cornerWidth: eRect.height / 2, cornerHeight: eRect.height / 2, transform: nil)
                 ctx.saveGState()
                 ctx.addPath(ePath)
                 ctx.setFillColor(palette.dangerSoft.cgColor)
                 ctx.fillPath()
                 ctx.restoreGState()
-                errText.draw(in: CGRect(x: eRect.minX + 5 * zoomScale, y: eRect.minY + 1.5 * zoomScale, width: eSize.width, height: eSize.height), withAttributes: errAttrs)
+                errText.draw(in: CGRect(x: eRect.minX + 5, y: eRect.minY + 1.5, width: eSize.width, height: eSize.height), withAttributes: errAttrs)
             }
         }
 
         // Etappe 3: Attachment thumbnail preview inside node
-        var extraCursorY = textAreaTop + textAreaHeight + 4 * zoomScale
+        var extraCursorY = textAreaTop + textAreaHeight + 4
         if let firstAttachment = node.attachments.first {
-            let thumbW = min(144 * zoomScale, max(48, rect.width - padH * 2))
-            let thumbH = 74 * zoomScale
+            let thumbW = min(144, max(48, rect.width - padH * 2))
+            let thumbH: CGFloat = 74
             let thumbRect = CGRect(x: rect.minX + padH, y: extraCursorY, width: thumbW, height: thumbH)
             if !isGhost {
-                attachmentViewRects.append((nodeId: node.id, attachment: firstAttachment, rect: thumbRect))
+                attachmentViewRects.append((nodeId: node.id, attachment: firstAttachment, rect: worldRectToViewRect(thumbRect)))
             }
-            let tPath = CGPath(roundedRect: thumbRect, cornerWidth: 7 * zoomScale, cornerHeight: 7 * zoomScale, transform: nil)
+            let tPath = CGPath(roundedRect: thumbRect, cornerWidth: 7, cornerHeight: 7, transform: nil)
             ctx.saveGState()
             ctx.addPath(tPath)
             ctx.setFillColor(palette.surfaceSubtle.cgColor)
@@ -792,7 +823,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             } else {
                 let placeholder = (firstAttachment.type == .sketch ? "Skizze" : "Bild") as NSString
                 let pAttrs: [NSAttributedString.Key: Any] = [
-                    .font: NSFont.systemFont(ofSize: max(8, 11 * zoomScale), weight: .medium),
+                    .font: NSFont.systemFont(ofSize: 11, weight: .medium),
                     .foregroundColor: palette.textSecondary.nsColor
                 ]
                 let pSize = placeholder.size(withAttributes: pAttrs)
@@ -804,18 +835,18 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             ctx.strokePath()
             ctx.restoreGState()
 
-            extraCursorY += thumbH + 6 * zoomScale
+            extraCursorY += thumbH + 6
         }
 
         // Etappe 4: Paperless-ngx document chips inside node
         if hasPaperless {
-            let chipFont = NSFont.systemFont(ofSize: max(7.5, 10.5 * zoomScale), weight: .medium)
+            let chipFont = NSFont.systemFont(ofSize: 11, weight: .medium)
             let chipMaxW = max(54, rect.width - padH * 2)
-            let chipH = max(14, 19 * zoomScale)
+            let chipH: CGFloat = 21
             for link in node.paperlessLinks.prefix(2) {
                 let chipRect = CGRect(x: rect.minX + padH, y: extraCursorY, width: chipMaxW, height: chipH)
                 if !isGhost {
-                    paperlessChipRects.append((link: link, rect: chipRect))
+                    paperlessChipRects.append((link: link, rect: worldRectToViewRect(chipRect)))
                 }
                 let cPath = CGPath(roundedRect: chipRect, cornerWidth: chipH / 2, cornerHeight: chipH / 2, transform: nil)
                 ctx.saveGState()
@@ -832,38 +863,40 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
                     .foregroundColor: (depth == 0 ? palette.nodeRootText : palette.accentText).nsColor,
                     .paragraphStyle: para
                 ]
-                let textH = max(10, 14 * zoomScale)
+                let textH: CGFloat = 14
                 labelStr.draw(
-                    in: CGRect(x: chipRect.minX + 8 * zoomScale, y: chipRect.midY - textH / 2, width: chipMaxW - 16 * zoomScale, height: textH),
+                    in: CGRect(x: chipRect.minX + 8, y: chipRect.midY - textH / 2, width: chipMaxW - 16, height: textH),
                     withAttributes: cAttrs
                 )
-                extraCursorY += chipH + 4 * zoomScale
+                extraCursorY += chipH + 5
             }
         }
 
-        // Collapse badge ("+N") with 12 pt branch stub (DESIGN.md §4.6)
+        ctx.restoreGState() // End interior clip
+
+        // Collapse badge ("+N") with 10 pt branch stub outside the node box (DESIGN.md §4.6)
         let hiddenCount = MindmapOperations.hiddenDescendantCount(in: document, for: node.id)
         if hiddenCount > 0 && !isGhost {
             let isLeft = node.side == .left
             let badgeText = "+\(hiddenCount)" as NSString
-            let badgeFont = NSFont.monospacedDigitSystemFont(ofSize: max(8, 12 * zoomScale), weight: .semibold)
+            let badgeFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
             let badgeAttrs: [NSAttributedString.Key: Any] = [
                 .font: badgeFont,
                 .foregroundColor: branchTokens.text.nsColor
             ]
             let tSize = badgeText.size(withAttributes: badgeAttrs)
-            let badgeH = max(16, 22 * zoomScale)
-            let badgeW = max(badgeH, tSize.width + 14 * zoomScale)
-            let stubLen = 10 * zoomScale
+            let badgeH: CGFloat = 22
+            let badgeW = max(badgeH, tSize.width + 14)
+            let stubLen: CGFloat = 10
 
             let badgeX = isLeft ? (rect.minX - stubLen - badgeW) : (rect.maxX + stubLen)
             let badgeRect = CGRect(x: badgeX, y: rect.midY - badgeH / 2, width: badgeW, height: badgeH)
-            collapseBadgeViewRects[node.id] = badgeRect.insetBy(dx: -6, dy: -6)
+            collapseBadgeViewRects[node.id] = worldRectToViewRect(badgeRect).insetBy(dx: -6, dy: -6)
 
             // Stub line
             ctx.saveGState()
             ctx.setStrokeColor(branchTokens.line.cgColor)
-            ctx.setLineWidth(max(1.2, 2.0 * zoomScale))
+            ctx.setLineWidth(2.0)
             ctx.setLineCap(.round)
             ctx.beginPath()
             if isLeft {
@@ -881,7 +914,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             ctx.fillPath()
             ctx.addPath(bPath)
             ctx.setStrokeColor(branchTokens.line.cgColor)
-            ctx.setLineWidth(max(1.0, 1.5 * zoomScale))
+            ctx.setLineWidth(1.5)
             ctx.strokePath()
             ctx.restoreGState()
 

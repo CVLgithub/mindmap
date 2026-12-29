@@ -297,21 +297,18 @@ final class FloatingToolbarView: NSView {
             ])
         }
 
-        zoomLabelBtn.fixedSize = NSSize(width: 56, height: 30)
-        zoomLabelBtn.horizontalPadding = 6
+        zoomLabelBtn.fixedSize = nil
+        zoomLabelBtn.horizontalPadding = 8
         zoomLabelBtn.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            zoomLabelBtn.widthAnchor.constraint(equalToConstant: 56),
+            zoomLabelBtn.widthAnchor.constraint(greaterThanOrEqualToConstant: 58),
             zoomLabelBtn.heightAnchor.constraint(equalToConstant: 30)
         ])
 
-        addBranchBtn.fixedSize = NSSize(width: 66, height: 30)
+        addBranchBtn.fixedSize = nil
         addBranchBtn.horizontalPadding = 10
         addBranchBtn.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            addBranchBtn.widthAnchor.constraint(equalToConstant: 66),
-            addBranchBtn.heightAnchor.constraint(equalToConstant: 30)
-        ])
+        addBranchBtn.heightAnchor.constraint(equalToConstant: 30).isActive = true
 
         stack.orientation = .horizontal
         stack.alignment = .centerY

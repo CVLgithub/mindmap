@@ -28,33 +28,34 @@ public enum LayoutEngine {
         let hasTallMath = hasDisplayMath || text.contains("\\frac") || text.contains("\\int") || text.contains("\\sum")
 
         if depth == 0 {
-            minWidth = 160
-            minHeight = 56
+            minWidth = 176
+            minHeight = 58
             maxTextWidth = hasDisplayMath ? 460 : 360
-            padH = 20
+            padH = 22
             padV = 14
-            charWidth = 11.2
-            lineHeight = 28
+            charWidth = 12.2
+            lineHeight = 29
         } else if depth == 1 {
-            minWidth = 112
-            minHeight = 44
+            minWidth = 124
+            minHeight = 46
             maxTextWidth = hasDisplayMath ? 420 : 320
             padH = 16
             padV = 10
-            charWidth = 9.4
-            lineHeight = 22
+            charWidth = 10.2
+            lineHeight = 23
         } else {
-            minWidth = 56
-            minHeight = 36
+            minWidth = 68
+            minHeight = 38
             maxTextWidth = hasDisplayMath ? 380 : 280
-            padH = 12
+            padH = 13
             padV = 8
-            charWidth = 8.6
-            lineHeight = 22
+            charWidth = 9.4
+            lineHeight = 23
         }
 
         let rendered = MathSupport.displayText(for: text)
-        let extraWidth: Double = (hasTask ? 26 : 0) + (hasProgressPill ? 46 : 0)
+        // Generous reserve for checkbox (28 pt) and "3/5" progress pill (62 pt) so text never crowds them.
+        let extraWidth: Double = (hasTask ? 28 : 0) + (hasProgressPill ? 62 : 0)
         let normalized = rendered.replacingOccurrences(of: "\r\n", with: "\n")
         let rawLines = normalized.isEmpty ? [""] : normalized.components(separatedBy: "\n")
 
@@ -74,13 +75,13 @@ public enum LayoutEngine {
         }
 
         var extraHeight: Double = 0
-        if hasTallMath { extraHeight += 10 }
-        if attachmentCount > 0 { extraHeight += 86 }
-        if paperlessLinkCount > 0 { extraHeight += Double(min(paperlessLinkCount, 2)) * 24 + 6 }
+        if hasTallMath { extraHeight += 12 }
+        if attachmentCount > 0 { extraHeight += 88 }
+        if paperlessLinkCount > 0 { extraHeight += Double(min(paperlessLinkCount, 2)) * 28 + 8 }
 
         var contentMinWidth = minWidth
-        if attachmentCount > 0 { contentMinWidth = max(contentMinWidth, 168) }
-        if paperlessLinkCount > 0 { contentMinWidth = max(contentMinWidth, 176) }
+        if attachmentCount > 0 { contentMinWidth = max(contentMinWidth, 176) }
+        if paperlessLinkCount > 0 { contentMinWidth = max(contentMinWidth, 200) }
 
         let width = max(contentMinWidth, ceil(maxLinePixelWidth + padH * 2 + extraWidth))
         let height = max(minHeight, ceil(Double(max(1, wrappedLineCount)) * lineHeight + padV * 2 + extraHeight))

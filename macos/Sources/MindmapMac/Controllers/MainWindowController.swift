@@ -198,6 +198,7 @@ final class MainWindowController: NSWindowController,
             leadingLeft,
             leadingCapsule.topAnchor.constraint(equalTo: root.topAnchor, constant: gap),
             leadingCapsule.heightAnchor.constraint(equalToConstant: DesignMetrics.topbarHeight),
+            leadingCapsule.trailingAnchor.constraint(lessThanOrEqualTo: trailingCapsule.leadingAnchor, constant: -12),
 
             trailingCapsule.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -gap),
             trailingCapsule.topAnchor.constraint(equalTo: root.topAnchor, constant: gap),
@@ -247,17 +248,21 @@ final class MainWindowController: NSWindowController,
         mapTitleField.lineBreakMode = .byTruncatingTail
         mapTitleField.usesSingleLineMode = true
         mapTitleField.delegate = self
+        mapTitleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        mapTitleField.setContentHuggingPriority(.defaultLow, for: .horizontal)
         mapTitleField.translatesAutoresizingMaskIntoConstraints = false
 
+        saveStatusView.setContentCompressionResistancePriority(.required, for: .horizontal)
         saveStatusView.onConflictClick = { [weak self] in
             if case .conflict(let details) = self?.state.saveStatus {
                 self?.presentConflictSheet(details: details)
             }
         }
 
-        // An editable text field has no intrinsic width, so the title sets it (between 90 and 220 pt).
-        let titleWidth = mapTitleField.widthAnchor.constraint(equalToConstant: 90)
-        titleWidth.priority = .defaultHigh
+        // An editable text field has no intrinsic width, so the title sets it (between 80 and 200 pt),
+        // with low compression resistance so the trailing capsule never gets squeezed.
+        let titleWidth = mapTitleField.widthAnchor.constraint(equalToConstant: 120)
+        titleWidth.priority = .defaultLow
         titleWidth.isActive = true
         mapTitleWidthConstraint = titleWidth
 
@@ -273,10 +278,10 @@ final class MainWindowController: NSWindowController,
 
             mapTitleField.leadingAnchor.constraint(equalTo: sidebarToggleButton.trailingAnchor, constant: 6),
             mapTitleField.centerYAnchor.constraint(equalTo: leadingCapsule.centerYAnchor),
-            mapTitleField.widthAnchor.constraint(greaterThanOrEqualToConstant: 90),
-            mapTitleField.widthAnchor.constraint(lessThanOrEqualToConstant: 220),
+            mapTitleField.widthAnchor.constraint(greaterThanOrEqualToConstant: 80),
+            mapTitleField.widthAnchor.constraint(lessThanOrEqualToConstant: 200),
 
-            saveStatusView.leadingAnchor.constraint(equalTo: mapTitleField.trailingAnchor, constant: 12),
+            saveStatusView.leadingAnchor.constraint(equalTo: mapTitleField.trailingAnchor, constant: 10),
             saveStatusView.trailingAnchor.constraint(equalTo: leadingCapsule.trailingAnchor, constant: -12),
             saveStatusView.centerYAnchor.constraint(equalTo: leadingCapsule.centerYAnchor)
         ])
@@ -297,9 +302,12 @@ final class MainWindowController: NSWindowController,
         inspectorToggleButton.onClick = { [weak self] in self?.toggleInspector() }
 
         for btn in [modeMindmapButton, modeOutlineButton] {
+            btn.setContentCompressionResistancePriority(.required, for: .horizontal)
+            btn.setContentHuggingPriority(.required, for: .horizontal)
             btn.translatesAutoresizingMaskIntoConstraints = false
             btn.heightAnchor.constraint(equalToConstant: 26).isActive = true
         }
+        trailingCapsule.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         let iconButtons = [searchButton, historyButton, undoButton, redoButton, themeButton, helpButton, inspectorToggleButton]
         for btn in iconButtons {

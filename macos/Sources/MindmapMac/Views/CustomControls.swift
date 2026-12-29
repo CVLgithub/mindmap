@@ -218,6 +218,13 @@ final class CustomButton: NSView {
         }
     }
 
+    private func measuredTitleWidth() -> CGFloat {
+        guard !titleText.isEmpty else { return 0 }
+        let font = titleLabel.font ?? NSFont.systemFont(ofSize: 12.5, weight: defaultFontWeight())
+        // +6 pt buffer accounts for NSTextFieldCell's internal 2 pt horizontal margins so labels never truncate with "…"
+        return ceil((titleText as NSString).size(withAttributes: [.font: font]).width) + 6
+    }
+
     override var intrinsicContentSize: NSSize {
         if let fixed = fixedSize { return fixed }
         let hasText = !titleText.isEmpty
@@ -229,13 +236,13 @@ final class CustomButton: NSView {
         }
 
         if hasIcon && hasText {
-            let textW = ceil(titleLabel.intrinsicContentSize.width)
+            let textW = measuredTitleWidth()
             return NSSize(width: horizontalPadding * 2 + iconSize + 6 + textW, height: height)
         } else if hasIcon {
             return NSSize(width: height, height: height)
         } else {
-            let textW = ceil(titleLabel.intrinsicContentSize.width)
-            return NSSize(width: max(44, textW + horizontalPadding * 2), height: height)
+            let textW = measuredTitleWidth()
+            return NSSize(width: max(36, textW + horizontalPadding * 2), height: height)
         }
     }
 
@@ -248,7 +255,7 @@ final class CustomButton: NSView {
 
         if hasIcon && hasText {
             let textSize = titleLabel.intrinsicContentSize
-            let textW = min(ceil(textSize.width), max(10, w - horizontalPadding * 2 - iconSize - 6))
+            let textW = min(measuredTitleWidth(), max(10, w - horizontalPadding * 2 - iconSize - 6))
             let textH = ceil(textSize.height)
             if style == .rowItem {
                 let startX = horizontalPadding
@@ -257,15 +264,15 @@ final class CustomButton: NSView {
                 titleLabel.frame = NSRect(
                     x: startX + iconSize + 8,
                     y: floor((h - textH) / 2),
-                    width: max(10, w - (startX + iconSize + 8) - horizontalPadding),
+                    width: max(10, w - (startX + iconSize + 8) - horizontalPadding + 2),
                     height: textH
                 )
             } else {
                 let totalW = iconSize + 6 + textW
-                let startX = floor((w - totalW) / 2)
+                let startX = max(4, floor((w - totalW) / 2))
                 iconView.frame = NSRect(x: startX, y: floor((h - iconSize) / 2), width: iconSize, height: iconSize)
                 titleLabel.alignment = .left
-                titleLabel.frame = NSRect(x: startX + iconSize + 6, y: floor((h - textH) / 2), width: textW, height: textH)
+                titleLabel.frame = NSRect(x: startX + iconSize + 6, y: floor((h - textH) / 2), width: min(textW + 2, max(10, w - (startX + iconSize + 6) - 2)), height: textH)
             }
         } else if hasIcon {
             iconView.frame = NSRect(
@@ -278,10 +285,11 @@ final class CustomButton: NSView {
             let textSize = titleLabel.intrinsicContentSize
             let textH = ceil(textSize.height)
             titleLabel.alignment = (style == .rowItem) ? .left : .center
+            let padX = max(2, horizontalPadding - 2)
             titleLabel.frame = NSRect(
-                x: horizontalPadding,
+                x: padX,
                 y: floor((h - textH) / 2),
-                width: max(8, w - horizontalPadding * 2),
+                width: max(8, w - padX * 2),
                 height: textH
             )
         }
