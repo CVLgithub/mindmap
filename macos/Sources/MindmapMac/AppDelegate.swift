@@ -27,11 +27,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return
         }
 
-        // Headless CI benchmark mode: `MindmapMac --run-benchmarks /path/to/output.json`
+        // Headless CI benchmark mode: `MindmapMac --run-benchmarks /path/to/output.json [--skip-outline-5000]`
         if let outputPath = argumentValue(after: "--run-benchmarks") {
             let outputURL = URL(fileURLWithPath: outputPath)
+            let skipOutline5000 = CommandLine.arguments.contains("--skip-outline-5000")
             DispatchQueue.main.async {
-                let success = PerformanceBenchmarkRunner.runAndWrite(to: outputURL)
+                let success = PerformanceBenchmarkRunner.runAndWrite(to: outputURL, skipOutline5000: skipOutline5000)
                 exit(success ? 0 : 1)
             }
             return

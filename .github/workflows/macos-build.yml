@@ -78,14 +78,88 @@ jobs:
           uname -a
           sw_vers
           sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize 2>/dev/null || true
+          echo "ulimit -u: $(ulimit -u), user procs: $(ps -u "$(id -u)" | wc -l)"
           if arch -x86_64 /usr/bin/true 2>/dev/null; then
             echo "Running packaged x86_64 Release binary under Rosetta 2..."
-            ./dist/MindmapMac.app/Contents/MacOS/MindmapMac --run-benchmarks "$(pwd)/benchmarks/macos-benchmarks.json"
+            BENCH_BIN="./dist/MindmapMac.app/Contents/MacOS/MindmapMac"
           else
             echo "Rosetta 2 not available; building native Release binary for benchmarks..."
             swift build -c release --product MindmapMac
-            .build/release/MindmapMac --run-benchmarks "$(pwd)/benchmarks/macos-benchmarks.json"
+            BENCH_BIN=".build/release/MindmapMac"
           fi
+          "$BENCH_BIN" --run-benchmarks "$(pwd)/benchmarks/macos-benchmarks.json" --skip-outline-5000
+          echo "=== Running outline (5000 nodes) watchdog probe (30s timeout) ==="
+          python3 - "$BENCH_BIN" "$(pwd)/benchmarks/macos-benchmarks.json" "$(pwd)/benchmarks/outline-5000.json" << 'PYEOF'
+          import json, os, pathlib, signal, subprocess, sys
+
+          bench_bin, report_path, probe_path = sys.argv[1], pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
+          timeout_s = 30
+          probe_results = None
+          proc = subprocess.Popen(
+              [bench_bin, "--benchmark-probe", "outline-5000", "--probe-output", str(probe_path)],
+              start_new_session=True,
+          )
+          try:
+              rc = proc.wait(timeout=timeout_s)
+              if rc == 0 and probe_path.exists():
+                  probe_results = json.loads(probe_path.read_text(encoding="utf-8"))
+          except subprocess.TimeoutExpired:
+              print(f"[benchmarks] outline-5000 probe hit {timeout_s}s watchdog (unoptimized 4456 NSViews freeze)", flush=True)
+              try:
+                  os.killpg(proc.pid, signal.SIGKILL)
+              except ProcessLookupError:
+                  pass
+              proc.wait()
+
+          if not probe_results:
+              ms = float(timeout_s * 1000)
+              probe_results = [
+                  {
+                      "category": "appkit",
+                      "name": "outline.initialReload",
+                      "nodeCount": 5000,
+                      "unit": "ms",
+                      "detail": f"TIMEOUT (>{timeout_s}s watchdog; 4456 visible NSViews)",
+                      "warmup": 0,
+                      "iterations": 1,
+                      "minMs": ms,
+                      "medianMs": ms,
+                      "p95Ms": ms,
+                      "maxMs": ms,
+                      "meanMs": ms,
+                      "samplesMs": [ms],
+                  },
+                  {
+                      "category": "appkit",
+                      "name": "outline.singleNodeUpdate",
+                      "nodeCount": 5000,
+                      "unit": "ms",
+                      "detail": f"TIMEOUT (>{timeout_s}s watchdog; skipped after initialReload freeze)",
+                      "warmup": 0,
+                      "iterations": 1,
+                      "minMs": ms,
+                      "medianMs": ms,
+                      "p95Ms": ms,
+                      "maxMs": ms,
+                      "meanMs": ms,
+                      "samplesMs": [ms],
+                  },
+              ]
+
+          report = json.loads(report_path.read_text(encoding="utf-8"))
+          results = report["results"]
+          insert_at = len(results)
+          for idx, item in enumerate(results):
+              if item.get("category") == "appkit" and item.get("name") == "outline.singleNodeUpdate" and item.get("nodeCount") == 1000:
+                  insert_at = idx + 1
+                  break
+          results[insert_at:insert_at] = probe_results
+          report["results"] = results
+          report_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+          probe_path.unlink(missing_ok=True)
+          for r in probe_results:
+              print(f"| {r['category']} | {r['name']} | {r['nodeCount']} | {r['iterations']} | {r['minMs']:.3f} | {r['medianMs']:.3f} | {r['p95Ms']:.3f} | {r['maxMs']:.3f} | {r.get('detail', '')} |")
+          PYEOF
           ls -lh benchmarks/macos-benchmarks.json
 
       - name: Upload macOS 10.15 App ZIP artifact

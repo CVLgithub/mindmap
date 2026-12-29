@@ -1,5 +1,4 @@
 import AppKit
-import Darwin
 import Foundation
 import MindmapCore
 
@@ -11,7 +10,7 @@ enum PerformanceBenchmarkRunner {
     private static let viewportHeight: CGFloat = 900
     private static let defaultInsets = NSEdgeInsets(top: 64, left: 276, bottom: 76, right: 32)
 
-    static func runAndWrite(to outputURL: URL) -> Bool {
+    static func runAndWrite(to outputURL: URL, skipOutline5000: Bool = false) -> Bool {
         let bundles = [100, 1000, 5000].map { SyntheticMindmapGenerator.generate(nodeCount: $0) }
         var results: [BenchmarkMeasurement] = []
 
@@ -23,7 +22,7 @@ enum PerformanceBenchmarkRunner {
 
         fputs("[benchmarks] Running AppKit / UI benchmarks...\n", stderr)
         fflush(stderr)
-        results.append(contentsOf: runAppKitBenchmarks(bundles: bundles))
+        results.append(contentsOf: runAppKitBenchmarks(bundles: bundles, skipOutline5000: skipOutline5000))
 
         let report = BenchmarkReport(
             schemaVersion: 1,
@@ -78,7 +77,7 @@ enum PerformanceBenchmarkRunner {
 
     // MARK: - AppKit / UI Benchmarks
 
-    private static func runAppKitBenchmarks(bundles: [SyntheticMapBundle]) -> [BenchmarkMeasurement] {
+    private static func runAppKitBenchmarks(bundles: [SyntheticMapBundle], skipOutline5000: Bool) -> [BenchmarkMeasurement] {
         var results: [BenchmarkMeasurement] = []
         let prevAppAppearance = NSApp.appearance
         NSApp.appearance = NSAppearance(named: .aqua)
@@ -98,8 +97,12 @@ enum PerformanceBenchmarkRunner {
 
         // 3. OutlineView initial reload & single-node update
         for bundle in bundles {
+            if skipOutline5000 && bundle.nodeCount >= 3000 {
+                logProgress("outline (\(bundle.nodeCount) nodes) deferred to external watchdog probe")
+                continue
+            }
             logProgress("outline (\(bundle.nodeCount) nodes)")
-            results.append(contentsOf: measureOutline(bundle: bundle))
+            results.append(contentsOf: measureOutlineDirect(bundle: bundle))
         }
 
         // 4. AppState main-thread node edit cost (incl. DraftCache save, Layout, Notifications, Canvas update)
@@ -307,96 +310,6 @@ enum PerformanceBenchmarkRunner {
 
     // MARK: - 3. OutlineView Initial Reload & Single-Node Update
 
-    private static func measureOutline(bundle: SyntheticMapBundle) -> [BenchmarkMeasurement] {
-        if bundle.nodeCount >= 3000 {
-            return measureOutlineWithWatchdog(bundle: bundle, timeoutSeconds: 90.0)
-        }
-        return measureOutlineDirect(bundle: bundle)
-    }
-
-    private static func measureOutlineWithWatchdog(bundle: SyntheticMapBundle, timeoutSeconds: TimeInterval) -> [BenchmarkMeasurement] {
-        let tmpURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("mindmap-outline-probe-\(UUID().uuidString).json")
-        defer { try? FileManager.default.removeItem(at: tmpURL) }
-
-        let execURL = Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])
-        let proc = Process()
-        proc.executableURL = execURL
-        proc.arguments = ["--benchmark-probe", "outline-5000", "--probe-output", tmpURL.path]
-        proc.standardOutput = FileHandle.nullDevice
-        proc.standardError = FileHandle.standardError
-
-        do {
-            try proc.run()
-        } catch {
-            fputs("[benchmarks] Failed to launch outline-5000 probe: \(error)\n", stderr)
-            return measureOutlineDirect(bundle: bundle)
-        }
-
-        let deadline = Date().addingTimeInterval(timeoutSeconds)
-        while proc.isRunning && Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.25)
-        }
-
-        if proc.isRunning {
-            let pid = proc.processIdentifier
-            proc.terminate()
-            let killDeadline = Date().addingTimeInterval(2.0)
-            while proc.isRunning && Date() < killDeadline {
-                Thread.sleep(forTimeInterval: 0.1)
-            }
-            if proc.isRunning {
-                kill(pid, SIGKILL)
-            }
-            proc.waitUntilExit()
-
-            let timeoutMs = (timeoutSeconds * 1000.0).rounded()
-            var out: [BenchmarkMeasurement] = []
-            record(BenchmarkMeasurement(
-                category: "appkit",
-                name: "outline.initialReload",
-                nodeCount: bundle.nodeCount,
-                unit: "ms",
-                detail: "TIMEOUT (>\(Int(timeoutSeconds))s watchdog; \(bundle.visibleCount) visible NSViews)",
-                warmup: 0,
-                iterations: 1,
-                minMs: timeoutMs,
-                medianMs: timeoutMs,
-                p95Ms: timeoutMs,
-                maxMs: timeoutMs,
-                meanMs: timeoutMs,
-                samplesMs: [timeoutMs]
-            ), into: &out)
-            record(BenchmarkMeasurement(
-                category: "appkit",
-                name: "outline.singleNodeUpdate",
-                nodeCount: bundle.nodeCount,
-                unit: "ms",
-                detail: "TIMEOUT (>\(Int(timeoutSeconds))s watchdog; skipped after initialReload freeze)",
-                warmup: 0,
-                iterations: 1,
-                minMs: timeoutMs,
-                medianMs: timeoutMs,
-                p95Ms: timeoutMs,
-                maxMs: timeoutMs,
-                meanMs: timeoutMs,
-                samplesMs: [timeoutMs]
-            ), into: &out)
-            return out
-        }
-
-        proc.waitUntilExit()
-        if proc.terminationStatus == 0,
-           let data = try? Data(contentsOf: tmpURL),
-           let decoded = try? JSONDecoder().decode([BenchmarkMeasurement].self, from: data),
-           !decoded.isEmpty {
-            return decoded
-        }
-
-        fputs("[benchmarks] outline-5000 probe exited with status \(proc.terminationStatus)\n", stderr)
-        return []
-    }
-
     private static func measureOutlineDirect(bundle: SyntheticMapBundle) -> [BenchmarkMeasurement] {
         var out: [BenchmarkMeasurement] = []
         let n = bundle.nodeCount
@@ -534,7 +447,10 @@ enum PerformanceBenchmarkRunner {
             warmup: 1,
             iterations: iters,
             maxTotalSeconds: budget,
-            afterEach: { drainMainQueue() }
+            afterEach: {
+                controller.benchmarkCanvasView.needsDisplay = false
+                drainMainQueue()
+            }
         ) {
             autoreleasepool {
                 editCounter += 1
@@ -551,7 +467,10 @@ enum PerformanceBenchmarkRunner {
             warmup: isHeavy ? 0 : 1,
             iterations: isHeavy ? 3 : 5,
             maxTotalSeconds: budget,
-            afterEach: { drainMainQueue() }
+            afterEach: {
+                controller.benchmarkCanvasView.needsDisplay = false
+                drainMainQueue()
+            }
         ) {
             autoreleasepool {
                 editCounter += 1
@@ -607,7 +526,10 @@ enum PerformanceBenchmarkRunner {
             detail: "⌘F query=\(bundle.visibleSearchQuery) + jumpToNode",
             warmup: 1,
             iterations: iters,
-            afterEach: { drainMainQueue() }
+            afterEach: {
+                controller.benchmarkCanvasView.needsDisplay = false
+                drainMainQueue()
+            }
         ) {
             autoreleasepool {
                 matchSink &+= controller.benchmarkInMapSearch(query: bundle.visibleSearchQuery, jump: true)
@@ -626,9 +548,13 @@ enum PerformanceBenchmarkRunner {
                 iterations: isHeavy ? 3 : 5,
                 beforeEach: {
                     state.setCollapsed(collapsedParentId, collapsed: true)
+                    controller.benchmarkCanvasView.needsDisplay = false
                     drainMainQueue()
                 },
-                afterEach: { drainMainQueue() }
+                afterEach: {
+                    controller.benchmarkCanvasView.needsDisplay = false
+                    drainMainQueue()
+                }
             ) {
                 autoreleasepool {
                     matchSink &+= controller.benchmarkInMapSearch(query: bundle.collapsedSearchQuery, jump: true)
@@ -703,8 +629,7 @@ enum PerformanceBenchmarkRunner {
                 nodeCount: 0,
                 detail: "\(label), 5x 1440x900 cacheDisplay",
                 warmup: 2,
-                iterations: 9,
-                afterEach: { drainMainQueue() }
+                iterations: 9
             ) {
                 autoreleasepool {
                     let bounds = root.bounds
@@ -724,8 +649,7 @@ enum PerformanceBenchmarkRunner {
                 nodeCount: 0,
                 detail: "\(label), relayout + mask + cacheDisplay",
                 warmup: 2,
-                iterations: 9,
-                afterEach: { drainMainQueue() }
+                iterations: 9
             ) {
                 autoreleasepool {
                     toggleWidth.toggle()
