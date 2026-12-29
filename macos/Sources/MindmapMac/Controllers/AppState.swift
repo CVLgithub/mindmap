@@ -461,7 +461,12 @@ final class AppState {
         if let nodeId = nodeId, currentDocument.nodes[nodeId] != nil { selectedNodeId = nodeId }
     }
 
+    /// Called while the previous document is still there: last chance to hand over text being typed.
+    var willReplaceDocument: (() -> Void)?
+
     private func setCurrentDocument(_ doc: MindmapDocument, resetHistory: Bool) {
+        willReplaceDocument?()
+        if doc.id != currentDocument.id { sendOpenChanges() }
         currentDocument = doc
         saveStatus = currentSaveStatus()
         if resetHistory {
@@ -502,11 +507,14 @@ final class AppState {
     }
 
     func renameNode(_ nodeId: String, text: String) {
+        // Editors also report text that was only looked at.
+        guard currentDocument.nodes[nodeId]?.text != text else { return }
         let next = MindmapOperations.renameNode(in: currentDocument, nodeId: nodeId, text: text)
         applyDocumentEdit(next)
     }
 
     func renameCurrentMap(title: String) {
+        guard title != currentDocument.title else { return }
         let next = MindmapOperations.renameMap(in: currentDocument, title: title)
         applyDocumentEdit(next)
     }
@@ -1021,6 +1029,23 @@ final class AppState {
         let state = session.saver.state(mapId: currentDocument.id)
         return .server(state.status, savedAt: savedAt, error: state.error)
     }
+    /// Sends what is left, but nobody waits longer than two seconds: the rest is stored on this Mac and
+    /// goes out on the next start. `completion` gets false if something could not even be stored.
+    func finishBeforeQuitting(completion: @escaping (_ isSafe: Bool) -> Void) {
+        guard let saver = session?.saver else {
+            completion(true)
+            return
+        }
+        var isFinished = false
+        let finish = {
+            guard !isFinished else { return }
+            isFinished = true
+            completion(!saver.hasUnsecured)
+        }
+        saver.flushAll { _ in finish() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: finish)
+    }
+
 
     /// Maps that were left are still being sent, but only the open one shows its status.
     private func handleSaveState(_ state: MapSaveState, saved: MindmapDocument?) {

@@ -98,6 +98,10 @@ final class MainWindowController: NSWindowController,
 
         setupUI()
         observeState()
+        state.willReplaceDocument = { [weak self] in
+            guard let self = self, self.isEditingMapText else { return }
+            self.commitPendingEdits()
+        }
         syncAllViews()
 
         DispatchQueue.main.async { [weak self] in
@@ -280,7 +284,7 @@ final class MainWindowController: NSWindowController,
 
         saveStatusView.setContentCompressionResistancePriority(.required, for: .horizontal)
         saveStatusView.onConflictClick = { [weak self] in
-            if let conflict = self?.state.currentConflict { self?.presentConflictSheet(conflict) }
+            self?.presentConflictSheet()
         }
 
         // An editable text field has no intrinsic width, so the title sets it (between 80 and 200 pt),
@@ -493,8 +497,55 @@ final class MainWindowController: NSWindowController,
 
     // MARK: - Commands
 
+    /// Takes over text that is still being typed, wherever that is. Comes first in every command.
     private func commitPendingEdits() {
         window?.makeFirstResponder(displayMode == .mindmap ? canvasView : outlineView)
+    }
+
+    /// True while the keyboard is in a text of the open map, not in the search of the sidebar.
+    private var isEditingMapText: Bool {
+        guard let editor = window?.firstResponder as? NSTextView, editor.isEditable else { return false }
+        return !editor.isDescendant(of: sidebarView)
+    }
+
+    // MARK: - Quitting
+
+    /// Closing the only window means quitting. That way a question can still be asked in this window.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        NSApp.terminate(nil)
+        return false
+    }
+
+    /// Calls `completion` right away if there is nothing to wait for.
+    func prepareToQuit(completion: @escaping (_ mayQuit: Bool) -> Void) {
+        commitPendingEdits()
+        if !isInFullScreen { window?.orderOut(nil) }
+        state.finishBeforeQuitting { [weak self] isSafe in
+            guard let self = self, !isSafe else {
+                completion(true)
+                return
+            }
+            self.window?.makeKeyAndOrderFront(nil)
+            self.confirm(
+                title: "Trotzdem beenden?",
+                message: "Deine letzten Änderungen sind nicht gesichert: Der Speicher ist voll und der Server nicht erreichbar.",
+                confirmTitle: "Beenden",
+                completion: completion
+            )
+        }
+    }
+
+    private func confirm(title: String, message: String, confirmTitle: String, completion: @escaping (Bool) -> Void) {
+        guard let win = window, activeConfirmSheet == nil else {
+            completion(false)
+            return
+        }
+        let dialog = ConfirmDialogController(title: title, message: message, confirmTitle: confirmTitle) { [weak self] confirmed in
+            self?.activeConfirmSheet = nil
+            completion(confirmed)
+        }
+        activeConfirmSheet = dialog
+        dialog.present(from: win)
     }
 
     func setDisplayMode(_ mode: DisplayMode) {
@@ -559,6 +610,7 @@ final class MainWindowController: NSWindowController,
     @objc func toggleSelectedTaskChecked() {
         guard let target = state.selectedNodeId else { return }
         state.toggleTaskChecked(target)
+        commitPendingEdits()
     }
 
     @objc func toggleSelectedCollapse() {
@@ -569,16 +621,19 @@ final class MainWindowController: NSWindowController,
     @objc func startCrossLinkFromSelected() {
         guard let target = state.selectedNodeId else { return }
         setDisplayMode(.mindmap)
+        commitPendingEdits()
         canvasView.startCrossLinkMode(from: target)
         toastView.show(message: "Klicke auf den Zielknoten für die Querverbindung (Esc zum Abbrechen)")
     }
 
     @objc func toggleSidebar() {
+        commitPendingEdits()
         state.isSidebarVisible.toggle()
         sidebarView.isHidden = !state.isSidebarVisible
         sidebarToggleButton.isActive = state.isSidebarVisible
         updateWindowButtonPlacement()
         updateOutlineIfVisible()
+        commitPendingEdits()
         window?.contentView?.layoutSubtreeIfNeeded()
         updateTopbarBackdropCapsules()
     }
@@ -620,6 +675,7 @@ final class MainWindowController: NSWindowController,
         panel.canChooseDirectories = false
         panel.allowedFileTypes = ["png", "jpg", "jpeg", "webp", "gif"]
         panel.beginSheetModal(for: win) { [weak self] response in
+        commitPendingEdits()
             guard response == .OK, let url = panel.url, let data = try? Data(contentsOf: url) else { return }
             let ext = url.pathExtension.lowercased()
             let mime: String
@@ -647,11 +703,13 @@ final class MainWindowController: NSWindowController,
             state.attachImage(to: target, data: png, filename: "zwischenablage.png", mimeType: "image/png", size: imgSize)
             return
         }
+        commitPendingEdits()
         if let tiff = pb.data(forType: .tiff),
            let rep = NSBitmapImageRep(data: tiff),
            let png = rep.representation(using: .png, properties: [:]) {
             let imgSize = NSImage(data: png)?.size
             state.attachImage(to: target, data: png, filename: "zwischenablage.png", mimeType: "image/png", size: imgSize)
+        commitPendingEdits()
             return
         }
         toastView.show(message: "Kein Bild in der Zwischenablage gefunden.")
@@ -718,6 +776,7 @@ final class MainWindowController: NSWindowController,
                 self?.toastView.show(message: "Dokument verknüpft")
             }
         }
+        commitPendingEdits()
         activePaperlessSheet = sheet
         sheet.present(from: win)
     }
@@ -744,6 +803,7 @@ final class MainWindowController: NSWindowController,
             }
         }
         activeGlobalSearchSheet = sheet
+        commitPendingEdits()
         sheet.present(from: win)
     }
 
@@ -761,6 +821,7 @@ final class MainWindowController: NSWindowController,
         let panel = NSOpenPanel()
         panel.title = "Markdown-Liste importieren"
         panel.allowedFileTypes = ["md", "markdown", "txt"]
+        commitPendingEdits()
         panel.beginSheetModal(for: win) { [weak self] response in
             guard response == .OK, let url = panel.url, let text = try? String(contentsOf: url, encoding: .utf8) else { return }
             let fallbackTitle = url.deletingPathExtension().lastPathComponent
@@ -770,6 +831,7 @@ final class MainWindowController: NSWindowController,
                 finalDoc.title = fallbackTitle
             }
             self?.state.importDocument(finalDoc) { [weak self] _ in
+        commitPendingEdits()
                 self?.fitCanvasToVisibleArea()
             }
         }
@@ -789,6 +851,7 @@ final class MainWindowController: NSWindowController,
                 }
             } catch {
                 self?.toastView.show(message: error.localizedDescription)
+        commitPendingEdits()
             }
         }
     }
@@ -807,6 +870,7 @@ final class MainWindowController: NSWindowController,
                 self.toastView.show(message: "Markdown exportiert")
             } catch {
                 self.toastView.show(message: "Export fehlgeschlagen: \(error.localizedDescription)")
+        commitPendingEdits()
             }
         }
     }
@@ -825,6 +889,7 @@ final class MainWindowController: NSWindowController,
                 self.toastView.show(message: "Freeplane-Datei exportiert")
             } catch {
                 self.toastView.show(message: "Export fehlgeschlagen: \(error.localizedDescription)")
+        commitPendingEdits()
             }
         }
     }
@@ -843,6 +908,7 @@ final class MainWindowController: NSWindowController,
             }
             do {
                 try data.write(to: url, options: .atomic)
+        commitPendingEdits()
                 self.toastView.show(message: "PNG-Bild exportiert")
             } catch {
                 self.toastView.show(message: "Export fehlgeschlagen: \(error.localizedDescription)")
@@ -864,6 +930,7 @@ final class MainWindowController: NSWindowController,
                 self.toastView.show(message: "PDF exportiert")
             } catch {
                 self.toastView.show(message: "Export fehlgeschlagen: \(error.localizedDescription)")
+        commitPendingEdits()
             }
         }
     }
@@ -882,6 +949,7 @@ final class MainWindowController: NSWindowController,
                     do {
                         try data.write(to: url, options: .atomic)
                         self.toastView.show(message: "ZIP-Backup gespeichert")
+        commitPendingEdits()
                     } catch {
                         self.toastView.show(message: "Speichern fehlgeschlagen: \(error.localizedDescription)")
                     }
@@ -908,6 +976,7 @@ final class MainWindowController: NSWindowController,
         let sheet = ShortcutsHelpSheetController { [weak self] in
             self?.activeShortcutsSheet = nil
         }
+        commitPendingEdits()
         activeShortcutsSheet = sheet
         sheet.present(from: win)
     }
@@ -930,8 +999,9 @@ final class MainWindowController: NSWindowController,
         }
     }
 
-    private func presentConflictSheet(_ conflict: MapConflict) {
-        guard let win = window, activeConflictSheet == nil else { return }
+    private func presentConflictSheet() {
+        commitPendingEdits()
+        guard let win = window, activeConflictSheet == nil, let conflict = state.currentConflict else { return }
         let sheet = ConflictSheetController(localDoc: conflict.localDocument, details: conflict.details) { [weak self] choice in
             self?.activeConflictSheet = nil
             if let resolution = choice {
@@ -952,9 +1022,8 @@ final class MainWindowController: NSWindowController,
     @objc private func handleConflictNotification(_ note: Notification) {
         guard let conflict = note.userInfo?["conflict"] as? MapConflict else { return }
         toastView.show(message: "Diese Mindmap wurde woanders geändert.", actionTitle: "Ansehen") { [weak self] in
-            // Meanwhile the user may have changed more or opened another map.
-            guard let self = self, let current = self.state.currentConflict, current.mapId == conflict.mapId else { return }
-            self.presentConflictSheet(current)
+            // Meanwhile another map may be open.
+            if self?.state.currentDocument.id == conflict.mapId { self?.presentConflictSheet() }
         }
     }
 
@@ -1039,24 +1108,23 @@ final class MainWindowController: NSWindowController,
         }
     }
     func sidebarDidRequestNewMap() { createNewMap() }
-    func sidebarDidRequestDeleteMap(id: String) { state.moveMapToTrash(id: id) }
-    func sidebarDidRequestRestoreTrash(id: String) { state.restoreTrashItem(id: id) }
+    func sidebarDidRequestDeleteMap(id: String) {
+        commitPendingEdits()
+        state.moveMapToTrash(id: id)
+    }
+    func sidebarDidRequestRestoreTrash(id: String) {
+        commitPendingEdits()
+        state.restoreTrashItem(id: id)
+    }
 
     func sidebarDidRequestPermanentDeleteTrash(item: TrashItem) {
-        guard let win = window, activeConfirmSheet == nil else { return }
-        let dialog = ConfirmDialogController(
+        confirm(
             title: "Endgültig löschen?",
             message: "„\(item.title)“ und alle \(item.nodeCount) Knoten werden entfernt. Das lässt sich nicht rückgängig machen.",
-            confirmTitle: "Löschen",
-            isDestructive: true
+            confirmTitle: "Löschen"
         ) { [weak self] confirmed in
-            self?.activeConfirmSheet = nil
-            if confirmed {
-                self?.state.deleteTrashPermanently(id: item.id)
-            }
+            if confirmed { self?.state.deleteTrashPermanently(id: item.id) }
         }
-        activeConfirmSheet = dialog
-        dialog.present(from: win)
     }
 
     func sidebarDidRequestSettings() { openServerSettings() }
@@ -1116,6 +1184,7 @@ final class MainWindowController: NSWindowController,
         guard let win = window, let content = win.contentView else {
             completion(false)
             return
+        commitPendingEdits()
         }
 
         do {

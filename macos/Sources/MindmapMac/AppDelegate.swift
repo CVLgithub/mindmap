@@ -36,6 +36,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return argumentValue(after: "--render-demo-screenshots") == nil
     }
 
+    /// Text being typed is taken over and sent. Nobody gets asked unless something would really be lost.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let controller = mainWindowController else { return .terminateNow }
+        var answer: Bool?
+        var isWaiting = false
+        controller.prepareToQuit { mayQuit in
+            answer = mayQuit
+            if isWaiting { sender.reply(toApplicationShouldTerminate: mayQuit) }
+        }
+        if let answer = answer { return answer ? .terminateNow : .terminateCancel }
+        isWaiting = true
+        return .terminateLater
+    }
+
     @objc private func applyAppearance() {
         switch state.appearanceMode {
         case .system: NSApp.appearance = nil
