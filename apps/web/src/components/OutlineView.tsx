@@ -92,12 +92,14 @@ export interface OutlineViewProps {
   editingNodeId: string | null;
   /** Text the editor starts with, null: the text of the node, selected. */
   editingInitialText: string | null;
+  connectFromId: string | null;
   sidebarOpen: boolean;
   inspectorOpen: boolean;
   isMobile: boolean;
   /** Bars above the keyboard on the iPhone. */
   editorStackRef: React.RefObject<HTMLDivElement>;
   onSelectNode: (nodeId: string) => void;
+  onCompleteConnect: (targetNodeId: string) => void;
   onStartEditing: (nodeId: string) => void;
   /** Returns false if the node was new, stayed empty and is gone again. */
   onCommitEdit: (nodeId: string, text: string) => boolean;
@@ -118,11 +120,13 @@ export const OutlineView = forwardRef<OutlineViewHandle, OutlineViewProps>(funct
   selectedNodeId,
   editingNodeId,
   editingInitialText,
+  connectFromId,
   sidebarOpen,
   inspectorOpen,
   isMobile,
   editorStackRef,
   onSelectNode,
+  onCompleteConnect,
   onStartEditing,
   onCommitEdit,
   onSaveDraft,
@@ -305,6 +309,7 @@ export const OutlineView = forwardRef<OutlineViewHandle, OutlineViewProps>(funct
     'mm-outline-page',
     !isMobile && sidebarOpen ? 'has-sidebar' : '',
     !isMobile && inspectorOpen ? 'has-inspector' : '',
+    connectFromId ? 'is-connecting' : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -353,7 +358,7 @@ export const OutlineView = forwardRef<OutlineViewHandle, OutlineViewProps>(funct
             <div
               key={node.id}
               id={`mm-outline-node-${node.id}`}
-              className={`mm-outline-row${isSelected ? ' is-selected' : ''}${isEditing ? ' is-editing' : ''}${isRoot ? ' mm-outline-row--root' : ''}${node.task?.checked ? ' is-done' : ''}`}
+              className={`mm-outline-row${isSelected ? ' is-selected' : ''}${isEditing ? ' is-editing' : ''}${isRoot ? ' mm-outline-row--root' : ''}${node.task?.checked ? ' is-done' : ''}${connectFromId === node.id ? ' is-connect-source' : ''}`}
               style={{ paddingLeft: `${indentPx + 10}px` }}
               role="treeitem"
               aria-label={ariaLabel}
@@ -363,7 +368,13 @@ export const OutlineView = forwardRef<OutlineViewHandle, OutlineViewProps>(funct
               aria-selected={isSelected}
               aria-expanded={hasChildren ? !node.collapsed : undefined}
               aria-checked={node.task ? node.task.checked : undefined}
-              onClick={() => onSelectNode(node.id)}
+              onClick={() => {
+                if (connectFromId) {
+                  if (connectFromId !== node.id) onCompleteConnect(node.id);
+                  return;
+                }
+                onSelectNode(node.id);
+              }}
             >
               <div className="mm-outline-row-main">
                 {/* Collapse arrow */}
@@ -420,6 +431,11 @@ export const OutlineView = forwardRef<OutlineViewHandle, OutlineViewProps>(funct
                 <div
                   className="mm-outline-content"
                   onClick={(e) => {
+                    if (connectFromId) {
+                      e.stopPropagation();
+                      if (connectFromId !== node.id) onCompleteConnect(node.id);
+                      return;
+                    }
                     e.stopPropagation();
                     if (!isEditing) {
                       onSelectNode(node.id);

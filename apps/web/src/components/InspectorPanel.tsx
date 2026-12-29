@@ -17,6 +17,7 @@ import {
   IconClose,
   IconCollapse,
   IconDocument,
+  IconEdit,
   IconExpand,
   IconExternalLink,
   IconImage,
@@ -35,6 +36,7 @@ interface InspectorPanelProps {
   onToggleCollapse: (nodeId: string) => void;
   onSetNote: (nodeId: string, note: string) => void;
   onStartConnect: (nodeId: string) => void;
+  onJumpToNode: (nodeId: string) => void;
   onEditCrossLink: (link: CrossLink) => void;
   onDeleteCrossLink: (linkId: string) => void;
   onPickImage: (nodeId: string) => void;
@@ -58,6 +60,7 @@ export function InspectorPanel({
   onToggleCollapse,
   onSetNote,
   onStartConnect,
+  onJumpToNode,
   onEditCrossLink,
   onDeleteCrossLink,
   onPickImage,
@@ -379,7 +382,8 @@ export function InspectorPanel({
                       <button
                         type="button"
                         className="mm-inspector-link-main"
-                        onClick={() => onEditCrossLink(link)}
+                        title={`Zu „${otherNode?.text || 'Knoten'}“ springen`}
+                        onClick={() => onJumpToNode(otherId)}
                       >
                         <span className="mm-inspector-link-target">
                           {link.fromId === node.id ? '→ ' : '← '}
@@ -392,7 +396,17 @@ export function InspectorPanel({
                       <button
                         type="button"
                         className="mm-icon-btn mm-icon-btn--sm"
+                        aria-label="Beschriftung bearbeiten"
+                        title="Beschriftung bearbeiten"
+                        onClick={() => onEditCrossLink(link)}
+                      >
+                        <IconEdit size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className="mm-icon-btn mm-icon-btn--sm"
                         aria-label="Querverbindung entfernen"
+                        title="Entfernen"
                         onClick={() => onDeleteCrossLink(link.id)}
                       >
                         <IconTrash size={14} />

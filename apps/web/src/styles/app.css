@@ -4102,6 +4102,15 @@ button.mm-node-note-icon::after {
   background: var(--mm-node-selected-bg);
 }
 
+.mm-outline-page.is-connecting .mm-outline-row,
+.mm-outline-page.is-connecting .mm-outline-content {
+  cursor: crosshair;
+}
+
+.mm-outline-row.is-connect-source {
+  box-shadow: inset 3px 0 0 var(--mm-node-selected-ring);
+}
+
 .mm-outline-row--root .mm-outline-content {
   font-size: 19px;
   font-weight: 650;

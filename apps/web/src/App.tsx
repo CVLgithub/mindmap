@@ -1095,29 +1095,35 @@ export function App(): React.ReactElement {
 
   const handleStartConnect = useCallback(
     (fromId: string) => {
+      dismissToast();
       setConnectFromId(fromId);
-      showToast(isMobile ? 'Tippe auf das Ziel' : 'Klicke auf den Zielknoten', {
-        actionLabel: 'Abbrechen',
-        onAction: () => setConnectFromId(null),
-        persistent: true,
-      });
     },
-    [isMobile, showToast],
+    [dismissToast],
   );
+
+  const connectNotice = useMemo((): ToastItem | null => {
+    if (!connectFromId) return null;
+    return {
+      id: -1,
+      message: isMobile ? 'Tippe auf das Ziel' : 'Zielknoten anklicken · Esc zum Abbrechen',
+      actionLabel: 'Abbrechen',
+      onAction: () => setConnectFromId(null),
+      persistent: true,
+    };
+  }, [connectFromId, isMobile]);
 
   const handleCompleteConnect = useCallback(
     (targetNodeId: string) => {
       if (!connectFromId) return;
       const linkId = session.addCrossLinkEdge(connectFromId, targetNodeId, '');
       setConnectFromId(null);
-      dismissToast();
       if (linkId) {
         showToast('Querverbindung erstellt');
       } else {
         showToast('Querverbindung existiert bereits');
       }
     },
-    [connectFromId, dismissToast, session, showToast],
+    [connectFromId, session, showToast],
   );
 
   // Search matches inside active map
@@ -1865,11 +1871,13 @@ export function App(): React.ReactElement {
                   selectedNodeId={selectedNodeId}
                   editingNodeId={editingNodeId}
                   editingInitialText={editingInitialText}
+                  connectFromId={connectFromId}
                   sidebarOpen={!isMobile && sidebarOpen}
                   inspectorOpen={!isMobile && inspectorOpen}
                   isMobile={isMobile}
                   editorStackRef={editorStackRef}
                   onSelectNode={(id) => setSelectedNodeId(id)}
+                  onCompleteConnect={handleCompleteConnect}
                   onStartEditing={(id) => handleStartEditing(id)}
                   onCommitEdit={handleCommitEdit}
                   onSaveDraft={session.saveNodeDraft}
@@ -2099,6 +2107,7 @@ export function App(): React.ReactElement {
                     onToggleCollapse={(id) => session.toggleCollapseNode(id)}
                     onSetNote={(id, note) => session.setNodeNoteText(id, note)}
                     onStartConnect={handleStartConnect}
+                    onJumpToNode={revealNode}
                     onEditCrossLink={(link) => setEditingCrossLink(link)}
                     onDeleteCrossLink={(linkId) => {
                       session.removeCrossLinkEdge(linkId);
@@ -2422,8 +2431,12 @@ export function App(): React.ReactElement {
 
       {/* Floating Glass Toast */}
       <Toast
-        toast={toast ?? (saveProblemOpen || session.conflictDialogOpen ? null : saveNotice)}
-        onDismiss={dismissToast}
+        toast={
+          connectNotice ??
+          toast ??
+          (saveProblemOpen || session.conflictDialogOpen ? null : saveNotice)
+        }
+        onDismiss={connectNotice ? () => setConnectFromId(null) : dismissToast}
         aboveActionBar={isMobile}
       />
     </div>
