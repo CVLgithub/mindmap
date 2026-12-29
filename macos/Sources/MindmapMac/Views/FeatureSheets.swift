@@ -789,7 +789,17 @@ private final class SheetListRow: NSView {
 
         addSubview(titleLabel)
         addSubview(subtitleLabel)
+
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(subtitle.isEmpty ? title : "\(title), \(subtitle)")
+        setAccessibilitySelected(isSelected)
         applyColors()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        onClick()
+        return true
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
@@ -835,6 +845,7 @@ private final class SheetListRow: NSView {
     func setSelected(_ selected: Bool) {
         guard selected != isSelected else { return }
         isSelected = selected
+        setAccessibilitySelected(selected)
         applyColors()
     }
 

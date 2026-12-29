@@ -314,6 +314,7 @@ final class OutlineView: NSView {
                 branchColor: MindmapTheme.branchTokens(for: color, appearance: effectiveAppearance).line,
                 progress: progress,
                 hiddenCount: hiddenCount,
+                accessibleLabel: MindmapOperations.accessibleNodeLabel(in: document, nodeId: node.id),
                 onSelect: { [weak self] in
                     self?.act { $0.outlineDidSelectNode(node.id) }
                     if let self = self { self.window?.makeFirstResponder(self) }
@@ -459,6 +460,7 @@ private final class OutlineRowView: NSView {
         branchColor: RGBAColor,
         progress: TaskProgress,
         hiddenCount: Int,
+        accessibleLabel: String,
         onSelect: @escaping () -> Void,
         onBeginEdit: @escaping () -> Void,
         onCommitText: @escaping (String, OutlineView.EditFollowUp) -> Void,
@@ -511,6 +513,11 @@ private final class OutlineRowView: NSView {
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.isSelectable = false
 
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(accessibleLabel)
+        setAccessibilitySelected(isSelected)
+
         editBox.stringValue = node.text
         editBox.isHidden = true
         editBox.onReturn = { [weak self] in self?.finishEditing(commit: true, endsFieldEditing: true, followUp: .addSibling) }
@@ -548,6 +555,27 @@ private final class OutlineRowView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
 
     override var isFlipped: Bool { true }
+
+    override func accessibilityPerformPress() -> Bool {
+        onSelect()
+        return true
+    }
+
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+        var actions: [NSAccessibilityCustomAction] = [
+            NSAccessibilityCustomAction(name: "Kind anlegen") { [weak self] in
+                self?.onAddChild()
+                return true
+            }
+        ]
+        if !isRoot {
+            actions.append(NSAccessibilityCustomAction(name: "Knoten löschen") { [weak self] in
+                self?.onDelete()
+                return true
+            })
+        }
+        return actions
+    }
 
     override func setFrameSize(_ newSize: NSSize) {
         if newSize != frame.size { needsLayout = true }

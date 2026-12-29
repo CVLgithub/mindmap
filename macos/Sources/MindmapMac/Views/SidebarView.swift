@@ -588,7 +588,28 @@ private final class SidebarMapRowView: NSView {
             let modified = MindmapIdentifiers.formatGermanMoment(summary.updatedAt)
             toolTip = modified.isEmpty ? summary.title : "\(summary.title)\nGeändert: \(modified)"
         }
+
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        let statusSuffix = isAvailable ? "" : ", offline nicht verfügbar"
+        let pinSuffix = summary.pinned ? ", angepinnt" : ""
+        setAccessibilityLabel("\(summary.title), \(summary.nodeCount) Knoten\(pinSuffix)\(statusSuffix)")
+        setAccessibilitySelected(isSelected)
         applyColors()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        onSelect()
+        return true
+    }
+
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+        [
+            NSAccessibilityCustomAction(name: "In den Papierkorb") { [weak self] in
+                self?.onDelete()
+                return true
+            }
+        ]
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
@@ -797,7 +818,29 @@ private final class SidebarTrashRowView: NSView {
         addSubview(metaLabel)
         addSubview(restoreButton)
         addSubview(deleteButton)
+
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel("\(item.title), \(metaText)")
         applyColors()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        onPreview()
+        return true
+    }
+
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+        [
+            NSAccessibilityCustomAction(name: "Wiederherstellen") { [weak self] in
+                self?.restoreButton.triggerAction()
+                return true
+            },
+            NSAccessibilityCustomAction(name: "Endgültig löschen") { [weak self] in
+                self?.deleteButton.triggerAction()
+                return true
+            }
+        ]
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }

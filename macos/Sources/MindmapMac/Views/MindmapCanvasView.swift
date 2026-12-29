@@ -44,8 +44,12 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
 
     private(set) var document: MindmapDocument = MindmapOperations.createMindmap(title: "Mindmap")
     private(set) var selectedNodeId: String?
-    private(set) var zoomScale: CGFloat = 1.0
-    private var canvasOrigin: CGPoint = .zero
+    private(set) var zoomScale: CGFloat = 1.0 {
+        didSet { cachedAccessibilityRows = nil }
+    }
+    private var canvasOrigin: CGPoint = .zero {
+        didSet { cachedAccessibilityRows = nil }
+    }
     private var hasInitializedOrigin = false
     /// Export / print rendering: always light, no dot grid, all branches expanded (S6-11).
     private var isExportMode = false
@@ -88,6 +92,8 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     private var paperlessChipRects: [(link: PaperlessLink, rect: CGRect)] = []
 
     private var trackingArea: NSTrackingArea?
+    /// Built lazily on demand for VoiceOver and cleared on state/camera changes (zero cost when off, S7-04).
+    private var cachedAccessibilityRows: [CanvasNodeAccessibilityElement]?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -104,14 +110,19 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
 
     func update(document: MindmapDocument, selectedNodeId: String?) {
         let mapChanged = self.document.id != document.id
+        let selectionChanged = self.selectedNodeId != selectedNodeId
         self.document = document
         self.selectedNodeId = selectedNodeId
+        cachedAccessibilityRows = nil
         if mapChanged {
             finishInlineEditing(commit: false)
             linkingFromNodeId = nil
             hasInitializedOrigin = false
         }
         needsDisplay = true
+        if selectionChanged {
+            NSAccessibility.post(element: self, notification: .selectedRowsChanged)
+        }
     }
 
     var isInCrossLinkMode: Bool { linkingFromNodeId != nil }
@@ -1868,6 +1879,96 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         exportView.canvasOrigin = CGPoint(x: width / 2 - CGFloat(box.midX), y: height / 2 - CGFloat(box.midY))
         exportView.hasInitializedOrigin = true
         return exportView
+    }
+
+    // MARK: - VoiceOver / NSAccessibility (S7-04, built lazily only when queried)
+
+    override func isAccessibilityElement() -> Bool { false }
+    override func accessibilityRole() -> NSAccessibility.Role? { .outline }
+    override func accessibilityLabel() -> String? { document.title }
+
+    private func buildAccessibilityRowsIfNeeded() -> [CanvasNodeAccessibilityElement] {
+        if let cached = cachedAccessibilityRows { return cached }
+        let order = MindmapOperations.visibleOutlineOrder(in: document)
+        var elements: [CanvasNodeAccessibilityElement] = []
+        elements.reserveCapacity(order.count)
+
+        for id in order {
+            guard let node = document.nodes[id] else { continue }
+            let depth = MindmapOperations.nodeDepth(in: document, nodeId: id)
+            let label = MindmapOperations.accessibleNodeLabel(in: document, nodeId: id)
+            let viewRect = worldRectToViewRect(worldRect(for: node))
+            let screenRect: NSRect
+            if let win = window {
+                screenRect = win.convertToScreen(convert(viewRect, to: nil))
+            } else {
+                screenRect = viewRect
+            }
+
+            let elem = CanvasNodeAccessibilityElement(
+                nodeId: id,
+                parent: self,
+                label: label,
+                depth: depth,
+                hasChildren: !node.childIds.isEmpty,
+                isExpanded: !node.collapsed,
+                isSelected: id == selectedNodeId,
+                screenFrame: screenRect
+            ) { [weak self] targetId in
+                self?.delegate?.canvasDidSelectNode(targetId)
+            }
+            elements.append(elem)
+        }
+        cachedAccessibilityRows = elements
+        return elements
+    }
+
+    override func accessibilityChildren() -> [Any]? {
+        buildAccessibilityRowsIfNeeded()
+    }
+
+    override func accessibilityRows() -> [NSAccessibilityElement]? {
+        buildAccessibilityRowsIfNeeded()
+    }
+
+    override func accessibilitySelectedRows() -> [NSAccessibilityElement]? {
+        guard let selId = selectedNodeId else { return [] }
+        return buildAccessibilityRowsIfNeeded().filter { $0.nodeId == selId }
+    }
+}
+
+private final class CanvasNodeAccessibilityElement: NSAccessibilityElement {
+    let nodeId: String
+    private let onPress: (String) -> Void
+
+    init(
+        nodeId: String,
+        parent: NSView,
+        label: String,
+        depth: Int,
+        hasChildren: Bool,
+        isExpanded: Bool,
+        isSelected: Bool,
+        screenFrame: NSRect,
+        onPress: @escaping (String) -> Void
+    ) {
+        self.nodeId = nodeId
+        self.onPress = onPress
+        super.init()
+        setAccessibilityRole(.row)
+        setAccessibilityParent(parent)
+        setAccessibilityLabel(label)
+        setAccessibilityDisclosureLevel(depth)
+        if hasChildren {
+            setAccessibilityDisclosed(isExpanded)
+        }
+        setAccessibilitySelected(isSelected)
+        setAccessibilityFrame(screenFrame)
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        onPress(nodeId)
+        return true
     }
 }
 
