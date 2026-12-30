@@ -9,3 +9,4 @@ coverage/
 daten/
 macos/.build/
 macos/dist/
+__pycache__/
