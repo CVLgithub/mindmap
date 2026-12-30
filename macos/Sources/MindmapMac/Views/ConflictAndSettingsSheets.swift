@@ -301,14 +301,31 @@ final class ServerSettingsSheetController: NSWindowController {
     private let demoToggle = CustomToggleSwitch(title: "Lokalen Demo-Modus verwenden (ohne Server)")
     private let statusLabel = NSTextField(wrappingLabelWithString: "")
     private let testButton: CustomButton
+    private let updater = AppUpdater.shared
+    private let updateCheckToggle = CustomToggleSwitch(title: "Täglich nach Updates suchen")
+    private let updateInstallToggle = CustomToggleSwitch(title: "Updates ohne Nachfrage installieren")
+    private let updateButton: CustomButton
+    private let updateStatusLabel = NSTextField(wrappingLabelWithString: "")
     private let onDismiss: () -> Void
+
+    private static let panelSize = NSSize(width: 500, height: 450)
+
+    private static let updateDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "de_DE")
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        formatter.doesRelativeDateFormatting = true
+        return formatter
+    }()
 
     init(state: AppState, onDismiss: @escaping () -> Void) {
         self.state = state
         self.onDismiss = onDismiss
         self.testButton = CustomButton(title: "Verbindung testen", style: .pillNeutral, cornerRadius: 16)
+        self.updateButton = CustomButton(title: "Jetzt suchen", style: .pillNeutral, cornerRadius: 16)
 
-        let panel = CustomDialogPanel(size: NSSize(width: 500, height: 300), title: "Server & Modus")
+        let panel = CustomDialogPanel(size: Self.panelSize, title: "Server & Modus")
         super.init(window: panel)
 
         panel.onConfirm = { [weak self] in self?.handleSave() }
@@ -324,7 +341,7 @@ final class ServerSettingsSheetController: NSWindowController {
     }
 
     private func buildUI(in panel: CustomDialogPanel) {
-        let surface = CustomDialogSurface(frame: NSRect(x: 0, y: 0, width: 500, height: 300))
+        let surface = CustomDialogSurface(frame: NSRect(origin: .zero, size: Self.panelSize))
         panel.contentView = surface
         let content = surface.contentView
         let palette = MindmapTheme.palette(for: content.effectiveAppearance)
@@ -358,6 +375,14 @@ final class ServerSettingsSheetController: NSWindowController {
         statusLabel.isSelectable = false
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
 
+        let updatesCaption = NSTextField(labelWithString: "Updates")
+        updatesCaption.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        updatesCaption.textColor = palette.textOnGlassSecondary.nsColor
+        updatesCaption.isSelectable = false
+        updatesCaption.translatesAutoresizingMaskIntoConstraints = false
+
+        configureUpdateControls(palette: palette)
+
         let cancelBtn = CustomButton(title: "Abbrechen", style: .pillNeutral, cornerRadius: 17) { [weak self] in
             self?.closeSheet()
         }
@@ -371,7 +396,11 @@ final class ServerSettingsSheetController: NSWindowController {
             btn.heightAnchor.constraint(equalToConstant: 34).isActive = true
         }
 
-        for view in [title, urlCaption, urlBox, demoToggle, testButton, statusLabel, cancelBtn, saveBtn] {
+        for view in [
+            title, urlCaption, urlBox, demoToggle, testButton, statusLabel,
+            updatesCaption, updateCheckToggle, updateInstallToggle, updateButton, updateStatusLabel,
+            cancelBtn, saveBtn
+        ] {
             content.addSubview(view)
         }
 
@@ -400,12 +429,68 @@ final class ServerSettingsSheetController: NSWindowController {
             statusLabel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
             statusLabel.topAnchor.constraint(equalTo: testButton.bottomAnchor, constant: 10),
 
+            updatesCaption.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+            updatesCaption.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 18),
+
+            updateCheckToggle.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+            updateCheckToggle.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            updateCheckToggle.topAnchor.constraint(equalTo: updatesCaption.bottomAnchor, constant: 8),
+            updateCheckToggle.heightAnchor.constraint(equalToConstant: 24),
+
+            updateInstallToggle.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+            updateInstallToggle.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            updateInstallToggle.topAnchor.constraint(equalTo: updateCheckToggle.bottomAnchor, constant: 10),
+            updateInstallToggle.heightAnchor.constraint(equalToConstant: 24),
+
+            updateButton.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+            updateButton.topAnchor.constraint(equalTo: updateInstallToggle.bottomAnchor, constant: 14),
+            updateButton.heightAnchor.constraint(equalToConstant: 32),
+
+            updateStatusLabel.leadingAnchor.constraint(equalTo: updateButton.trailingAnchor, constant: 12),
+            updateStatusLabel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            updateStatusLabel.centerYAnchor.constraint(equalTo: updateButton.centerYAnchor),
+
             saveBtn.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
             saveBtn.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20),
 
             cancelBtn.trailingAnchor.constraint(equalTo: saveBtn.leadingAnchor, constant: -8),
             cancelBtn.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20)
         ])
+    }
+
+    // MARK: Updates
+
+    private func configureUpdateControls(palette: MindmapPalette) {
+        updateCheckToggle.isOn = updater.checksByItself
+        updateInstallToggle.isOn = updater.checksByItself && updater.installsByItself
+        updateCheckToggle.onToggle = { [weak self] _ in self?.refreshUpdateControls() }
+        for toggle in [updateCheckToggle, updateInstallToggle] {
+            toggle.translatesAutoresizingMaskIntoConstraints = false
+        }
+
+        updateButton.horizontalPadding = 14
+        updateButton.translatesAutoresizingMaskIntoConstraints = false
+        updateButton.onClick = { [weak self] in self?.updater.check() }
+
+        updateStatusLabel.font = NSFont.systemFont(ofSize: 12)
+        updateStatusLabel.textColor = palette.textOnGlassSecondary.nsColor
+        updateStatusLabel.isSelectable = false
+        updateStatusLabel.translatesAutoresizingMaskIntoConstraints = false
+        refreshUpdateControls()
+    }
+
+    private func refreshUpdateControls() {
+        let isAvailable = updater.isAvailable
+        updateCheckToggle.isEnabled = isAvailable
+        updateInstallToggle.isEnabled = isAvailable && updateCheckToggle.isOn
+        updateButton.isEnabled = isAvailable
+        if !isAvailable {
+            updateStatusLabel.stringValue = "Hier nicht verfügbar"
+        } else if let date = updater.lastCheck {
+            updateStatusLabel.stringValue = "Zuletzt gesucht: \(Self.updateDateFormatter.string(from: date))"
+        } else {
+            updateStatusLabel.stringValue = "Noch nicht gesucht"
+        }
     }
 
     private func handleTestConnection() {
@@ -426,6 +511,10 @@ final class ServerSettingsSheetController: NSWindowController {
 
     private func handleSave() {
         state.updateConnectionSettings(serverURL: urlBox.stringValue, demoMode: demoToggle.isOn)
+        if updater.isAvailable {
+            updater.checksByItself = updateCheckToggle.isOn
+            if updateCheckToggle.isOn { updater.installsByItself = updateInstallToggle.isOn }
+        }
         closeSheet()
     }
 

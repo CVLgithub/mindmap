@@ -30,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         controller.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
+        AppUpdater.shared.start()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -61,6 +62,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let appItem = NSMenuItem()
         let appMenu = NSMenu(title: "Mindmap")
         appMenu.addItem(withTitle: "Über Mindmap", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        let updates = NSMenuItem(title: "Nach Updates suchen…", action: #selector(menuCheckForUpdates), keyEquivalent: "")
+        updates.target = self
+        appMenu.addItem(updates)
         appMenu.addItem(.separator())
         let prefs = NSMenuItem(title: "Einstellungen…", action: #selector(menuOpenSettings), keyEquivalent: ",")
         prefs.target = self
@@ -197,6 +201,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Menu Dispatch
 
+    @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(menuCheckForUpdates) { return AppUpdater.shared.isAvailable }
+        return true
+    }
+
+    @objc private func menuCheckForUpdates() { AppUpdater.shared.check() }
     @objc private func menuOpenSettings() { mainWindowController?.openServerSettings() }
     @objc private func menuNewMap() { mainWindowController?.createNewMap() }
     @objc private func menuQuickNote() { mainWindowController?.createQuickNote() }
