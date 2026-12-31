@@ -500,12 +500,12 @@ final class AppState {
             DispatchQueue.main.async {
                 guard let self = self, self.openRequest == request, self.untouchedRevision(of: mapId) == known else { return }
                 switch result {
-                case .success(let document):
+                case .success(let map):
                     self.trackOpenMap(problem: nil)
                     // Next time, if the user is in the middle of something.
-                    guard document.revision != known, self.isBusyWithMap?() != true else { return }
+                    guard map.document.revision != known, self.isBusyWithMap?() != true else { return }
                     let selected = self.selectedNodeId
-                    self.showFromServer(document)
+                    self.showFromServer(map)
                     self.selectIfPresent(selected)
                     self.postToast(message: "Vom anderen Gerät aktualisiert", actionTitle: nil, action: nil)
                     self.notifyChange()
@@ -605,8 +605,8 @@ final class AppState {
                     self.openingMapId = nil
                     if openUnsent() { return }
                     switch result {
-                    case .success(let document):
-                        self.showFromServer(document)
+                    case .success(let map):
+                        self.showFromServer(map)
                         shown()
                     case .failure(let error):
                         if MapSaver.problem(of: error) != .deleted, let copy = copy {
@@ -693,9 +693,9 @@ final class AppState {
     }
 
     /// Shows a version the server has right now, as a map without unsent changes.
-    private func showFromServer(_ document: MindmapDocument) {
-        session?.cache.save(document)
-        showCopy(document, problem: nil)
+    private func showFromServer(_ map: EncodedMap) {
+        session?.cache.save(map)
+        showCopy(map.document, problem: nil)
     }
 
     /// A new map is on screen at once and goes to the server in the background.
@@ -824,7 +824,7 @@ final class AppState {
                 guard let self = self else { return }
                 switch result {
                 case .success(let restored):
-                    if self.openRequest == request { self.showFromServer(restored.map) }
+                    if self.openRequest == request { self.showFromServer(EncodedMap(restored.map)) }
                     self.loadLists()
                     self.postToast(message: "Mindmap wiederhergestellt", actionTitle: nil, action: nil)
                     self.notifyChange()
@@ -1049,7 +1049,7 @@ final class AppState {
             if let local = session.saver.unsent(mapId: id) ?? copy { return completion(.success(local)) }
             session.client.getMap(id: id) { result in
                 DispatchQueue.main.async {
-                    completion(session.saver.unsent(mapId: id).map { .success($0) } ?? result)
+                    completion(session.saver.unsent(mapId: id).map { .success($0) } ?? result.map { $0.document })
                 }
             }
         }
@@ -1899,7 +1899,7 @@ final class AppState {
             guard let self = self else { return }
             switch result {
             case .success(let created):
-                if self.openRequest == request { self.showFromServer(created) }
+                if self.openRequest == request { self.showFromServer(EncodedMap(created)) }
                 self.loadLists()
                 self.postToast(message: toastText(created), actionTitle: nil, action: nil)
                 self.notifyChange()
@@ -1977,7 +1977,7 @@ final class AppState {
         }
         client.createMap(title: title, id: id, map: version) { result in
             if case .failure(.alreadyExists) = result {
-                client.getMap(id: id, completion: finish)
+                client.getMap(id: id) { finish($0.map { $0.document }) }
             } else {
                 finish(result)
             }
@@ -1992,7 +1992,7 @@ final class AppState {
             switch result {
             case .success(let created):
                 self.forgetMap(id: local.id)
-                if self.currentDocument.id == local.id { self.showFromServer(created) }
+                if self.currentDocument.id == local.id { self.showFromServer(EncodedMap(created)) }
                 self.loadLists()
                 self.notifyChange()
                 completion(nil)
@@ -2086,15 +2086,16 @@ final class AppState {
     }
 
     /// Maps that were left are still being sent, but only the open one shows its status.
-    private func handleSaveState(_ state: MapSaveState, saved: MindmapDocument?) {
-        if let saved = saved {
+    private func handleSaveState(_ state: MapSaveState, saved: EncodedMap?) {
+        if let answer = saved {
+            let saved = answer.document
             if saved.id == currentDocument.id {
                 savedAt = Date()
                 currentDocument.revision = saved.revision
                 history.replaceCurrent(currentDocument)
             }
             serverMaps = MapList.updating(serverMaps, with: saved)
-            session?.cache.save(saved)
+            session?.cache.save(answer)
             if listProblem != nil { checkServer(resending: false) }
         }
         let listed = mapSummaries
@@ -2211,7 +2212,7 @@ final class AppState {
                         if case .failure(let error) = result { return failed(error) }
                         session.saver.discard(mapId: conflict.mapId)
                         if self.currentDocument.id == conflict.mapId {
-                            self.showFromServer(conflict.details.serverMap)
+                            self.showFromServer(EncodedMap(conflict.details.serverMap))
                             self.notifyChange()
                         }
                         self.loadLists()

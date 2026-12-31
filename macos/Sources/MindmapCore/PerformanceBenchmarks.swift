@@ -880,11 +880,11 @@ public enum PerformanceBenchmarks {
                 warmup: warm,
                 iterations: isHeavy ? max(3, heavyIterations) : iters
             ) {
-                mapCache.save(doc)
+                mapCache.save(EncodedMap(doc))
                 mapCache.waitUntilWritten()
             })
 
-            mapCache.save(doc)
+            mapCache.save(EncodedMap(doc))
             mapCache.waitUntilWritten()
             results.append(measure(
                 category: "core",

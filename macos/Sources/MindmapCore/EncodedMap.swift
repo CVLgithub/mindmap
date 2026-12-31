@@ -1,0 +1,60 @@
+import Foundation
+
+/// A map together with its JSON. Neither can change, so the JSON is always the one of this version.
+/// May be used on several threads.
+public final class EncodedMap {
+    public let document: MindmapDocument
+
+    private let lock = NSLock()
+    private var known: Data?
+
+    /// `json` only if it is exactly this map.
+    public init(_ document: MindmapDocument, json: Data? = nil) {
+        self.document = document
+        known = json
+    }
+
+    /// Encoded when it is needed for the first time.
+    public func json() throws -> Data {
+        lock.lock()
+        defer { lock.unlock() }
+        if let known = known { return known }
+        let data = try JSONEncoder().encode(document)
+        known = data
+        return data
+    }
+
+    // MARK: - Answers of the server
+
+    private struct AnyKey: CodingKey {
+        let stringValue: String
+        var intValue: Int? { nil }
+        init(_ name: String) { stringValue = name }
+        init?(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
+    }
+
+    private struct Answer: Decodable {
+        let map: MindmapDocument
+        let isAlone: Bool
+
+        init(from decoder: Decoder) throws {
+            let content = try decoder.container(keyedBy: AnyKey.self)
+            map = try content.decode(MindmapDocument.self, forKey: AnyKey("map"))
+            isAlone = content.allKeys.count == 1
+        }
+    }
+
+    /// Reads `{"map":{…}}`.
+    convenience init(answer: Data) throws {
+        let content = try JSONDecoder().decode(Answer.self, from: answer)
+        self.init(content.map, json: content.isAlone ? Self.map(in: answer) : nil)
+    }
+
+    /// Cuts the map out of an answer that holds nothing else. Nil if it does not look exactly as the server writes it.
+    private static func map(in answer: Data) -> Data? {
+        let start = Data(#"{"map":{"#.utf8), end = Data("}}".utf8)
+        guard answer.count > start.count + end.count, answer.starts(with: start), answer.suffix(end.count) == end else { return nil }
+        return answer.dropFirst(start.count - 1).dropLast()
+    }
+}

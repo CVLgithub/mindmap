@@ -62,7 +62,7 @@ final class FakeServer: MapTransport {
         losesNextAnswer = false
         let answer = {
             self.openRequests[document.id, default: 1] -= 1
-            completion(loses ? .failure(.network("lost")) : result)
+            completion(loses ? .failure(.network("lost")) : result.map { EncodedMap($0) })
         }
         if holds { held.append(answer) } else { answer() }
     }
@@ -76,13 +76,13 @@ final class FakeServer: MapTransport {
         maps[document.id] = created
         let loses = losesNextAnswer
         losesNextAnswer = false
-        let answer = { completion(loses ? .failure(.network("lost")) : .success(created)) }
+        let answer = { completion(loses ? .failure(.network("lost")) : .success(EncodedMap(created))) }
         if holds { held.append(answer) } else { answer() }
     }
 
     func load(mapId: String, completion: @escaping Completion) {
         if isOffline { return completion(.failure(.network("offline"))) }
-        completion(maps[mapId].map { .success($0) } ?? .failure(.notFound("")))
+        completion(maps[mapId].map { .success(EncodedMap($0)) } ?? .failure(.notFound("")))
     }
 
     private func apply(_ document: MindmapDocument, _ expected: Int) -> Result<MindmapDocument, MindmapAPIError> {
@@ -1024,6 +1024,10 @@ final class MapListTests: XCTestCase {
 }
 
 // MARK: - Copies for reading without connection
+
+private extension MapCache {
+    func save(_ document: MindmapDocument) { save(EncodedMap(document)) }
+}
 
 final class MapCacheTests: XCTestCase {
     private var folder: URL!

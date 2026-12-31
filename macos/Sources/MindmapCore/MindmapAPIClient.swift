@@ -201,21 +201,18 @@ public final class MindmapAPIClient {
         }
     }
 
-    public func getMap(id: String, completion: @escaping (Result<MindmapDocument, MindmapAPIError>) -> Void) {
+    public func getMap(id: String, completion: @escaping (Result<EncodedMap, MindmapAPIError>) -> Void) {
         guard let encodedId = encodePathComponent(id) else {
             completion(.failure(.invalidURL(id)))
             return
         }
-        struct MapEnvelope: Decodable { let map: MindmapDocument }
-        performRequest(method: "GET", path: "/api/maps/\(encodedId)", bodyData: nil) { (result: Result<MapEnvelope, MindmapAPIError>) in
-            completion(result.map { $0.map })
-        }
+        performRequest(method: "GET", path: "/api/maps/\(encodedId)", bodyData: nil, decode: EncodedMap.init(answer:), completion: completion)
     }
 
     public func saveMap(
         _ map: MindmapDocument,
         expectedRevision: Int? = nil,
-        completion: @escaping (Result<MindmapDocument, MindmapAPIError>) -> Void
+        completion: @escaping (Result<EncodedMap, MindmapAPIError>) -> Void
     ) {
         guard let encodedId = encodePathComponent(map.id) else {
             completion(.failure(.invalidURL(map.id)))
@@ -225,11 +222,10 @@ public final class MindmapAPIClient {
             let map: MindmapDocument
             let expectedRevision: Int?
         }
-        struct MapEnvelope: Decodable { let map: MindmapDocument }
-        let body = SaveBody(map: map, expectedRevision: expectedRevision)
-        performRequest(method: "PUT", path: "/api/maps/\(encodedId)", body: body) { (result: Result<MapEnvelope, MindmapAPIError>) in
-            completion(result.map { $0.map })
-        }
+        performRequest(
+            method: "PUT", path: "/api/maps/\(encodedId)", body: SaveBody(map: map, expectedRevision: expectedRevision),
+            decode: EncodedMap.init(answer:), completion: completion
+        )
     }
 
     public func setPinned(
@@ -619,10 +615,20 @@ public final class MindmapAPIClient {
         body: Body,
         completion: @escaping (Result<T, MindmapAPIError>) -> Void
     ) {
+        performRequest(method: method, path: path, body: body, decode: Self.decode, completion: completion)
+    }
+
+    private func performRequest<Body: Encodable, T>(
+        method: String,
+        path: String,
+        body: Body,
+        decode: @escaping (Data) throws -> T,
+        completion: @escaping (Result<T, MindmapAPIError>) -> Void
+    ) {
         Self.encodeQueue.async {
             do {
                 let data = try JSONEncoder().encode(body)
-                self.performRequest(method: method, path: path, bodyData: data, completion: completion)
+                self.performRequest(method: method, path: path, bodyData: data, decode: decode, completion: completion)
             } catch {
                 completion(.failure(.decoding(error.localizedDescription)))
             }
@@ -634,6 +640,24 @@ public final class MindmapAPIClient {
         path: String,
         bodyData: Data?,
         contentType: String = "application/json; charset=utf-8",
+        completion: @escaping (Result<T, MindmapAPIError>) -> Void
+    ) {
+        performRequest(
+            method: method, path: path, bodyData: bodyData, contentType: contentType, decode: Self.decode, completion: completion
+        )
+    }
+
+    /// Answers arrive on several threads at once, and a decoder must not be shared between them.
+    private static func decode<T: Decodable>(_ data: Data) throws -> T {
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    private func performRequest<T>(
+        method: String,
+        path: String,
+        bodyData: Data?,
+        contentType: String = "application/json; charset=utf-8",
+        decode: @escaping (Data) throws -> T,
         completion: @escaping (Result<T, MindmapAPIError>) -> Void
     ) {
         guard let url = endpointURL(for: path) else {
@@ -669,9 +693,7 @@ public final class MindmapAPIClient {
             }
 
             do {
-                // Answers arrive on several threads at once, and a decoder must not be shared between them.
-                let decoded = try JSONDecoder().decode(T.self, from: responseData)
-                completion(.success(decoded))
+                completion(.success(try decode(responseData)))
             } catch {
                 completion(.failure(.decoding(error.localizedDescription)))
             }

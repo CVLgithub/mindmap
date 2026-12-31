@@ -52,7 +52,8 @@ private final class ClientTransport: MapTransport {
     }
 
     func create(_ document: MindmapDocument, completion: @escaping Completion) {
-        client.createMap(title: document.title, id: document.id, map: document, completion: onMain(completion))
+        let answer = onMain(completion)
+        client.createMap(title: document.title, id: document.id, map: document) { answer($0.map { EncodedMap($0) }) }
     }
 
     func load(mapId: String, completion: @escaping Completion) {

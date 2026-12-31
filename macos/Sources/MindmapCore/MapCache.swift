@@ -41,7 +41,7 @@ public final class MapCache {
         for id in mapIds.subtracting(maps.map { $0.id }) { remove(mapId: id) }
         guard maps != storedList else { return }
         storedList = maps
-        write(maps, to: listURL) { [weak self] in
+        write({ [encoder] in try encoder.encode(maps) }, to: listURL) { [weak self] in
             // Otherwise the same list would never be written again, not even once the disk has room.
             if self?.storedList == maps { self?.storedList = nil }
         }
@@ -55,11 +55,11 @@ public final class MapCache {
 
     // MARK: - Maps
 
-    public func save(_ document: MindmapDocument) {
-        guard let url = url(for: document.id) else { return }
-        mapIds.insert(document.id)
-        remember(document)
-        write(document, to: url)
+    public func save(_ map: EncodedMap) {
+        guard let url = url(for: map.document.id) else { return }
+        mapIds.insert(map.document.id)
+        remember(map.document)
+        write(map.json, to: url)
     }
 
     /// Reads in the background. `completion` runs on the main queue, at once for a map that was just used.
@@ -118,9 +118,9 @@ public final class MapCache {
     // MARK: - Files
 
     /// `onFailure` runs on the main queue.
-    private func write<Value: Encodable>(_ value: Value, to url: URL, onFailure: (() -> Void)? = nil) {
+    private func write(_ content: @escaping () throws -> Data, to url: URL, onFailure: (() -> Void)? = nil) {
         queue.async {
-            guard let data = try? self.encoder.encode(value) else { return }
+            guard let data = try? content() else { return }
             try? FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(),
                 withIntermediateDirectories: true

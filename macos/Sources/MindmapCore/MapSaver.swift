@@ -73,7 +73,7 @@ public struct WaitingMap: Equatable {
 
 /// The three requests the saver needs. Completions have to arrive on the same queue as all other calls.
 public protocol MapTransport: AnyObject {
-    typealias Completion = (Result<MindmapDocument, MindmapAPIError>) -> Void
+    typealias Completion = (Result<EncodedMap, MindmapAPIError>) -> Void
 
     func save(_ document: MindmapDocument, expectedRevision: Int, completion: @escaping Completion)
     /// Puts a map on the server that was created on this Mac.
@@ -144,7 +144,7 @@ public final class MapSaver {
     private static let maxSentFingerprints = 30
 
     /// `saved` is the server's answer if this change of state is a successful save.
-    public var onChange: ((_ state: MapSaveState, _ saved: MindmapDocument?) -> Void)?
+    public var onChange: ((_ state: MapSaveState, _ saved: EncodedMap?) -> Void)?
 
     private final class Entry {
         let mapId: String
@@ -384,7 +384,8 @@ public final class MapSaver {
                     self.notify(entry)
                 }
                 completion(.success(true))
-            case .success(let server):
+            case .success(let answer):
+                let server = answer.document
                 if entry.conflict == known, server.revision == known.serverRevision {
                     completion(.success(false))
                     return
@@ -452,7 +453,7 @@ public final class MapSaver {
         }
     }
 
-    private func notify(_ entry: Entry, saved: MindmapDocument? = nil) {
+    private func notify(_ entry: Entry, saved: EncodedMap? = nil) {
         // An entry that was discarded or replaced while sending no longer speaks for its map.
         guard entries[entry.mapId] === entry else { return }
         onChange?(state(mapId: entry.mapId), saved)
@@ -565,7 +566,7 @@ public final class MapSaver {
             // The answer to an earlier attempt may have been lost: then the server has our own version.
             let serverFingerprint = MapFingerprint.of(details.serverMap)
             if serverFingerprint == fingerprint {
-                confirm(entry, version: version, saved: details.serverMap)
+                confirm(entry, version: version, saved: EncodedMap(details.serverMap))
                 sendRest(entry)
                 return
             }
@@ -590,7 +591,8 @@ public final class MapSaver {
                 return
             }
             switch result {
-            case .success(let existing):
+            case .success(let answer):
+                let existing = answer.document
                 entry.isNew = false
                 let expected = entry.revision
                 entry.revision = existing.revision
@@ -608,9 +610,9 @@ public final class MapSaver {
         }
     }
 
-    private func confirm(_ entry: Entry, version: Int, saved: MindmapDocument) {
+    private func confirm(_ entry: Entry, version: Int, saved: EncodedMap) {
         entry.isNew = false
-        entry.revision = saved.revision
+        entry.revision = saved.document.revision
         entry.syncedVersion = version
         entry.problem = nil
         entry.error = nil
