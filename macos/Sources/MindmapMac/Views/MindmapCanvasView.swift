@@ -1345,7 +1345,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
 
         editingNodeId = nodeId
         editingOriginalText = node.text
-        let depth = MindmapOperations.nodeDepth(in: document, nodeId: nodeId)
+        let depth = nodeDepth(nodeId)
         let palette = MindmapTheme.palette(for: effectiveAppearance)
 
         let editorFrame = computeEditorFrame(for: node, text: initialEvent != nil ? "" : node.text)
@@ -1367,9 +1367,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         tv.isHorizontallyResizable = false
         tv.autoresizingMask = [.width]
         tv.textContainer?.widthTracksTextView = true
-        let fontSize = editorFontSize(forDepth: depth)
-        let weight: NSFont.Weight = depth == 0 ? .semibold : (depth == 1 ? .semibold : .regular)
-        tv.font = NSFont.systemFont(ofSize: fontSize, weight: weight)
+        tv.font = editorFont(forDepth: depth)
         tv.textColor = (depth == 0 ? palette.nodeRootText : palette.nodeText).nsColor
         tv.insertionPointColor = palette.nodeSelectedRing.nsColor
         tv.placeholderText = "Neuer Knoten"
@@ -1402,7 +1400,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         } else {
             tv.selectAll(nil)
         }
-        redraw()
+        redrawNode(nodeId)
     }
 
     private func handleEditorTab(isShift: Bool) {
@@ -1445,18 +1443,23 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             }
         }
         window?.makeFirstResponder(self)
-        redraw()
+        redrawNode(nodeId)
     }
 
-    private func editorFontSize(forDepth depth: Int) -> CGFloat {
-        max(12, (depth == 0 ? 21 : (depth == 1 ? 17 : 16)) * zoomScale)
+    private func editorFont(forDepth depth: Int) -> NSFont {
+        let size = max(12, (depth == 0 ? 21 : (depth == 1 ? 17 : 16)) * zoomScale)
+        return NSFont.systemFont(ofSize: size, weight: depth <= 1 ? .semibold : .regular)
+    }
+
+    private func nodeDepth(_ nodeId: String) -> Int {
+        scene.item(nodeId)?.depth ?? MindmapOperations.nodeDepth(in: document, nodeId: nodeId)
     }
 
     /// Computes growing editor frame keeping the parent-facing edge anchored (S5-08).
     private func computeEditorFrame(for node: MindmapNode, text: String) -> CGRect {
         let baseRect = viewRect(for: node)
-        let depth = MindmapOperations.nodeDepth(in: document, nodeId: node.id)
-        let progress = MindmapOperations.taskProgress(in: document, for: node.id)
+        let depth = nodeDepth(node.id)
+        let progress = scene.item(node.id)?.progress ?? MindmapOperations.taskProgress(in: document, for: node.id)
         let estimated = LayoutEngine.estimateNodeSize(
             text: text.isEmpty ? "Neuer Knoten" : text,
             depth: depth,
@@ -1488,10 +1491,16 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
               let tv = editorTextView else {
             return
         }
-        let depth = MindmapOperations.nodeDepth(in: document, nodeId: nodeId)
-        let weight: NSFont.Weight = depth == 0 ? .semibold : (depth == 1 ? .semibold : .regular)
-        tv.font = NSFont.systemFont(ofSize: editorFontSize(forDepth: depth), weight: weight)
-        container.frame = computeEditorFrame(for: node, text: tv.string)
+        // A new font or size lays out the whole text again, so only set what is different
+        let font = editorFont(forDepth: nodeDepth(nodeId))
+        if tv.font != font { tv.font = font }
+        let frame = computeEditorFrame(for: node, text: tv.string)
+        let old = container.frame
+        if abs(old.width - frame.width) > 0.5 || abs(old.height - frame.height) > 0.5 {
+            container.frame = frame
+        } else if old.origin != frame.origin {
+            container.setFrameOrigin(frame.origin)
+        }
     }
 
     /// Only for the open editor. Undo in the text never touches the map.
