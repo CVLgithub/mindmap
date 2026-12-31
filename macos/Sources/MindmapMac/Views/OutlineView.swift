@@ -491,7 +491,7 @@ final class OutlineView: NSView {
         rowViews[nodeId] = nil
         // With full keyboard control one of its buttons can have the keyboard
         if let focused = window?.firstResponder as? NSView, focused.isDescendant(of: row) { window?.makeFirstResponder(self) }
-        row.prepareForReuse()
+        row.empty()
         freeRows.append(row)
     }
 
@@ -784,7 +784,7 @@ private final class OutlineRowView: NSView {
     ]
 
     /// Hiding also takes the look below the pointer away from the buttons, see `CustomButton.viewDidHide`.
-    func prepareForReuse() {
+    func empty() {
         setHovered(false)
         pressedNodeId = nil
         isEditing = false
