@@ -46,7 +46,7 @@ final class DraftQueueTests: XCTestCase {
             self.disk.wait()
             if self.isFull { throw NSError(domain: NSPOSIXErrorDomain, code: 28) }
             self.written.append(text(try JSONDecoder().decode(PendingDraft.self, from: data).map))
-            try LocalStorage.writeAtomically(data, to: target)
+            return try LocalStorage.writeAtomically(data, to: target)
         }
     }
 
@@ -144,6 +144,92 @@ final class DraftQueueTests: XCTestCase {
         cache.clear(mapId: "m", ifStamp: "A")
         XCTAssertEqual(onDisk(), "Anderer")
         XCTAssertEqual(cache.mapIds(), ["m"])
+    }
+
+    private func times(_ path: String) -> [timespec] {
+        var info = stat()
+        XCTAssertEqual(stat(path, &info), 0)
+        #if os(Linux)
+        return [info.st_atim, info.st_mtim]
+        #else
+        return [info.st_atimespec, info.st_mtimespec]
+        #endif
+    }
+
+    /// Changes the content in place, so that it is still the same file.
+    private func overwrite(_ path: String, with data: Data) throws {
+        let handle = try XCTUnwrap(FileHandle(forWritingAtPath: path))
+        handle.truncateFile(atOffset: 0)
+        handle.write(data)
+        handle.closeFile()
+    }
+
+    /// The content is unreadable here, so only a cache that does not read it removes the file.
+    func testOwnFileIsRemovedWithoutReadingIt() throws {
+        XCTAssertTrue(cache.save(draft("A")))
+        let path = try XCTUnwrap(cache.draftURL(for: "m")?.path)
+        let size = try Data(contentsOf: URL(fileURLWithPath: path)).count
+        let before = times(path)
+        try overwrite(path, with: Data(repeating: 0x20, count: size))
+        XCTAssertEqual(utimensat(AT_FDCWD, path, before, 0), 0)
+        cache.clear(mapId: "m", ifStamp: "A")
+        cache.waitUntilWritten()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path))
+    }
+
+    /// Size, date and file number each decide on their own that the stamp has to be read.
+    func testAnyDoubtAboutTheFileReadsTheStamp() throws {
+        let path = try XCTUnwrap(cache.draftURL(for: "m")?.path)
+        let foreign = try JSONEncoder().encode(draft("B")) // as long as A
+
+        // Same file and size, other date
+        XCTAssertTrue(cache.save(draft("A")))
+        let size = try Data(contentsOf: URL(fileURLWithPath: path)).count
+        XCTAssertEqual(foreign.count, size)
+        try overwrite(path, with: foreign)
+        var dates = times(path)
+        dates[1].tv_sec += 1
+        XCTAssertEqual(utimensat(AT_FDCWD, path, dates, 0), 0)
+        cache.clear(mapId: "m", ifStamp: "A")
+        cache.waitUntilWritten()
+        XCTAssertEqual(onDisk(), "B")
+
+        // Same file and date, other size
+        XCTAssertTrue(cache.save(draft("A")))
+        dates = times(path)
+        try overwrite(path, with: foreign + Data(" ".utf8))
+        XCTAssertEqual(utimensat(AT_FDCWD, path, dates, 0), 0)
+        cache.clear(mapId: "m", ifStamp: "A")
+        cache.waitUntilWritten()
+        XCTAssertEqual(onDisk(), "B")
+
+        // Same size and date, other file
+        XCTAssertTrue(cache.save(draft("A")))
+        dates = times(path)
+        let next = path + ".next"
+        try foreign.write(to: URL(fileURLWithPath: next))
+        XCTAssertEqual(utimensat(AT_FDCWD, next, dates, 0), 0)
+        XCTAssertEqual(rename(next, path), 0)
+        cache.clear(mapId: "m", ifStamp: "A")
+        cache.waitUntilWritten()
+        XCTAssertEqual(onDisk(), "B")
+    }
+
+    /// Somebody else's draft that was read and sent goes the old way, and so does ours after a touched date.
+    func testReadStampStillDecidesWithoutAnOwnFile() throws {
+        let other = DraftCache(directoryURL: directory, server: "https://mindmap.example")
+        XCTAssertTrue(other.save(draft("B")))
+        XCTAssertEqual(cache.load(mapId: "m").map { text($0.map) }, "B")
+        cache.clear(mapId: "m", ifStamp: "B")
+        XCTAssertNil(onDisk())
+
+        XCTAssertTrue(cache.save(draft("A")))
+        let path = try XCTUnwrap(cache.draftURL(for: "m")?.path)
+        var dates = times(path)
+        dates[1].tv_sec += 1
+        XCTAssertEqual(utimensat(AT_FDCWD, path, dates, 0), 0)
+        cache.clear(mapId: "m", ifStamp: "A")
+        XCTAssertNil(onDisk())
     }
 
     /// Old versions wrote indented JSON without a stamp.

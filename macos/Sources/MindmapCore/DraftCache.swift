@@ -45,9 +45,41 @@ public enum LocalStorage {
         return name.isEmpty || name.hasPrefix(".") ? "server-\(name)" : name
     }
 
+    /// Tells one written file from every other one, without reading it.
+    public struct FileIdentity: Equatable {
+        private let device: UInt64
+        private let inode: UInt64
+        private let size: Int64
+        private let seconds: Int64
+        private let nanoseconds: Int64
+
+        init(_ info: stat) {
+            #if os(Linux)
+            let modified = info.st_mtim
+            #else
+            let modified = info.st_mtimespec
+            #endif
+            device = UInt64(truncatingIfNeeded: info.st_dev)
+            inode = UInt64(truncatingIfNeeded: info.st_ino)
+            size = Int64(info.st_size)
+            seconds = Int64(modified.tv_sec)
+            nanoseconds = Int64(modified.tv_nsec)
+        }
+
+        /// The file that lies there now, nil if there is none.
+        init?(path: String) {
+            var info = stat()
+            guard stat(path, &info) == 0 else { return nil }
+            self.init(info)
+        }
+    }
+
     /// Writes to a temporary file first, waits until it is on the disk and then swaps it in.
     /// `FileHandle.write` is no option: on a full disk it ends the app instead of throwing.
-    public static func writeAtomically(_ data: Data, to target: URL) throws {
+    /// Returns what identifies the written file. It is taken before the swap: afterwards somebody else's file
+    /// could already lie there.
+    @discardableResult
+    public static func writeAtomically(_ data: Data, to target: URL) throws -> FileIdentity? {
         func failure() -> NSError { NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
 
         let directory = target.deletingLastPathComponent()
@@ -74,12 +106,15 @@ public enum LocalStorage {
             unlink(temporary.path)
             throw error
         }
+        var info = stat()
+        let identity = fstat(descriptor, &info) == 0 ? FileIdentity(info) : nil
         close(descriptor)
         guard rename(temporary.path, target.path) == 0 else {
             let error = failure()
             unlink(temporary.path)
             throw error
         }
+        return identity
     }
 }
 
@@ -116,12 +151,14 @@ public final class DraftCache: PendingStore {
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
     /// For tests with a slow or a full disk. Runs on the queue.
-    var writeFile: (Data, URL) throws -> Void = LocalStorage.writeAtomically
+    var writeFile: (Data, URL) throws -> LocalStorage.FileIdentity? = LocalStorage.writeAtomically
 
     /// Newest stamp this cache was asked to store or has handed out, per map. Main queue only.
     private var newestStamps: [String: String] = [:]
     /// Stamp of the file this cache has written or read, per map. Only used on the queue.
     private var ownStamps: [String: String] = [:]
+    /// The file this cache has written last, per map. Only used on the queue.
+    private var ownFiles: [String: LocalStorage.FileIdentity] = [:]
 
     private let lock = NSLock()
     /// The next write of a map, until it starts. Guarded by `lock`.
@@ -222,7 +259,10 @@ public final class DraftCache: PendingStore {
         replaceWaitingJob(of: mapId, with: nil)
         Self.queue.async {
             guard let url = self.draftURL(for: mapId) else { return }
-            if self.fileManager.fileExists(atPath: url.path) {
+            // Our own file need not be read again to know its stamp, which takes long for a large map.
+            // Any doubt leads to the comparison of the stamps.
+            let isOwnFile = self.ownFiles[mapId].map { $0 == LocalStorage.FileIdentity(path: url.path) } ?? false
+            if !isOwnFile, self.fileManager.fileExists(atPath: url.path) {
                 guard let onDisk = self.readStamp(url),
                       onDisk == Self.key(stamp) || onDisk == self.ownStamps[mapId] else { return }
             }
@@ -296,12 +336,13 @@ public final class DraftCache: PendingStore {
         guard let target = draftURL(for: draft.map.id) else {
             throw NSError(domain: "DraftCache", code: 1, userInfo: [NSLocalizedDescriptionKey: "Ungültige Map-ID."])
         }
-        try writeFile(encoder.encode(draft), target)
+        ownFiles[draft.map.id] = try writeFile(encoder.encode(draft), target)
         ownStamps[draft.map.id] = Self.key(draft.stamp)
     }
 
     private func removeFiles(of mapId: String) {
         ownStamps[mapId] = nil
+        ownFiles[mapId] = nil
         for suffix in [Self.sentSuffix, Self.draftSuffix] {
             if let url = url(for: mapId, suffix: suffix) { try? fileManager.removeItem(at: url) }
         }
