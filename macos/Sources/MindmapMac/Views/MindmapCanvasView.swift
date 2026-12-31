@@ -127,6 +127,8 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         // bring other nodes with any date. Unchanged nodes share their storage, which makes this immediate.
         let contentChanged = mapChanged || previous.rootId != document.rootId
             || previous.crossLinks != document.crossLinks || previous.nodes != document.nodes
+        // Every letter of a note changes the document, but nothing on the canvas.
+        let looksDifferent = contentChanged && !document.looksLike(previous)
         self.document = document
         self.selectedNodeId = selectedNodeId
         if contentChanged {
@@ -142,12 +144,12 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             hasInitializedOrigin = false
         }
 
-        if contentChanged {
-            if isDraggingNode, let draggedId = draggingNodeId {
-                dragState = makeDragState(for: draggedId, movesSubtree: dragMoveSubtree)
-                // Another device deleted the node or hid it in a collapsed branch
-                if dragState == nil { resetDragState() }
-            }
+        if contentChanged, isDraggingNode, let draggedId = draggingNodeId {
+            dragState = makeDragState(for: draggedId, movesSubtree: dragMoveSubtree)
+            // Another device deleted the node or hid it in a collapsed branch
+            if dragState == nil { resetDragState() }
+        }
+        if looksDifferent {
             redraw()
         } else {
             // An image that was still missing may have arrived

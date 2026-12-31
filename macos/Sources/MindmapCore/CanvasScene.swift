@@ -231,3 +231,21 @@ extension CanvasRect {
         left <= other.right && right >= other.left && top <= other.bottom && bottom >= other.top
     }
 }
+
+public extension MindmapDocument {
+    /// True if both look the same on the canvas. It shows neither notes nor dates. Everything else counts, also
+    /// what lies in collapsed branches.
+    func looksLike(_ other: MindmapDocument) -> Bool {
+        guard id == other.id, rootId == other.rootId, crossLinks == other.crossLinks, nodes.count == other.nodes.count else {
+            return false
+        }
+        return nodes.allSatisfy { id, node in
+            guard var before = other.nodes[id] else { return false }
+            if before == node { return true }
+            before.note = node.note
+            before.createdAt = node.createdAt
+            before.updatedAt = node.updatedAt
+            return before == node
+        }
+    }
+}

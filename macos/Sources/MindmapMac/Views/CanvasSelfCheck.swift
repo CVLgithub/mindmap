@@ -69,6 +69,19 @@ final class CanvasSelfCheck {
         compare("start")
         compareStrips()
 
+        // A note is not on the canvas, but one behind a changed color is no reason to forget the color
+        document = MindmapOperations.setNodeNote(in: document, nodeId: first.id, note: "Notiz")
+        canvas.update(document: document, selectedNodeId: nil)
+        if !invalid.isEmpty { fail("a note draws the map again") }
+        compare("note")
+        var both = MindmapOperations.setNodeNote(in: document, nodeId: first.id, note: "Andere Notiz")
+        both = MindmapOperations.setNodeColor(in: both, nodeId: second.id, color: .green)
+        canvas.update(document: both, selectedNodeId: nil)
+        if invalid.isEmpty { fail("a color does not draw the map again") }
+        compare("note-and-color")
+        canvas.update(document: document, selectedNodeId: nil)
+        compare("color-back")
+
         // Selection
         canvas.update(document: document, selectedNodeId: first.id)
         compare("selected")
@@ -104,6 +117,11 @@ final class CanvasSelfCheck {
         canvas.update(document: changed, selectedNodeId: first.id)
         compare("drag-changed-map")
         canvas.update(document: document, selectedNodeId: first.id)
+        compare("drag-map-back")
+        document = MindmapOperations.setNodeNote(in: document, nodeId: second.id, note: "Notiz beim Ziehen")
+        canvas.update(document: document, selectedNodeId: first.id)
+        compare("drag-note")
+        recorder.document = document
         drag(to: free)
         drop(expecting: "place \(first.id) with children")
         // The camera has moved

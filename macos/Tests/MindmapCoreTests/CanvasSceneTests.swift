@@ -138,4 +138,38 @@ final class CanvasSceneTests: XCTestCase {
         XCTAssertNil(empty.topItem(at: .zero))
         XCTAssertEqual(empty.items(in: CanvasRect(left: -1, top: -1, right: 1, bottom: 1)), [])
     }
+
+    func testOnlyNotesAndDatesDoNotShowOnTheCanvas() throws {
+        let base = SyntheticMindmapGenerator.generate(nodeCount: 100).document
+        let id = try XCTUnwrap(base.nodes[base.rootId]?.childIds.first)
+        func changed(_ change: (inout MindmapNode) -> Void) -> MindmapDocument {
+            var result = base
+            change(&result.nodes[id]!)
+            return result
+        }
+        XCTAssertTrue(base.looksLike(base))
+        XCTAssertTrue(changed { $0.note = "Neu" }.looksLike(base))
+        XCTAssertTrue(base.looksLike(changed { $0.note = nil }))
+        XCTAssertTrue(changed { $0.updatedAt = "2030-01-01T00:00:00.000Z"; $0.createdAt = "2030-01-01T00:00:00.000Z" }.looksLike(base))
+
+        let image = NodeAttachment(id: "a", type: .image, filename: "a.png", mimeType: "image/png", createdAt: "")
+        let changes: [(inout MindmapNode) -> Void] = [
+            { $0.text += "!"; $0.note = "Neu" }, { $0.color = $0.color == .red ? .blue : .red },
+            { $0.task = $0.task == nil ? NodeTask(checked: true) : nil },
+            { $0.collapsed.toggle() }, { $0.position.x += 1 }, { $0.size.width += 1 }, { $0.childIds.reverse(); $0.childIds.append("x") },
+            { $0.attachments.append(image) },
+            { $0.paperlessLinks.append(PaperlessLink(documentId: 1, title: "T")) }
+        ]
+        for (index, change) in changes.enumerated() {
+            XCTAssertFalse(changed(change).looksLike(base), "change \(index)")
+        }
+        XCTAssertFalse(MindmapOperations.addChild(in: base, parentId: id, text: "Neu")!.document.looksLike(base))
+        XCTAssertFalse(base.looksLike(MindmapOperations.addChild(in: base, parentId: id, text: "Neu")!.document))
+        var other = base
+        other.id = "andere"
+        XCTAssertFalse(other.looksLike(base))
+        other = base
+        other.crossLinks.removeAll()
+        XCTAssertEqual(other.looksLike(base), base.crossLinks.isEmpty)
+    }
 }
