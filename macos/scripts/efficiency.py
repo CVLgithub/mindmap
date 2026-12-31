@@ -63,8 +63,6 @@ IDLE = [
 ]
 # Started a second time with the same server, so that everything is already on the disk
 AGAIN = {"photos": "photos-again", "photo-times": "photo-times-again"}
-# The picture of this map takes about 5 GB, too much for some computers
-MAY_FAIL = ("export-5000", ["bench-map-5000"], 300)
 WITH_TOOLS = ["map-5000", "photos", "outline", "dialogs"]
 BACKUP_BYTES = 200 * 1024 * 1024
 
@@ -441,7 +439,6 @@ def main():
     failed = [report for report in reports if report.get("problems")]
 
     if options.group == "memory" and not options.only:
-        reports += run(binary, *MAY_FAIL, files, raw, 1)
         for scenario, map_ids, seconds in MEMORY:
             if scenario in WITH_TOOLS:
                 run(binary, scenario, map_ids, seconds, files, raw, "tools", tools=True)

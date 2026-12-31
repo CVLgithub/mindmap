@@ -117,8 +117,7 @@ final class EfficiencyProbe {
         case "edits": measureEdits()
         case "outline": measureOutline()
         case "dialogs": measureDialogs()
-        case "export-1000": measureExport("bench-map-1000")
-        case "export-5000": measureExport("bench-map-5000")
+        case "export-1000": measureExport()
         case "edit-and-switch": measureEditingAndSwitching()
         case "photo-times", "photo-times-again": measurePhotoTimes()
         case "drag": measureDrag()
@@ -144,11 +143,12 @@ final class EfficiencyProbe {
     private func measureLargeMap() {
         openFirstMap("bench-map-5000")
         sample("open")
-        let steps = canvas.tour(zoom: 1) { self.showFrame() }
+        var steps = 0
+        act { steps = canvas.tour(zoom: 1) { self.showFrame() } }
         sample("scrolledThrough", ["frames": Double(steps)])
         if canvas.cacheContents.texts < canvas.visibleNodeCount { problem("not every node was drawn") }
         for zoom in [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 2, 1, 0.5] as [CGFloat] {
-            canvas.setZoom(zoom)
+            act { canvas.setZoom(zoom) }
             showFrame()
         }
         sample("zoomed")
@@ -157,20 +157,20 @@ final class EfficiencyProbe {
     private func measurePhotos() {
         openFirstMap(EfficiencyMaps.photoMapId)
         let photos = EfficiencyMaps.photoCount
-        controller.fitCanvasToVisibleArea()
+        act { controller.fitCanvasToVisibleArea() }
         sample("open")
         if canvas.cacheContents.thumbnails < photos { problem("only \(canvas.cacheContents.thumbnails) photos are on the map") }
-        _ = canvas.tour(zoom: 3) { self.showFrame() }
+        act { _ = canvas.tour(zoom: 3) { self.showFrame() } }
         sample("zoomedIn")
 
-        func openPhoto(_ index: Int) {
+        func openPhoto(_ index: Int) { act {
             let nodeId = EfficiencyMaps.photoNodeId(index)
             guard let photo = state.currentDocument.nodes[nodeId]?.attachments.first else { return problem("photo \(index) is missing") }
             controller.canvasDidClickAttachment(nodeId: nodeId, attachment: photo)
             wait(20) { self.state.images.image(mapId: self.state.currentDocument.id, attachment: photo) != nil }
             wait(0.4)
             if !isPhotoShown(in: controller.window?.attachedSheet?.contentView) { problem("photo \(index) is not shown") }
-        }
+        } }
         openPhoto(0)
         sample("lightbox")
         closeSheet()
@@ -204,19 +204,19 @@ final class EfficiencyProbe {
     private func measureLeaving() {
         openFirstMap("bench-map-5000")
         sample("open")
-        controller.window?.miniaturize(nil)
+        act { controller.window?.miniaturize(nil) }
         wait(2)
         sample("inDock", ["isInDock": controller.window?.isMiniaturized == true ? 1 : 0])
-        controller.window?.deminiaturize(nil)
+        act { controller.window?.deminiaturize(nil) }
         wait(2)
-        NSApp.hide(nil)
+        act { NSApp.hide(nil) }
         wait(2)
         sample("hidden", ["isHidden": NSApp.isHidden ? 1 : 0])
-        NSApp.unhide(nil)
+        act { NSApp.unhide(nil) }
         wait(1)
         // The sign for the server of `efficiency.py`
         FileManager.default.createFile(atPath: output.path + ".deleted", contents: Data())
-        state.checkServer()
+        act { state.checkServer() }
         wait(15) { !self.state.isMapOpen }
         if state.isMapOpen { problem("the deleted map is still open") }
         sample("deletedElsewhere")
@@ -228,10 +228,12 @@ final class EfficiencyProbe {
         let ids = MindmapOperations.visibleNodeIds(in: state.currentDocument).subtracting([state.currentDocument.rootId]).sorted()
         for step in 0..<200 {
             let id = ids[step * 7 % ids.count]
-            switch step % 5 {
-            case 0, 1, 2: state.renameNode(id, text: "Bearbeiteter Knoten \(step)")
-            case 3: state.setNodeColor(id, color: NodeColorId.allCases[step / 5 % NodeColorId.allCases.count])
-            default: _ = state.addChild(to: id, text: "Neuer Knoten \(step)", markFresh: false)
+            act {
+                switch step % 5 {
+                case 0, 1, 2: state.renameNode(id, text: "Bearbeiteter Knoten \(step)")
+                case 3: state.setNodeColor(id, color: NodeColorId.allCases[step / 5 % NodeColorId.allCases.count])
+                default: _ = state.addChild(to: id, text: "Neuer Knoten \(step)", markFresh: false)
+                }
             }
             showFrame()
         }
@@ -240,7 +242,7 @@ final class EfficiencyProbe {
         if steps < 190 { problem("only \(steps) undo steps") }
         sample("after200Edits")
         while state.history.canUndo {
-            state.undo()
+            act { state.undo() }
             showFrame()
         }
         sample("allUndone")
@@ -251,19 +253,21 @@ final class EfficiencyProbe {
     private func measureOutline() {
         openFirstMap("bench-map-5000")
         sample("canvas")
-        controller.setDisplayMode(.outline)
+        act { controller.setDisplayMode(.outline) }
         sample("outline")
         let ids = MindmapOperations.visibleNodeIds(in: state.currentDocument).sorted()
         for index in stride(from: 0, to: ids.count, by: 20) {
-            state.selectNode(ids[index])
-            controller.benchmarkOutlineView.scrollToSelectedRow()
+            act {
+                state.selectNode(ids[index])
+                controller.benchmarkOutlineView.scrollToSelectedRow()
+            }
             showFrame()
         }
         sample("scrolledThrough")
         for _ in 0..<10 {
-            controller.setDisplayMode(.mindmap)
+            act { controller.setDisplayMode(.mindmap) }
             showFrame()
-            controller.setDisplayMode(.outline)
+            act { controller.setDisplayMode(.outline) }
             showFrame()
         }
         sample("switched10Times")
@@ -271,8 +275,10 @@ final class EfficiencyProbe {
 
     private func measureDialogs() {
         openFirstMap("bench-map-5000")
-        controller.setDisplayMode(.outline)
-        state.selectNode(state.currentDocument.rootId)
+        act {
+            controller.setDisplayMode(.outline)
+            state.selectNode(state.currentDocument.rootId)
+        }
         sample("before")
         let sheets = NSHashTable<NSWindow>.weakObjects()
         let dialogs: [(String, () -> Void)] = [
@@ -291,7 +297,7 @@ final class EfficiencyProbe {
                 closeSheet()
             }
             for _ in 0..<2 {
-                controller.toggleInspector()
+                act { controller.toggleInspector() }
                 showFrame()
                 wait(0.1)
             }
@@ -305,12 +311,14 @@ final class EfficiencyProbe {
 
     // MARK: - Memory for a Moment
 
-    private func measureExport(_ id: String) {
-        openFirstMap(id)
+    /// Not for 5000 nodes: their picture needs more memory than the computer of the CI has, after 5 minutes there
+    /// was still none.
+    private func measureExport() {
+        openFirstMap("bench-map-1000")
         sample("open")
         let file = temporaryFile("png")
         measure("exported", ["exportedBytes": file]) {
-            controller.exportPNG(of: state.currentDocument, to: file)
+            act { controller.exportPNG(of: state.currentDocument, to: file) }
             waitForFile(file, seconds: 180)
         }
     }
@@ -324,7 +332,7 @@ final class EfficiencyProbe {
                     open(EfficiencyMaps.mediumMapId(index))
                     guard round > 0, let id = state.currentDocument.nodes[state.currentDocument.rootId]?.childIds.first else { continue }
                     let before = state.currentDocument.revision
-                    state.renameNode(id, text: "Bearbeitet in Runde \(round)")
+                    act { state.renameNode(id, text: "Bearbeitet in Runde \(round)") }
                     wait(10) { self.state.isQuiet && self.state.currentDocument.revision > before }
                     if state.currentDocument.revision == before { problem("the change of map \(index) was not saved") }
                 }
@@ -336,9 +344,9 @@ final class EfficiencyProbe {
         openFirstMap("bench-map-100")
         let photos = EfficiencyMaps.photoCount
         measure("allPhotosOnMap") {
-            state.openMap(id: EfficiencyMaps.photoMapId)
+            act { state.openMap(id: EfficiencyMaps.photoMapId) }
             wait(20, checkingEvery: 0.004) { self.state.isMapOpen && self.state.currentDocument.id == EfficiencyMaps.photoMapId }
-            controller.fitCanvasToVisibleArea()
+            act { controller.fitCanvasToVisibleArea() }
             wait(30, checkingEvery: 0.004) { self.canvas.cacheContents.thumbnails >= photos }
         }
         if canvas.cacheContents.thumbnails < photos { problem("photos are missing on the map") }
@@ -348,15 +356,19 @@ final class EfficiencyProbe {
             let nodeId = EfficiencyMaps.photoNodeId(index)
             guard let photo = state.currentDocument.nodes[nodeId]?.attachments.first else { return problem("photo \(index) is missing") }
             let start = CACurrentMediaTime()
-            controller.canvasDidClickAttachment(nodeId: nodeId, attachment: photo)
+            act { controller.canvasDidClickAttachment(nodeId: nodeId, attachment: photo) }
             wait(20, checkingEvery: 0.004) { self.isPhotoShown(in: self.controller.window?.attachedSheet?.contentView) }
             times.append((CACurrentMediaTime() - start) * 1000)
-            if !isPhotoShown(in: controller.window?.attachedSheet?.contentView) { problem("photo \(index) is not sharp") }
+            act {
+                if !isPhotoShown(in: controller.window?.attachedSheet?.contentView) { problem("photo \(index) is not sharp") }
+            }
             wait(0.3)
             closeSheet()
         }
         times.sort()
         sample("lightboxSharp", ["ms": (times[(photos - 1) / 2] + times[photos / 2]) / 2, "slowestMs": times[photos - 1]])
+        // The app remembers the map, and the second start of this scenario begins with the small one.
+        open("bench-map-100")
     }
 
     /// Moves a branch of about 200 nodes. First as large as its picture may just be, then in the size it has at 100 %.
@@ -378,10 +390,12 @@ final class EfficiencyProbe {
             1, canvas.bounds.width * 2 / (area.width + 200) * 0.98, canvas.bounds.height * 2 / (area.height + 60) * 0.98
         )
         for (name, zoom) in [("largestPicture", largest), ("at100Percent", 1)] as [(String, CGFloat)] {
-            canvas.setZoom(zoom, allowFitMin: true)
-            canvas.reveal(
-                nodeId: branch.id, insets: NSEdgeInsets(top: 100, left: 300, bottom: 100, right: 200), animated: false
-            )
+            act {
+                canvas.setZoom(zoom, allowFitMin: true)
+                canvas.reveal(
+                    nodeId: branch.id, insets: NSEdgeInsets(top: 100, left: 300, bottom: 100, right: 200), animated: false
+                )
+            }
             showFrame()
             settle()
             guard let node = state.currentDocument.nodes[branch.id] else { return problem("the branch is gone") }
@@ -391,7 +405,7 @@ final class EfficiencyProbe {
             var times: [Double] = []
             var views = 0
             measure("\(name)Dropped") {
-                canvas.mouseDown(with: mouse(.leftMouseDown, at: start))
+                act { canvas.mouseDown(with: mouse(.leftMouseDown, at: start)) }
                 for step in 1...60 {
                     let angle = CGFloat(step) / 60 * 2 * .pi
                     let point = CGPoint(x: start.x + sin(angle) * 120, y: start.y + (1 - cos(angle)) * 60)
@@ -405,7 +419,7 @@ final class EfficiencyProbe {
                     if step == 30 { views = canvas.subviews.count - viewsBefore }
                     wait(0.004)
                 }
-                canvas.mouseUp(with: mouse(.leftMouseUp, at: start))
+                act { canvas.mouseUp(with: mouse(.leftMouseUp, at: start)) }
                 times.sort()
                 notesOfStep = [
                     "zoom": Double(canvas.zoomScale), "msPerMove": times[times.count / 2], "slowestMoveMs": times[times.count - 1],
@@ -429,7 +443,7 @@ final class EfficiencyProbe {
         sample("open")
         let file = temporaryFile("zip")
         measure("saved", ["savedBytes": file]) {
-            controller.exportZip(to: file)
+            act { controller.exportZip(to: file) }
             waitForFile(file, seconds: 60)
         }
     }
@@ -444,7 +458,7 @@ final class EfficiencyProbe {
         let files = (0..<20).map { folder.appendingPathComponent(EfficiencyMaps.photoName($0 % EfficiencyMaps.photoCount)) }
         let root = state.currentDocument.rootId
         measure("uploaded") {
-            controller.attachImages(files, to: root)
+            act { controller.attachImages(files, to: root) }
             wait(60) {
                 self.state.uploadingNodeCounts.isEmpty && self.state.currentDocument.nodes[root]?.attachments.count == files.count
             }
@@ -461,8 +475,10 @@ final class EfficiencyProbe {
         guard let nodeId = state.currentDocument.nodes[state.currentDocument.rootId]?.childIds.first else {
             return problem("no node for the note")
         }
-        state.selectNode(nodeId)
-        controller.toggleInspector()
+        act {
+            state.selectNode(nodeId)
+            controller.toggleInspector()
+        }
         showFrame()
         let editor = controller.benchmarkInspectorView.noteEditor
         controller.window?.makeFirstResponder(editor)
@@ -496,7 +512,7 @@ final class EfficiencyProbe {
             let revision = state.currentDocument.revision
             measureCPU("saved\(step)") {
                 let start = CACurrentMediaTime()
-                state.renameNode(nodeId, text: "Gespeichert \(step)")
+                act { state.renameNode(nodeId, text: "Gespeichert \(step)") }
                 waitUntilSaved(after: revision)
                 notesOfStep["msUntilSaved"] = (CACurrentMediaTime() - start) * 1000
                 // The copy in the cache is written after the answer.
@@ -521,7 +537,7 @@ final class EfficiencyProbe {
         // The sign for the server of `efficiency.py`
         FileManager.default.createFile(atPath: output.path + ".offline", contents: Data())
         pause(2)
-        state.renameNode(nodeId, text: "Wartet auf den Server")
+        act { state.renameNode(nodeId, text: "Wartet auf den Server") }
         pause(40)
         if state.isQuiet { problem("the change is not waiting") }
         measureCPU("waitedFor5Minutes", settling: false) {
@@ -586,6 +602,8 @@ final class EfficiencyProbe {
         action()
         var notes = notesOfStep
         notes["ms"] = (CACurrentMediaTime() - start) * 1000
+        // The work goes on in the background, for example thumbnails of what has just been uploaded.
+        settle()
         notes["footprintBefore"] = Double(watch.first)
         notes["footprintPeakMeanwhile"] = Double(watch.stop())
         for (name, file) in files {
@@ -598,6 +616,12 @@ final class EfficiencyProbe {
 
     // MARK: - Steps
 
+    /// One thing the user does. All steps run within a single call of a timer, whose autorelease pool is only emptied
+    /// at the very end. In the app it is emptied after every event, so without this closed dialogs would seem to stay.
+    private func act(_ step: () -> Void) {
+        autoreleasepool(invoking: step)
+    }
+
     private func problem(_ text: String) {
         report.problems.append(text)
         fputs("[efficiency] \(scenario): \(text)\n", stderr)
@@ -606,7 +630,7 @@ final class EfficiencyProbe {
     /// Like the event loop of the app, so that everything goes on as usual in the meantime.
     private func wait(_ seconds: TimeInterval, checkingEvery pause: TimeInterval = 0.05, until isDone: () -> Bool = { false }) {
         let end = Date(timeIntervalSinceNow: seconds)
-        while end.timeIntervalSinceNow > 0, !isDone() {
+        while end.timeIntervalSinceNow > 0, !autoreleasepool(invoking: isDone) {
             autoreleasepool {
                 let next = min(end, Date(timeIntervalSinceNow: pause))
                 if let event = NSApp.nextEvent(matching: .any, until: next, inMode: .default, dequeue: true) { NSApp.sendEvent(event) }
@@ -641,7 +665,11 @@ final class EfficiencyProbe {
     private func sample(_ label: String, _ notes: [String: Double] = [:], settling: Bool = true) {
         showFrame()
         if settling { settle() }
-        report.samples.append(Sample(label: label, memory: ProcessMemory(), usage: ProcessUsage(), contents: contents(), notes: notes))
+        act {
+            report.samples.append(
+                Sample(label: label, memory: ProcessMemory(), usage: ProcessUsage(), contents: contents(), notes: notes)
+            )
+        }
         if usesTools { runTool("vmmap", ["--summary"], label) }
     }
 
@@ -676,14 +704,14 @@ final class EfficiencyProbe {
         guard state.isMapOpen, state.currentDocument.id == id else {
             return problem("\(state.currentDocument.id.isEmpty ? "no map" : state.currentDocument.id) is open instead of \(id)")
         }
-        controller.window?.displayIfNeeded()
+        act { controller.window?.displayIfNeeded() }
         settle()
         if ViewCalls.counts["MindmapMac.MindmapCanvasView draw", default: 0] == 0 { problem("the map was not drawn") }
         if canvas.cacheContents.texts == 0 { problem("no node was drawn") }
     }
 
     private func open(_ id: String) {
-        state.openMap(id: id)
+        act { state.openMap(id: id) }
         wait(20) { self.state.isMapOpen && self.state.currentDocument.id == id && self.state.isQuiet }
         if state.currentDocument.id != id { problem("\(id) does not open") }
         showFrame()
@@ -693,7 +721,7 @@ final class EfficiencyProbe {
     private func closeSheet() {
         autoreleasepool { (controller.window?.attachedSheet as? CustomDialogPanel)?.onCancel?() }
         wait(5) { self.controller.window?.attachedSheet == nil }
-        if controller.window?.attachedSheet != nil { problem("a dialog does not close") }
+        act { if controller.window?.attachedSheet != nil { problem("a dialog does not close") } }
     }
 
     private func goToBackground() {
