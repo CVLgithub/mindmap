@@ -193,9 +193,10 @@ final class ImageSelfCheck {
         }
         for name in ["broken.png", "page.svg"] {
             let file = attachment(name, name == "page.svg" ? .sketch : .image)
-            for _ in 0..<3 {
+            for round in 0..<3 {
                 expect(images.image(mapId: "m", attachment: file) == nil, "\(name) is shown")
-                wait(0.15) { false }
+                expect(images.checkIsLoading == (round == 0), "\(name) is \(round == 0 ? "not loaded" : "loaded again")")
+                wait { !images.checkIsLoading }
             }
             expect(FakeAssetServer.requests[name] == 1, "\(name) was loaded \(FakeAssetServer.requests[name] ?? 0) times")
         }
@@ -255,15 +256,20 @@ final class ImageSelfCheck {
         }
         _ = colors()
         wait { state.images.image(mapId: state.currentDocument.id, attachment: attached[0]) != nil }
-        wait(0.1) { false }
-        let found = colors()
+        var found: Set<String> = []
+        wait {
+            found = colors()
+            return found == ["red", "green", "blue"]
+        }
         expect(found == ["red", "green", "blue"], "the canvas shows \(found.sorted())")
 
         // Closed in the meantime
         let before = state.currentDocument.nodes[node]?.attachments.count
         controller.attachImages([photo], to: node)
         state.importDocument(MindmapOperations.createMindmap(title: "Andere"))
-        wait(0.4) { false }
+        expect(state.currentDocument.title == "Andere" && state.uploadingNodeCounts[node] == 1, "the image was read before the map changed")
+        // Counted down in the same step that attaches the image or drops it
+        wait { state.uploadingNodeCounts[node] == nil }
         expect(state.currentDocument.nodes.values.allSatisfy { $0.attachments.isEmpty }, "the image went into another map")
         expect(before == 1, "attached twice")
     }
@@ -303,7 +309,8 @@ final class ImageSelfCheck {
         // A file that cannot be read changes nothing
         let open = state.currentDocument.id
         controller.importFreeplane(from: folder.appendingPathComponent("kaputt.png"))
-        wait(0.3) { false }
+        expect(controller.benchmarkHasFileJobs, "the damaged file is not read")
+        wait { !controller.benchmarkHasFileJobs }
         expect(state.currentDocument.id == open, "a damaged file replaced the map")
 
         for (ending, write) in [("png", controller.exportPNG(of:to:)), ("pdf", controller.exportPDF(of:to:))] as [(String, (MindmapDocument, URL) -> Void)] {
@@ -333,10 +340,14 @@ final class ImageSelfCheck {
 
     // MARK: - Steps
 
-    /// Lets the app go on until something has happened, but not for ever.
-    private func wait(_ limit: TimeInterval = 10, until isDone: () -> Bool) {
-        let end = Date(timeIntervalSinceNow: limit)
-        while !isDone(), Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+    /// Lets the app go on until something has happened, but not for ever. Never waits for a fixed time: on a slow
+    /// computer, a check for something that must not happen would then pass without having seen anything.
+    private func wait(line: Int = #line, until isDone: () -> Bool) {
+        let end = Date(timeIntervalSinceNow: 20)
+        while !isDone() {
+            guard Date() < end else { return fail("nothing happened, line \(line)") }
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
     }
 
     private func expect(_ isTrue: Bool, _ message: String) {

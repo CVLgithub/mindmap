@@ -2246,6 +2246,9 @@ final class MainWindowController: NSWindowController,
     var benchmarkCanvasView: MindmapCanvasView { canvasView }
     var benchmarkOutlineView: OutlineView { outlineView }
 
+    /// True while files are being read or written.
+    var benchmarkHasFileJobs: Bool { fileJobs.wait(timeout: .now()) != .success }
+
     func benchmarkInMapSearch(query: String, jump: Bool) -> Int {
         inMapSearchDebounce?.cancel()
         inMapSearchBar.isHidden = false

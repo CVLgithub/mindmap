@@ -234,3 +234,10 @@ final class AttachmentImages {
         })
     }
 }
+
+#if DEBUG
+/// For `ImageSelfCheck`.
+extension AttachmentImages {
+    var checkIsLoading: Bool { !loading.isEmpty }
+}
+#endif
