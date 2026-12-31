@@ -19,6 +19,7 @@ final class ImageSelfCheck {
         check.checkReading()
         check.checkServerImages()
         check.checkRecovery()
+        check.checkRegularChecks()
         check.checkAttaching()
         check.checkFiles()
         fputs("[image-check] \(check.checks) checks, \(check.failures) failures\n", stderr)
@@ -277,6 +278,67 @@ final class ImageSelfCheck {
         expect(FakeAssetServer.requests[late.filename] == 2, "the late image was loaded \(FakeAssetServer.requests[late.filename] ?? 0) times")
     }
 
+    /// The check once a minute: nothing new must not cost anything, and what was missing has to come back.
+    private func checkRegularChecks() {
+        let address = "https://mindmap.invalid"
+        let map = MindmapOperations.createMindmap(id: "m", title: "Ruhe")
+        guard let client = FakeAssetServer.client(address), let list = try? JSONEncoder().encode(["maps": [MapSummary(map)]]) else {
+            return fail("nothing to check regularly")
+        }
+        let saver = MapSaver(
+            transport: SilentTransport(), store: DraftCache(directoryURL: folder.appendingPathComponent("quiet-drafts"), server: address)
+        )
+        let state = AppState(benchmarkDocument: map, session: ServerSession(
+            address: address, client: client, saver: saver,
+            cache: MapCache(directoryURL: folder.appendingPathComponent("quiet-maps"), server: address)
+        ))
+        defer {
+            state.teardownForBenchmark()
+            FakeAssetServer.files["trash"] = nil
+        }
+        var changes = 0
+        let observer = NotificationCenter.default.addObserver(forName: AppState.didChangeNotification, object: state, queue: nil) { _ in
+            changes += 1
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        func requests(_ name: String) -> Int { FakeAssetServer.requests[name] ?? 0 }
+        /// Returns once the app has seen the answer. Two checks are at least five seconds apart.
+        func check(resending: Bool) {
+            let before = requests("maps")
+            state.checkServer(resending: resending)
+            wait { requests("maps") > before }
+            var isAnswered = false
+            client.checkHealth { _ in DispatchQueue.main.async { isAnswered = true } }
+            wait { isAnswered }
+        }
+
+        FakeAssetServer.files["maps"] = nil
+        FakeAssetServer.files["trash"] = nil
+        state.retryLoading()
+        wait { state.listProblem != nil && state.trashProblem != nil }
+        var trash = requests("trash")
+        changes = 0
+        check(resending: false)
+        expect(changes == 0, "the same error updates the window \(changes) times")
+        expect(requests("trash") == trash, "the check once a minute asks for the trash without connection")
+
+        FakeAssetServer.files["maps"] = list
+        FakeAssetServer.files["trash"] = Data(#"{"items":[]}"#.utf8)
+        check(resending: false)
+        wait { state.listProblem == nil && state.trashProblem == nil }
+        expect(requests("trash") == trash + 1, "the trash was loaded \(requests("trash") - trash) times once the server was back")
+        trash = requests("trash")
+        changes = 0
+        check(resending: false)
+        expect(changes == 0 && requests("trash") == trash, "a check without news changes something")
+
+        // Somebody comes back while the next check is already planned
+        state.checkServer(resending: false)
+        check(resending: true)
+        wait { requests("trash") > trash }
+        expect(requests("trash") == trash + 1, "coming back loads the trash \(requests("trash") - trash) times")
+    }
+
     /// The way from "Bild anhängen" to the small picture on the canvas.
     private func checkAttaching() {
         let state = AppState()
@@ -320,6 +382,14 @@ final class ImageSelfCheck {
             return found == ["red", "green", "blue"]
         }
         expect(found == ["red", "green", "blue"], "the canvas shows \(found.sorted())")
+
+        // The server is only asked regularly while the app is in front
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        expect(controller.benchmarkIsChecking, "nothing asks the server regularly")
+        NotificationCenter.default.post(name: NSApplication.willResignActiveNotification, object: nil)
+        expect(!controller.benchmarkIsChecking, "the timer goes on in the background")
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        expect(controller.benchmarkIsChecking, "the timer does not start again")
 
         // Memory is getting short: everything is dropped and comes back with the next drawing
         controller.releaseMemory()

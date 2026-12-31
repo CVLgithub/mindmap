@@ -109,6 +109,8 @@ final class AppState {
     private var savedAt: Date?
     private var lastCheck = Date.distantPast
     private var isCheckPlanned = false
+    /// Somebody who asked for the planned check also wants to send what is waiting.
+    private var isPlannedCheckResending = false
     private var hasReportedCertificate = false
 
     /// True while text is being typed or a dialog works on the open map: then it must not be replaced.
@@ -361,21 +363,26 @@ final class AppState {
     }
 
     /// When the user comes back, when the Mac wakes up and now and then: sends what is still waiting and
-    /// asks for changes from other devices, at most every five seconds.
+    /// asks for changes from other devices, at most every five seconds. The check now and then (`resending` is
+    /// false) leaves out the trash, which nobody waits for.
     func checkServer(resending: Bool = true) {
         guard session != nil else { return }
         let pause = 5 - Date().timeIntervalSince(lastCheck)
         guard pause <= 0 else {
+            if resending { isPlannedCheckResending = true }
             guard !isCheckPlanned else { return }
             isCheckPlanned = true
             DispatchQueue.main.asyncAfter(deadline: .now() + pause) { [weak self] in
-                self?.isCheckPlanned = false
-                self?.checkServer(resending: resending)
+                guard let self = self else { return }
+                let isResending = self.isPlannedCheckResending
+                self.isCheckPlanned = false
+                self.isPlannedCheckResending = false
+                self.checkServer(resending: isResending)
             }
             return
         }
         if resending { session?.saver.resume() }
-        loadLists()
+        loadLists(includingTrash: resending)
     }
 
     /// For "Erneut versuchen".
@@ -391,13 +398,13 @@ final class AppState {
         loadLists()
     }
 
-    private func loadLists() {
+    private func loadLists(includingTrash: Bool = true) {
         lastCheck = Date()
-        refreshMapList()
-        refreshTrash()
+        refreshMapList(isTrashAsked: includingTrash)
+        if includingTrash { refreshTrash() }
     }
 
-    private func refreshMapList() {
+    private func refreshMapList(isTrashAsked: Bool) {
         guard let session = session else { return }
         listRequest += 1
         let request = listRequest
@@ -421,13 +428,17 @@ final class AppState {
                     } else {
                         self.compareOpenMap(with: maps)
                     }
+                    // The server answers again, so the trash need not go on showing an error.
+                    if !isTrashAsked, self.trashProblem != nil { self.refreshTrash() }
                 case .failure(let error):
+                    // Without connection, the same answer comes again and again.
+                    let before = (self.listProblem, self.placeholder)
                     self.listProblem = error
                     if self.placeholder == .loading, self.openingMapId == nil {
                         self.placeholder = .problem(error.userText("Die Mindmaps konnten nicht geladen werden."))
                     }
                     self.reportConnectionProblem(error)
-                    self.notifyChange()
+                    if before != (self.listProblem, self.placeholder) { self.notifyChange() }
                 }
             }
         }
@@ -449,6 +460,7 @@ final class AppState {
                     self.trashItems = items
                     self.trashProblem = nil
                 case .failure(let error):
+                    guard error != self.trashProblem else { return }
                     self.trashProblem = error
                 }
                 self.notifyChange()

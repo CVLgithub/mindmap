@@ -488,7 +488,7 @@ final class MainWindowController: NSWindowController,
         )
         NotificationCenter.default.addObserver(
             self,
-            selector: #selector(handleLeaving),
+            selector: #selector(handleResign),
             name: NSApplication.willResignActiveNotification,
             object: nil
         )
@@ -498,16 +498,37 @@ final class MainWindowController: NSWindowController,
             name: NSWorkspace.willSleepNotification,
             object: nil
         )
+        if NSApp.isActive { startChecking() }
+    }
+
+    /// Once a minute, but only while the app is in front: in the background, a timer would only wake up the
+    /// processor, and coming back asks the server anyway.
+    private func startChecking() {
+        guard checkTimer == nil else { return }
         let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
             // The saver repeats failed attempts itself.
-            if NSApp.isActive { self?.state.checkServer(resending: false) }
+            self?.state.checkServer(resending: false)
         }
         timer.tolerance = 10
         RunLoop.main.add(timer, forMode: .common)
         checkTimer = timer
     }
 
-    @objc private func handleReturn() { state.checkServer() }
+    private func stopChecking() {
+        checkTimer?.invalidate()
+        checkTimer = nil
+    }
+
+    @objc private func handleReturn() {
+        startChecking()
+        state.checkServer()
+    }
+
+    @objc private func handleResign() {
+        stopChecking()
+        handleLeaving()
+    }
+
     @objc private func handleLeaving() { state.leaveForeground() }
 
     /// The network needs a moment after sleep.
@@ -1259,6 +1280,8 @@ final class MainWindowController: NSWindowController,
     @objc func toggleSidebar() {
         state.isSidebarVisible.toggle()
         updateSidebarIfVisible()
+        // The check once a minute leaves out the trash.
+        if state.isSidebarVisible, !state.isDemoMode { state.refreshTrash() }
         sidebarView.isHidden = !state.isSidebarVisible
         sidebarToggleButton.isActive = state.isSidebarVisible
         updateWindowButtonPlacement()
@@ -2274,9 +2297,11 @@ final class MainWindowController: NSWindowController,
         return inMapSearchMatches.count
     }
 
+    /// True while the server is asked once a minute.
+    var benchmarkIsChecking: Bool { checkTimer != nil }
+
     func benchmarkTeardown() {
-        checkTimer?.invalidate()
-        checkTimer = nil
+        stopChecking()
         memoryPressure?.cancel()
         memoryPressure = nil
         inMapSearchDebounce?.cancel()
