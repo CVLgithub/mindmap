@@ -79,7 +79,7 @@ final class AppState {
     private(set) var hasMapList = false
     private(set) var trashItems: [TrashItem] = []
     private(set) var currentDocument: MindmapDocument
-    private(set) var history: UndoHistory<MindmapDocument>
+    private(set) var history: DocumentUndoHistory
     private(set) var selectedNodeId: String?
     /// Last non-nil selection so pressing a key without selection restores it (DESIGN.md §6.4).
     private(set) var lastSelectedNodeId: String?
@@ -136,7 +136,7 @@ final class AppState {
         let firstDoc = firstDemo ?? Self.noDocument
         self.placeholder = firstDemo == nil ? .loading : nil
         self.currentDocument = firstDoc
-        self.history = UndoHistory(initial: firstDoc, capacity: 200)
+        self.history = DocumentUndoHistory(initial: firstDoc, capacity: 200)
         self.selectedNodeId = firstDoc.rootId
 
         startSession()
@@ -152,7 +152,7 @@ final class AppState {
         self.session = session
         self.placeholder = nil
         self.currentDocument = benchmarkDocument
-        self.history = UndoHistory(initial: benchmarkDocument, capacity: 200)
+        self.history = DocumentUndoHistory(initial: benchmarkDocument, capacity: 200)
         self.selectedNodeId = benchmarkDocument.rootId
         self.lastSelectedNodeId = benchmarkDocument.rootId
         self.hasMapList = true
@@ -1114,9 +1114,12 @@ final class AppState {
         }
 
         if extendingLastStep {
-            history.extendLastStep(to: next, actionName: actionName, selectionAfter: afterSel)
+            history.extendLastStep(to: next, actionName: actionName, selectionAfter: afterSel, assumeChanged: true)
         } else {
-            history.push(next, actionName: actionName, selectionBefore: beforeSel, selectionAfter: afterSel)
+            history.push(
+                next, actionName: actionName,
+                selectionBefore: beforeSel, selectionAfter: afterSel, assumeChanged: true
+            )
         }
         currentDocument = next
         changeCount += 1

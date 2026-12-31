@@ -934,6 +934,30 @@ public enum PerformanceBenchmarks {
                     }
                 }
             })
+
+            results.append(measure(
+                category: "core",
+                name: "undo.document.push20Undo20Redo20",
+                nodeCount: n,
+                detail: "20 push + 20 undo + 20 redo, wie in der App (Unterschiede statt Kopien)",
+                warmup: warm,
+                iterations: iters
+            ) {
+                var history = DocumentUndoHistory(initial: doc, capacity: 200)
+                for (i, nextDoc) in variants.enumerated() {
+                    history.push(nextDoc, actionName: "Schritt \(i + 1)", selectionBefore: bundle.visibleLeafId, selectionAfter: bundle.visibleLeafId, assumeChanged: true)
+                }
+                for _ in 0..<20 {
+                    if let step = history.undoWithSelection() {
+                        sinkCount &+= step.value.nodes.count
+                    }
+                }
+                for _ in 0..<20 {
+                    if let step = history.redoWithSelection() {
+                        sinkCount &+= step.value.nodes.count
+                    }
+                }
+            })
         }
 
         // 13. ImportExport & MathSupport on 1,000-node map (or nearest available bundle in smoke tests)

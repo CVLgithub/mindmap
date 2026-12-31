@@ -191,6 +191,86 @@ final class PerformanceParityTests: XCTestCase {
         }
     }
 
+    // MARK: - Undo history
+
+    /// Runs the same random session through both histories and compares everything they answer.
+    func testDocumentUndoHistoryMatchesWholeCopies() {
+        for (session, capacity) in [200, 200, 200, 7, 1].enumerated() {
+            var rng = SeededGenerator(seed: UInt64(77 + session))
+            let start = LayoutEngine.computeLayout(randomMap(&rng, nodeCount: 60, manualPercent: 25))
+            var new = DocumentUndoHistory(initial: start, capacity: capacity)
+            var old = UndoHistory(initial: start, capacity: capacity)
+
+            for step in 0..<260 {
+                let selection: String? = rng.chance(80) ? rng.pick(old.current.nodes.keys.sorted()) : nil
+                let name: String? = rng.chance(80) ? "Schritt \(step)" : nil
+                let info = "Sitzung \(session), Schritt \(step)"
+                switch Int.random(in: 0..<20, using: &rng) {
+                case 0..<9:
+                    let next = randomEdit(on: old.current, step: step, manual: true, rng: &rng).2
+                    let known = next != old.current && rng.chance(50)
+                    XCTAssertEqual(
+                        new.push(next, actionName: name, selectionBefore: selection, selectionAfter: next.rootId, assumeChanged: known),
+                        old.push(next, actionName: name, selectionBefore: selection, selectionAfter: next.rootId), info)
+                case 9, 10:
+                    let next = randomEdit(on: old.current, step: step, manual: true, rng: &rng).2
+                    XCTAssertEqual(new.extendLastStep(to: next, actionName: name, selectionAfter: selection),
+                                   old.extendLastStep(to: next, actionName: name, selectionAfter: selection), info)
+                case 11:
+                    var next = old.current
+                    next.revision += 1
+                    new.replaceCurrent(next)
+                    old.replaceCurrent(next)
+                case 12:
+                    assertSameStep(new.discardLastStep(), old.discardLastStep(), info)
+                case 13..<17:
+                    for _ in 0..<Int.random(in: 1...12, using: &rng) {
+                        assertSameStep(new.undoWithSelection(), old.undoWithSelection(), info)
+                    }
+                case 17, 18:
+                    for _ in 0..<Int.random(in: 1...12, using: &rng) {
+                        assertSameStep(new.redoWithSelection(), old.redoWithSelection(), info)
+                    }
+                default:
+                    guard rng.chance(10) else { continue }
+                    new.reset(to: start)
+                    old.reset(to: start)
+                }
+                XCTAssertTrue(new.current == old.current, info)
+                XCTAssertEqual([new.undoCount, new.redoCount], [old.undoCount, old.redoCount], info)
+                XCTAssertEqual([new.undoActionName, new.redoActionName], [old.undoActionName, old.redoActionName], info)
+                XCTAssertEqual([new.canUndo, new.canRedo], [old.canUndo, old.canRedo], info)
+            }
+            while old.canUndo { assertSameStep(new.undoWithSelection(), old.undoWithSelection(), "Ende") }
+            XCTAssertFalse(new.canUndo)
+            while old.canRedo { assertSameStep(new.redoWithSelection(), old.redoWithSelection(), "Ende") }
+            XCTAssertFalse(new.canRedo)
+        }
+    }
+
+    func testDocumentUndoHistoryStoresOnlyWhatChanged() {
+        var rng = SeededGenerator(seed: 5)
+        var doc = LayoutEngine.computeLayout(randomMap(&rng, nodeCount: 300, manualPercent: 0))
+        var history = DocumentUndoHistory(initial: doc)
+        for step in 0..<50 {
+            doc.nodes["root"]?.note = "Notiz \(step)"
+            history.push(doc)
+        }
+        // The newest of the 50 steps is kept whole, all others only store the changed root
+        XCTAssertEqual(history.storedNodeCount, 49)
+        for _ in 0..<50 { history.undo() }
+        XCTAssertEqual(history.storedNodeCount, 49)
+    }
+
+    private func assertSameStep(
+        _ new: (value: MindmapDocument, selection: String?)?,
+        _ old: (value: MindmapDocument, selection: String?)?,
+        _ info: String, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        XCTAssertTrue(new?.value == old?.value, info, file: file, line: line)
+        XCTAssertEqual(new?.selection, old?.selection, info, file: file, line: line)
+    }
+
     private func randomEdit(
         on doc: MindmapDocument, step: Int, manual: Bool, rng: inout SeededGenerator
     ) -> (String, MindmapDocument, MindmapDocument) {
