@@ -88,25 +88,22 @@ public enum MapList {
 
     /// Maps whose title contains `query`: first those that begin with it, then with a word that does.
     public static func mapsByTitle(_ maps: [MapSummary], query: String) -> [MapSummary] {
-        let wanted = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let wanted = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(with: germanLocale)
         guard !wanted.isEmpty else { return [] }
-        let locale = Locale(identifier: "de_DE")
-        func rank(_ map: MapSummary) -> Int {
-            let lower = map.title.lowercased(with: locale)
-            if lower.hasPrefix(wanted) { return 0 }
-            let words = lower.components(separatedBy: CharacterSet.alphanumerics.inverted)
-            if words.contains(where: { !$0.isEmpty && $0.hasPrefix(wanted) }) { return 1 }
-            return 2
+        // The rank of each map is needed for many comparisons, so it is worked out once
+        let ranked = maps.compactMap { map -> (map: MapSummary, rank: Int)? in
+            let title = map.title.lowercased(with: germanLocale)
+            guard title.contains(wanted) else { return nil }
+            if title.hasPrefix(wanted) { return (map, 0) }
+            let words = title.components(separatedBy: CharacterSet.alphanumerics.inverted)
+            return (map, words.contains { $0.hasPrefix(wanted) } ? 1 : 2)
         }
-        return maps
-            .filter { $0.title.lowercased(with: locale).contains(wanted) }
-            .sorted { a, b in
-                let ra = rank(a), rb = rank(b)
-                return ra == rb ? alphabetical(a, b) : ra < rb
-            }
+        return ranked
+            .sorted { $0.rank == $1.rank ? alphabetical($0.map, $1.map) : $0.rank < $1.rank }
+            .map { $0.map }
     }
 
-    private static let germanLocale = Locale(identifier: "de_DE")
+    private static let germanLocale = MindmapIdentifiers.germanLocale
 
     public static func alphabetical(_ a: MapSummary, _ b: MapSummary) -> Bool {
         let cmp = a.title.compare(b.title, options: [.caseInsensitive, .diacriticInsensitive, .numeric], locale: germanLocale)

@@ -164,19 +164,16 @@ public final class DemoStore {
 
         for doc in maps.values.sorted(by: { $0.updatedAt > $1.updatedAt }) {
             for (nodeId, node) in doc.nodes {
-                let textLower = node.text.lowercased()
-                let noteLower = (node.note ?? "").lowercased()
-                let paperlessText = node.paperlessLinks.map { $0.title }.joined(separator: " ").lowercased()
-
+                if results.count == 50 { return results }
                 var matchType: String? = nil
                 var snippet = node.text
-                if textLower.contains(q) {
+                if node.text.lowercased().contains(q) {
                     matchType = (nodeId == doc.rootId) ? "title" : "node"
                     snippet = MathSupport.displayText(for: node.text)
-                } else if noteLower.contains(q) {
+                } else if let note = node.note, note.lowercased().contains(q) {
                     matchType = "note"
-                    snippet = node.note ?? node.text
-                } else if paperlessText.contains(q) {
+                    snippet = note
+                } else if node.paperlessLinks.map({ $0.title }).joined(separator: " ").lowercased().contains(q) {
                     matchType = "paperless"
                     snippet = node.paperlessLinks.first(where: { $0.title.lowercased().contains(q) })?.title ?? node.text
                 }
@@ -196,7 +193,7 @@ public final class DemoStore {
                 }
             }
         }
-        return Array(results.prefix(50))
+        return results
     }
 
     public func listHistory(mapId: String) -> [HistoryVersionInfo] {

@@ -162,6 +162,7 @@ public enum VersionCompare {
     }
 
     private static func sameOrder(_ a: MindmapNode, _ b: MindmapNode) -> Bool {
+        if a.childIds == b.childIds { return true }
         let inA = Set(a.childIds)
         let inB = Set(b.childIds)
         let sharedA = a.childIds.filter { inB.contains($0) }
@@ -280,7 +281,8 @@ public enum VersionCompare {
         updated.updatedAt = now
         updated.nodes = nodes
         updated.crossLinks = current.crossLinks + restoredLinks
-        return LayoutEngine.computeLayout(updated)
+        LayoutEngine.computeLayout(in: &updated)
+        return updated
     }
 
     // MARK: - Readable Indented Tree Preview
@@ -292,8 +294,10 @@ public enum VersionCompare {
         comparingWith other: MindmapDocument? = nil,
         mode: PreviewMode = .plain
     ) -> TreePreviewData {
-        let comparison = other.map { compare(here: doc, there: $0) }
-        let missing = (mode == .history && other != nil) ? missingNodes(in: doc, comparedTo: other!) : nil
+        // Only the rows that are shown are compared, not the whole map
+        func isMissing(_ id: String, in other: MindmapDocument) -> Bool {
+            id != doc.rootId && doc.nodes[id] != nil && other.nodes[id] == nil
+        }
 
         var rows: [TreePreviewRow] = []
         var visited: Set<String> = []
@@ -310,21 +314,18 @@ public enum VersionCompare {
                 marker = .unchanged
                 isTop = false
             case .history:
-                if missing?.all.contains(id) == true {
+                if let other = other, isMissing(id, in: other) {
                     marker = .removed
-                } else if comparison?.different.contains(id) == true {
-                    marker = .changed
+                    isTop = node.parentId.map { !isMissing($0, in: other) } ?? true
                 } else {
-                    marker = .unchanged
+                    marker = other?.nodes[id].map { sameNode(node, $0) } == false ? .changed : .unchanged
+                    isTop = false
                 }
-                isTop = missing?.tops.contains(id) == true
             case .conflict:
-                if comparison?.onlyHere.contains(id) == true {
+                if let other = other, other.nodes[id] == nil {
                     marker = .added
-                } else if comparison?.different.contains(id) == true {
-                    marker = .changed
                 } else {
-                    marker = .unchanged
+                    marker = other?.nodes[id].map { sameNode(node, $0) } == false ? .changed : .unchanged
                 }
                 isTop = false
             }
@@ -389,15 +390,15 @@ public enum VersionCompare {
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> [HistoryDayGroup] {
-        var groups: [HistoryDayGroup] = []
+        var groups: [(label: String, versions: [HistoryVersionInfo])] = []
         for ver in versions {
             let label = formatGermanDay(ver.savedAt, now: now, calendar: calendar)
-            if let last = groups.last, last.dayLabel == label {
-                groups[groups.count - 1] = HistoryDayGroup(dayLabel: label, versions: last.versions + [ver])
+            if groups.last?.label == label {
+                groups[groups.count - 1].versions.append(ver)
             } else {
-                groups.append(HistoryDayGroup(dayLabel: label, versions: [ver]))
+                groups.append((label, [ver]))
             }
         }
-        return groups
+        return groups.map { HistoryDayGroup(dayLabel: $0.label, versions: $0.versions) }
     }
 }

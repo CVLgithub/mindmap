@@ -29,6 +29,12 @@ public enum TextLines {
     }
 
     public static func matchListMarkPrefix(in text: String) -> String? {
+        // Most lines begin with a letter, no need to start the regular expression for them
+        guard let first = text.utf8.first else { return nil }
+        if first < 0x80 {
+            let isDigit = first >= 48 && first <= 57
+            guard isDigit || first == 45 || first == 42 || first == 43 else { return nil }
+        }
         let ns = text as NSString
         guard let m = listMarkRegex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) else {
             return nil
@@ -37,6 +43,7 @@ public enum TextLines {
     }
 
     public static func matchCheckbox(in text: String) -> (checked: Bool, length: Int)? {
+        guard text.utf8.first == UInt8(ascii: "[") else { return nil }
         let ns = text as NSString
         guard let m = checkboxRegex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) else {
             return nil
@@ -254,7 +261,7 @@ public enum ImportExport {
                 i += 1
                 continue
             }
-            if matches(headingRegex, in: trimmed) { break }
+            if trimmed.utf8.first == UInt8(ascii: "#"), matches(headingRegex, in: trimmed) { break }
             let ns = trimmed as NSString
             guard let match = linkEntryRegex.firstMatch(in: trimmed, range: NSRange(location: 0, length: ns.length)) else {
                 return nil
@@ -306,7 +313,8 @@ public enum ImportExport {
                 open = []
             }
 
-            if !isInside && indent <= 3, let headingMatch = firstMatch(headingRegex, in: trimmed) {
+            let firstByte = trimmed.utf8.first
+            if !isInside && indent <= 3, firstByte == UInt8(ascii: "#"), let headingMatch = firstMatch(headingRegex, in: trimmed) {
                 isStructured = true
                 open = []
                 let ns = trimmed as NSString
@@ -332,7 +340,8 @@ public enum ImportExport {
                 continue
             }
 
-            if let fenceMatch = firstMatch(fenceRegex, in: trimmed) {
+            if firstByte == UInt8(ascii: "`") || firstByte == UInt8(ascii: "~"),
+               let fenceMatch = firstMatch(fenceRegex, in: trimmed) {
                 let mark = (trimmed as NSString).substring(with: fenceMatch.range(at: 1))
                 let fenceEnd = closingFence(lines: lines, start: i + 1, mark: mark, indent: indent)
                 if fenceEnd > 0 {
@@ -392,7 +401,8 @@ public enum ImportExport {
                 let contentIndent = indent + 2
                 open.append(OpenItem(item: item, indent: indent, contentIndent: contentIndent, isMarkdown: isMarkdown))
 
-                if let itemFence = firstMatch(fenceRegex, in: body) {
+                if body.utf8.first == UInt8(ascii: "`") || body.utf8.first == UInt8(ascii: "~"),
+                   let itemFence = firstMatch(fenceRegex, in: body) {
                     let fMark = (body as NSString).substring(with: itemFence.range(at: 1))
                     let end = closingFence(lines: lines, start: i + 1, mark: fMark, indent: contentIndent)
                     if end > 0 {
@@ -406,7 +416,7 @@ public enum ImportExport {
                 continue
             }
 
-            if let quoteMatch = firstMatch(quoteRegex, in: rest) {
+            if rest.utf8.first == UInt8(ascii: ">"), let quoteMatch = firstMatch(quoteRegex, in: rest) {
                 let quoteText = (rest as NSString).substring(with: quoteMatch.range(at: 1))
                 if let owner = owner {
                     owner.item.note.append(quoteText)
@@ -719,6 +729,7 @@ public enum ImportExport {
 
         var lines: [String] = ["<?xml version=\"1.0\" encoding=\"UTF-8\"?>", "<map version=\"freeplane 1.11.5\">"]
         var visited: Set<String> = []
+        let linksBySource = Dictionary(grouping: doc.crossLinks, by: { $0.fromId })
 
         func appendNode(_ node: MindmapNode, depth: Int) {
             guard !visited.contains(node.id) else { return }
@@ -736,7 +747,7 @@ public enum ImportExport {
                 attrs += " COLOR=\"\(freeplaneHex(for: color))\""
             }
 
-            let outgoingLinks = doc.crossLinks.filter { $0.fromId == node.id }
+            let outgoingLinks = linksBySource[node.id] ?? []
             let hasNote = (node.note?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
             let hasBody = node.task != nil || hasNote || !outgoingLinks.isEmpty || !node.childIds.isEmpty
 
@@ -893,8 +904,14 @@ public enum ImportExport {
 
     // MARK: - XML & Size Helpers
 
+    /// True if `s` contains one of the ASCII characters `special`.
+    private static func contains(_ s: String, anyOf special: StaticString) -> Bool {
+        special.withUTF8Buffer { bytes in s.utf8.contains { bytes.contains($0) } }
+    }
+
     private static func escapeXmlAttr(_ s: String) -> String {
-        s.replacingOccurrences(of: "&", with: "&amp;")
+        guard contains(s, anyOf: "&<>\"'\n") else { return s }
+        return s.replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
             .replacingOccurrences(of: "\"", with: "&quot;")
@@ -904,7 +921,8 @@ public enum ImportExport {
     }
 
     private static func escapeXmlText(_ s: String) -> String {
-        s.replacingOccurrences(of: "&", with: "&amp;")
+        guard contains(s, anyOf: "&<>") else { return s }
+        return s.replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
     }
@@ -933,8 +951,12 @@ public enum ImportExport {
         guard let raw = hex?.lowercased().trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
             return nil
         }
-        return NodeColorId.allCases.first { freeplaneHex(for: $0).lowercased() == raw }
+        return colorByFreeplaneHex[raw]
     }
+
+    private static let colorByFreeplaneHex: [String: NodeColorId] = Dictionary(
+        uniqueKeysWithValues: NodeColorId.allCases.map { (freeplaneHex(for: $0).lowercased(), $0) }
+    )
 }
 
 private final class FreeplaneXMLDelegate: NSObject, XMLParserDelegate {
@@ -1016,10 +1038,8 @@ private final class FreeplaneXMLDelegate: NSObject, XMLParserDelegate {
                 updatedAt: now
             )
             nodes[nodeId] = node
-            if let pid = parentId, var parent = nodes[pid] {
-                parent.childIds.append(nodeId)
-                nodes[pid] = parent
-            }
+            // In place: a copy of the parent would copy its whole list of children every time
+            if let pid = parentId { nodes[pid]?.childIds.append(nodeId) }
             nodeStack.append(nodeId)
 
         case "icon":

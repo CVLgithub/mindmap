@@ -1234,21 +1234,18 @@ public enum MindmapOperations {
     public static func searchNodes(in doc: MindmapDocument, query: String) -> [String] {
         let wanted = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !wanted.isEmpty else { return [] }
+        let search = CaseInsensitiveSearch(lowercased: wanted)
         var matches: [String] = []
         var visited: Set<String> = []
-
-        func visit(_ id: String) {
-            guard !visited.contains(id), let node = doc.nodes[id] else { return }
-            visited.insert(id)
-            if node.text.lowercased().contains(wanted)
-                || (node.note?.lowercased().contains(wanted) == true) {
+        visited.reserveCapacity(doc.nodes.count)
+        var stack: [String] = [doc.rootId]
+        while let id = stack.popLast() {
+            guard let node = doc.nodes[id], visited.insert(id).inserted else { continue }
+            if search.matches(node.text) || (node.note.map { search.matches($0) } ?? false) {
                 matches.append(id)
             }
-            for cid in node.childIds {
-                visit(cid)
-            }
+            stack.append(contentsOf: node.childIds.reversed())
         }
-        visit(doc.rootId)
         return matches
     }
 
