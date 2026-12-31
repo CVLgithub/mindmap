@@ -15,6 +15,11 @@ on:
         required: false
         default: false
         type: boolean
+      run_efficiency:
+        description: 'Speicher, Leerlauf-CPU, Wakeups und Größe der gepackten App messen und hochladen'
+        required: false
+        default: false
+        type: boolean
   push:
     tags:
       - 'v*'
@@ -188,5 +193,45 @@ jobs:
         with:
           name: macos-benchmarks
           path: macos/benchmarks/macos-benchmarks.json
+          retention-days: 14
+          if-no-files-found: error
+
+  # Misst genau das Paket von oben. Zwei Rechner nebeneinander, weil die Ruhemessungen allein rund 25 Minuten warten.
+  efficiency:
+    name: Measure efficiency (${{ matrix.group }})
+    needs: build-macos
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_efficiency == true }}
+    runs-on: macos-15
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [memory, idle]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download app
+        uses: actions/download-artifact@v4
+        with:
+          name: MindmapMac-macos10.15-x86_64
+          path: app
+
+      - name: Measure
+        timeout-minutes: 36
+        run: |
+          ditto -x -k app/MindmapMac-macos10.15-x86_64.zip app
+          python3 macos/scripts/efficiency.py --app app/MindmapMac.app --zip app/MindmapMac-macos10.15-x86_64.zip \
+            --out efficiency --group ${{ matrix.group }}
+
+      - name: Upload results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: efficiency-${{ matrix.group }}
+          path: |
+            efficiency/*.json
+            efficiency/*.md
+            efficiency/*.txt
           retention-days: 14
           if-no-files-found: error

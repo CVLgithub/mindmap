@@ -72,6 +72,9 @@ final class EfficiencyProbe {
     private var state: AppState { controller.state }
     private var canvas: MindmapCanvasView { controller.benchmarkCanvasView }
 
+    /// What the action of `measure` wants to add to its sample.
+    private var notesOfStep: [String: Double] = [:]
+
     /// Before the app reads its settings. They only apply to this process and are never stored.
     init(scenario: String, server: String?, outputPath: String?) {
         guard let server = server, let outputPath = outputPath else {
@@ -114,6 +117,13 @@ final class EfficiencyProbe {
         case "edits": measureEdits()
         case "outline": measureOutline()
         case "dialogs": measureDialogs()
+        case "export-1000": measureExport("bench-map-1000")
+        case "export-5000": measureExport("bench-map-5000")
+        case "edit-and-switch": measureEditingAndSwitching()
+        case "photo-times", "photo-times-again": measurePhotoTimes()
+        case "drag": measureDrag()
+        case "backup": measureBackup()
+        case "uploads": measureUploads()
         case "idle-empty": expectNoMap(); return idle()
         case "idle-map": openFirstMap("bench-map-1000"); return idle()
         case "idle-background": openFirstMap("bench-map-1000"); goToBackground(); return idle()
@@ -169,7 +179,7 @@ final class EfficiencyProbe {
 
     private func isPhotoShown(in view: NSView?) -> Bool {
         guard let view = view, !view.isHidden else { return false }
-        if let image = (view as? NSImageView)?.image, image.size.width > 1000 { return true }
+        if let image = (view as? NSImageView)?.image, image.representations.contains(where: { $0.pixelsWide >= 3200 }) { return true }
         return view.subviews.contains { isPhotoShown(in: $0) }
     }
 
@@ -288,6 +298,185 @@ final class EfficiencyProbe {
         }
     }
 
+    // MARK: - Memory for a Moment
+
+    private func measureExport(_ id: String) {
+        openFirstMap(id)
+        sample("open")
+        let file = temporaryFile("png")
+        measure("exported", ["exportedBytes": file]) {
+            controller.exportPNG(of: state.currentDocument, to: file)
+            waitForFile(file, seconds: 180)
+        }
+    }
+
+    /// Every map is changed once and saved before the next one opens. The first round is without changes.
+    private func measureEditingAndSwitching() {
+        openFirstMap("bench-map-1000")
+        for round in 0...2 {
+            measure(round == 0 ? "withoutEdits" : "withEdits\(round)") {
+                for index in 0..<EfficiencyMaps.mediumMapCount {
+                    open(EfficiencyMaps.mediumMapId(index))
+                    guard round > 0, let id = state.currentDocument.nodes[state.currentDocument.rootId]?.childIds.first else { continue }
+                    let before = state.currentDocument.revision
+                    state.renameNode(id, text: "Bearbeitet in Runde \(round)")
+                    wait(10) { self.state.isQuiet && self.state.currentDocument.revision > before }
+                    if state.currentDocument.revision == before { problem("the change of map \(index) was not saved") }
+                }
+            }
+        }
+    }
+
+    private func measurePhotoTimes() {
+        openFirstMap("bench-map-100")
+        let photos = EfficiencyMaps.photoCount
+        measure("allPhotosOnMap") {
+            state.openMap(id: EfficiencyMaps.photoMapId)
+            wait(20, checkingEvery: 0.004) { self.state.isMapOpen && self.state.currentDocument.id == EfficiencyMaps.photoMapId }
+            controller.fitCanvasToVisibleArea()
+            wait(30, checkingEvery: 0.004) { self.canvas.cacheContents.thumbnails >= photos }
+        }
+        if canvas.cacheContents.thumbnails < photos { problem("photos are missing on the map") }
+
+        var times: [Double] = []
+        for index in 0..<photos {
+            let nodeId = EfficiencyMaps.photoNodeId(index)
+            guard let photo = state.currentDocument.nodes[nodeId]?.attachments.first else { return problem("photo \(index) is missing") }
+            let start = CACurrentMediaTime()
+            controller.canvasDidClickAttachment(nodeId: nodeId, attachment: photo)
+            wait(20, checkingEvery: 0.004) { self.isPhotoShown(in: self.controller.window?.attachedSheet?.contentView) }
+            times.append((CACurrentMediaTime() - start) * 1000)
+            if !isPhotoShown(in: controller.window?.attachedSheet?.contentView) { problem("photo \(index) is not sharp") }
+            wait(0.3)
+            closeSheet()
+        }
+        times.sort()
+        sample("lightboxSharp", ["ms": (times[(photos - 1) / 2] + times[photos / 2]) / 2, "slowestMs": times[photos - 1]])
+    }
+
+    /// Moves a branch of about 200 nodes. First as large as its picture may just be, then in the size it has at 100 %.
+    private func measureDrag() {
+        openFirstMap("bench-map-5000")
+        let doc = state.currentDocument
+        let visible = MindmapOperations.visibleNodeIds(in: doc)
+        let branches = visible.compactMap { id -> (id: String, nodes: Set<String>)? in
+            guard let node = doc.nodes[id], id != doc.rootId, node.task == nil else { return nil }
+            return (id, MindmapOperations.descendantIds(in: doc, of: id).union([id]).intersection(visible))
+        }
+        guard let branch = branches.min(by: { (abs($0.nodes.count - 200), $0.id) < (abs($1.nodes.count - 200), $1.id) }) else {
+            return problem("no branch to drag")
+        }
+        let area = branch.nodes.compactMap { doc.nodes[$0] }.map { CGRect(LayoutEngine.nodeRect(for: $0)) }
+            .reduce(CGRect.null) { $0.union($1) }
+        sample("open", ["branchNodes": Double(branch.nodes.count)])
+        let largest = min(
+            1, canvas.bounds.width * 2 / (area.width + 200) * 0.98, canvas.bounds.height * 2 / (area.height + 60) * 0.98
+        )
+        for (name, zoom) in [("largestPicture", largest), ("at100Percent", 1)] as [(String, CGFloat)] {
+            canvas.setZoom(zoom, allowFitMin: true)
+            canvas.reveal(
+                nodeId: branch.id, insets: NSEdgeInsets(top: 100, left: 300, bottom: 100, right: 200), animated: false
+            )
+            showFrame()
+            settle()
+            guard let node = state.currentDocument.nodes[branch.id] else { return problem("the branch is gone") }
+            let box = canvas.worldRectToViewRect(CGRect(LayoutEngine.nodeRect(for: node)))
+            let start = CGPoint(x: box.midX, y: box.midY)
+            let viewsBefore = canvas.subviews.count
+            var times: [Double] = []
+            var views = 0
+            measure("\(name)Dropped") {
+                canvas.mouseDown(with: mouse(.leftMouseDown, at: start))
+                for step in 1...60 {
+                    let angle = CGFloat(step) / 60 * 2 * .pi
+                    let point = CGPoint(x: start.x + sin(angle) * 120, y: start.y + (1 - cos(angle)) * 60)
+                    let from = CACurrentMediaTime()
+                    autoreleasepool {
+                        canvas.mouseDragged(with: mouse(.leftMouseDragged, at: point))
+                        controller.window?.displayIfNeeded()
+                        CATransaction.flush()
+                    }
+                    times.append((CACurrentMediaTime() - from) * 1000)
+                    if step == 30 { views = canvas.subviews.count - viewsBefore }
+                    wait(0.004)
+                }
+                canvas.mouseUp(with: mouse(.leftMouseUp, at: start))
+                times.sort()
+                notesOfStep = [
+                    "zoom": Double(canvas.zoomScale), "msPerMove": times[times.count / 2], "slowestMoveMs": times[times.count - 1],
+                    "viewsWhileDragging": Double(views)
+                ]
+            }
+            if views == 0 { problem("nothing was dragged") }
+        }
+    }
+
+    private func mouse(_ type: NSEvent.EventType, at point: CGPoint) -> NSEvent {
+        guard let window = controller.window, let event = NSEvent.mouseEvent(
+            with: type, location: canvas.convert(point, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+        ) else { fatalError("no mouse event") }
+        return event
+    }
+
+    private func measureBackup() {
+        openFirstMap("bench-map-100")
+        sample("open")
+        let file = temporaryFile("zip")
+        measure("saved", ["savedBytes": file]) {
+            controller.exportZip(to: file)
+            waitForFile(file, seconds: 60)
+        }
+    }
+
+    private func measureUploads() {
+        openFirstMap("bench-map-100")
+        sample("open")
+        guard let position = CommandLine.arguments.firstIndex(of: "--probe-files"), position + 1 < CommandLine.arguments.count else {
+            return problem("--probe-files is missing")
+        }
+        let folder = URL(fileURLWithPath: CommandLine.arguments[position + 1], isDirectory: true)
+        let files = (0..<20).map { folder.appendingPathComponent(EfficiencyMaps.photoName($0 % EfficiencyMaps.photoCount)) }
+        let root = state.currentDocument.rootId
+        measure("uploaded") {
+            controller.attachImages(files, to: root)
+            wait(60) {
+                self.state.uploadingNodeCounts.isEmpty && self.state.currentDocument.nodes[root]?.attachments.count == files.count
+            }
+        }
+        let count = state.currentDocument.nodes[root]?.attachments.count ?? 0
+        if count != files.count { problem("only \(count) photos have arrived") }
+    }
+
+    private func temporaryFile(_ type: String) -> URL {
+        URL(fileURLWithPath: output.path + "." + type)
+    }
+
+    private func waitForFile(_ file: URL, seconds: TimeInterval) {
+        // Written under another name first, so it is complete as soon as it is there.
+        wait(seconds) { FileManager.default.fileExists(atPath: file.path) && !self.controller.benchmarkHasFileJobs }
+        if !FileManager.default.fileExists(atPath: file.path) { problem("\(file.lastPathComponent) was not written") }
+    }
+
+    /// Time and highest footprint during `action`, and everything else once the app is calm again. `files` are
+    /// measured and deleted.
+    private func measure(_ label: String, _ files: [String: URL] = [:], _ action: () -> Void) {
+        notesOfStep = [:]
+        let watch = PeakWatch()
+        let start = CACurrentMediaTime()
+        action()
+        var notes = notesOfStep
+        notes["ms"] = (CACurrentMediaTime() - start) * 1000
+        notes["footprintBefore"] = Double(watch.first)
+        notes["footprintPeakMeanwhile"] = Double(watch.stop())
+        for (name, file) in files {
+            let size = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber
+            notes[name] = size?.doubleValue ?? 0
+            try? FileManager.default.removeItem(at: file)
+        }
+        sample(label, notes)
+    }
+
     // MARK: - Steps
 
     private func problem(_ text: String) {
@@ -296,11 +485,11 @@ final class EfficiencyProbe {
     }
 
     /// Like the event loop of the app, so that everything goes on as usual in the meantime.
-    private func wait(_ seconds: TimeInterval, until isDone: () -> Bool = { false }) {
+    private func wait(_ seconds: TimeInterval, checkingEvery pause: TimeInterval = 0.05, until isDone: () -> Bool = { false }) {
         let end = Date(timeIntervalSinceNow: seconds)
         while end.timeIntervalSinceNow > 0, !isDone() {
             autoreleasepool {
-                let next = min(end, Date(timeIntervalSinceNow: 0.05))
+                let next = min(end, Date(timeIntervalSinceNow: pause))
                 if let event = NSApp.nextEvent(matching: .any, until: next, inMode: .default, dequeue: true) { NSApp.sendEvent(event) }
             }
         }
@@ -334,6 +523,27 @@ final class EfficiencyProbe {
         showFrame()
         settle()
         report.samples.append(Sample(label: label, memory: ProcessMemory(), usage: ProcessUsage(), contents: contents(), notes: notes))
+        if usesTools { runTool("vmmap", ["--summary"], label) }
+    }
+
+    /// For extra runs. The tools stop this process while they look at it.
+    private var usesTools: Bool { CommandLine.arguments.contains("--probe-tools") }
+
+    private func runTool(_ name: String, _ arguments: [String], _ label: String) {
+        let tool = Process()
+        tool.executableURL = URL(fileURLWithPath: "/usr/bin/\(name)")
+        tool.arguments = arguments + ["\(ProcessInfo.processInfo.processIdentifier)"]
+        let path = "\(output.path).\(label).\(name).txt"
+        FileManager.default.createFile(atPath: path, contents: nil)
+        guard let file = FileHandle(forWritingAtPath: path) else { return }
+        tool.standardOutput = file
+        tool.standardError = file
+        do { try tool.run() } catch { return problem("\(name) does not start") }
+        wait(90) { !tool.isRunning }
+        if tool.isRunning {
+            tool.terminate()
+            problem("\(name) takes too long")
+        }
     }
 
     private func expectNoMap() {
@@ -463,6 +673,11 @@ final class EfficiencyProbe {
     }
 
     private func finish() {
+        if usesTools {
+            runTool("footprint", [], "end")
+            runTool("heap", ["-s"], "end")
+            runTool("leaks", [], "end")
+        }
         if let window = controller.window {
             report.window = [
                 "width": Double(window.frame.width), "height": Double(window.frame.height),
@@ -479,8 +694,6 @@ final class EfficiencyProbe {
             fputs("ERROR: [efficiency] \(error)\n", stderr)
             exit(1)
         }
-        // Time for `leaks` and the like to look at this process. The script ends it.
-        if CommandLine.arguments.contains("--probe-stays") { return }
         exit(0)
     }
 }
@@ -520,6 +733,36 @@ private struct ProcessMemory: Encodable {
         malloc_zone_statistics(nil, &heap)
         heapInUse = heap.size_in_use
         heapReserved = heap.size_allocated
+    }
+}
+
+/// Reads the footprint every millisecond on a thread of its own. The system only knows the peak since the start.
+private final class PeakWatch {
+    let first = ProcessMemory().footprint
+    private let lock = NSLock()
+    private var peak = 0
+    private var isStopped = false
+
+    init() {
+        peak = first
+        Thread.detachNewThread {
+            while self.look() { usleep(1000) }
+        }
+    }
+
+    private func look() -> Bool {
+        let now = ProcessMemory().footprint
+        lock.lock()
+        defer { lock.unlock() }
+        peak = max(peak, now)
+        return !isStopped
+    }
+
+    func stop() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        isStopped = true
+        return peak
     }
 }
 
@@ -616,18 +859,25 @@ enum EfficiencyMaps {
     static let photoMapId = "bench-photos"
     static let photoCount = 12
     static let smallMapCount = 10
+    static let mediumMapCount = 10
 
     static func photoNodeId(_ index: Int) -> String { "photo-node-\(index)" }
     static func smallMapId(_ index: Int) -> String { "bench-small-\(index)" }
+    static func mediumMapId(_ index: Int) -> String { "bench-medium-\(index)" }
+    static func photoName(_ index: Int) -> String { "foto-\(index).jpg" }
 
     static func write(to directory: URL) -> Bool {
         var maps = [100, 1000, 5000].map { SyntheticMindmapGenerator.generate(nodeCount: $0).document }
-        maps += (0..<smallMapCount).map { index in
-            var map = SyntheticMindmapGenerator.generate(nodeCount: 300, seed: UInt64(index + 1)).document
-            map.id = smallMapId(index)
-            map.title = "Kleine Mindmap \(index + 1)"
-            return map
+        func add(_ count: Int, nodes: Int, title: String, id: (Int) -> String) {
+            for index in 0..<count {
+                var map = SyntheticMindmapGenerator.generate(nodeCount: nodes, seed: UInt64(index + 1)).document
+                map.id = id(index)
+                map.title = "\(title) \(index + 1)"
+                maps.append(map)
+            }
         }
+        add(smallMapCount, nodes: 300, title: "Kleine Mindmap", id: smallMapId)
+        add(mediumMapCount, nodes: 1000, title: "Mittlere Mindmap", id: mediumMapId)
         maps.append(photoMap())
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -644,8 +894,6 @@ enum EfficiencyMaps {
             return false
         }
     }
-
-    private static func photoName(_ index: Int) -> String { "foto-\(index).jpg" }
 
     private static func photoMap() -> MindmapDocument {
         let now = "2026-12-28T12:00:00.000Z"
