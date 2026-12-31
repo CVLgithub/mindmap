@@ -75,6 +75,8 @@ final class EfficiencyProbe {
 
     /// What the action of `measure` wants to add to its sample.
     private var notesOfStep: [String: Double] = [:]
+    /// Added to the next sample.
+    private var reliefNotes: [String: Double] = [:]
 
     /// Before the app reads its settings. They only apply to this process and are never stored.
     init(scenario: String, server: String?, outputPath: String?) {
@@ -117,6 +119,8 @@ final class EfficiencyProbe {
 
     func start(_ controller: MainWindowController) {
         self.controller = controller
+        // The app does this by itself after a second. Here it waits, so that its effect can be seen.
+        MemoryRelief.shared.isManual = true
         // Not from a block of the main queue: the steps wait for other blocks of it.
         Timer.scheduledTimer(withTimeInterval: 0.2, repeats: false) { _ in self.run() }
     }
@@ -688,6 +692,23 @@ final class EfficiencyProbe {
         wait(30) { self.state.isQuiet && !self.canvas.isWaitingForImages }
         if !state.isQuiet { problem("the app does not come to rest") }
         if canvas.isWaitingForImages, !canvas.isHidden { problem("images are missing") }
+        waitForSteadyMemory()
+        guard MemoryRelief.shared.isPending else { return }
+        let before = ProcessMemory().footprint
+        let usage = ProcessUsage()
+        let start = CACurrentMediaTime()
+        MemoryRelief.shared.runNow()
+        wait(10, checkingEvery: 0.004) { !MemoryRelief.shared.isPending }
+        if MemoryRelief.shared.isPending { problem("the free pages do not come back") }
+        let spent = ProcessUsage().since(usage)
+        reliefNotes = [
+            "footprintBeforeRelief": Double(before), "reliefMs": (CACurrentMediaTime() - start) * 1000,
+            "reliefCpuMs": spent.userMs + spent.systemMs
+        ]
+        waitForSteadyMemory()
+    }
+
+    private func waitForSteadyMemory() {
         var last = ProcessMemory().footprint
         var calm = 0
         let end = Date(timeIntervalSinceNow: 12)
@@ -702,9 +723,11 @@ final class EfficiencyProbe {
     private func sample(_ label: String, _ notes: [String: Double] = [:], settling: Bool = true) {
         showFrame()
         if settling { settle() }
+        let allNotes = notes.merging(reliefNotes) { $1 }
+        reliefNotes = [:]
         act {
             report.samples.append(
-                Sample(label: label, memory: ProcessMemory(), usage: ProcessUsage(), contents: contents(), notes: notes)
+                Sample(label: label, memory: ProcessMemory(), usage: ProcessUsage(), contents: contents(), notes: allNotes)
             )
         }
         if usesTools { runTool("vmmap", ["--summary"], label) }

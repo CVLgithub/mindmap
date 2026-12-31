@@ -350,13 +350,14 @@ def table(summary):
     mb = 1024 * 1024
     lines = [
         "Median (kleinster–größter Wert), 1 MB = 1024 × 1024 Byte", "",
-        "| Szenario | Schritt | Footprint MB | Spitze im Schritt MB | Heap belegt MB | CPU bisher ms | Dauer ms |",
-        "|---|---|---:|---:|---:|---:|---:|",
+        "| Szenario | Schritt | Footprint MB | vor der Freigabe MB | Spitze im Schritt MB | Heap belegt MB | CPU bisher ms | Dauer ms |",
+        "|---|---|---:|---:|---:|---:|---:|---:|",
     ]
     for row in summary:
         if row["step"] != "idle":
-            lines.append("| {} | {} | {} | {} | {} | {} | {} |".format(
-                row["scenario"], row["step"], show(row, "memory.footprint", mb), show(row, "notes.footprintPeakMeanwhile", mb),
+            lines.append("| {} | {} | {} | {} | {} | {} | {} | {} |".format(
+                row["scenario"], row["step"], show(row, "memory.footprint", mb), show(row, "notes.footprintBeforeRelief", mb),
+                show(row, "notes.footprintPeakMeanwhile", mb),
                 show(row, "memory.heapInUse", mb), show(row, "usage.cpuMs", digits=0), show(row, "notes.ms", digits=0)
             ))
     cpu = [row for row in summary if "notes.cpuMs" in row["values"]]

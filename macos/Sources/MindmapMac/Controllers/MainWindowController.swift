@@ -547,6 +547,7 @@ final class MainWindowController: NSWindowController,
     func releaseMemory() {
         state.releaseMemory()
         canvasView.releaseMemory()
+        MemoryRelief.shared.plan()
     }
 
     // MARK: - Window Delegate
@@ -672,7 +673,9 @@ final class MainWindowController: NSWindowController,
         }
         updatePlaceholder()
         if isMapOpen, doc.id != fittedMapId { canvasView.applyInitialView(insets: visibleCanvasInsets()) }
-        fittedMapId = isMapOpen ? doc.id : nil
+        let openMapId = isMapOpen ? doc.id : nil
+        if fittedMapId != nil, fittedMapId != openMapId { MemoryRelief.shared.plan() }
+        fittedMapId = openMapId
 
         undoButton.isEnabled = state.history.canUndo
         redoButton.isEnabled = state.history.canRedo
@@ -1444,6 +1447,7 @@ final class MainWindowController: NSWindowController,
             }
         ) { [weak self] action in
             self?.activeLightboxSheet = nil
+            MemoryRelief.shared.plan()
             switch action {
             case .close:
                 break
@@ -1602,6 +1606,7 @@ final class MainWindowController: NSWindowController,
         write: @escaping (URL) throws -> Void
     ) {
         inBackground({ try write(url) }, then: { [weak self] (result: Result<Void, Error>) in
+            MemoryRelief.shared.plan()
             switch result {
             case .success:
                 self?.showExportToast(doneText, url: url, missingImages: missingImages)
