@@ -923,6 +923,7 @@ Alle Dialoge und Sheets nutzen `DialogShell`, alle Menüs `Menu`. Keine eigenen 
 - **Beenden, Fenster schließen, Mindmap wechseln** übernehmen offenen Text und sichern vorher. Lässt sich etwas nicht sichern, fragt die App nach.
 - **Toast:** höchstens 520 pt breit und drei Zeilen hoch. Mehrere erscheinen nacheinander.
 - **Skizze:** bleibt offen, bis sie gespeichert ist. ⌘Z gilt den Strichen, ⌘↩ speichert.
+- **Export als PNG:** zwei Pixel je Punkt, höchstens aber 100 Millionen Pixel. Sehr große Mindmaps werden kleiner ausgegeben, und der Toast sagt es: „PNG-Bild verkleinert exportiert: Die Mindmap ist sehr groß, nur ein PDF bleibt ganz scharf“.
 - **Rückgängig:** Steht der Cursor in einem Text, gilt ⌘Z nur diesem Text, auch wenn dort nichts mehr zurückzunehmen ist. Hinter einem Dialog ändert ⌘Z nie die Mindmap. Die Knöpfe oben gelten immer der Mindmap. In der Notiz endet ein Schritt nach 2 s Pause oder beim Verlassen des Feldes.
 
 ---

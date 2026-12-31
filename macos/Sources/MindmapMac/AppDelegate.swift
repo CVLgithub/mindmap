@@ -149,7 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         addItem(to: exportMenu, title: "Markdown (.md)…", action: #selector(menuExportMarkdown), key: "")
         addItem(to: exportMenu, title: "Freeplane (.mm)…", action: #selector(menuExportFreeplane), key: "")
         exportMenu.addItem(.separator())
-        addItem(to: exportMenu, title: "Bild (PNG 2×)…", action: #selector(menuExportPNG), key: "")
+        addItem(to: exportMenu, title: "Bild (PNG)…", action: #selector(menuExportPNG), key: "")
         addItem(to: exportMenu, title: "PDF-Dokument (.pdf)…", action: #selector(menuExportPDF), key: "")
         exportMenu.addItem(.separator())
         addItem(to: exportMenu, title: "Sicherung aller Mindmaps…", action: #selector(menuExportZip), key: "")

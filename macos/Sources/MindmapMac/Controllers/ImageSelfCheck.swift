@@ -657,6 +657,8 @@ final class ImageSelfCheck {
             expect(NSImage(contentsOf: url).map { $0.size.width > 300 } == true, ".\(ending) shows nothing")
         }
 
+        checkExportedPicture(original, controller)
+
         // The backup comes from the server
         let address = "https://mindmap.invalid"
         let zip = Data([0x50, 0x4B, 5, 6] + [UInt8](repeating: 0, count: 18))
@@ -687,6 +689,60 @@ final class ImageSelfCheck {
             other.exportZip(to: url)
             wait { FakeAssetServer.requests["zip"] == requests + 1 && other.benchmarkToast.hasPrefix("Sicherung hat nicht geklappt") }
             expect((try? Data(contentsOf: url)) == zip, "an error has replaced the backup")
+        }
+    }
+
+    /// The picture of a small map has to look as `NSBitmapImageRep` draws it, that of a large one has a limit.
+    private func checkExportedPicture(_ map: MindmapDocument, _ controller: MainWindowController) {
+        func export(_ map: MindmapDocument, _ name: String) -> CGImage? {
+            let url = folder.appendingPathComponent(name)
+            controller.exportPNG(of: map, to: url)
+            wait { FileManager.default.fileExists(atPath: url.path) && !controller.benchmarkHasFileJobs }
+            defer { try? FileManager.default.removeItem(at: url) }
+            return CGImageSourceCreateWithURL(url as CFURL, nil).flatMap {
+                CGImageSourceCreateImageAtIndex($0, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+            }
+        }
+        autoreleasepool {
+            let view = controller.benchmarkCanvasView.makeExportCanvasView(of: map, images: [:])
+            let size = view.bounds.size
+            guard let rep = NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2), bitsPerSample: 8,
+                samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+            ) else { return fail("no bitmap") }
+            rep.size = size
+            guard let ctx = NSGraphicsContext(bitmapImageRep: rep) else { return fail("no context") }
+            NSGraphicsContext.saveGraphicsState()
+            ctx.cgContext.translateBy(x: 0, y: size.height)
+            ctx.cgContext.scaleBy(x: 1, y: -1)
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx.cgContext, flipped: true)
+            view.draw(view.bounds)
+            ctx.flushGraphics()
+            NSGraphicsContext.restoreGraphicsState()
+
+            guard let picture = export(map, "klein.png"), let expected = rep.cgImage else { return fail("no exported picture") }
+            expect(picture.width == rep.pixelsWide && picture.height == rep.pixelsHigh, "exported \(picture.width) x \(picture.height) pixels")
+            guard picture.width == expected.width, picture.height == expected.height else { return }
+            let (old, new) = (bitmap(expected), bitmap(picture))
+            var most = 0, sum = 0, count = 0
+            // Every channel in turn
+            for index in stride(from: 0, to: old.count, by: 7) {
+                count += 1
+                let difference = abs(Int(old[index]) - Int(new[index]))
+                most = max(most, difference)
+                sum += difference
+            }
+            let mean = Double(sum) / Double(max(1, count))
+            fputs(String(format: "[image-check] exported picture: mean difference %.4f of 255, at most %d\n", mean, most), stderr)
+            expect(mean < 0.5, "the exported picture looks different")
+            expect(controller.benchmarkToast.hasPrefix("PNG-Bild exportiert"), "the toast says \(controller.benchmarkToast)")
+        }
+        autoreleasepool {
+            let large = SyntheticMindmapGenerator.generate(nodeCount: 300).document
+            guard let picture = export(large, "gross.png") else { return fail("no picture of the large map") }
+            let pixels = picture.width * picture.height
+            expect(pixels <= 100_000_000 && pixels > 99_000_000, "the large picture has \(pixels) pixels")
+            wait { controller.benchmarkToast.contains("nur ein PDF bleibt ganz scharf") }
         }
     }
 

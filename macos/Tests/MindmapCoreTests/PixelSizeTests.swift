@@ -25,6 +25,29 @@ final class PixelSizeTests: XCTestCase {
         }
     }
 
+    func testExportOfSmallMapsHasExactlyTwoPixelsPerPoint() {
+        for (width, height) in [(640.0, 420.0), (2771, 4210), (5000, 5000)] {
+            let size = PixelSize.export(width: width, height: height)
+            XCTAssertEqual(size.width, Int(width * 2))
+            XCTAssertEqual(size.height, Int(height * 2))
+            XCTAssertFalse(size.isReduced)
+        }
+    }
+
+    func testExportOfLargeMapsStaysBelowTheLimit() {
+        // The sizes of invented maps with 300, 1000 and 5000 nodes, and the first one above the limit
+        for (width, height) in [(3217.0, 10977.0), (3694, 34722), (5431, 156_612), (5000, 5001)] {
+            let size = PixelSize.export(width: width, height: height)
+            let pixels = Double(size.width) * Double(size.height)
+            XCTAssertLessThanOrEqual(pixels, 100_000_000)
+            XCTAssertGreaterThan(pixels, 99_000_000)
+            XCTAssertEqual(Double(size.width) / Double(size.height), width / height, accuracy: width / height * 0.001)
+            XCTAssertTrue(size.isReduced)
+        }
+        XCTAssertEqual(PixelSize.export(width: 10, height: 20, atMost: 50).width, 5)
+        XCTAssertEqual(PixelSize.export(width: 0, height: 0).width, 1)
+    }
+
     func testNeverLargerThanThePhotoOrTheLimit() {
         XCTAssertEqual(onMap(640, 480), 640)
         XCTAssertEqual(onMap(900, 20000), 3200)

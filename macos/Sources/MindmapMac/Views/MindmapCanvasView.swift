@@ -1567,45 +1567,26 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         delegate?.canvasDidRequestPaste()
     }
 
-    // MARK: - Etappe 5: Full-Canvas PNG (2x) & PDF Export
+    // MARK: - Etappe 5: Full-Canvas PNG & PDF Export
 
-    /// Compressing it takes longer than drawing it and belongs in the background.
-    func renderExportBitmap(
-        of document: MindmapDocument, scale: CGFloat = 2.0, images: [String: NSImage]
-    ) -> NSBitmapImageRep? {
+    /// Writing it takes a while and belongs in the background.
+    func renderExportPicture(of document: MindmapDocument, images: [String: NSImage]) -> ExportPicture? {
         let offscreen = makeExportCanvasView(of: document, images: images)
-        let pixelW = max(1, Int((offscreen.bounds.width * scale).rounded()))
-        let pixelH = max(1, Int((offscreen.bounds.height * scale).rounded()))
-        guard let rep = NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: pixelW,
-            pixelsHigh: pixelH,
-            bitsPerSample: 8,
-            samplesPerPixel: 4,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: .deviceRGB,
-            bytesPerRow: 0,
-            bitsPerPixel: 0
-        ) else {
-            return nil
-        }
-        rep.size = offscreen.bounds.size
+        let bounds = offscreen.bounds
+        guard let picture = ExportPicture(size: bounds.size) else { return nil }
         let prevAppearance = NSAppearance.current
         NSAppearance.current = offscreen.appearance
         NSGraphicsContext.saveGraphicsState()
-        if let ctx = NSGraphicsContext(bitmapImageRep: rep) {
-            // The canvas is flipped, a bitmap context is not: without this the image is upside down.
-            let cg = ctx.cgContext
-            cg.translateBy(x: 0, y: offscreen.bounds.height)
-            cg.scaleBy(x: 1, y: -1)
-            NSGraphicsContext.current = NSGraphicsContext(cgContext: cg, flipped: true)
-            offscreen.draw(offscreen.bounds)
-            ctx.flushGraphics()
-        }
+        // The canvas is flipped, a bitmap context is not: without this the image is upside down.
+        let ctx = picture.context
+        ctx.translateBy(x: 0, y: bounds.height)
+        ctx.scaleBy(x: 1, y: -1)
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+        offscreen.draw(bounds)
+        ctx.flush()
         NSGraphicsContext.restoreGraphicsState()
         NSAppearance.current = prevAppearance
-        return rep
+        return picture
     }
 
     func renderExportPDFData(of document: MindmapDocument, images: [String: NSImage]) -> Data {

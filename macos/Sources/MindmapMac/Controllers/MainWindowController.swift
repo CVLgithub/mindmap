@@ -1710,7 +1710,7 @@ final class MainWindowController: NSWindowController,
         guard let win = window else { return }
         let doc = state.currentDocument
         let panel = NSSavePanel()
-        panel.message = "Als Bild (PNG 2×) exportieren"
+        panel.message = "Als Bild (PNG) exportieren"
         panel.allowedFileTypes = ["png"]
         panel.nameFieldStringValue = ImportExport.fileName(for: doc.title, extension: "png")
         panel.beginSheetModal(for: win) { [weak self] response in
@@ -1722,16 +1722,14 @@ final class MainWindowController: NSWindowController,
     func exportPNG(of doc: MindmapDocument, to url: URL) {
         state.images.loadAll(of: doc) { [weak self] images, missing in
             guard let self = self else { return }
-            guard let bitmap = self.canvasView.renderExportBitmap(of: doc, scale: 2.0, images: images) else {
+            guard let picture = autoreleasepool(invoking: { self.canvasView.renderExportPicture(of: doc, images: images) }) else {
                 self.toastView.show(message: "PNG-Export fehlgeschlagen")
                 return
             }
-            self.export("PNG-Bild exportiert", to: url, missingImages: missing) {
-                guard let png = bitmap.representation(using: .png, properties: [:]) else {
-                    throw CocoaError(.fileWriteUnknown)
-                }
-                try png.write(to: $0, options: .atomic)
-            }
+            let doneText = picture.isReduced
+                ? "PNG-Bild verkleinert exportiert: Die Mindmap ist sehr groß, nur ein PDF bleibt ganz scharf"
+                : "PNG-Bild exportiert"
+            self.export(doneText, to: url, missingImages: missing) { try picture.writePNG(to: $0) }
         }
     }
 
