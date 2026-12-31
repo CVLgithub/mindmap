@@ -14,7 +14,7 @@ public final class MapCache {
     /// The maps used last, newest first, so that going back and forth between them does not read anything.
     private var recent: [MindmapDocument] = []
     private static let maxRecent = 3
-    /// What `list.json` holds.
+    /// What `list.json` holds, or will hold once it is written.
     private var storedList: [MapSummary]?
     /// Maps that can be opened without connection.
     public private(set) var mapIds: Set<String>
@@ -41,7 +41,10 @@ public final class MapCache {
         for id in mapIds.subtracting(maps.map { $0.id }) { remove(mapId: id) }
         guard maps != storedList else { return }
         storedList = maps
-        write(maps, to: listURL)
+        write(maps, to: listURL) { [weak self] in
+            // Otherwise the same list would never be written again, not even once the disk has room.
+            if self?.storedList == maps { self?.storedList = nil }
+        }
     }
 
     /// Small enough to read at once, also with hundreds of maps.
@@ -106,14 +109,19 @@ public final class MapCache {
 
     // MARK: - Files
 
-    private func write<Value: Encodable>(_ value: Value, to url: URL) {
+    /// `onFailure` runs on the main queue.
+    private func write<Value: Encodable>(_ value: Value, to url: URL, onFailure: (() -> Void)? = nil) {
         queue.async {
             guard let data = try? self.encoder.encode(value) else { return }
             try? FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(),
                 withIntermediateDirectories: true
             )
-            try? data.write(to: url, options: .atomic)
+            do {
+                try data.write(to: url, options: .atomic)
+            } catch {
+                if let onFailure = onFailure { DispatchQueue.main.async(execute: onFailure) }
+            }
         }
     }
 

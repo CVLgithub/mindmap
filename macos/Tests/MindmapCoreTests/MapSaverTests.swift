@@ -952,6 +952,27 @@ final class MapCacheTests: XCTestCase {
         XCTAssertEqual(cache.loadList(), [])
     }
 
+    func testAListThatCouldNotBeWrittenIsWrittenNextTime() throws {
+        let list = [MapSummary(MindmapOperations.createMindmap(id: "a", title: "A"))]
+        let server = "https://eins.example"
+        let cache = MapCache(directoryURL: folder, server: server)
+        // A file in the place of the folder, as if the disk were full
+        let place = folder.appendingPathComponent(LocalStorage.folderName(server: server))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data().write(to: place)
+        cache.saveList(list)
+        cache.waitUntilWritten()
+        try FileManager.default.removeItem(at: place)
+
+        // The failure is reported on the main queue
+        let reported = expectation(description: "reported")
+        DispatchQueue.main.async { reported.fulfill() }
+        wait(for: [reported], timeout: 5)
+        cache.saveList(list)
+        cache.waitUntilWritten()
+        XCTAssertEqual(MapCache(directoryURL: folder, server: server).loadList(), list)
+    }
+
     func testDamagedCopyIsIgnored() throws {
         let cache = MapCache(directoryURL: folder, server: "https://eins.example")
         cache.save(MindmapOperations.createMindmap(id: "a", title: "A"))
