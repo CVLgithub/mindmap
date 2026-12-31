@@ -262,7 +262,8 @@ struct CanvasPainter {
             ctx.setStrokeColor((link.color.map { theme.branch($0).line } ?? theme.link).cg)
             ctx.setLineWidth(1.5)
             ctx.setLineCap(.round)
-            for piece in drawsEverything ? [BezierCurve.Piece(curve: curve, offset: 0)] : curve.pieces(touching: nearby) {
+            // Dashes of a cut line differ slightly from those of a whole one, so an export never cuts
+            for piece in isExport ? [BezierCurve.Piece(curve: curve, offset: 0)] : curve.pieces(touching: nearby) {
                 ctx.setLineDash(phase: CGFloat(piece.offset.truncatingRemainder(dividingBy: 10)), lengths: [6, 4])
                 ctx.beginPath()
                 ctx.move(to: CGPoint(piece.curve.start))

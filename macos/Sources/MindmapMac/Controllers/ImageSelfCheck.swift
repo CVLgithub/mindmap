@@ -734,16 +734,19 @@ final class ImageSelfCheck {
             expect(picture.width == rep.pixelsWide && picture.height == rep.pixelsHigh, "exported \(picture.width) x \(picture.height) pixels")
             guard picture.width == expected.width, picture.height == expected.height else { return }
             let (old, new) = (bitmap(expected), bitmap(picture))
-            var most = 0, sum = 0, count = 0
+            var most = 0, worst = 0, sum = 0, count = 0
             // Every channel in turn, and every row
             for index in stride(from: 0, to: old.count, by: 7) {
                 count += 1
                 let difference = abs(Int(old[index]) - Int(new[index]))
-                most = max(most, difference)
+                if difference > most { (most, worst) = (difference, index) }
                 sum += difference
             }
             let mean = Double(sum) / Double(max(1, count))
-            fputs(String(format: "[image-check] exported picture: mean difference %.4f of 255, at most %d\n", mean, most), stderr)
+            let (row, column) = (worst / (old.count / picture.height), worst % (old.count / picture.height) / 4)
+            fputs(String(
+                format: "[image-check] exported picture: mean difference %.4f of 255, at most %d at %d, %d\n", mean, most, column, row
+            ), stderr)
             // It is drawn in strips, a seam between them would be a few very different pixels
             expect(mean < 0.5 && most <= 24, "the exported picture looks different")
             expect(controller.benchmarkToast.hasPrefix("PNG-Bild exportiert"), "the toast says \(controller.benchmarkToast)")
