@@ -139,8 +139,6 @@ final class EfficiencyProbe {
         case "outline": measureOutline()
         case "dialogs": measureDialogs()
         case "export-1000": measureExport()
-        case "export-parts": measureExportParts(drainsPerNode: false)
-        case "export-parts-drained": measureExportParts(drainsPerNode: true)
         case "edit-and-switch": measureEditingAndSwitching()
         case "photo-times", "photo-times-again": measurePhotoTimes()
         case "drag": measureDrag()
@@ -346,19 +344,6 @@ final class EfficiencyProbe {
             act { controller.exportPNG(of: state.currentDocument, to: file) }
             waitForFile(file, seconds: 180)
         }
-    }
-
-    /// Drawing and writing one after the other, to see what takes more memory than the pixels.
-    private func measureExportParts(drainsPerNode: Bool) {
-        openFirstMap("bench-map-1000")
-        sample("open")
-        let file = temporaryFile("png")
-        CanvasPainter.drainsPerNode = drainsPerNode
-        var picture: ExportPicture?
-        measure("drawn") { act { picture = canvas.renderExportPicture(of: state.currentDocument, images: [:]) } }
-        measure("written", ["exportedBytes": file]) { act { try? picture?.writePNG(to: file) } }
-        picture = nil
-        sample("released")
     }
 
     /// Every map is changed once and saved before the next one opens. The first round is without changes.

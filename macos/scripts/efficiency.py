@@ -44,8 +44,6 @@ MEMORY = [
     ("outline", ["bench-map-5000"], 180),
     ("dialogs", ["bench-map-5000"], 240),
     ("export-1000", ["bench-map-1000"], 180),
-    ("export-parts", ["bench-map-1000"], 180),
-    ("export-parts-drained", ["bench-map-1000"], 180),
     ("edit-and-switch", ["bench-map-1000"] + MEDIUM, 240),
     ("photo-times", ["bench-map-100", "bench-photos"], 180),
     ("drag", ["bench-map-5000"], 180),
@@ -70,7 +68,7 @@ IDLE = [
 ]
 # Started a second time with the same server, so that everything is already on the disk
 AGAIN = {"photos": "photos-again", "photo-times": "photo-times-again"}
-WITH_TOOLS = ["map-5000", "photos", "outline", "dialogs", "export-parts", "export-parts-drained"]
+WITH_TOOLS = ["map-5000", "photos", "outline", "dialogs"]
 BACKUP_BYTES = 200 * 1024 * 1024
 
 

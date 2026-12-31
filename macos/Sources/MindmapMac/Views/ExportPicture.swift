@@ -23,6 +23,15 @@ final class ExportPicture {
         pixelsPerPoint = Double(pixels.width) / Double(size.width)
     }
 
+    /// Parts of `bounds` one below the other, each a whole number of pixels high.
+    func strips(of bounds: CGRect) -> [CGRect] {
+        let count = max(4, context.width * context.height / 5_000_000)
+        let rows = (0...count).map { CGFloat(context.height * $0 / count) * bounds.height / CGFloat(context.height) }
+        return zip(rows, rows.dropFirst()).map {
+            CGRect(x: bounds.minX, y: bounds.minY + $0, width: bounds.width, height: $1 - $0)
+        }
+    }
+
     /// What lies at `target` stays until the new file is complete.
     func writePNG(to target: URL) throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).png", isDirectory: false)

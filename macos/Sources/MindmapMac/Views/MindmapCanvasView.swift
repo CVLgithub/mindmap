@@ -1582,7 +1582,13 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         ctx.translateBy(x: 0, y: bounds.height)
         ctx.scaleBy(x: 1, y: -1)
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-        offscreen.draw(bounds)
+        // In strips: a line across the whole map would make Core Graphics take a mask as large as the picture.
+        for strip in picture.strips(of: bounds) {
+            ctx.saveGState()
+            ctx.clip(to: strip)
+            offscreen.draw(strip.insetBy(dx: 0, dy: -1))
+            ctx.restoreGState()
+        }
         ctx.flush()
         NSGraphicsContext.restoreGraphicsState()
         NSAppearance.current = prevAppearance
