@@ -140,6 +140,11 @@ struct CanvasPainter {
 
     /// Draws the lines between parents and children that touch `area`.
     func drawBranches(_ part: CanvasPart, in area: CanvasRect) {
+        if part == .everything && drag != nil {
+            drawBranches(.base, in: area)
+            drawBranches(.lines, in: area)
+            return
+        }
         // Half of the widest line plus one pixel
         let area = area.expanded(by: 4 + 2 / Double(zoom))
         ctx.saveGState()

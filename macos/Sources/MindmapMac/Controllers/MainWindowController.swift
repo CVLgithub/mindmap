@@ -2186,6 +2186,9 @@ final class MainWindowController: NSWindowController,
         win.orderFrontRegardless()
 
         var allOk = true
+        #if DEBUG
+        allOk = CanvasSelfCheck.run(savingTo: outputDirectory)
+        #endif
 
         func renderShot(
             name: String,

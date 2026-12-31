@@ -412,7 +412,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         )
     }
 
-    private func worldRectToViewRect(_ rect: CGRect) -> CGRect {
+    func worldRectToViewRect(_ rect: CGRect) -> CGRect {
         CGRect(
             x: rect.minX * zoomScale + canvasOrigin.x,
             y: rect.minY * zoomScale + canvasOrigin.y,
@@ -437,7 +437,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     }
 
     /// Draws one part of the map. `offset` is where the view that asks for it lies in this view.
-    private func draw(_ part: CanvasPart, dirtyRect: CGRect, offset: CGPoint, in ctx: CGContext) {
+    func draw(_ part: CanvasPart, dirtyRect: CGRect, offset: CGPoint, in ctx: CGContext) {
         var painter = CanvasPainter(
             ctx: ctx,
             scene: scene,
@@ -484,6 +484,21 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         }
         ctx.restoreGState()
     }
+
+    #if DEBUG
+    override var needsDisplay: Bool {
+        get { super.needsDisplay }
+        set {
+            super.needsDisplay = newValue
+            if newValue { CanvasSelfCheck.onInvalidate?(self, bounds) }
+        }
+    }
+
+    override func setNeedsDisplay(_ invalidRect: NSRect) {
+        super.setNeedsDisplay(invalidRect)
+        CanvasSelfCheck.onInvalidate?(self, invalidRect)
+    }
+    #endif
 
     private func linkPreviewLine() -> (start: CGPoint, end: CGPoint)? {
         guard let item = linkingFromNodeId.flatMap({ scene.item($0) }) else { return nil }
@@ -1654,7 +1669,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
 }
 
 /// Shows one part of the map while a node is dragged or a link is created, see `CanvasPart`.
-private final class CanvasPartView: NSView {
+final class CanvasPartView: NSView {
     var drawContent: ((CGRect, CGContext) -> Void)?
 
     override init(frame frameRect: NSRect) {
@@ -1676,6 +1691,21 @@ private final class CanvasPartView: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         drawContent?(dirtyRect, ctx)
     }
+
+    #if DEBUG
+    override var needsDisplay: Bool {
+        get { super.needsDisplay }
+        set {
+            super.needsDisplay = newValue
+            if newValue { CanvasSelfCheck.onInvalidate?(self, bounds) }
+        }
+    }
+
+    override func setNeedsDisplay(_ invalidRect: NSRect) {
+        super.setNeedsDisplay(invalidRect)
+        CanvasSelfCheck.onInvalidate?(self, invalidRect)
+    }
+    #endif
 }
 
 /// A node for VoiceOver. Its place on the screen is only computed when asked for, so moving the map costs nothing.
