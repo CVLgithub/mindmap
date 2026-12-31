@@ -126,8 +126,8 @@ struct CanvasPainter {
     var drag: CanvasDrag?
     var imageProvider: ((String, NodeAttachment) -> NSImage?)?
 
-    /// Below this zoom, text would be smaller than 4 pt. Boxes, colors and checkboxes stay.
-    private var showsDetails: Bool { isExport || zoom >= 0.25 }
+    /// False when text would be no more than specks. Boxes, colors and checkboxes stay.
+    private var showsDetails: Bool { isExport || zoom >= DesignMetrics.detailMinZoom }
 
     /// Shadows fade out between 55 % and 45 % zoom.
     private var shadowStrength: CGFloat { isExport ? 1 : min(1, max(0, (zoom - 0.45) / 0.10)) }

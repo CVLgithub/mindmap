@@ -651,7 +651,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     }
 
     private func hitAttachment(at point: CGPoint) -> (nodeId: String, attachment: NodeAttachment)? {
-        guard zoomScale >= 0.25 else { return nil }
+        guard zoomScale >= DesignMetrics.detailMinZoom else { return nil }
         let item = topNode(near: point, tolerance: 0) { _, geometry in
             geometry.thumbnail.map { self.worldRectToViewRect($0).contains(point) } ?? false
         }
@@ -659,7 +659,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     }
 
     private func hitPaperlessLink(at point: CGPoint) -> PaperlessLink? {
-        guard zoomScale >= 0.25 else { return nil }
+        guard zoomScale >= DesignMetrics.detailMinZoom else { return nil }
         var found: PaperlessLink?
         _ = topNode(near: point, tolerance: 0) { item, geometry in
             for (link, chip) in zip(item.node.paperlessLinks, geometry.paperlessChips)

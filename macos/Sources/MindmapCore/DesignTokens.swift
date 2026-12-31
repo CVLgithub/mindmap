@@ -459,6 +459,8 @@ public enum DesignMetrics {
     public static let gridSpacing: CGFloat = 24
     public static let minZoom: CGFloat = 0.25
     public static let maxZoom: CGFloat = 3.0
+    /// Below this zoom the canvas leaves out text, check marks, pills, chips and images.
+    public static let detailMinZoom: CGFloat = 0.15
     public static let zoomSteps: [CGFloat] = [0.25, 0.50, 0.75, 1.0, 1.25, 1.50, 2.0, 3.0]
 }
 
