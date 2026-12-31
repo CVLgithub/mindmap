@@ -74,14 +74,48 @@ public enum LocalStorage {
         }
     }
 
-    /// Writes to a temporary file first, waits until it is on the disk and then swaps it in.
+    private static func failure() -> NSError { NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+
     /// `FileHandle.write` is no option: on a full disk it ends the app instead of throwing.
+    private static func write(_ buffer: UnsafeRawBufferPointer, to descriptor: Int32) throws {
+        var offset = 0
+        while offset < buffer.count, let base = buffer.baseAddress {
+            #if os(Linux)
+            let written = Glibc.write(descriptor, base + offset, buffer.count - offset)
+            #else
+            let written = Darwin.write(descriptor, base + offset, buffer.count - offset)
+            #endif
+            if written < 0 {
+                if errno == EINTR { continue }
+                throw failure()
+            }
+            offset += written
+        }
+    }
+
+    /// Creates a file that is written piece by piece. If that fails, nothing is left of it.
+    public static func create(_ file: URL, writing body: (_ write: @escaping (UnsafeRawBufferPointer) throws -> Void) throws -> Void) throws {
+        let descriptor = open(file.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+        guard descriptor >= 0 else { throw failure() }
+        do {
+            try body { try write($0, to: descriptor) }
+        } catch {
+            close(descriptor)
+            unlink(file.path)
+            throw error
+        }
+        guard close(descriptor) == 0 else {
+            let error = failure()
+            unlink(file.path)
+            throw error
+        }
+    }
+
+    /// Writes to a temporary file first, waits until it is on the disk and then swaps it in.
     /// Returns what identifies the written file. It is taken before the swap: afterwards somebody else's file
     /// could already lie there.
     @discardableResult
     public static func writeAtomically(_ data: Data, to target: URL) throws -> FileIdentity? {
-        func failure() -> NSError { NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
-
         let directory = target.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let temporary = directory.appendingPathComponent(".\(UUID().uuidString).tmp", isDirectory: false)
@@ -89,17 +123,7 @@ public enum LocalStorage {
         let descriptor = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
         guard descriptor >= 0 else { throw failure() }
         do {
-            try data.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) in
-                var offset = 0
-                while offset < buffer.count, let base = buffer.baseAddress {
-                    let written = write(descriptor, base + offset, buffer.count - offset)
-                    if written < 0 {
-                        if errno == EINTR { continue }
-                        throw failure()
-                    }
-                    offset += written
-                }
-            }
+            try data.withUnsafeBytes { try write($0, to: descriptor) }
             guard fsync(descriptor) == 0 else { throw failure() }
         } catch {
             close(descriptor)

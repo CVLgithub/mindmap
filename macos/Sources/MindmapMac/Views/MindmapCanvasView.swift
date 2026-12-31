@@ -1571,33 +1571,6 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
 
     // MARK: - Etappe 5: Full-Canvas PNG & PDF Export
 
-    /// Writing it takes a while and belongs in the background.
-    func renderExportPicture(of document: MindmapDocument, images: [String: NSImage]) -> ExportPicture? {
-        let offscreen = makeExportCanvasView(of: document, images: images)
-        offscreen.isDrawnInStrips = true
-        let bounds = offscreen.bounds
-        guard let picture = ExportPicture(size: bounds.size) else { return nil }
-        let prevAppearance = NSAppearance.current
-        NSAppearance.current = offscreen.appearance
-        NSGraphicsContext.saveGraphicsState()
-        // The canvas is flipped, a bitmap context is not: without this the image is upside down.
-        let ctx = picture.context
-        ctx.translateBy(x: 0, y: bounds.height)
-        ctx.scaleBy(x: 1, y: -1)
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-        // In strips: a line across the whole map would make Core Graphics take a mask as large as the picture.
-        for strip in picture.strips(of: bounds) {
-            ctx.saveGState()
-            ctx.clip(to: strip)
-            offscreen.draw(strip.insetBy(dx: 0, dy: -1))
-            ctx.restoreGState()
-        }
-        ctx.flush()
-        NSGraphicsContext.restoreGraphicsState()
-        NSAppearance.current = prevAppearance
-        return picture
-    }
-
     func renderExportPDFData(of document: MindmapDocument, images: [String: NSImage]) -> Data {
         let offscreen = makeExportCanvasView(of: document, images: images)
         let prevAppearance = NSAppearance.current
@@ -1609,7 +1582,10 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
 
     /// Always light, without dot grid, with all collapsed branches expanded (S6-11).
     /// `images` as `AttachmentImages.loadAll` hands them over.
-    func makeExportCanvasView(of document: MindmapDocument, images: [String: NSImage]) -> MindmapCanvasView {
+    /// `forStrips`: it is not drawn at once but in strips, and each one only needs what touches it.
+    func makeExportCanvasView(
+        of document: MindmapDocument, images: [String: NSImage], forStrips: Bool = false
+    ) -> MindmapCanvasView {
         var expanded = document
         var didExpand = false
         for (id, var node) in expanded.nodes where node.collapsed {
@@ -1629,6 +1605,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         let exportView = MindmapCanvasView(frame: NSRect(x: 0, y: 0, width: width, height: height))
         exportView.appearance = NSAppearance(named: .aqua)
         exportView.isExportMode = true
+        exportView.isDrawnInStrips = forStrips
         exportView.assetImageProvider = { images["\($0)/\($1.filename)"] }
         exportView.document = expanded
         exportView.scene = CanvasScene(document: expanded)

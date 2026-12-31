@@ -12,8 +12,11 @@ let package = Package(
         .executable(name: "MindmapMac", targets: ["MindmapMac"])
     ],
     targets: [
+        // Part of macOS
+        .systemLibrary(name: "CZlib", path: "Sources/CZlib"),
         .target(
             name: "MindmapCore",
+            dependencies: ["CZlib"],
             path: "Sources/MindmapCore"
         ),
         .executableTarget(

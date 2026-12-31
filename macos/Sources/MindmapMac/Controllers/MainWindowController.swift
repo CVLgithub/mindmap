@@ -1719,10 +1719,11 @@ final class MainWindowController: NSWindowController,
         }
     }
 
-    func exportPNG(of doc: MindmapDocument, to url: URL) {
+    func exportPNG(of doc: MindmapDocument, to url: URL, atMost limit: Double = PixelSize.exportLimit) {
         state.images.loadAll(of: doc, size: .picture) { [weak self] images, missing in
             guard let self = self else { return }
-            guard let picture = autoreleasepool(invoking: { self.canvasView.renderExportPicture(of: doc, images: images) }) else {
+            let view = self.canvasView.makeExportCanvasView(of: doc, images: images, forStrips: true)
+            guard let picture = ExportPicture(drawing: view, atMost: limit) else {
                 self.toastView.show(message: "PNG-Export fehlgeschlagen")
                 return
             }

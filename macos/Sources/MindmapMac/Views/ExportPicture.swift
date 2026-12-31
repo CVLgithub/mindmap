@@ -1,61 +1,67 @@
 import AppKit
-import ImageIO
 import MindmapCore
 
-/// The pixels of an exported map. There can be 400 MB of them, so they are never copied: `NSBitmapImageRep` would
-/// do that before it writes a file.
+/// Writes a map as a picture. It can have 600 million pixels, that would be 2.4 GB. So only a strip of it is ever in
+/// memory: it is drawn, goes into the file, and the next one is drawn over it.
 final class ExportPicture {
     /// The map is so large that it has fewer than two pixels per point.
     let isReduced: Bool
-    /// One unit is one point of the map.
-    let context: CGContext
-    private let pixelsPerPoint: Double
+    private let width: Int
+    private let height: Int
+    /// Belongs to the main thread, as every view.
+    private var view: MindmapCanvasView?
+    private let size: CGSize
+    private let context: CGContext
 
-    init?(size: CGSize) {
-        let pixels = PixelSize.export(width: Double(size.width), height: Double(size.height))
-        guard size.width > 0, size.height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB), let context = CGContext(
-            data: nil, width: pixels.width, height: pixels.height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    /// `view` is as large as the map and is not shown anywhere.
+    init?(drawing view: MindmapCanvasView, atMost limit: Double = PixelSize.exportLimit, pixelsPerStrip: Int = 20_000_000) {
+        size = view.bounds.size
+        guard size.width > 0, size.height > 0 else { return nil }
+        (width, height, isReduced) = PixelSize.export(width: Double(size.width), height: Double(size.height), atMost: limit)
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB), let context = CGContext(
+            data: nil, width: width, height: min(height, max(1, pixelsPerStrip / width)), bitsPerComponent: 8,
+            bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
-        context.scaleBy(x: CGFloat(pixels.width) / size.width, y: CGFloat(pixels.height) / size.height)
         self.context = context
-        isReduced = pixels.isReduced
-        pixelsPerPoint = Double(pixels.width) / Double(size.width)
+        self.view = view
     }
 
-    /// Parts of `bounds` one below the other, each a whole number of pixels high. With more of them, long lines are
-    /// calculated more often. With fewer, Core Graphics needs more memory next to the picture while it draws.
-    func strips(of bounds: CGRect) -> [CGRect] {
-        let count = 4
-        let rows = (0...count).map { CGFloat(context.height * $0 / count) * bounds.height / CGFloat(context.height) }
-        return zip(rows, rows.dropFirst()).map {
-            CGRect(x: bounds.minX, y: bounds.minY + $0, width: bounds.width, height: $1 - $0)
-        }
-    }
-
-    /// What lies at `target` stays until the new file is complete.
+    /// Takes a while and belongs in the background. The main thread only draws and is free between two strips.
+    /// What lies at `target` stays until the new file is complete. Works once.
     func writePNG(to target: URL) throws {
+        defer { DispatchQueue.main.sync { view = nil } }
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).png", isDirectory: false)
-        let isWritten: Bool = autoreleasepool {
-            guard let data = context.data, let space = context.colorSpace, let provider = CGDataProvider(
-                dataInfo: nil, data: data, size: context.bytesPerRow * context.height, releaseData: { _, _, _ in }
-            ), let image = CGImage(
-                width: context.width, height: context.height, bitsPerComponent: 8, bitsPerPixel: 32,
-                bytesPerRow: context.bytesPerRow, space: space, bitmapInfo: context.bitmapInfo, provider: provider,
-                decode: nil, shouldInterpolate: false, intent: .defaultIntent
-            ), let output = CGImageDestinationCreateWithURL(file as CFURL, "public.png" as CFString, 1, nil) else { return false }
-            // Other programs show the picture as large as the map.
-            let dpi = 72 * pixelsPerPoint
-            CGImageDestinationAddImage(output, image, [kCGImagePropertyDPIWidth: dpi, kCGImagePropertyDPIHeight: dpi] as CFDictionary)
-            return CGImageDestinationFinalize(output)
-        }
-        // The image only borrows the pixels of the context.
-        try withExtendedLifetime(context) {
-            guard isWritten else {
-                try? FileManager.default.removeItem(at: file)
-                throw CocoaError(.fileWriteUnknown)
+        try LocalStorage.create(file) { write in
+            let writer = try PNGWriter(
+                width: width, height: height, pixelsPerPoint: Double(width) / Double(size.width), output: write
+            )
+            for first in stride(from: 0, to: height, by: context.height) {
+                DispatchQueue.main.sync { autoreleasepool { draw(from: first) } }
+                guard let data = context.data else { throw CocoaError(.fileWriteUnknown) }
+                try writer.append(data, bytesPerRow: context.bytesPerRow, rows: min(context.height, height - first))
             }
-            try LocalStorage.place(file, at: target)
+            try writer.finish()
         }
+        try LocalStorage.place(file, at: target)
+    }
+
+    /// Fills the strip with the rows of the picture from `first` on.
+    private func draw(from first: Int) {
+        guard let view = view else { return }
+        let before = NSAppearance.current
+        NSAppearance.current = view.appearance
+        NSGraphicsContext.saveGraphicsState()
+        context.saveGState()
+        // The canvas is flipped, a bitmap context is not. Moved by whole pixels, so that nothing changes at a seam.
+        context.translateBy(x: 0, y: CGFloat(context.height + first))
+        let scale = CGSize(width: CGFloat(width) / size.width, height: CGFloat(height) / size.height)
+        context.scaleBy(x: scale.width, y: -scale.height)
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        let rows = CGRect(x: 0, y: CGFloat(first) / scale.height, width: size.width, height: CGFloat(context.height) / scale.height)
+        view.draw(rows.insetBy(dx: 0, dy: -1))
+        context.restoreGState()
+        context.flush()
+        NSGraphicsContext.restoreGraphicsState()
+        NSAppearance.current = before
     }
 }

@@ -44,6 +44,7 @@ MEMORY = [
     ("outline", ["bench-map-5000"], 180),
     ("dialogs", ["bench-map-5000"], 240),
     ("export-1000", ["bench-map-1000"], 180),
+    ("export-5000", ["bench-map-5000"], 240),
     ("edit-and-switch", ["bench-map-1000"] + MEDIUM, 240),
     ("photo-times", ["bench-map-100", "bench-photos"], 180),
     ("drag", ["bench-map-5000"], 180),

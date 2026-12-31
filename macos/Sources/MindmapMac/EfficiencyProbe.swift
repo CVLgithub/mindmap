@@ -138,7 +138,8 @@ final class EfficiencyProbe {
         case "edits": measureEdits()
         case "outline": measureOutline()
         case "dialogs": measureDialogs()
-        case "export-1000": measureExport()
+        case "export-1000": measureExport("bench-map-1000")
+        case "export-5000": measureExport("bench-map-5000")
         case "edit-and-switch": measureEditingAndSwitching()
         case "photo-times", "photo-times-again": measurePhotoTimes()
         case "drag": measureDrag()
@@ -334,10 +335,8 @@ final class EfficiencyProbe {
 
     // MARK: - Memory for a Moment
 
-    /// Not for 5000 nodes: their picture needs more memory than the computer of the CI has, after 5 minutes there
-    /// was still none.
-    private func measureExport() {
-        openFirstMap("bench-map-1000")
+    private func measureExport(_ mapId: String) {
+        openFirstMap(mapId)
         sample("open")
         let file = temporaryFile("png")
         measure("exported", ["exportedBytes": file]) {

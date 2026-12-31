@@ -14,10 +14,13 @@ public enum PixelSize {
         return max(1, Int(min(long.rounded(), Double(atMost), max(Double(atLeast), needed))))
     }
 
-    /// An exported picture has twice as many pixels as points. A large map would need gigabytes of memory for that,
-    /// so it gets fewer: 100 million take 400 MB, and few programs open larger pictures.
+    /// Hardly any program opens larger pictures.
+    public static let exportLimit: Double = 600_000_000
+
+    /// An exported picture has twice as many pixels as points, which a map with 1000 nodes can still have. A larger one
+    /// gets fewer.
     public static func export(
-        width: Double, height: Double, atMost limit: Double = 100_000_000
+        width: Double, height: Double, atMost limit: Double = exportLimit
     ) -> (width: Int, height: Int, isReduced: Bool) {
         let factor = (limit / max(1, width * height)).squareRoot()
         guard factor < 2 else {

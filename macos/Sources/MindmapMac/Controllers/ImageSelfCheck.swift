@@ -660,7 +660,7 @@ final class ImageSelfCheck {
         wait { !controller.benchmarkHasFileJobs }
         expect(state.currentDocument.id == open, "a damaged file replaced the map")
 
-        for (ending, write) in [("png", controller.exportPNG(of:to:)), ("pdf", controller.exportPDF(of:to:))] as [(String, (MindmapDocument, URL) -> Void)] {
+        for (ending, write) in [("png", { controller.exportPNG(of: $0, to: $1) }), ("pdf", controller.exportPDF(of:to:))] as [(String, (MindmapDocument, URL) -> Void)] {
             let url = folder.appendingPathComponent("karte.\(ending)")
             write(original, url)
             wait { FileManager.default.fileExists(atPath: url.path) }
@@ -668,6 +668,8 @@ final class ImageSelfCheck {
         }
 
         checkExportedPicture(original, controller)
+        checkSeams(controller)
+        checkQuittingDuringExport(original)
 
         // The backup comes from the server
         let address = "https://mindmap.invalid"
@@ -714,7 +716,7 @@ final class ImageSelfCheck {
             }
         }
         autoreleasepool {
-            let view = controller.benchmarkCanvasView.makeExportCanvasView(of: map, images: [:])
+            let view = controller.benchmarkCanvasView.makeExportCanvasView(of: map, images: [:], forStrips: true)
             let size = view.bounds.size
             guard let rep = NSBitmapImageRep(
                 bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2), bitsPerSample: 8,
@@ -747,20 +749,122 @@ final class ImageSelfCheck {
             fputs(String(
                 format: "[image-check] exported picture: mean difference %.4f of 255, at most %d at %d, %d\n", mean, most, column, row
             ), stderr)
-            // It is drawn in strips, a seam between them would be a few very different pixels
             expect(mean < 0.5 && most <= 24, "the exported picture looks different")
             expect(controller.benchmarkToast.hasPrefix("PNG-Bild exportiert"), "the toast says \(controller.benchmarkToast)")
         }
-        autoreleasepool {
-            let large = SyntheticMindmapGenerator.generate(nodeCount: 300).document
-            let start = CACurrentMediaTime()
-            let exported = export(large, "gross.png")
-            fputs(String(format: "[image-check] large picture exported in %.1f s\n", CACurrentMediaTime() - start), stderr)
-            guard let picture = exported else { return fail("no picture of the large map") }
-            let pixels = picture.width * picture.height
-            expect(pixels <= 100_000_000 && pixels > 99_000_000, "the large picture has \(pixels) pixels")
-            wait { controller.benchmarkToast.contains("nur ein PDF bleibt ganz scharf") }
+        let url = folder.appendingPathComponent("gross.png")
+        controller.exportPNG(of: map, to: url, atMost: 1_000_000)
+        wait { controller.benchmarkToast.contains("nur ein PDF bleibt ganz scharf") }
+        let pixels = pictureSize(url).map { $0.width * $0.height } ?? 0
+        expect(pixels <= 1_000_000 && pixels > 990_000, "the reduced picture has \(pixels) pixels")
+
+        // Nothing is left behind if the file cannot be put in its place
+        func unfinished() -> Int {
+            let names = try? FileManager.default.contentsOfDirectory(atPath: FileManager.default.temporaryDirectory.path)
+            return names?.filter { $0.hasSuffix(".png") }.count ?? -1
         }
+        let before = unfinished()
+        controller.exportPNG(of: map, to: folder.appendingPathComponent("gibt-es-nicht/karte.png"))
+        wait { controller.benchmarkToast.hasPrefix("Export fehlgeschlagen") && !controller.benchmarkHasFileJobs }
+        expect(unfinished() == before, "a failed export has left a file")
+    }
+
+    private func pictureSize(_ url: URL) -> (width: Int, height: Int)? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let values = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = values[kCGImagePropertyPixelWidth] as? Int, let height = values[kCGImagePropertyPixelHeight] as? Int
+        else { return nil }
+        return (width, height)
+    }
+
+    /// Compares every pixel of a picture made of many strips with what is drawn elsewhere, across the seams: text,
+    /// photos, shadows, branches and links that go through several strips.
+    private func checkSeams(_ controller: MainWindowController) {
+        var map = SyntheticMindmapGenerator.generate(nodeCount: 40).document
+        var images: [String: NSImage] = [:]
+        guard let photo = encoded(page(576, 432), "public.png").flatMap(NSImage.init(data:)) else { return fail("no photo") }
+        for (index, id) in map.nodes.keys.sorted().enumerated() where index % 3 == 0 {
+            let attachment = self.attachment("naht-\(index).png")
+            map = MindmapOperations.addAttachment(in: map, nodeId: id, attachment: attachment)
+            images["\(map.id)/\(attachment.filename)"] = photo
+        }
+        expect(!map.crossLinks.isEmpty, "no links")
+        let url = folder.appendingPathComponent("naht.png")
+        let canvas = controller.benchmarkCanvasView
+        guard let picture = ExportPicture(
+            drawing: canvas.makeExportCanvasView(of: map, images: images, forStrips: true), pixelsPerStrip: 1_000_000
+        ) else { return fail("no picture") }
+        var problem: Error?, isDone = false
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try picture.writePNG(to: url) }
+            DispatchQueue.main.async {
+                if case .failure(let error) = result { problem = error }
+                isDone = true
+            }
+        }
+        wait { isDone }
+        expect(problem == nil, "the picture was not written: \(String(describing: problem))")
+
+        let source = CGImageSourceCreateWithURL(url as CFURL, nil)
+        let values = source.flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) } as? [CFString: Any] ?? [:]
+        let dpi = values[kCGImagePropertyDPIWidth] as? Double ?? 0
+        expect(abs(dpi - 144) < 0.1 && values[kCGImagePropertyHasAlpha] as? Bool != true, "\(dpi) dpi, \(values)")
+        guard let source = source, let image = CGImageSourceCreateImageAtIndex(
+            source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+        ) else { return fail("the picture cannot be read") }
+        expect(image.colorSpace?.name == CGColorSpace.sRGB, "color space \(String(describing: image.colorSpace))")
+
+        let view = canvas.makeExportCanvasView(of: map, images: images, forStrips: true)
+        expect(image.width == Int(view.bounds.width * 2) && image.height == Int(view.bounds.height * 2), "\(image.width) x \(image.height)")
+        let strip = 1_000_000 / image.width, block = strip * 2 / 3
+        var rows = 0, most = 0, differing = 0
+        for first in stride(from: 0, to: image.height, by: block) {
+            autoreleasepool {
+                let count = min(block, image.height - first)
+                guard let context = CGContext(
+                    data: nil, width: image.width, height: count, bitsPerComponent: 8, bytesPerRow: 0,
+                    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                ) else { return fail("no context") }
+                context.translateBy(x: 0, y: CGFloat(count + first))
+                context.scaleBy(x: 2, y: -2)
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+                view.draw(CGRect(x: 0, y: CGFloat(first) / 2 - 1, width: view.bounds.width, height: CGFloat(count) / 2 + 2))
+                NSGraphicsContext.restoreGraphicsState()
+                guard let expected = context.makeImage(),
+                      let part = image.cropping(to: CGRect(x: 0, y: first, width: image.width, height: count))
+                else { return fail("no part") }
+                let (old, new) = (bitmap(expected), bitmap(part)), length = image.width * 4
+                old.withUnsafeBytes { old in
+                    new.withUnsafeBytes { new in
+                        for row in 0..<count where memcmp(old.baseAddress! + row * length, new.baseAddress! + row * length, length) != 0 {
+                            differing += 1
+                            for at in row * length..<(row + 1) * length { most = max(most, abs(Int(old[at]) - Int(new[at]))) }
+                        }
+                    }
+                }
+                rows += count
+            }
+        }
+        fputs("[image-check] \(image.width) x \(image.height) in strips of \(strip) rows: \(differing) rows differ, at most by \(most)\n", stderr)
+        expect(rows == image.height && image.height > strip * 5, "only \(image.height / strip) strips")
+        expect(most <= 2, "strips do not fit together")
+    }
+
+    /// The app only quits once the picture is complete. It has to go on drawing for that.
+    private func checkQuittingDuringExport(_ map: MindmapDocument) {
+        let state = AppState()
+        state.activateDemoModeForScreenshots()
+        let controller = MainWindowController(state: state)
+        defer { controller.benchmarkTeardown() }
+        let url = folder.appendingPathComponent("beenden.png")
+        controller.exportPNG(of: map, to: url)
+        wait { controller.benchmarkHasFileJobs }
+        var mayQuit: Bool?
+        controller.prepareToQuit { mayQuit = $0 }
+        expect(mayQuit == nil, "quits although a picture is being written")
+        wait { mayQuit != nil }
+        expect(mayQuit == true && (pictureSize(url)?.width ?? 0) > 600, "quit without a complete picture")
     }
 
     // MARK: - Steps
