@@ -2246,6 +2246,7 @@ final class MainWindowController: NSWindowController,
 
     var benchmarkCanvasView: MindmapCanvasView { canvasView }
     var benchmarkOutlineView: OutlineView { outlineView }
+    var benchmarkInspectorView: InspectorView { inspectorView }
 
     /// True while files are being read or written.
     var benchmarkHasFileJobs: Bool { fileJobs.wait(timeout: .now()) != .success }

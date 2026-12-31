@@ -206,7 +206,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [memory, idle]
+        group: [memory, cpu, idle]
     steps:
       - name: Checkout
         uses: actions/checkout@v4

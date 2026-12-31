@@ -1036,6 +1036,11 @@ private final class InspectorCrossLinkRow: NSView {
     }
 }
 
+/// For `EfficiencyProbe`.
+extension InspectorView {
+    var noteEditor: NSTextView { noteTextView }
+}
+
 #if DEBUG
 /// For `PanelSelfCheck`.
 extension InspectorView {

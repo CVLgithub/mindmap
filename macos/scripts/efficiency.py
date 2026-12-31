@@ -4,7 +4,7 @@
 Every scenario runs in a new process of the app, several times. All data is invented: the app itself writes the
 maps and photos, and a small server on 127.0.0.1 hands them out. Nothing else is ever contacted.
 
-    efficiency.py --app dist/MindmapMac.app --zip dist/….zip --out folder [--group memory|idle] [--repeat 3]
+    efficiency.py --app dist/MindmapMac.app --zip dist/….zip --out folder [--group memory|cpu|idle] [--repeat 3]
 
 The measured app is a copy with another bundle id, so its settings do not mix with those of an installed app.
 """
@@ -47,6 +47,13 @@ MEMORY = [
     ("backup", ["bench-map-100"], 120),
     ("uploads", ["bench-map-100"], 180),
 ]
+CPU = [
+    ("note-1000", ["bench-map-1000"], 180),
+    ("note-5000", ["bench-map-5000"], 240),
+    ("save-1000", ["bench-map-1000"], 180),
+    ("save-5000", ["bench-map-5000"], 240),
+    ("offline-5000", ["bench-map-5000"], 480),
+]
 IDLE = [
     ("idle-empty", None, 200),
     ("idle-map", ["bench-map-1000"], 200),
@@ -65,7 +72,7 @@ BACKUP_BYTES = 200 * 1024 * 1024
 class Server:
     """Answers one process of the app like the real server, only from memory."""
 
-    def __init__(self, files, map_ids, deleted_sign):
+    def __init__(self, files, map_ids, deleted_sign, offline_sign):
         summaries = {item["id"]: item for item in json.loads((files / "list.json").read_text(encoding="utf-8"))}
         self.maps = {id: json.loads((files / f"{id}.json").read_text(encoding="utf-8")) for id in map_ids}
         self.summaries = {}
@@ -78,6 +85,8 @@ class Server:
         self.deleted_sign = deleted_sign
         self.uploads = {}
         self.requests = []
+        self.connections = set()
+        self.is_closed = threading.Event()
         self.lock = threading.Lock()
         owner = self
 
@@ -86,6 +95,17 @@ class Server:
 
             def log_message(self, *args):
                 pass
+
+            def setup(self):
+                super().setup()
+                owner.connections.add(self.connection)
+
+            def finish(self):
+                owner.connections.discard(self.connection)
+                try:
+                    super().finish()
+                except OSError:
+                    pass  # The server went away in between
 
             def do_GET(self):
                 owner.answer(self, "GET")
@@ -100,10 +120,26 @@ class Server:
         self.http.daemon_threads = True
         self.address = f"http://127.0.0.1:{self.http.server_address[1]}"
         threading.Thread(target=self.http.serve_forever, daemon=True).start()
+        threading.Thread(target=self.leave_at, args=(offline_sign,), daemon=True).start()
+
+    def leave_at(self, sign):
+        """Can no longer be reached once this file is there."""
+        while not self.is_closed.wait(0.2):
+            if sign.exists():
+                return self.close()
 
     def close(self):
+        with self.lock:
+            if self.is_closed.is_set():
+                return
+            self.is_closed.set()
         self.http.shutdown()
         self.http.server_close()
+        for connection in list(self.connections):
+            try:
+                connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
 
     def answer(self, request, method):
         body = request.rfile.read(int(request.headers.get("Content-Length") or 0))
@@ -234,7 +270,8 @@ def run(binary, scenario, map_ids, seconds, files, raw, number, tools=False):
     """One or two processes, each with its report."""
     output = raw / f"{scenario}-{number}.json"
     sign = pathlib.Path(f"{output}.deleted")
-    server = Server(files, map_ids, sign) if map_ids else None
+    offline_sign = pathlib.Path(f"{output}.offline")
+    server = Server(files, map_ids, sign, offline_sign) if map_ids else None
     address = server.address if server else closed_address()
     reports = []
     try:
@@ -259,6 +296,7 @@ def run(binary, scenario, map_ids, seconds, files, raw, number, tools=False):
         if server:
             server.close()
         sign.unlink(missing_ok=True)
+        offline_sign.unlink(missing_ok=True)
         remove_local_data(address)
     return reports
 
@@ -320,6 +358,18 @@ def table(summary):
                 row["scenario"], row["step"], show(row, "memory.footprint", mb), show(row, "notes.footprintPeakMeanwhile", mb),
                 show(row, "memory.heapInUse", mb), show(row, "usage.cpuMs", digits=0), show(row, "notes.ms", digits=0)
             ))
+    cpu = [row for row in summary if "notes.cpuMs" in row["values"]]
+    if cpu:
+        lines += [
+            "", "| Rechenzeit | Schritt | CPU ms | davon Hauptthread ms | CPU ms je Minute | draw der Karte | Geschrieben MB | Dauer ms |",
+            "|---|---|---:|---:|---:|---:|---:|---:|",
+        ]
+        for row in cpu:
+            lines.append("| {} | {} | {} | {} | {} | {} | {} | {} |".format(
+                row["scenario"], row["step"], show(row, "notes.cpuMs", digits=0), show(row, "notes.mainThreadCpuMs", digits=0),
+                show(row, "notes.cpuMsPerMinute", digits=0), show(row, "notes.canvasDraws", digits=0),
+                show(row, "notes.bytesWritten", mb), show(row, "notes.ms", digits=0)
+            ))
     idle = [row for row in summary if row["step"] == "idle"]
     if idle:
         lines += [
@@ -350,7 +400,7 @@ def main():
     parser.add_argument("--app", type=pathlib.Path, required=True)
     parser.add_argument("--zip", type=pathlib.Path)
     parser.add_argument("--out", type=pathlib.Path, required=True)
-    parser.add_argument("--group", choices=["memory", "idle"], required=True)
+    parser.add_argument("--group", choices=["memory", "cpu", "idle"], required=True)
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument("--only", help="names of scenarios, separated by commas")
     options = parser.parse_args()
@@ -366,7 +416,7 @@ def main():
     photos = [path.stat().st_size for path in files.glob("*.jpg")]
     print(f"[efficiency] {len(photos)} photos, {sum(photos) / len(photos) / 1024 / 1024:.1f} MB each", flush=True)
 
-    scenarios = MEMORY if options.group == "memory" else IDLE
+    scenarios = {"memory": MEMORY, "cpu": CPU, "idle": IDLE}[options.group]
     if options.only:
         scenarios = [item for item in scenarios if item[0] in options.only.split(",")]
     reports = []

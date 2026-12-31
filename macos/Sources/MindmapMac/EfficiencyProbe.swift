@@ -124,6 +124,11 @@ final class EfficiencyProbe {
         case "drag": measureDrag()
         case "backup": measureBackup()
         case "uploads": measureUploads()
+        case "note-1000": measureNote("bench-map-1000")
+        case "note-5000": measureNote("bench-map-5000")
+        case "save-1000": measureSaving("bench-map-1000")
+        case "save-5000": measureSaving("bench-map-5000")
+        case "offline-5000": measureOffline()
         case "idle-empty": expectNoMap(); return idle()
         case "idle-map": openFirstMap("bench-map-1000"); return idle()
         case "idle-background": openFirstMap("bench-map-1000"); goToBackground(); return idle()
@@ -448,6 +453,120 @@ final class EfficiencyProbe {
         if count != files.count { problem("only \(count) photos have arrived") }
     }
 
+    // MARK: - CPU Time
+
+    /// 50 letters into the note of the inspector, five per second. Contains the saves that happen meanwhile.
+    private func measureNote(_ id: String) {
+        openFirstMap(id)
+        guard let nodeId = state.currentDocument.nodes[state.currentDocument.rootId]?.childIds.first else {
+            return problem("no node for the note")
+        }
+        state.selectNode(nodeId)
+        controller.toggleInspector()
+        showFrame()
+        let editor = controller.benchmarkInspectorView.noteEditor
+        controller.window?.makeFirstResponder(editor)
+        if controller.window?.firstResponder !== editor { problem("the note does not get the keyboard") }
+        sample("open")
+        let letters = Array("Eine erfundene Notiz mit genau fünfzig Buchstaben.")
+        // The same without letters, to know what the cursor and the waiting cost
+        measureCPU("waited") {
+            for _ in letters { pause(0.2) }
+        }
+        let revision = state.currentDocument.revision
+        measureCPU("typed") {
+            for letter in letters {
+                autoreleasepool { editor.insertText(String(letter), replacementRange: editor.selectedRange()) }
+                pause(0.2)
+            }
+            waitUntilSaved(after: revision)
+        }
+        if state.currentDocument.nodes[nodeId]?.note != String(letters) { problem("the note is not in the map") }
+    }
+
+    /// One change until it is on the server and everything about it is written, five times.
+    private func measureSaving(_ id: String) {
+        openFirstMap(id)
+        guard let nodeId = state.currentDocument.nodes[state.currentDocument.rootId]?.childIds.first else {
+            return problem("no node to change")
+        }
+        sample("open")
+        measureCPU("waited") { pause(3) }
+        for step in 1...5 {
+            let revision = state.currentDocument.revision
+            measureCPU("saved\(step)") {
+                let start = CACurrentMediaTime()
+                state.renameNode(nodeId, text: "Gespeichert \(step)")
+                waitUntilSaved(after: revision)
+                notesOfStep["msUntilSaved"] = (CACurrentMediaTime() - start) * 1000
+                // The copy in the cache is written after the answer.
+                pause(2)
+            }
+        }
+    }
+
+    private func waitUntilSaved(after revision: Int) {
+        wait(20) { self.state.isQuiet && self.state.currentDocument.revision > revision }
+        if !state.isQuiet || state.currentDocument.revision <= revision { problem("the change was not saved") }
+    }
+
+    /// Five minutes with a change that cannot be sent. The app tries again after 2, 5, 15 and then every 60 s, so
+    /// this contains five attempts.
+    private func measureOffline() {
+        openFirstMap("bench-map-5000")
+        guard let nodeId = state.currentDocument.nodes[state.currentDocument.rootId]?.childIds.first else {
+            return problem("no node to change")
+        }
+        sample("open")
+        // The sign for the server of `efficiency.py`
+        FileManager.default.createFile(atPath: output.path + ".offline", contents: Data())
+        pause(2)
+        state.renameNode(nodeId, text: "Wartet auf den Server")
+        pause(40)
+        if state.isQuiet { problem("the change is not waiting") }
+        measureCPU("waitedFor5Minutes", settling: false) {
+            var perSecond: [Double] = []
+            var before = ProcessUsage()
+            let end = Date(timeIntervalSinceNow: 300)
+            while end.timeIntervalSinceNow > 0 {
+                pause(1)
+                let now = ProcessUsage()
+                let spent = now.since(before)
+                perSecond.append(spent.userMs + spent.systemMs)
+                before = now
+            }
+            // An attempt is short, so it stands out from the quiet seconds.
+            let busy = perSecond.filter { $0 > 50 }
+            notesOfStep = ["busySeconds": Double(busy.count), "cpuMsInBusySeconds": busy.reduce(0, +)]
+        }
+        if state.isQuiet { problem("the change is no longer waiting") }
+    }
+
+    /// Lets the event loop go on without looking at anything meanwhile.
+    private func pause(_ seconds: TimeInterval) {
+        wait(seconds, checkingEvery: seconds)
+    }
+
+    /// CPU time of the whole process and of the main thread during `action`. Without `PeakWatch`, which needs some itself.
+    private func measureCPU(_ label: String, settling: Bool = true, _ action: () -> Void) {
+        notesOfStep = [:]
+        let draws = ViewCalls.counts["MindmapMac.MindmapCanvasView draw", default: 0]
+        let start = CACurrentMediaTime()
+        let mainThread = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        let before = ProcessUsage()
+        action()
+        let usage = ProcessUsage().since(before)
+        var notes = notesOfStep
+        notes["mainThreadCpuMs"] = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - mainThread) / 1_000_000
+        notes["ms"] = (CACurrentMediaTime() - start) * 1000
+        notes["cpuMs"] = usage.userMs + usage.systemMs
+        notes["cpuMsPerMinute"] = (usage.userMs + usage.systemMs) * 60_000 / max(1, notes["ms"] ?? 1)
+        notes["bytesWritten"] = Double(usage.bytesWritten)
+        notes["wakeups"] = Double(usage.wakeups)
+        notes["canvasDraws"] = Double(ViewCalls.counts["MindmapMac.MindmapCanvasView draw", default: 0] - draws)
+        sample(label, notes, settling: settling)
+    }
+
     private func temporaryFile(_ type: String) -> URL {
         URL(fileURLWithPath: output.path + "." + type)
     }
@@ -519,9 +638,9 @@ final class EfficiencyProbe {
         }
     }
 
-    private func sample(_ label: String, _ notes: [String: Double] = [:]) {
+    private func sample(_ label: String, _ notes: [String: Double] = [:], settling: Bool = true) {
         showFrame()
-        settle()
+        if settling { settle() }
         report.samples.append(Sample(label: label, memory: ProcessMemory(), usage: ProcessUsage(), contents: contents(), notes: notes))
         if usesTools { runTool("vmmap", ["--summary"], label) }
     }
