@@ -80,7 +80,8 @@ public final class MindmapAPIClient {
 
     public let baseURL: URL
     private let session: URLSession
-    private let encoder: JSONEncoder
+    /// Large maps and images take a while to encode, so this never happens on the main queue.
+    private static let encodeQueue = DispatchQueue(label: "de.cvl.mindmap-mac.encode", qos: .userInitiated)
     private let decoder: JSONDecoder
 
     public init(baseURL: URL, session: URLSession? = nil) {
@@ -97,7 +98,6 @@ public final class MindmapAPIClient {
             ]
             self.session = URLSession(configuration: config)
         }
-        self.encoder = JSONEncoder()
         self.decoder = JSONDecoder()
     }
 
@@ -180,13 +180,9 @@ public final class MindmapAPIClient {
             let map: MindmapDocument?
         }
         struct MapEnvelope: Decodable { let map: MindmapDocument }
-        do {
-            let data = try encoder.encode(CreateBody(id: id, title: title, map: map))
-            performRequest(method: "POST", path: "/api/maps", bodyData: data) { (result: Result<MapEnvelope, MindmapAPIError>) in
-                completion(result.map { $0.map })
-            }
-        } catch {
-            completion(.failure(.decoding(error.localizedDescription)))
+        let body = CreateBody(id: id, title: title, map: map)
+        performRequest(method: "POST", path: "/api/maps", body: body) { (result: Result<MapEnvelope, MindmapAPIError>) in
+            completion(result.map { $0.map })
         }
     }
 
@@ -215,13 +211,9 @@ public final class MindmapAPIClient {
             let expectedRevision: Int?
         }
         struct MapEnvelope: Decodable { let map: MindmapDocument }
-        do {
-            let data = try encoder.encode(SaveBody(map: map, expectedRevision: expectedRevision))
-            performRequest(method: "PUT", path: "/api/maps/\(encodedId)", bodyData: data) { (result: Result<MapEnvelope, MindmapAPIError>) in
-                completion(result.map { $0.map })
-            }
-        } catch {
-            completion(.failure(.decoding(error.localizedDescription)))
+        let body = SaveBody(map: map, expectedRevision: expectedRevision)
+        performRequest(method: "PUT", path: "/api/maps/\(encodedId)", body: body) { (result: Result<MapEnvelope, MindmapAPIError>) in
+            completion(result.map { $0.map })
         }
     }
 
@@ -236,13 +228,8 @@ public final class MindmapAPIClient {
         }
         struct PinBody: Encodable { let pinned: Bool }
         struct PinResponse: Decodable { let pinned: Bool }
-        do {
-            let data = try encoder.encode(PinBody(pinned: pinned))
-            performRequest(method: "PUT", path: "/api/maps/\(encodedId)/pin", bodyData: data) { (result: Result<PinResponse, MindmapAPIError>) in
-                completion(result.map { $0.pinned })
-            }
-        } catch {
-            completion(.failure(.decoding(error.localizedDescription)))
+        performRequest(method: "PUT", path: "/api/maps/\(encodedId)/pin", body: PinBody(pinned: pinned)) { (result: Result<PinResponse, MindmapAPIError>) in
+            completion(result.map { $0.pinned })
         }
     }
 
@@ -318,8 +305,37 @@ public final class MindmapAPIClient {
             completion(.failure(.invalidURL(mapId)))
             return
         }
-        let boundary = "MindmapBoundary-\(UUID().uuidString)"
+        Self.encodeQueue.async {
+            let boundary = "MindmapBoundary-\(UUID().uuidString)"
+            self.performRequest(
+                method: "POST",
+                path: "/api/maps/\(encodedMap)/assets",
+                bodyData: Self.multipartBody(
+                    boundary: boundary,
+                    data: data,
+                    filename: filename,
+                    mimeType: mimeType,
+                    width: width,
+                    height: height,
+                    alt: alt
+                ),
+                contentType: "multipart/form-data; boundary=\(boundary)",
+                completion: completion
+            )
+        }
+    }
+
+    private static func multipartBody(
+        boundary: String,
+        data: Data,
+        filename: String,
+        mimeType: String,
+        width: Double?,
+        height: Double?,
+        alt: String?
+    ) -> Data {
         var body = Data()
+        body.reserveCapacity(data.count + 1024)
         func appendText(_ string: String) {
             if let d = string.data(using: .utf8) { body.append(d) }
         }
@@ -340,14 +356,7 @@ public final class MindmapAPIClient {
         appendText("Content-Type: \(mimeType)\r\n\r\n")
         body.append(data)
         appendText("\r\n--\(boundary)--\r\n")
-
-        performRequest(
-            method: "POST",
-            path: "/api/maps/\(encodedMap)/assets",
-            bodyData: body,
-            contentType: "multipart/form-data; boundary=\(boundary)",
-            completion: completion
-        )
+        return body
     }
 
     public func createSketchAsset(
@@ -369,12 +378,8 @@ public final class MindmapAPIClient {
             let height: Double
             let alt: String?
         }
-        do {
-            let body = try encoder.encode(SketchBody(type: "sketch", svg: svg, width: width, height: height, alt: alt))
-            performRequest(method: "POST", path: "/api/maps/\(encodedMap)/assets", bodyData: body, completion: completion)
-        } catch {
-            completion(.failure(.decoding(error.localizedDescription)))
-        }
+        let body = SketchBody(type: "sketch", svg: svg, width: width, height: height, alt: alt)
+        performRequest(method: "POST", path: "/api/maps/\(encodedMap)/assets", body: body, completion: completion)
     }
 
     public func fetchAssetData(
@@ -554,6 +559,22 @@ public final class MindmapAPIClient {
             completion(.success(responseData))
         }
         dataTask.resume()
+    }
+
+    private func performRequest<Body: Encodable, T: Decodable>(
+        method: String,
+        path: String,
+        body: Body,
+        completion: @escaping (Result<T, MindmapAPIError>) -> Void
+    ) {
+        Self.encodeQueue.async {
+            do {
+                let data = try JSONEncoder().encode(body)
+                self.performRequest(method: method, path: path, bodyData: data, completion: completion)
+            } catch {
+                completion(.failure(.decoding(error.localizedDescription)))
+            }
+        }
     }
 
     private func performRequest<T: Decodable>(
