@@ -104,7 +104,7 @@ jobs:
               if rc == 0 and probe_path.exists():
                   probe_results = json.loads(probe_path.read_text(encoding="utf-8"))
           except subprocess.TimeoutExpired:
-              print(f"[benchmarks] outline-5000 probe hit {timeout_s}s watchdog (unoptimized 4456 NSViews freeze)", flush=True)
+              print(f"[benchmarks] outline-5000 probe hit {timeout_s}s watchdog", flush=True)
               try:
                   os.killpg(proc.pid, signal.SIGKILL)
               except ProcessLookupError:
@@ -119,7 +119,7 @@ jobs:
                       "name": "outline.initialReload",
                       "nodeCount": 5000,
                       "unit": "ms",
-                      "detail": f"TIMEOUT (>{timeout_s}s watchdog; 4456 visible NSViews)",
+                      "detail": f"TIMEOUT (>{timeout_s}s watchdog)",
                       "warmup": 0,
                       "iterations": 1,
                       "minMs": ms,
@@ -134,7 +134,7 @@ jobs:
                       "name": "outline.singleNodeUpdate",
                       "nodeCount": 5000,
                       "unit": "ms",
-                      "detail": f"TIMEOUT (>{timeout_s}s watchdog; skipped after initialReload freeze)",
+                      "detail": f"TIMEOUT (>{timeout_s}s watchdog; skipped after initialReload)",
                       "warmup": 0,
                       "iterations": 1,
                       "minMs": ms,
