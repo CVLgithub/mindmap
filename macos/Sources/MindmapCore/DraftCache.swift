@@ -248,6 +248,8 @@ public final class DraftCache: PendingStore {
             if fingerprints.isEmpty {
                 try? self.fileManager.removeItem(at: target)
             } else if let data = try? self.encoder.encode(fingerprints) {
+                // The folder is missing if the server was faster than the very first draft.
+                try? self.fileManager.createDirectory(at: self.directoryURL, withIntermediateDirectories: true)
                 // Only helps to recognise our own version later, so it need not wait for the disk.
                 try? data.write(to: target, options: .atomic)
             }

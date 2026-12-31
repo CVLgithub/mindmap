@@ -165,9 +165,16 @@ final class DraftQueueTests: XCTestCase {
         XCTAssertNil(onDisk())
     }
 
+    /// The first draft for a server may never be written, because the server was faster.
+    func testSentFingerprintsNeedNoDraft() {
+        cache.saveSent(mapId: "m", fingerprints: ["a"])
+        XCTAssertEqual(cache.loadSent(mapId: "m"), ["a"])
+    }
+
     func testSentFingerprintsStayInOrderWithTheDraft() {
         makeDiskSlow()
         cache.saveLater(draft("A")) { _ in }
+        started.wait()
         cache.saveSent(mapId: "m", fingerprints: ["a"])
         cache.clear(mapId: "m", ifStamp: "A")
         cache.saveSent(mapId: "m", fingerprints: ["b"])
