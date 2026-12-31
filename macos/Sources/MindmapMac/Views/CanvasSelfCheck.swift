@@ -75,7 +75,7 @@ final class CanvasSelfCheck {
         if !invalid.isEmpty { fail("a note draws the map again") }
         compare("note")
         var both = MindmapOperations.setNodeNote(in: document, nodeId: first.id, note: "Andere Notiz")
-        both = MindmapOperations.setNodeColor(in: both, nodeId: second.id, color: .green)
+        both = MindmapOperations.setNodeColor(in: both, nodeId: second.id, color: second.color == .green ? .amber : .green)
         canvas.update(document: both, selectedNodeId: nil)
         if invalid.isEmpty { fail("a color does not draw the map again") }
         compare("note-and-color")
