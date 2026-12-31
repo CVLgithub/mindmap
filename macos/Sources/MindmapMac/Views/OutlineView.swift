@@ -162,9 +162,6 @@ final class OutlineView: NSView {
     /// Takes over the text. `endsFieldEditing` is false when the text field itself just reported the end of its edit.
     private func finishEditing(endsFieldEditing: Bool, followUp: EditFollowUp) {
         guard let edit = edit else { return }
-        #if DEBUG
-        if !endsFieldEditing, Self.checkIsTracing { fputs(Thread.callStackSymbols.joined(separator: "\n") + "\n", stderr) }
-        #endif
         self.edit = nil
         let text = editBox.stringValue
         if endsFieldEditing { window?.makeFirstResponder(nil) }
@@ -972,7 +969,6 @@ private final class OutlineCheckboxView: NSView {
 #if DEBUG
 /// For `OutlineSelfCheck`.
 extension OutlineView {
-    static var checkIsTracing = false
     static func checkRowY(_ index: Int) -> CGFloat { 64 + CGFloat(index) * rowDistance }
     var checkScrollView: NSScrollView { scrollView }
     var checkInsets: NSEdgeInsets { contentInsets }

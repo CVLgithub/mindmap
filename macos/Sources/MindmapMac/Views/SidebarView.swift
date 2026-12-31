@@ -998,3 +998,13 @@ private final class SidebarTrashRowView: NSView {
         metaLabel.textColor = palette.textOnGlassSecondary.nsColor
     }
 }
+
+#if DEBUG
+/// For `PanelSelfCheck`.
+extension SidebarView {
+    var checkRows: [NSView] { rowViews }
+    var checkLabels: [String] {
+        listDocumentView.subviews.map { "\($0.accessibilityLabel() ?? "-") \($0.isAccessibilitySelected()) \($0.accessibilityHelp() ?? "-")" }
+    }
+}
+#endif

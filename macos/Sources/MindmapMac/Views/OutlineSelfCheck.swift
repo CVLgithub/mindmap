@@ -152,9 +152,7 @@ final class OutlineSelfCheck {
         select(first)
         key(49)
         expect(isEditing, "space did not start editing")
-        OutlineView.checkIsTracing = nodeIsSmall
         type("Größe à la carte")
-        OutlineView.checkIsTracing = false
         step("typed")
         command(#selector(NSResponder.insertNewline(_:)))
         step("enter", picture: false)
@@ -317,7 +315,6 @@ final class OutlineSelfCheck {
         return editor
     }
     private var isEditing: Bool { editor != nil }
-    private var nodeIsSmall: Bool { state.currentDocument.nodes.count < 100 }
 
     private func key(_ code: UInt16, _ characters: String = "\u{F700}", _ flags: NSEvent.ModifierFlags = []) {
         guard let event = NSEvent.keyEvent(

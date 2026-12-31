@@ -1035,3 +1035,10 @@ private final class InspectorCrossLinkRow: NSView {
         titleLabel.textColor = palette.textOnGlass.nsColor
     }
 }
+
+#if DEBUG
+/// For `PanelSelfCheck`.
+extension InspectorView {
+    var checkLinkRows: [NSView] { linkRowViews }
+}
+#endif

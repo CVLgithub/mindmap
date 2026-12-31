@@ -2395,8 +2395,10 @@ final class MainWindowController: NSWindowController,
             // Not from a block of the main queue: the checks wait for other blocks of it.
             Timer.scheduledTimer(withTimeInterval: 0.01, repeats: false) { _ in
                 allOk = OutlineSelfCheck.leavingNoTraces {
-                    let isImageOk = ImageSelfCheck.run()
-                    return OutlineSelfCheck.run(savingTo: outputDirectory) && isImageOk
+                    [
+                        ImageSelfCheck.run(), PanelSelfCheck.run(savingTo: outputDirectory),
+                        OutlineSelfCheck.run(savingTo: outputDirectory)
+                    ].allSatisfy { $0 }
                 } && allOk
                 completion(allOk)
             }

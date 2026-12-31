@@ -1,0 +1,255 @@
+#if DEBUG
+import AppKit
+import MindmapCore
+
+/// Sidebar, inspector and previews keep what has not changed. In the CI screenshot run, one view goes through
+/// many invented changes and has to look like a new view after each of them. Only part of debug builds.
+final class PanelSelfCheck {
+    private let directory: URL
+    private let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 760, height: 900), styleMask: [.titled], backing: .buffered, defer: false
+    )
+    private var checks = 0
+    private var failures = 0
+
+    static func run(savingTo directory: URL) -> Bool {
+        let check = PanelSelfCheck(directory: directory)
+        check.checkSidebar()
+        check.checkInspector()
+        check.checkPreview()
+        check.checkSketch()
+        check.window.close()
+        fputs("[panel-check] \(check.checks) checks, \(check.failures) failures\n", stderr)
+        return check.failures == 0
+    }
+
+    private init(directory: URL) {
+        self.directory = directory
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .aqua)
+    }
+
+    private func expect(_ isTrue: Bool, _ message: String) {
+        checks += 1
+        guard !isTrue else { return }
+        failures += 1
+        fputs("ERROR: [panel-check] \(message)\n", stderr)
+    }
+
+    private func show(_ view: NSView, _ size: NSSize) {
+        view.frame = NSRect(origin: .zero, size: size)
+        window.contentView?.addSubview(view)
+        view.layoutSubtreeIfNeeded()
+    }
+
+    private func picture(of view: NSView) -> NSBitmapImageRep? {
+        view.layoutSubtreeIfNeeded()
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        return rep
+    }
+
+    private func compare(_ name: String, _ actual: NSBitmapImageRep?, _ expected: NSBitmapImageRep?) {
+        guard let actual = actual, let expected = expected, let a = actual.bitmapData, let b = expected.bitmapData,
+              actual.bytesPerRow == expected.bytesPerRow, actual.pixelsHigh == expected.pixelsHigh else {
+            return expect(false, "\(name): no picture")
+        }
+        var different = 0
+        for index in 0..<(actual.bytesPerRow * actual.pixelsHigh) where abs(Int(a[index]) - Int(b[index])) > 8 { different += 1 }
+        expect(different <= 40, "\(name): the picture differs in \(different) values")
+        guard different > 40 else { return }
+        for (rep, kind) in [(actual, "actual"), (expected, "expected")] {
+            let file = "check-panel-\(name.filter { $0.isLetter || $0.isNumber })-\(kind).png"
+            try? rep.representation(using: .png, properties: [:])?.write(to: directory.appendingPathComponent(file))
+        }
+    }
+
+    // MARK: - Sidebar
+
+    private func checkSidebar() {
+        var maps = (0..<14).map { index in
+            MapSummary(
+                id: "m\(index)", title: "Mindmap \(index)", createdAt: "2026-12-01T10:00:00.000Z",
+                updatedAt: "2026-12-\(index + 10)T10:00:00.000Z", revision: 1, nodeCount: index * 7, pinned: index < 2,
+                branchColors: [NodeColorId.allCases[index % NodeColorId.allCases.count]]
+            )
+        }
+        var opened = ["m3", "m5"], unavailable: Set<String> = [], selected = "m3"
+        let trash = [TrashItem(id: "t", originalId: "x", title: "Alt", deletedAt: "2026-12-20T10:00:00.000Z", revision: 1, nodeCount: 3)]
+        let size = NSSize(width: 240, height: 860)
+        func fill(_ sidebar: SidebarView) {
+            sidebar.update(
+                maps: maps, openedMapIds: opened, mapsState: .loaded, unavailableIds: unavailable, trash: trash, trashState: .loaded,
+                selectedMapId: selected, modeLabel: "Demo-Modus"
+            )
+        }
+        let sidebar = SidebarView(frame: .zero)
+        show(sidebar, size)
+        fill(sidebar)
+        func step(_ name: String, isTrash: Bool = false) {
+            fill(sidebar)
+            let new = SidebarView(frame: .zero)
+            show(new, size)
+            fill(new)
+            if isTrash { new.showTrash() }
+            // New rows are not looked at by any mouse, the old ones neither
+            compare("sidebar \(name)", picture(of: sidebar), picture(of: new))
+            expect(sidebar.checkLabels == new.checkLabels, "sidebar \(name): VoiceOver gets other rows")
+            new.removeFromSuperview()
+        }
+
+        step("start")
+        let rows = sidebar.checkRows
+        selected = "m7"
+        step("selected")
+        expect(sidebar.checkRows.elementsEqual(rows, by: ===), "a selection has built new rows")
+        opened = ["m7", "m3", "m5"]
+        step("opened")
+        maps[4].pinned = true
+        step("pinned")
+        unavailable = ["m9"]
+        step("offline")
+        maps.swapAt(0, 12)
+        maps.remove(at: 6)
+        step("moved and removed")
+        window.appearance = NSAppearance(named: .darkAqua)
+        step("dark")
+        window.appearance = NSAppearance(named: .aqua)
+        step("light")
+        sidebar.showTrash()
+        step("trash", isTrash: true)
+        sidebar.removeFromSuperview()
+    }
+
+    // MARK: - Inspector
+
+    private func checkInspector() {
+        let now = "2026-12-01T10:00:00.000Z"
+        var doc = MindmapOperations.createMindmap(id: "m", title: "Prüfung", now: now)
+        for (id, text) in [("a", "Kraft $F = m \\cdot a$"), ("b", "Energie"), ("c", "Impuls")] {
+            doc = MindmapOperations.addChild(in: doc, parentId: doc.rootId, text: text, now: now, idGenerator: { id })?.document ?? doc
+        }
+        var selected: String? = "a"
+        var isUploading = false
+        let size = NSSize(width: 300, height: 880)
+        let inspector = InspectorView(frame: .zero)
+        show(inspector, size)
+        func step(_ name: String) {
+            inspector.update(document: doc, selectedNodeId: selected, isUploadingImage: isUploading)
+            let new = InspectorView(frame: .zero)
+            show(new, size)
+            new.update(document: doc, selectedNodeId: selected, isUploadingImage: isUploading)
+            compare("inspector \(name)", picture(of: inspector), picture(of: new))
+            new.removeFromSuperview()
+        }
+
+        step("start")
+        doc.nodes["a"]?.note = String(repeating: "Eine längere Notiz. ", count: 60)
+        step("note")
+        doc.nodes["a"]?.attachments = [
+            NodeAttachment(id: "1", type: .sketch, filename: "skizze.svg", mimeType: "image/svg+xml", createdAt: now)
+        ]
+        isUploading = true
+        step("attachment")
+        isUploading = false
+        doc.nodes["a"]?.paperlessLinks = [PaperlessLink(documentId: 4, title: "Skript", correspondent: "Uni")]
+        step("document")
+        doc.crossLinks = [CrossLink(id: "l", fromId: "a", toId: "b", label: "folgt aus")]
+        step("connection")
+        let rows = inspector.checkLinkRows
+        doc.nodes["a"]?.note = "Kurz"
+        doc.nodes["a"]?.updatedAt = "2026-12-02T10:00:00.000Z"
+        step("other note")
+        expect(!rows.isEmpty && inspector.checkLinkRows.elementsEqual(rows, by: ===), "a note has built new connection rows")
+        doc.nodes["b"]?.text = "Energieerhaltung"
+        step("text at the other end")
+        window.appearance = NSAppearance(named: .darkAqua)
+        step("dark")
+        selected = "c"
+        step("other node")
+        window.appearance = NSAppearance(named: .aqua)
+        step("light")
+        doc.nodes["c"]?.text = "Fehler $\\frac{1$"
+        step("wrong formula")
+        selected = nil
+        step("nothing")
+        selected = "a"
+        step("back")
+        inspector.removeFromSuperview()
+    }
+
+    // MARK: - Preview of a version
+
+    private func checkPreview() {
+        let now = "2026-12-01T10:00:00.000Z"
+        let old = SyntheticMindmapGenerator.generate(nodeCount: 20).document
+        var today = old
+        let gone = old.nodes[old.rootId]?.childIds.first ?? ""
+        today = MindmapOperations.deleteNode(in: today, nodeId: gone, now: now).document
+        if let last = today.nodes[today.rootId]?.childIds.last { today.nodes[last]?.text = "Anders" }
+        func preview() -> TreePreviewView {
+            let view = TreePreviewView(document: old, comparingWith: today, mode: .history, onBringBack: { _ in })
+            show(view, NSSize(width: 400, height: 640))
+            return view
+        }
+        let view = preview()
+        expect(view.missingCount > 0, "nothing is missing in the preview")
+        for (name, appearance) in [("dark", NSAppearance.Name.darkAqua), ("light", .aqua)] {
+            window.appearance = NSAppearance(named: appearance)
+            let new = preview()
+            compare("preview \(name)", picture(of: view), picture(of: new))
+            new.removeFromSuperview()
+        }
+        view.removeFromSuperview()
+    }
+
+    // MARK: - Sketch
+
+    private func checkSketch() {
+        let line = SketchStroke(id: "s", colorHex: "#ff0000", width: 40, points: [CGPoint(x: 120, y: 78), CGPoint(x: 680, y: 442)])
+        let sheet = SketchSheetController(initialSVG: SketchSVGCodec.encodeSVG(strokes: [line]), onSave: { _, _ in }, onClose: {})
+        let canvas = sheet.checkCanvas
+        canvas.window?.contentView?.layoutSubtreeIfNeeded()
+
+        func isRed(_ x: CGFloat, _ y: CGFloat) -> Bool? {
+            guard let rep = picture(of: canvas) else { return nil }
+            let column = Int(x / SketchSVGCodec.canvasWidth * CGFloat(rep.pixelsWide))
+            let row = Int(y / SketchSVGCodec.canvasHeight * CGFloat(rep.pixelsHigh))
+            return rep.colorAt(x: column, y: row).map { $0.redComponent > 0.5 && $0.greenComponent < 0.5 }
+        }
+        expect(isRed(200, 130) == true && isRed(600, 390) == true, "the sketch does not show its line")
+        expect(isRed(600, 130) == false && isRed(200, 390) == false, "the sketch is upside down")
+
+        func mouse(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) {
+            let point = NSPoint(
+                x: x * canvas.bounds.width / SketchSVGCodec.canvasWidth, y: y * canvas.bounds.height / SketchSVGCodec.canvasHeight
+            )
+            guard let event = NSEvent.mouseEvent(
+                with: type, location: canvas.convert(point, to: nil), modifierFlags: [], timestamp: 0,
+                windowNumber: canvas.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            ) else { return }
+            switch type {
+            case .leftMouseDown: canvas.mouseDown(with: event)
+            case .leftMouseDragged: canvas.mouseDragged(with: event)
+            default: canvas.mouseUp(with: event)
+            }
+        }
+        let empty = picture(of: canvas)
+        mouse(.leftMouseDown, 100, 400)
+        for step in 1...20 { mouse(.leftMouseDragged, 100 + CGFloat(step) * 9, 400 + CGFloat(step % 5) * 8) }
+        let whileDrawing = picture(of: canvas)
+        mouse(.leftMouseUp, 280, 400)
+        expect(sheet.checkStrokes.count == 2, "the new line is missing")
+        compare("sketch finished line", whileDrawing, picture(of: canvas))
+
+        sheet.checkUseEraser()
+        mouse(.leftMouseDown, 500, 60)
+        mouse(.leftMouseUp, 500, 60)
+        expect(sheet.checkStrokes.count == 2, "the eraser has hit a line far away")
+        mouse(.leftMouseDown, 100, 415)
+        mouse(.leftMouseUp, 100, 415)
+        expect(sheet.checkStrokes == [line], "the eraser has missed the line")
+        compare("sketch erased line", picture(of: canvas), empty)
+    }
+}
+#endif

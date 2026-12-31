@@ -944,3 +944,12 @@ final class AttachmentLightboxSheetController: NSWindowController {
         onAction(action)
     }
 }
+
+#if DEBUG
+/// For `PanelSelfCheck`.
+extension SketchSheetController {
+    var checkCanvas: NSView { drawingView }
+    var checkStrokes: [SketchStroke] { drawingView.strokes }
+    func checkUseEraser() { drawingView.tool = .eraser }
+}
+#endif
