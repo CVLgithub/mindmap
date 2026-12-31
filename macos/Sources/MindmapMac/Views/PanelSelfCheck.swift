@@ -24,6 +24,14 @@ final class PanelSelfCheck {
         return check.failures == 0
     }
 
+    /// The real menu with its window. Comes last, because it changes the map on the screen.
+    static func runMenu(of controller: MainWindowController) -> Bool {
+        let check = PanelSelfCheck(directory: FileManager.default.temporaryDirectory)
+        check.checkMenu(of: controller)
+        fputs("[menu-check] \(check.checks) checks, \(check.failures) failures\n", stderr)
+        return check.failures == 0
+    }
+
     private init(directory: URL) {
         self.directory = directory
         window.isReleasedWhenClosed = false
@@ -294,6 +302,37 @@ final class PanelSelfCheck {
         images["b"] = first
         change()
         expect(lightbox.checkImage === first, "the next image has not appeared")
+    }
+
+    // MARK: - Menu
+
+    /// Zoom and positions belong to the canvas (DESIGN.md §6.4).
+    private func checkMenu(of controller: MainWindowController) {
+        let state = controller.state
+        let items = (NSApp.mainMenu?.items ?? []).compactMap { $0.submenu }.flatMap { $0.items }
+        guard let app = NSApp.delegate as? AppDelegate, let node = state.currentDocument.nodes[state.currentDocument.rootId]?.childIds.first,
+              let event = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [.command, .shift], timestamp: 0,
+                windowNumber: controller.window?.windowNumber ?? 0, context: nil, characters: "L", charactersIgnoringModifiers: "L",
+                isARepeat: false, keyCode: 37
+              ) else { return expect(false, "no menu to check") }
+        state.setNodePosition(node, position: CanvasPoint(x: 900, y: 700))
+        expect(state.hasManualPositions, "the node has not moved")
+        for mode in [MainWindowController.DisplayMode.outline, .mindmap] {
+            controller.setDisplayMode(mode)
+            let isCanvas = mode == .mindmap
+            for title in ["Vergrößern", "Verkleinern", "Originalgröße (100 %)", "Einpassen (⇧1)", "Automatisch anordnen"] {
+                let item = items.first { $0.title == title }
+                expect(item.map(app.validateMenuItem) == isCanvas, "\(title) is \(isCanvas ? "not " : "")available in the \(mode)")
+            }
+            expect(items.first { $0.title.hasPrefix("Mindmap / Gliederung") }.map(app.validateMenuItem) == true, "no way out of the \(mode)")
+            let before = state.currentDocument.nodes
+            _ = NSApp.mainMenu?.performKeyEquivalent(with: event)
+            expect(state.hasManualPositions != isCanvas, "⇧⌘L \(isCanvas ? "does nothing" : "works") in the \(mode)")
+            guard !isCanvas else { continue }
+            controller.benchmarkOutlineView.keyDown(with: event)
+            expect(state.currentDocument.nodes == before, "⇧⌘L has changed the map in the outline")
+        }
     }
 }
 #endif

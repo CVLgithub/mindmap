@@ -287,6 +287,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         #selector(AppDelegate.menuDuplicateNode)
     ]
 
+    /// Only for the canvas, the outline has neither zoom nor positions (DESIGN.md §6.4).
+    private static let canvasActions: Set<Selector> = [
+        #selector(AppDelegate.menuZoomIn), #selector(AppDelegate.menuZoomOut), #selector(AppDelegate.menuZoomReset),
+        #selector(AppDelegate.menuFit), #selector(AppDelegate.menuResetLayout)
+    ]
+
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         guard let action = menuItem.action else { return true }
         let sheetOpen = mainWindowController?.hasOpenSheet ?? false
@@ -328,6 +334,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return false
         }
         if Self.requiresMapActions.contains(action) && !state.isMapOpen { return false }
+        if Self.canvasActions.contains(action) && mainWindowController?.isCanvasShown != true { return false }
 
         if Self.requiresSelectionActions.contains(action) {
             guard let selId = state.selectedNodeId, let selNode = state.currentDocument.nodes[selId] else {

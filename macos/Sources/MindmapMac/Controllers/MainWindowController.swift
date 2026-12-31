@@ -966,6 +966,7 @@ final class MainWindowController: NSWindowController,
 
     var hasOpenSheet: Bool { window?.attachedSheet != nil }
     var isInspectorShown: Bool { isInspectorVisible }
+    var isCanvasShown: Bool { displayMode == .mindmap }
     var isSketchOpen: Bool { activeSketchSheet != nil }
     var canUndoActiveContext: Bool {
         if let sketch = activeSketchSheet { return sketch.canUndo }
@@ -2400,7 +2401,7 @@ final class MainWindowController: NSWindowController,
                 allOk = OutlineSelfCheck.leavingNoTraces {
                     [
                         ImageSelfCheck.run(), PanelSelfCheck.run(savingTo: outputDirectory),
-                        OutlineSelfCheck.run(savingTo: outputDirectory)
+                        OutlineSelfCheck.run(savingTo: outputDirectory), PanelSelfCheck.runMenu(of: self)
                     ].allSatisfy { $0 }
                 } && allOk
                 completion(allOk)
