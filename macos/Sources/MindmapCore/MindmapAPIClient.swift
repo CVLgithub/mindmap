@@ -82,7 +82,6 @@ public final class MindmapAPIClient {
     private let session: URLSession
     /// Large maps and images take a while to encode, so this never happens on the main queue.
     private static let encodeQueue = DispatchQueue(label: "de.cvl.mindmap-mac.encode", qos: .userInitiated)
-    private let decoder: JSONDecoder
 
     public init(baseURL: URL, session: URLSession? = nil) {
         self.baseURL = baseURL
@@ -98,7 +97,6 @@ public final class MindmapAPIClient {
             ]
             self.session = URLSession(configuration: config)
         }
-        self.decoder = JSONDecoder()
     }
 
     public convenience init?(baseURLString: String, session: URLSession? = nil) {
@@ -598,7 +596,6 @@ public final class MindmapAPIClient {
         }
 
         let host = baseURL.host ?? baseURL.absoluteString
-        let decoder = self.decoder
 
         let dataTask = session.dataTask(with: request) { data, response, error in
             if let error = error {
@@ -618,7 +615,8 @@ public final class MindmapAPIClient {
             }
 
             do {
-                let decoded = try decoder.decode(T.self, from: responseData)
+                // Answers arrive on several threads at once, and a decoder must not be shared between them.
+                let decoded = try JSONDecoder().decode(T.self, from: responseData)
                 completion(.success(decoded))
             } catch {
                 completion(.failure(.decoding(error.localizedDescription)))

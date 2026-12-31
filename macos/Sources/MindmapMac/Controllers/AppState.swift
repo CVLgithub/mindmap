@@ -55,9 +55,8 @@ final class AppState {
         return store
     }
 
-    private var assetDataCache: [String: Data] = [:]
-    private var assetImageCache: [String: NSImage] = [:]
-    private var inFlightAssetKeys: Set<String> = []
+    /// Of the current session, see `startSession`.
+    private(set) lazy var images = makeImages()
     /// Node IDs currently uploading an image, for "Lädt hoch…" in the inspector (runde-6 kleine Punkte).
     private(set) var uploadingNodeCounts: [String: Int] = [:]
     private(set) var paperlessBaseURLString: String = "https://paperless.pi"
@@ -260,6 +259,8 @@ final class AppState {
     private func startSession() {
         session?.saver.close()
         session = isDemoMode ? nil : ServerSession(address: serverURLString)
+        images.onChange = nil
+        images = makeImages()
         serverMaps = []
         trashItems = []
         hasMapList = false
@@ -1486,38 +1487,23 @@ final class AppState {
 
     // MARK: - Etappe 3: Attachments (Images & Editable SVG Sketches)
 
-    private func assetCacheKey(mapId: String, filename: String) -> String {
-        "\(mapId)/\(filename)"
+    private func makeImages() -> AttachmentImages {
+        let images = session.map { AttachmentImages(client: $0.client, disk: $0.assets) }
+            ?? AttachmentImages { [weak self] mapId, filename in
+                self?.loadedDemoStore?.loadAssetData(mapId: mapId, filename: filename)
+            }
+        images.onChange = { [weak self] in self?.notifyChange() }
+        return images
     }
 
-    func cachedImage(mapId: String, attachment: NodeAttachment) -> NSImage? {
-        let key = assetCacheKey(mapId: mapId, filename: attachment.filename)
-        if let img = assetImageCache[key] { return img }
-
-        if let data = assetDataCache[key] ?? demoStore.loadAssetData(mapId: mapId, filename: attachment.filename) {
-            if let decoded = decodeImage(data: data, attachment: attachment) {
-                assetImageCache[key] = decoded
-                return decoded
-            }
+    /// True as long as this map of this server stays open. For work that ends later.
+    func openMapCheck() -> () -> Bool {
+        let mapId = currentDocument.id
+        let source = images
+        return { [weak self] in
+            guard let self = self else { return false }
+            return self.isMapOpen && self.currentDocument.id == mapId && self.images === source
         }
-
-        if !isDemoMode && !inFlightAssetKeys.contains(key) {
-            inFlightAssetKeys.insert(key)
-            apiClient?.fetchAssetData(mapId: mapId, filename: attachment.filename) { [weak self] result in
-                DispatchQueue.main.async {
-                    guard let self = self else { return }
-                    self.inFlightAssetKeys.remove(key)
-                    if case .success(let data) = result {
-                        self.assetDataCache[key] = data
-                        if let img = self.decodeImage(data: data, attachment: attachment) {
-                            self.assetImageCache[key] = img
-                            self.notifyChange()
-                        }
-                    }
-                }
-            }
-        }
-        return nil
     }
 
     func saveNow() {
@@ -1543,92 +1529,13 @@ final class AppState {
         }
     }
 
-    /// Preloads all image/sketch attachments for export or printing (S6-11).
-    /// Reports how many attachments could not be loaded.
-    func preloadAttachments(for document: MindmapDocument, completion: @escaping (_ missingCount: Int) -> Void) {
-        let mapId = document.id
-        var pending: [NodeAttachment] = []
-        var seen: Set<String> = []
-        for node in document.nodes.values {
-            for att in node.attachments {
-                guard !seen.contains(att.filename) else { continue }
-                seen.insert(att.filename)
-                let key = assetCacheKey(mapId: mapId, filename: att.filename)
-                if assetImageCache[key] != nil { continue }
-                if let data = assetDataCache[key] ?? demoStore.loadAssetData(mapId: mapId, filename: att.filename),
-                   let img = decodeImage(data: data, attachment: att) {
-                    assetImageCache[key] = img
-                    continue
-                }
-                pending.append(att)
-            }
-        }
-        guard !pending.isEmpty else {
-            completion(0)
-            return
-        }
-        if isDemoMode {
-            completion(pending.count)
-            return
-        }
-        guard let client = apiClient else {
-            completion(pending.count)
-            return
-        }
-        var remaining = pending.count
-        var missing = 0
-        for att in pending {
-            let key = assetCacheKey(mapId: mapId, filename: att.filename)
-            client.fetchAssetData(mapId: mapId, filename: att.filename) { [weak self] result in
-                DispatchQueue.main.async {
-                    guard let self = self else { return }
-                    if case .success(let data) = result,
-                       let img = self.decodeImage(data: data, attachment: att) {
-                        self.assetDataCache[key] = data
-                        self.assetImageCache[key] = img
-                    } else {
-                        missing += 1
-                    }
-                    remaining -= 1
-                    if remaining == 0 {
-                        completion(missing)
-                    }
-                }
-            }
-        }
-    }
-
-    func loadSketchSVG(mapId: String, attachment: NodeAttachment, completion: @escaping (String?) -> Void) {
-        let key = assetCacheKey(mapId: mapId, filename: attachment.filename)
-        if let data = assetDataCache[key] ?? demoStore.loadAssetData(mapId: mapId, filename: attachment.filename),
-           let svg = String(data: data, encoding: .utf8) {
-            completion(svg)
-            return
-        }
-        guard !isDemoMode else {
-            completion(nil)
-            return
-        }
-        apiClient?.fetchAssetData(mapId: mapId, filename: attachment.filename) { [weak self] result in
-            DispatchQueue.main.async {
-                if case .success(let data) = result {
-                    self?.assetDataCache[key] = data
-                    completion(String(data: data, encoding: .utf8))
-                } else {
-                    completion(nil)
-                }
-            }
-        }
-    }
-
     func assetBrowserURL(mapId: String, attachment: NodeAttachment) -> URL? {
-        let key = assetCacheKey(mapId: mapId, filename: attachment.filename)
         if !isDemoMode, let base = URL(string: serverURLString),
            let encodedMap = mapId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
            let encodedFile = attachment.filename.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) {
             return base.appendingPathComponent("api/maps/\(encodedMap)/assets/\(encodedFile)")
         }
-        if let data = assetDataCache[key] ?? demoStore.loadAssetData(mapId: mapId, filename: attachment.filename) {
+        if let data = loadedDemoStore?.loadAssetData(mapId: mapId, filename: attachment.filename) {
             let safeName = attachment.filename.replacingOccurrences(of: "/", with: "-")
             let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent(safeName)
             if (try? data.write(to: tempURL, options: .atomic)) != nil {
@@ -1638,23 +1545,9 @@ final class AppState {
         return nil
     }
 
-    private func decodeImage(data: Data, attachment: NodeAttachment) -> NSImage? {
-        // External SVG images (not our editable sketches) cannot be drawn by SketchSVGCodec
-        // and appear as blank white rectangles if passed through NSImage; Lightbox offers "Im Browser öffnen".
-        if attachment.type == .image && attachment.mimeType == "image/svg+xml" {
-            return nil
-        }
-        if attachment.type == .sketch || attachment.mimeType == "image/svg+xml" {
-            if let svg = String(data: data, encoding: .utf8),
-               let rendered = SketchSVGCodec.renderImage(svg: svg) {
-                return rendered
-            }
-        }
-        return NSImage(data: data)
-    }
-
-    func attachImage(to nodeId: String, data: Data, filename: String, mimeType: String, size: NSSize?) {
+    func attachImage(to nodeId: String, _ image: ImageImport.Prepared) {
         let mapId = currentDocument.id
+        let (data, filename, mimeType, size) = (image.data, image.filename, image.mimeType, image.size)
         if isDemoMode {
             let safeExt = (filename as NSString).pathExtension.isEmpty ? "png" : (filename as NSString).pathExtension.lowercased()
             let storedName = "img-\(MindmapIdentifiers.generateId(prefix: "a")).\(safeExt)"
@@ -1669,21 +1562,19 @@ final class AppState {
                 createdAt: MindmapIdentifiers.isoTimestamp()
             )
             demoStore.saveAssetData(mapId: mapId, filename: storedName, data: data)
-            let key = assetCacheKey(mapId: mapId, filename: storedName)
-            assetDataCache[key] = data
-            if let img = NSImage(data: data) { assetImageCache[key] = img }
             let next = MindmapOperations.addAttachment(in: currentDocument, nodeId: nodeId, attachment: att)
             applyDocumentEdit(next)
             postToast(message: "Bild hinzugefügt", actionTitle: nil, action: nil)
             return
         }
 
-        uploadingNodeCounts[nodeId, default: 0] += 1
-        notifyChange()
+        let isStillOpen = openMapCheck()
+        let source = images
+        beginImageUpload(nodeId: nodeId)
         whenOnServer(mapId: mapId) { [weak self] client, problem in
             guard let self = self else { return }
             guard let client = client else {
-                self.finishImageUploadTracking(nodeId: nodeId)
+                self.finishImageUpload(nodeId: nodeId)
                 self.postToast(message: problem ?? "", actionTitle: nil, action: nil)
                 return
             }
@@ -1697,14 +1588,23 @@ final class AppState {
                 alt: filename
             ) { [weak self] result in
                 DispatchQueue.main.async {
-                    self?.finishImageUploadTracking(nodeId: nodeId)
-                    self?.handleUploadedImage(result, data: data, mapId: mapId, nodeId: nodeId)
+                    if case .success(let uploaded) = result {
+                        source.remember(data, mapId: mapId, filename: uploaded.attachment.filename)
+                    }
+                    self?.finishImageUpload(nodeId: nodeId)
+                    self?.handleUploadedImage(result, nodeId: nodeId, isStillOpen: isStillOpen())
                 }
             }
         }
     }
 
-    private func finishImageUploadTracking(nodeId: String) {
+    /// For "Lädt hoch…". Every call needs a `finishImageUpload`.
+    func beginImageUpload(nodeId: String) {
+        uploadingNodeCounts[nodeId, default: 0] += 1
+        notifyChange()
+    }
+
+    func finishImageUpload(nodeId: String) {
         if let count = uploadingNodeCounts[nodeId] {
             if count <= 1 { uploadingNodeCounts.removeValue(forKey: nodeId) } else { uploadingNodeCounts[nodeId] = count - 1 }
         }
@@ -1713,17 +1613,13 @@ final class AppState {
 
     private func handleUploadedImage(
         _ result: Result<AssetUploadResult, MindmapAPIError>,
-        data: Data,
-        mapId: String,
-        nodeId: String
+        nodeId: String,
+        isStillOpen: Bool
     ) {
         switch result {
         case .success(let uploaded):
-            let key = assetCacheKey(mapId: mapId, filename: uploaded.attachment.filename)
-            assetDataCache[key] = data
-            if let img = NSImage(data: data) { assetImageCache[key] = img }
             // Every map has a "root" node: never attach to a map opened during the upload.
-            guard currentDocument.id == mapId else {
+            guard isStillOpen else {
                 postToast(message: "Hochgeladen, aber nicht angehängt: Die Mindmap wurde gewechselt.", actionTitle: nil, action: nil)
                 return
             }
@@ -1744,11 +1640,11 @@ final class AppState {
     ) {
         let mapId = currentDocument.id
         let data = Data(svg.utf8)
+        let isStillOpen = openMapCheck()
+        let source = images
         let attach: (NodeAttachment) -> Void = { [weak self] attachment in
-            guard let self = self, self.currentDocument.id == mapId else { return }
-            let key = self.assetCacheKey(mapId: mapId, filename: attachment.filename)
-            self.assetDataCache[key] = data
-            self.assetImageCache[key] = SketchSVGCodec.renderImage(svg: svg)
+            source.remember(data, mapId: mapId, filename: attachment.filename)
+            guard let self = self, isStillOpen() else { return }
             let doc = self.currentDocument
             self.applyDocumentEdit(existing.map {
                 MindmapOperations.replaceAttachment(in: doc, nodeId: nodeId, attachmentId: $0.id, with: attachment)

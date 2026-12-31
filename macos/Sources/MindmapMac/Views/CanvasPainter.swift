@@ -568,22 +568,14 @@ struct CanvasPainter {
         ctx.addPath(path)
         ctx.setFillColor(theme.surfaceSubtle.cg)
         ctx.fillPath()
-        if let image = imageProvider?(document.id, attachment) {
-            ctx.saveGState()
-            ctx.addPath(path)
-            ctx.clip()
-            let pixels = rect.width * hypot(ctx.userSpaceToDeviceSpaceTransform.a, ctx.userSpaceToDeviceSpaceTransform.b)
-            if !isExport, let small = caches.thumbnail(of: image, pixelWidth: pixels) {
-                // Images are drawn from the bottom up, the canvas runs from the top down
-                ctx.translateBy(x: rect.minX, y: rect.maxY)
-                ctx.scaleBy(x: 1, y: -1)
-                ctx.draw(small, in: CGRect(origin: .zero, size: rect.size))
-            } else {
-                image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1.0, respectFlipped: true, hints: nil)
-            }
-            ctx.restoreGState()
-        } else {
-            caches.nodesWithoutImage.insert(nodeId)
+        ctx.saveGState()
+        ctx.addPath(path)
+        ctx.clip()
+        let isDrawn = isExport
+            ? drawOriginal(of: attachment, in: rect)
+            : drawSmallCopy(of: attachment, nodeId: nodeId, in: rect)
+        ctx.restoreGState()
+        if !isDrawn {
             caches.label(attachment.type == .sketch ? "Skizze" : "Bild", style: .placeholder, color: theme.textSecondary)
                 .draw(centeredIn: rect)
         }
@@ -591,6 +583,28 @@ struct CanvasPainter {
         ctx.setStrokeColor(theme.borderSubtle.cg)
         ctx.setLineWidth(1.0)
         ctx.strokePath()
+    }
+
+    private func drawOriginal(of attachment: NodeAttachment, in rect: CGRect) -> Bool {
+        guard let image = imageProvider?(document.id, attachment) else { return false }
+        image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1.0, respectFlipped: true, hints: nil)
+        return true
+    }
+
+    private func drawSmallCopy(of attachment: NodeAttachment, nodeId: String, in rect: CGRect) -> Bool {
+        let transform = ctx.userSpaceToDeviceSpaceTransform
+        let copy = caches.thumbnail(
+            key: "\(document.id)/\(attachment.filename)",
+            pixelWidth: rect.width * hypot(transform.a, transform.b),
+            image: { imageProvider?(document.id, attachment) }
+        )
+        if !copy.isFinal { caches.nodesWithoutImage.insert(nodeId) }
+        guard let image = copy.image else { return false }
+        // Images are drawn from the bottom up, the canvas runs from the top down
+        ctx.translateBy(x: rect.minX, y: rect.maxY)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.draw(image, in: CGRect(origin: .zero, size: rect.size))
+        return true
     }
 
     /// Collapse badge ("+N") with 10 pt branch stub outside the node box (DESIGN.md §4.6)

@@ -73,6 +73,8 @@ final class MainWindowController: NSWindowController,
     /// The canvas is hidden behind the outline and has not seen the last changes.
     private var isCanvasOutdated = false
     private var topbarContent: TopbarContent?
+    /// Where the images on the canvas came from.
+    private var imageSource: AttachmentImages?
     private var checkTimer: Timer?
     private var isInFullScreen = false
     private var displayMode: DisplayMode = .mindmap
@@ -168,7 +170,7 @@ final class MainWindowController: NSWindowController,
 
         canvasView.delegate = self
         canvasView.assetImageProvider = { [weak self] mapId, att in
-            self?.state.cachedImage(mapId: mapId, attachment: att)
+            self?.state.images.image(mapId: mapId, attachment: att)
         }
         canvasView.translatesAutoresizingMaskIntoConstraints = false
 
@@ -688,6 +690,10 @@ final class MainWindowController: NSWindowController,
 
     private func updateCanvas() {
         isCanvasOutdated = false
+        if imageSource !== state.images {
+            imageSource = state.images
+            canvasView.forgetImages()
+        }
         canvasView.update(document: state.currentDocument, selectedNodeId: state.selectedNodeId)
     }
 
@@ -1005,16 +1011,8 @@ final class MainWindowController: NSWindowController,
         }
 
         // 2. Image in clipboard
-        if let png = pb.data(forType: .png), !png.isEmpty {
-            let imgSize = NSImage(data: png)?.size
-            state.attachImage(to: target, data: png, filename: "zwischenablage.png", mimeType: "image/png", size: imgSize)
-            return
-        }
-        if let tiff = pb.data(forType: .tiff),
-           let rep = NSBitmapImageRep(data: tiff),
-           let png = rep.representation(using: .png, properties: [:]) {
-            let imgSize = NSImage(data: png)?.size
-            state.attachImage(to: target, data: png, filename: "zwischenablage.png", mimeType: "image/png", size: imgSize)
+        if let image = ImageImport.Clipboard(pb) {
+            attachImage(image, to: target)
             return
         }
 
@@ -1266,64 +1264,37 @@ final class MainWindowController: NSWindowController,
         panel.allowedFileTypes = ["png", "jpg", "jpeg", "webp", "gif", "heic", "heif", "svg"]
         panel.beginSheetModal(for: win) { [weak self] response in
             guard let self = self, response == .OK else { return }
-            var unreadableCount = 0
-            for url in panel.urls {
-                guard let rawData = try? Data(contentsOf: url), !rawData.isEmpty else {
-                    unreadableCount += 1
-                    continue
-                }
-                let ext = url.pathExtension.lowercased()
-                if ext == "svg" {
-                    self.state.attachImage(
-                        to: nodeId,
-                        data: rawData,
-                        filename: url.lastPathComponent,
-                        mimeType: "image/svg+xml",
-                        size: nil
-                    )
-                    continue
-                }
-                guard let image = NSImage(data: rawData), image.size.width > 0, image.size.height > 0 else {
-                    unreadableCount += 1
-                    continue
-                }
-                if ext == "heic" || ext == "heif" {
-                    guard let tiff = image.tiffRepresentation,
-                          let rep = NSBitmapImageRep(data: tiff),
-                          let jpegData = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.88]) else {
-                        unreadableCount += 1
-                        continue
+            let urls = panel.urls
+            self.attachImages(to: nodeId, count: urls.count) { ImageImport.read(urls[$0]) }
+        }
+    }
+
+    private func attachImage(_ clipboard: ImageImport.Clipboard, to nodeId: String) {
+        attachImages(to: nodeId, count: 1) { _ in ImageImport.read(clipboard) }
+    }
+
+    /// Reads and converts one image after the other in the background. `read` runs there.
+    private func attachImages(to nodeId: String, count: Int, read: @escaping (Int) -> ImageImport.Prepared?) {
+        let isStillOpen = state.openMapCheck()
+        var unreadableCount = 0
+        state.beginImageUpload(nodeId: nodeId)
+        for index in 0..<count {
+            ImageImport.queue.async {
+                let image = read(index)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self = self else { return }
+                    if image == nil { unreadableCount += 1 }
+                    if let image = image, isStillOpen() { self.state.attachImage(to: nodeId, image) }
+                    guard index == count - 1 else { return }
+                    self.state.finishImageUpload(nodeId: nodeId)
+                    if !isStillOpen() {
+                        self.toastView.show(message: "Nicht angehängt: Die Mindmap wurde gewechselt.")
+                    } else if unreadableCount > 0 {
+                        self.toastView.show(message: unreadableCount == 1
+                            ? "Bild konnte nicht gelesen werden."
+                            : "\(unreadableCount) Bilder konnten nicht gelesen werden.")
                     }
-                    let baseName = url.deletingPathExtension().lastPathComponent
-                    self.state.attachImage(
-                        to: nodeId,
-                        data: jpegData,
-                        filename: "\(baseName).jpg",
-                        mimeType: "image/jpeg",
-                        size: image.size
-                    )
-                } else {
-                    let mime: String
-                    switch ext {
-                    case "jpg", "jpeg": mime = "image/jpeg"
-                    case "webp": mime = "image/webp"
-                    case "gif": mime = "image/gif"
-                    default: mime = "image/png"
-                    }
-                    self.state.attachImage(
-                        to: nodeId,
-                        data: rawData,
-                        filename: url.lastPathComponent,
-                        mimeType: mime,
-                        size: image.size
-                    )
                 }
-            }
-            if unreadableCount > 0 {
-                let msg = unreadableCount == 1
-                    ? "Bild konnte nicht gelesen werden."
-                    : "\(unreadableCount) Bilder konnten nicht gelesen werden."
-                self.toastView.show(message: msg)
             }
         }
     }
@@ -1338,16 +1309,8 @@ final class MainWindowController: NSWindowController,
         commitPendingEdits()
         guard let target = state.selectedNodeId ?? Optional(state.currentDocument.rootId) else { return }
         let pb = NSPasteboard.general
-        if let png = pb.data(forType: .png), !png.isEmpty {
-            let imgSize = NSImage(data: png)?.size
-            state.attachImage(to: target, data: png, filename: "zwischenablage.png", mimeType: "image/png", size: imgSize)
-            return
-        }
-        if let tiff = pb.data(forType: .tiff),
-           let rep = NSBitmapImageRep(data: tiff),
-           let png = rep.representation(using: .png, properties: [:]) {
-            let imgSize = NSImage(data: png)?.size
-            state.attachImage(to: target, data: png, filename: "zwischenablage.png", mimeType: "image/png", size: imgSize)
+        if let image = ImageImport.Clipboard(pb) {
+            attachImage(image, to: target)
             return
         }
         toastView.show(message: "Kein Bild in der Zwischenablage gefunden.")
@@ -1368,7 +1331,7 @@ final class MainWindowController: NSWindowController,
         }
 
         if let existing = existing {
-            state.loadSketchSVG(mapId: state.currentDocument.id, attachment: existing) { [weak self] svg in
+            state.images.loadSketch(mapId: state.currentDocument.id, attachment: existing) { [weak self] svg in
                 // An empty editor would overwrite the stored sketch on save.
                 guard let svg = svg else {
                     self?.toastView.show(message: "Skizze konnte nicht geladen werden.")
@@ -1387,14 +1350,13 @@ final class MainWindowController: NSWindowController,
         let nodeAttachments = state.currentDocument.nodes[nodeId]?.attachments ?? [attachment]
         let list = nodeAttachments.isEmpty ? [attachment] : nodeAttachments
         let startIdx = list.firstIndex(where: { $0.id == attachment.id }) ?? 0
+        let images = state.images
 
         let sheet = AttachmentLightboxSheetController(
             attachments: list,
             initialIndex: startIdx,
             hostSize: win.frame.size,
-            imageProvider: { [weak self] att in
-                self?.state.cachedImage(mapId: mapId, attachment: att)
-            },
+            imageProvider: { images.image(mapId: mapId, attachment: $0) },
             browserURLProvider: { [weak self] att in
                 self?.state.assetBrowserURL(mapId: mapId, attachment: att)
             }
@@ -1531,13 +1493,13 @@ final class MainWindowController: NSWindowController,
         commitPendingEdits()
         guard window != nil, state.isMapOpen else { return }
         let doc = state.currentDocument
-        state.preloadAttachments(for: doc) { [weak self] missing in
+        state.images.loadAll(of: doc) { [weak self] images, missing in
             guard let self = self, let win = self.window else { return }
             if missing > 0 {
                 let suffix = missing == 1 ? "1 Bild fehlt" : "\(missing) Bilder fehlen"
                 self.toastView.show(message: "Druckvorschau vorbereitet (\(suffix))")
             }
-            let exportView = self.currentCanvas.makeExportCanvasView()
+            let exportView = self.currentCanvas.makeExportCanvasView(images: images)
             let printInfo = (NSPrintInfo.shared.copy() as? NSPrintInfo) ?? NSPrintInfo()
             printInfo.orientation = .landscape
             printInfo.horizontalPagination = .fit
@@ -1617,9 +1579,9 @@ final class MainWindowController: NSWindowController,
         panel.nameFieldStringValue = ImportExport.fileName(for: doc.title, extension: "png")
         panel.beginSheetModal(for: win) { [weak self] response in
             guard let self = self, response == .OK, let url = panel.url else { return }
-            self.state.preloadAttachments(for: doc) { [weak self] missing in
+            self.state.images.loadAll(of: doc) { [weak self] images, missing in
                 guard let self = self else { return }
-                guard let data = self.currentCanvas.renderExportPNGData(scale: 2.0) else {
+                guard let data = self.currentCanvas.renderExportPNGData(scale: 2.0, images: images) else {
                     self.toastView.show(message: "PNG-Export fehlgeschlagen")
                     return
                 }
@@ -1643,9 +1605,9 @@ final class MainWindowController: NSWindowController,
         panel.nameFieldStringValue = ImportExport.fileName(for: doc.title, extension: "pdf")
         panel.beginSheetModal(for: win) { [weak self] response in
             guard let self = self, response == .OK, let url = panel.url else { return }
-            self.state.preloadAttachments(for: doc) { [weak self] missing in
+            self.state.images.loadAll(of: doc) { [weak self] images, missing in
                 guard let self = self else { return }
-                let pdfData = self.currentCanvas.renderExportPDFData()
+                let pdfData = self.currentCanvas.renderExportPDFData(images: images)
                 do {
                     try pdfData.write(to: url, options: .atomic)
                     self.showExportToast("PDF exportiert", url: url, missingImages: missing)
@@ -1974,10 +1936,7 @@ final class MainWindowController: NSWindowController,
     func canvasDidClickPaperlessLink(_ link: PaperlessLink) {
         openPaperlessLink(link)
     }
-    func canvasDidPasteImage(nodeId: String, data: Data) {
-        let imgSize = NSImage(data: data)?.size
-        state.attachImage(to: nodeId, data: data, filename: "zwischenablage.png", mimeType: "image/png", size: imgSize)
-    }
+    func canvasDidPasteImage(nodeId: String, data: Data) { attachImage(.png(data), to: nodeId) }
     func canvasDidRequestCopy() { copySelectedNode() }
     func canvasDidRequestCut() { cutSelectedNode() }
     func canvasDidRequestPaste() { pasteIntoSelectedNode() }

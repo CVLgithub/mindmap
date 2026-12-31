@@ -166,6 +166,12 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         }
     }
 
+    /// The images now come from another server.
+    func forgetImages() {
+        caches.removeImages()
+        redraw()
+    }
+
     /// Redraws everything, including the views that lie on top during a drag.
     private func redraw() {
         needsDisplay = true
@@ -1551,8 +1557,8 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
 
     // MARK: - Etappe 5: Full-Canvas PNG (2x) & PDF Export
 
-    func renderExportPNGData(scale: CGFloat = 2.0) -> Data? {
-        let offscreen = makeExportCanvasView()
+    func renderExportPNGData(scale: CGFloat = 2.0, images: [String: NSImage]) -> Data? {
+        let offscreen = makeExportCanvasView(images: images)
         let pixelW = max(1, Int((offscreen.bounds.width * scale).rounded()))
         let pixelH = max(1, Int((offscreen.bounds.height * scale).rounded()))
         guard let rep = NSBitmapImageRep(
@@ -1587,8 +1593,8 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         return rep.representation(using: .png, properties: [:])
     }
 
-    func renderExportPDFData() -> Data {
-        let offscreen = makeExportCanvasView()
+    func renderExportPDFData(images: [String: NSImage]) -> Data {
+        let offscreen = makeExportCanvasView(images: images)
         let prevAppearance = NSAppearance.current
         NSAppearance.current = offscreen.appearance
         let data = offscreen.dataWithPDF(inside: offscreen.bounds)
@@ -1597,7 +1603,8 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     }
 
     /// Always light, without dot grid, with all collapsed branches expanded (S6-11).
-    func makeExportCanvasView() -> MindmapCanvasView {
+    /// `images` as `AttachmentImages.loadAll` hands them over.
+    func makeExportCanvasView(images: [String: NSImage]) -> MindmapCanvasView {
         var expanded = document
         var didExpand = false
         for (id, var node) in expanded.nodes where node.collapsed {
@@ -1617,7 +1624,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         let exportView = MindmapCanvasView(frame: NSRect(x: 0, y: 0, width: width, height: height))
         exportView.appearance = NSAppearance(named: .aqua)
         exportView.isExportMode = true
-        exportView.assetImageProvider = assetImageProvider
+        exportView.assetImageProvider = { images["\($0)/\($1.filename)"] }
         exportView.document = expanded
         exportView.scene = CanvasScene(document: expanded)
         exportView.selectedNodeId = nil

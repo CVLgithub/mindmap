@@ -9,8 +9,8 @@ final class CanvasCaches {
     private var texts: [String: NodeText] = [:]
     private var labels: [CanvasLabel.Key: CanvasLabel] = [:]
     private var dots: DotTile?
-    private let thumbnails: NSCache<NSImage, Thumbnail> = {
-        let cache = NSCache<NSImage, Thumbnail>()
+    private let thumbnails: NSCache<NSString, Thumbnail> = {
+        let cache = NSCache<NSString, Thumbnail>()
         cache.totalCostLimit = 64 * 1024 * 1024
         return cache
     }()
@@ -21,6 +21,12 @@ final class CanvasCaches {
     func removeTexts() {
         texts.removeAll()
         labels.removeAll()
+        nodesWithoutImage.removeAll()
+    }
+
+    /// For another server.
+    func removeImages() {
+        thumbnails.removeAllObjects()
         nodesWithoutImage.removeAll()
     }
 
@@ -70,30 +76,27 @@ final class CanvasCaches {
     }
 
     /// A small copy of an attached image. Scaling a photo of many megapixels in every frame is slow.
-    func thumbnail(of image: NSImage, pixelWidth: CGFloat) -> CGImage? {
-        let entry: Thumbnail
-        if let known = thumbnails.object(forKey: image) {
-            entry = known
-        } else {
-            entry = Thumbnail()
-            thumbnails.setObject(entry, forKey: image, cost: 288 * 148 * 4)
-        }
-        if pixelWidth <= 288 {
-            if entry.small == nil { entry.small = Thumbnail.render(image, width: 288, height: 148) }
-            return entry.small
-        }
+    /// `image` is only asked for a size that is not there yet. While it has nothing, the other size has to do
+    /// and `isFinal` is false.
+    func thumbnail(key: String, pixelWidth: CGFloat, image: () -> NSImage?) -> (image: CGImage?, isFinal: Bool) {
+        let entry = thumbnails.object(forKey: key as NSString) ?? Thumbnail()
         // Zoomed in: enough for 300 % on a Retina display
-        if entry.large == nil {
-            entry.large = Thumbnail.render(image, width: 864, height: 444)
-            thumbnails.setObject(entry, forKey: image, cost: 864 * 444 * 4 + 288 * 148 * 4)
-        }
-        return entry.large
+        let isLarge = pixelWidth > 288
+        if let known = isLarge ? entry.large : entry.small { return (known, true) }
+        guard let source = image() else { return (entry.small ?? entry.large, false) }
+        let made = isLarge
+            ? Thumbnail.render(source, width: 864, height: 444)
+            : Thumbnail.render(source, width: 288, height: 148)
+        if isLarge { entry.large = made } else { entry.small = made }
+        thumbnails.setObject(entry, forKey: key as NSString, cost: entry.cost)
+        return (made, true)
     }
 }
 
 private final class Thumbnail {
     var small: CGImage?
     var large: CGImage?
+    var cost: Int { [small, large].compactMap { $0 }.reduce(0) { $0 + $1.bytesPerRow * $1.height } }
 
     static func render(_ image: NSImage, width: Int, height: Int) -> CGImage? {
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),

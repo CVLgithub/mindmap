@@ -8,6 +8,8 @@ final class ServerSession {
     let client: MindmapAPIClient
     let saver: MapSaver
     let cache: MapCache
+    /// Nil in benchmarks.
+    let assets: AssetCache?
     /// For settings that belong to this server.
     var key: String { return LocalStorage.folderName(server: address) }
 
@@ -17,6 +19,7 @@ final class ServerSession {
         self.address = address
         self.client = client
         cache = MapCache(server: address)
+        assets = AssetCache(server: address)
         let drafts = DraftCache(server: address)
         drafts.adoptDraftsWithoutServer()
         saver = MapSaver(transport: ClientTransport(client: client), store: drafts)
@@ -28,6 +31,7 @@ final class ServerSession {
         self.client = client
         self.saver = saver
         self.cache = cache
+        assets = nil
     }
 }
 
