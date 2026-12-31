@@ -2400,8 +2400,10 @@ final class MainWindowController: NSWindowController,
             Timer.scheduledTimer(withTimeInterval: 0.01, repeats: false) { _ in
                 allOk = OutlineSelfCheck.leavingNoTraces {
                     [
-                        ImageSelfCheck.run(), PanelSelfCheck.run(savingTo: outputDirectory),
-                        OutlineSelfCheck.run(savingTo: outputDirectory), PanelSelfCheck.runMenu(of: self)
+                        SelfCheckWatchdog.watch("image-check", seconds: 150) { ImageSelfCheck.run() },
+                        SelfCheckWatchdog.watch("panel-check", seconds: 90) { PanelSelfCheck.run(savingTo: outputDirectory) },
+                        SelfCheckWatchdog.watch("outline-check", seconds: 150) { OutlineSelfCheck.run(savingTo: outputDirectory) },
+                        SelfCheckWatchdog.watch("menu-check", seconds: 30) { PanelSelfCheck.runMenu(of: self) }
                     ].allSatisfy { $0 }
                 } && allOk
                 completion(allOk)

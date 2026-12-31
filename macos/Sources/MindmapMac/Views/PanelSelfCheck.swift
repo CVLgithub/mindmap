@@ -316,20 +316,26 @@ final class PanelSelfCheck {
                 windowNumber: controller.window?.windowNumber ?? 0, context: nil, characters: "L", charactersIgnoringModifiers: "L",
                 isARepeat: false, keyCode: 37
               ) else { return expect(false, "no menu to check") }
+        func log(_ step: String) { fputs("[menu-check] \(step)\n", stderr) }
+        log("move a node")
         state.setNodePosition(node, position: CanvasPoint(x: 900, y: 700))
         expect(state.hasManualPositions, "the node has not moved")
         for mode in [MainWindowController.DisplayMode.outline, .mindmap] {
+            log("show the \(mode)")
             controller.setDisplayMode(mode)
             let isCanvas = mode == .mindmap
+            log("menu items")
             for title in ["Vergrößern", "Verkleinern", "Originalgröße (100 %)", "Einpassen (⇧1)", "Automatisch anordnen"] {
                 let item = items.first { $0.title == title }
                 expect(item.map(app.validateMenuItem) == isCanvas, "\(title) is \(isCanvas ? "not " : "")available in the \(mode)")
             }
             expect(items.first { $0.title.hasPrefix("Mindmap / Gliederung") }.map(app.validateMenuItem) == true, "no way out of the \(mode)")
             let before = state.currentDocument.nodes
+            log("⇧⌘L in the menu")
             _ = NSApp.mainMenu?.performKeyEquivalent(with: event)
             expect(state.hasManualPositions != isCanvas, "⇧⌘L \(isCanvas ? "does nothing" : "works") in the \(mode)")
             guard !isCanvas else { continue }
+            log("⇧⌘L in the outline")
             controller.benchmarkOutlineView.keyDown(with: event)
             expect(state.currentDocument.nodes == before, "⇧⌘L has changed the map in the outline")
         }
