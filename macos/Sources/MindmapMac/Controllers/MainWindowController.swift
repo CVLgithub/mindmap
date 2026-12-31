@@ -755,7 +755,7 @@ final class MainWindowController: NSWindowController,
         sidebarView.showTrash()
     }
 
-    /// Rebuilding all outline rows is expensive, so a hidden outline is only refreshed once it is shown.
+    /// A hidden outline is only refreshed once it is shown.
     private func updateOutlineIfVisible() {
         guard displayMode == .outline else { return }
         outlineView.update(document: state.currentDocument, selectedNodeId: state.selectedNodeId, insets: visibleCanvasInsets())

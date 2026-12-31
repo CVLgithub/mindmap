@@ -146,7 +146,12 @@ final class OutlineView: NSView {
         if edit?.nodeId != nodeId { commitActiveEdit() }
         if selectedNodeId != nodeId { delegate?.outlineDidSelectNode(nodeId) }
         scrollToRow(nodeId: nodeId)
-        guard edit == nil, model.index(of: nodeId) != nil, let node = document.nodes[nodeId] else { return }
+        guard edit == nil else { return }
+        guard model.index(of: nodeId) != nil, let node = document.nodes[nodeId] else {
+            // Hidden below a collapsed node. The keyboard must not stay nowhere.
+            window?.makeFirstResponder(self)
+            return
+        }
 
         edit = (nodeId, node.text)
         editBox.stringValue = initialEvent != nil ? "" : node.text
@@ -691,7 +696,7 @@ private final class OutlineRowView: NSView {
         let node: MindmapNode
         let row: OutlineModel.Row
         let isRoot: Bool
-        var isSelected: Bool
+        let isSelected: Bool
     }
 
     private weak var owner: OutlineView?
