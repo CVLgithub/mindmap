@@ -70,6 +70,9 @@ final class MainWindowController: NSWindowController,
     private var lastAnnouncedSaveStatus: MapSaveStatus?
     /// Every map that comes on screen is fitted once.
     private var fittedMapId: String?
+    /// The canvas is hidden behind the outline and has not seen the last changes.
+    private var isCanvasOutdated = false
+    private var topbarContent: TopbarContent?
     private var checkTimer: Timer?
     private var isInFullScreen = false
     private var displayMode: DisplayMode = .mindmap
@@ -152,7 +155,6 @@ final class MainWindowController: NSWindowController,
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             self.canvasView.applyInitialView(insets: self.visibleCanvasInsets())
-            self.updateTopbarBackdropCapsules()
         }
     }
 
@@ -589,20 +591,15 @@ final class MainWindowController: NSWindowController,
         let selId = state.selectedNodeId
         let selNode = selId.flatMap { doc.nodes[$0] }
 
-        canvasView.update(document: doc, selectedNodeId: selId)
+        // Another map is taken over at once, because it ends whatever was being done in the old one.
+        if displayMode == .mindmap || canvasView.document.id != doc.id {
+            updateCanvas()
+        } else {
+            isCanvasOutdated = true
+        }
         updateOutlineIfVisible()
-        sidebarView.update(
-            maps: state.mapSummaries,
-            openedMapIds: state.openedMapIds,
-            mapsState: state.hasMapList ? .loaded : (state.listProblem == nil && state.hasValidAddress ? .loading : .failed),
-            unavailableIds: state.unavailableMapIds,
-            trash: state.trashItems,
-            trashState: state.trashProblem == nil ? .loaded : .failed,
-            selectedMapId: state.openingMapId ?? doc.id,
-            modeLabel: state.modeDisplayLabel
-        )
-        let isUploading = selId.map { (state.uploadingNodeCounts[$0] ?? 0) > 0 } ?? false
-        inspectorView.update(document: doc, selectedNodeId: selId, isUploadingImage: isUploading)
+        updateSidebarIfVisible()
+        updateInspectorIfVisible()
         bottomToolbar.update(
             zoom: canvasView.zoomScale,
             selectedNode: selNode,
@@ -610,12 +607,8 @@ final class MainWindowController: NSWindowController,
             hasManualPositions: state.hasManualPositions
         )
 
-        if window?.firstResponder !== mapTitleField.currentEditor() {
+        if window?.firstResponder !== mapTitleField.currentEditor(), mapTitleField.stringValue != doc.title {
             mapTitleField.stringValue = doc.title
-        }
-        if let font = mapTitleField.font {
-            let width = (doc.title as NSString).size(withAttributes: [.font: font]).width
-            mapTitleWidthConstraint?.constant = ceil(width) + 8
         }
         saveStatusView.update(status: state.saveStatus)
         updateNotice()
@@ -658,10 +651,71 @@ final class MainWindowController: NSWindowController,
         case .dark: themeButton.setIcon(.moon)
         }
 
-        window?.title = doc.title
+        if window?.title != doc.title { window?.title = doc.title }
+        updateTopbarIfNeeded()
+    }
+
+    /// What decides about the widths in the bar at the top.
+    private struct TopbarContent: Equatable {
+        let title: String
+        let isMapOpen: Bool
+        let isSidebarVisible: Bool
+        let statusWidth: CGFloat
+        let windowWidth: CGFloat
+    }
+
+    /// Lays out the whole window twice, so it must not happen on every click and every arrow key.
+    private func updateTopbarIfNeeded() {
+        let content = TopbarContent(
+            title: state.currentDocument.title,
+            isMapOpen: state.isMapOpen,
+            isSidebarVisible: state.isSidebarVisible,
+            statusWidth: saveStatusView.textWidth,
+            windowWidth: window?.contentView?.bounds.width ?? 0
+        )
+        guard content != topbarContent else { return }
+        if content.title != topbarContent?.title, let font = mapTitleField.font {
+            let width = (content.title as NSString).size(withAttributes: [.font: font]).width
+            mapTitleWidthConstraint?.constant = ceil(width) + 8
+        }
+        topbarContent = content
         DispatchQueue.main.async { [weak self] in
             self?.updateTopbarBackdropCapsules()
         }
+    }
+
+    // Views that are hidden are not updated. Whoever shows one has to update it first.
+
+    private func updateCanvas() {
+        isCanvasOutdated = false
+        canvasView.update(document: state.currentDocument, selectedNodeId: state.selectedNodeId)
+    }
+
+    /// For everything that uses the canvas while the outline may be on screen.
+    private var currentCanvas: MindmapCanvasView {
+        if isCanvasOutdated { updateCanvas() }
+        return canvasView
+    }
+
+    private func updateSidebarIfVisible() {
+        guard state.isSidebarVisible else { return }
+        sidebarView.update(
+            maps: state.mapSummaries,
+            openedMapIds: state.openedMapIds,
+            mapsState: state.hasMapList ? .loaded : (state.listProblem == nil && state.hasValidAddress ? .loading : .failed),
+            unavailableIds: state.unavailableMapIds,
+            trash: state.trashItems,
+            trashState: state.trashProblem == nil ? .loaded : .failed,
+            selectedMapId: state.openingMapId ?? state.currentDocument.id,
+            modeLabel: state.modeDisplayLabel
+        )
+    }
+
+    private func updateInspectorIfVisible() {
+        guard isInspectorVisible else { return }
+        let selected = state.selectedNodeId
+        let isUploading = selected.map { (state.uploadingNodeCounts[$0] ?? 0) > 0 } ?? false
+        inspectorView.update(document: state.currentDocument, selectedNodeId: selected, isUploadingImage: isUploading)
     }
 
     private func updatePlaceholder() {
@@ -1150,6 +1204,7 @@ final class MainWindowController: NSWindowController,
 
     @objc func toggleSidebar() {
         state.isSidebarVisible.toggle()
+        updateSidebarIfVisible()
         sidebarView.isHidden = !state.isSidebarVisible
         sidebarToggleButton.isActive = state.isSidebarVisible
         updateWindowButtonPlacement()
@@ -1161,6 +1216,7 @@ final class MainWindowController: NSWindowController,
     @objc func toggleInspector() {
         isInspectorVisible.toggle()
         UserDefaults.standard.set(isInspectorVisible, forKey: WindowKeys.inspectorVisible)
+        updateInspectorIfVisible()
         inspectorView.isHidden = !isInspectorVisible
         inspectorToggleButton.isActive = isInspectorVisible
         updateOutlineIfVisible()
@@ -1179,7 +1235,7 @@ final class MainWindowController: NSWindowController,
     @objc func resetZoomCanvas() { canvasView.resetZoom() }
 
     @objc func fitCanvasToVisibleArea() {
-        canvasView.fitToBounds(insets: visibleCanvasInsets())
+        currentCanvas.fitToBounds(insets: visibleCanvasInsets())
     }
 
     @objc func resetLayoutToAuto() {
@@ -1389,6 +1445,7 @@ final class MainWindowController: NSWindowController,
     @objc func openGlobalSearch() {
         commitPendingEdits()
         guard let win = window, activeGlobalSearchSheet == nil else { return }
+        state.refreshMapSummaries()
         let sheet = GlobalSearchSheetController(state: state) { [weak self] hit in
             self?.activeGlobalSearchSheet = nil
             guard let self = self, let hit = hit else { return }
@@ -1480,7 +1537,7 @@ final class MainWindowController: NSWindowController,
                 let suffix = missing == 1 ? "1 Bild fehlt" : "\(missing) Bilder fehlen"
                 self.toastView.show(message: "Druckvorschau vorbereitet (\(suffix))")
             }
-            let exportView = self.canvasView.makeExportCanvasView()
+            let exportView = self.currentCanvas.makeExportCanvasView()
             let printInfo = (NSPrintInfo.shared.copy() as? NSPrintInfo) ?? NSPrintInfo()
             printInfo.orientation = .landscape
             printInfo.horizontalPagination = .fit
@@ -1562,7 +1619,7 @@ final class MainWindowController: NSWindowController,
             guard let self = self, response == .OK, let url = panel.url else { return }
             self.state.preloadAttachments(for: doc) { [weak self] missing in
                 guard let self = self else { return }
-                guard let data = self.canvasView.renderExportPNGData(scale: 2.0) else {
+                guard let data = self.currentCanvas.renderExportPNGData(scale: 2.0) else {
                     self.toastView.show(message: "PNG-Export fehlgeschlagen")
                     return
                 }
@@ -1588,7 +1645,7 @@ final class MainWindowController: NSWindowController,
             guard let self = self, response == .OK, let url = panel.url else { return }
             self.state.preloadAttachments(for: doc) { [weak self] missing in
                 guard let self = self else { return }
-                let pdfData = self.canvasView.renderExportPDFData()
+                let pdfData = self.currentCanvas.renderExportPDFData()
                 do {
                     try pdfData.write(to: url, options: .atomic)
                     self.showExportToast("PDF exportiert", url: url, missingImages: missing)

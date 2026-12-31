@@ -46,7 +46,14 @@ final class AppState {
         static let openedMaps = "de.cvl.mindmap-mac.openedMaps"
     }
 
-    private let demoStore = DemoStore()
+    /// The example maps take a moment to build, and with a server nobody needs them.
+    private var loadedDemoStore: DemoStore?
+    private var demoStore: DemoStore {
+        if let store = loadedDemoStore { return store }
+        let store = DemoStore()
+        loadedDemoStore = store
+        return store
+    }
 
     private var assetDataCache: [String: Data] = [:]
     private var assetImageCache: [String: NSImage] = [:]
@@ -78,7 +85,10 @@ final class AppState {
     /// False until there is a list at all, from the server or from an earlier session.
     private(set) var hasMapList = false
     private(set) var trashItems: [TrashItem] = []
-    private(set) var currentDocument: MindmapDocument
+    private(set) var currentDocument: MindmapDocument {
+        didSet { knownManualPositions = nil }
+    }
+    private var knownManualPositions: Bool?
     private(set) var history: DocumentUndoHistory
     private(set) var selectedNodeId: String?
     /// Last non-nil selection so pressing a key without selection restores it (DESIGN.md §6.4).
@@ -130,14 +140,10 @@ final class AppState {
             self.isSidebarVisible = true
         }
 
-        // Local copy: a closure must not capture `self` before all properties are initialized.
-        let store = demoStore
-        let firstDemo = isDemoMode ? store.listMaps().first.flatMap { store.getMap(id: $0.id) } : nil
-        let firstDoc = firstDemo ?? Self.noDocument
-        self.placeholder = firstDemo == nil ? .loading : nil
-        self.currentDocument = firstDoc
-        self.history = DocumentUndoHistory(initial: firstDoc, capacity: 200)
-        self.selectedNodeId = firstDoc.rootId
+        // `loadInitialData` opens the first map.
+        self.placeholder = .loading
+        self.currentDocument = Self.noDocument
+        self.history = DocumentUndoHistory(initial: Self.noDocument, capacity: 200)
 
         startSession()
         loadInitialData()
@@ -315,22 +321,28 @@ final class AppState {
         session?.key ?? "demo"
     }
 
+    private var knownOpenedMaps: (key: String, ids: [String])?
+
     var openedMapIds: [String] {
-        let dict = UserDefaults.standard.dictionary(forKey: Keys.openedMaps) as? [String: [String]] ?? [:]
-        return dict[openedMapsStoreKey] ?? []
+        let key = openedMapsStoreKey
+        if let known = knownOpenedMaps, known.key == key { return known.ids }
+        let ids = (UserDefaults.standard.dictionary(forKey: Keys.openedMaps) as? [String: [String]])?[key] ?? []
+        knownOpenedMaps = (key, ids)
+        return ids
     }
 
     private func rememberOpenMap() {
         let mapId = currentDocument.id
         guard !mapId.isEmpty else { return }
 
-        var openedDict = UserDefaults.standard.dictionary(forKey: Keys.openedMaps) as? [String: [String]] ?? [:]
-        var list = openedDict[openedMapsStoreKey] ?? []
-        list.removeAll { $0 == mapId }
-        list.insert(mapId, at: 0)
-        if list.count > 20 { list = Array(list.prefix(20)) }
-        openedDict[openedMapsStoreKey] = list
-        UserDefaults.standard.set(openedDict, forKey: Keys.openedMaps)
+        if openedMapIds.first != mapId {
+            let key = openedMapsStoreKey
+            let list = Array(([mapId] + openedMapIds.filter { $0 != mapId }).prefix(20))
+            var openedDict = UserDefaults.standard.dictionary(forKey: Keys.openedMaps) as? [String: [String]] ?? [:]
+            openedDict[key] = list
+            UserDefaults.standard.set(openedDict, forKey: Keys.openedMaps)
+            knownOpenedMaps = (key, list)
+        }
 
         guard let session = session else { return }
         var maps = UserDefaults.standard.dictionary(forKey: Keys.lastMaps) as? [String: String] ?? [:]
@@ -393,12 +405,15 @@ final class AppState {
                 guard let self = self, self.listRequest == request else { return }
                 switch result {
                 case .success(let maps):
-                    self.listProblem = nil
-                    self.serverMaps = maps
-                    self.hasMapList = true
                     session.cache.saveList(maps)
-                    self.updateMapList()
-                    self.notifyChange()
+                    // Mostly nothing is new, and this runs whenever the user comes back to the app.
+                    if !self.hasMapList || self.listProblem != nil || self.serverMaps != maps {
+                        self.listProblem = nil
+                        self.serverMaps = maps
+                        self.hasMapList = true
+                        self.updateMapList()
+                        self.notifyChange()
+                    }
                     if !self.isMapOpen {
                         if self.openingMapId == nil, self.placeholder != .gone { self.openStartMap() }
                     } else {
@@ -1020,18 +1035,48 @@ final class AppState {
 
     private func updateMapList() {
         guard let session = session else { return }
-        mapSummaries = MapList.merged(serverMaps, waiting: session.saver.waiting())
+        let waiting = session.saver.waiting()
+        listedChanges = waiting.map(ListedChange.init)
+        mapSummaries = MapList.merged(serverMaps, waiting: waiting)
     }
+
+    /// Before something shows the maps in the order of their changes.
+    func refreshMapSummaries() {
+        if !isDemoMode { updateMapList() }
+    }
+
+    /// What the list shows of a map with unsent changes, without looking at all of its nodes. Tasks are not
+    /// in it: only the server sends their numbers on, this app shows them nowhere.
+    private struct ListedChange: Equatable {
+        let id: String
+        let title: String
+        let nodeCount: Int
+        let branchColors: [NodeColorId?]
+        /// To the minute, as in the tooltip.
+        let changedAt: Substring
+
+        init(_ map: WaitingMap) {
+            let document = map.document
+            id = document.id
+            title = document.title
+            nodeCount = document.nodes.count
+            branchColors = document.nodes[document.rootId]?.childIds.map { document.nodes[$0]?.color } ?? []
+            changedAt = document.updatedAt.prefix(16)
+        }
+    }
+
+    /// For the maps that were waiting when the list was put together.
+    private var listedChanges: [ListedChange] = []
 
     // MARK: - Demo Mode
 
     /// Maps that are lost when the app quits.
     var changedDemoMaps: [MindmapDocument] {
-        return demoStore.changedMaps
+        return loadedDemoStore?.changedMaps ?? []
     }
 
     func forgetDemoChanges() {
-        demoStore.forgetChanges()
+        loadedDemoStore?.forgetChanges()
     }
 
     // MARK: - Editing & Undo/Redo
@@ -1219,7 +1264,10 @@ final class AppState {
     }
 
     var hasManualPositions: Bool {
-        MindmapOperations.hasManualPositions(in: currentDocument)
+        if let known = knownManualPositions { return known }
+        let hasSome = MindmapOperations.hasManualPositions(in: currentDocument)
+        knownManualPositions = hasSome
+        return hasSome
     }
 
     func moveNode(
@@ -2013,7 +2061,9 @@ final class AppState {
             let saved = demoStore.saveMap(currentDocument)
             currentDocument.revision = saved.revision
             history.replaceCurrent(currentDocument)
-            mapSummaries = demoStore.listMaps()
+            // The map that was just changed is the newest.
+            let summary = demoStore.summary(of: currentDocument)
+            mapSummaries = [summary] + mapSummaries.filter { $0.id != summary.id }
         } else {
             session?.saver.change(currentDocument)
         }
@@ -2070,7 +2120,7 @@ final class AppState {
             if listProblem != nil { checkServer(resending: false) }
         }
         let listed = mapSummaries
-        updateMapList()
+        if saved != nil || session?.saver.waiting().map(ListedChange.init) != listedChanges { updateMapList() }
         // While typing, the change of the document updates everything anyway.
         if saved != nil, !listed.elementsEqual(mapSummaries, by: { $0.id == $1.id && $0.title == $1.title && $0.nodeCount == $1.nodeCount }) {
             notifyChange()

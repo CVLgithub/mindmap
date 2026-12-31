@@ -48,6 +48,28 @@ final class SidebarView: NSView {
     private var showingTrash = false
     private var searchQuery = ""
     private var modeLabel = "Demo-Modus"
+    private var shown: Shown?
+
+    /// Everything the rows show. While it stays the same, they need not be built again.
+    private struct Shown: Equatable {
+        struct Row: Equatable {
+            let id: String
+            let title: String
+            let nodeCount: Int
+            let pinned: Bool
+            let color: NodeColorId
+        }
+
+        let rows: [Row]
+        let openedMapIds: [String]
+        let mapsState: ListState
+        let unavailableIds: Set<String>
+        let trash: [TrashItem]
+        let trashState: ListState
+        let isTrash: Bool
+        let selectedMapId: String
+        let modeLabel: String
+    }
 
     /// An error must never look like an empty list.
     enum ListState: Equatable {
@@ -129,6 +151,7 @@ final class SidebarView: NSView {
         modeLabel: String
     ) {
         let selectionChanged = selectedMapId != self.selectedMapId
+        let datesMayDiffer = maps != self.maps
         self.maps = maps
         self.openedMapIds = openedMapIds
         self.mapsState = mapsState
@@ -138,11 +161,36 @@ final class SidebarView: NSView {
         self.selectedMapId = selectedMapId
         self.modeLabel = modeLabel
 
+        let next = Shown(
+            rows: maps.map {
+                Shown.Row(id: $0.id, title: $0.title, nodeCount: $0.nodeCount, pinned: $0.pinned, color: $0.dotColor)
+            },
+            openedMapIds: openedMapIds,
+            mapsState: mapsState,
+            unavailableIds: unavailableIds,
+            trash: trash,
+            trashState: trashState,
+            isTrash: showingTrash,
+            selectedMapId: selectedMapId,
+            modeLabel: modeLabel
+        )
+        guard next != shown else {
+            if datesMayDiffer { updateDates() }
+            return
+        }
+        shown = next
+
         let trashTitle = trash.isEmpty ? "Papierkorb" : "Papierkorb · \(trash.count)"
         trashToggleButton.setTitle(showingTrash ? "Zurück zu Mindmaps" : trashTitle)
         trashToggleButton.isActive = showingTrash
         modeButton.setTitle(modeLabel)
         rebuildList(scrollToSelection: selectionChanged && !showingTrash)
+    }
+
+    /// Saving changes the date of a map and nothing else that can be seen here.
+    private func updateDates() {
+        let byId = Dictionary(maps.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for case let row as SidebarMapRowView in rowViews { byId[row.mapId].map(row.updateDate) }
     }
 
     private func buildContent() {
@@ -516,7 +564,9 @@ private final class SidebarProblemView: NSView {
 // MARK: - Sidebar Map Row (fixed 28 pt dot column, hover delete icon, clean selection pill)
 
 private final class SidebarMapRowView: NSView {
-    private let summary: MapSummary
+    private var summary: MapSummary
+    private let isAvailable: Bool
+    var mapId: String { summary.id }
     private let onSelect: () -> Void
     private let onTogglePin: () -> Void
     private let onRename: () -> Void
@@ -545,6 +595,7 @@ private final class SidebarMapRowView: NSView {
         onDelete: @escaping () -> Void
     ) {
         self.summary = summary
+        self.isAvailable = isAvailable
         self.isSelected = isSelected
         self.onSelect = onSelect
         self.onTogglePin = onTogglePin
@@ -582,12 +633,9 @@ private final class SidebarMapRowView: NSView {
         addSubview(deleteButton)
 
         if !isAvailable {
-            toolTip = "\(summary.title)\nOffline nicht verfügbar"
             for view in [dotView, titleLabel, countLabel] { view.alphaValue = 0.45 }
-        } else {
-            let modified = MindmapIdentifiers.formatGermanMoment(summary.updatedAt)
-            toolTip = modified.isEmpty ? summary.title : "\(summary.title)\nGeändert: \(modified)"
         }
+        updateToolTip()
 
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
@@ -596,6 +644,22 @@ private final class SidebarMapRowView: NSView {
         setAccessibilityLabel("\(summary.title), \(summary.nodeCount) Knoten\(pinSuffix)\(statusSuffix)")
         setAccessibilitySelected(isSelected)
         applyColors()
+    }
+
+    /// For a map that otherwise looks the same as before.
+    func updateDate(_ summary: MapSummary) {
+        guard summary != self.summary else { return }
+        self.summary = summary
+        updateToolTip()
+    }
+
+    private func updateToolTip() {
+        guard isAvailable else {
+            toolTip = "\(summary.title)\nOffline nicht verfügbar"
+            return
+        }
+        let modified = MindmapIdentifiers.formatGermanMoment(summary.updatedAt)
+        toolTip = modified.isEmpty ? summary.title : "\(summary.title)\nGeändert: \(modified)"
     }
 
     override func accessibilityPerformPress() -> Bool {

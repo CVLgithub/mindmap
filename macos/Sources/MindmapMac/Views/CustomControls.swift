@@ -57,6 +57,7 @@ final class CustomButton: NSView {
 
     var isEnabled: Bool = true {
         didSet {
+            guard isEnabled != oldValue else { return }
             alphaValue = isEnabled ? 1.0 : 0.38
             setAccessibilityEnabled(isEnabled)
             applyColors()
@@ -74,7 +75,7 @@ final class CustomButton: NSView {
 
     override var toolTip: String? {
         didSet {
-            applyTooltipAccessibility(toolTip)
+            if toolTip != oldValue { applyTooltipAccessibility(toolTip) }
         }
     }
 
@@ -106,6 +107,7 @@ final class CustomButton: NSView {
     private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
     private var hasIcon = false
+    private var shownIcon: VectorIcon?
     private var titleText = ""
     private var iconSize: CGFloat = 15
     private var isHovered = false
@@ -224,6 +226,9 @@ final class CustomButton: NSView {
     }
 
     func setIcon(_ icon: VectorIcon?, size: CGFloat? = nil) {
+        // Bars are updated on every click and every arrow key, nearly always with the same icons.
+        guard icon != shownIcon || (size ?? iconSize) != iconSize else { return }
+        shownIcon = icon
         if let size = size { iconSize = size }
         if let icon = icon {
             iconView.image = VectorIcons.image(icon, size: iconSize)
@@ -240,12 +245,14 @@ final class CustomButton: NSView {
     }
 
     func setTitle(_ title: String, weight: NSFont.Weight? = nil, monospacedDigits: Bool = false) {
-        titleText = title
         let fontWeight = weight ?? defaultFontWeight()
         let fontSize: CGFloat = (style == .pillPrimary || style == .pillNeutral || style == .pillDanger) ? 13 : 12
-        titleLabel.font = monospacedDigits
+        let font = monospacedDigits
             ? NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: fontWeight)
             : NSFont.systemFont(ofSize: fontSize, weight: fontWeight)
+        guard title != titleText || font != titleLabel.font else { return }
+        titleText = title
+        titleLabel.font = font
         titleLabel.stringValue = title
         titleLabel.isHidden = title.isEmpty
         if toolTip == nil && !title.isEmpty {

@@ -27,7 +27,11 @@ public final class DemoStore {
     public func listMaps() -> [MapSummary] {
         maps.values
             .sorted { $0.updatedAt > $1.updatedAt }
-            .map { MapSummary($0, pinned: pinnedIds.contains($0.id)) }
+            .map(summary)
+    }
+
+    public func summary(of document: MindmapDocument) -> MapSummary {
+        MapSummary(document, pinned: pinnedIds.contains(document.id))
     }
 
     public func setPinned(id: String, pinned: Bool) {
