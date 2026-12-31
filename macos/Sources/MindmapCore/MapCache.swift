@@ -102,6 +102,9 @@ public final class MapCache {
         queue.async { try? FileManager.default.removeItem(at: url) }
     }
 
+    /// Sizes of the maps kept in memory, for measurements.
+    public var recentNodeCounts: [Int] { recent.map { $0.nodes.count } }
+
     /// For tests: returns once everything is on the disk.
     func waitUntilWritten() {
         queue.sync {}

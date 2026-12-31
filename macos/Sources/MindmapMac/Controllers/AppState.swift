@@ -2197,3 +2197,10 @@ final class AppState {
         ])
     }
 }
+
+/// For `EfficiencyProbe`.
+extension AppState {
+    /// Nothing is being opened, saved or loaded any more.
+    var isQuiet: Bool { openingMapId == nil && session?.saver.waiting().isEmpty != false && !images.isLoading }
+    var cachedMapNodeCounts: [Int] { session?.cache.recentNodeCounts ?? [] }
+}

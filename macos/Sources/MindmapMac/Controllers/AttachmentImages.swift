@@ -259,3 +259,15 @@ extension AttachmentImages {
     var checkIsLoading: Bool { !loading.isEmpty }
 }
 #endif
+
+/// For `EfficiencyProbe`.
+extension AttachmentImages {
+    var isLoading: Bool { !loading.isEmpty }
+
+    func cached(of document: MindmapDocument) -> (count: Int, bytes: Int) {
+        let known = Set(document.nodes.values.flatMap { $0.attachments }.map { $0.filename }).compactMap {
+            images.object(forKey: Self.key(mapId: document.id, filename: $0) as NSString)
+        }
+        return (known.count, known.flatMap { $0.representations }.reduce(0) { $0 + max(0, $1.pixelsWide) * max(0, $1.pixelsHigh) * 4 })
+    }
+}

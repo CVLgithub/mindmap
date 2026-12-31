@@ -31,6 +31,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return
         }
 
+        // CI measurement of memory and idle CPU, see `scripts/efficiency.py`
+        if let mapsPath = argumentValue(after: "--write-efficiency-maps") {
+            exit(EfficiencyMaps.write(to: URL(fileURLWithPath: mapsPath, isDirectory: true)) ? 0 : 1)
+        }
+        let probe = argumentValue(after: "--efficiency-probe").map {
+            EfficiencyProbe(
+                scenario: $0, server: argumentValue(after: "--probe-server"), outputPath: argumentValue(after: "--probe-output")
+            )
+        }
+
         applyAppearance()
         NotificationCenter.default.addObserver(
             self,
@@ -53,6 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         controller.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
+        probe?.start(controller)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

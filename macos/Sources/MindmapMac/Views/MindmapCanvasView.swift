@@ -1797,3 +1797,30 @@ private final class InlineEditorTextView: NSTextView {
         super.keyDown(with: event)
     }
 }
+
+/// For `EfficiencyProbe`.
+extension MindmapCanvasView {
+    var visibleNodeCount: Int { scene.items.count }
+    var isWaitingForImages: Bool { !caches.nodesWithoutImage.isEmpty }
+
+    var cacheContents: CanvasCaches.Contents {
+        caches.contents(imageKeys: Set(document.nodes.values.flatMap { $0.attachments }.map { "\(document.id)/\($0.filename)" }))
+    }
+
+    /// Shows the whole map piece by piece. Returns the number of pieces.
+    func tour(zoom: CGFloat, afterStep: () -> Void) -> Int {
+        setZoom(zoom)
+        let width = bounds.width / zoomScale, height = bounds.height / zoomScale
+        let area = CGRect(scene.bounds)
+        var steps = 0
+        for y in stride(from: area.minY, through: area.maxY, by: height) {
+            for x in stride(from: area.minX, through: area.maxX, by: width) {
+                canvasOrigin = CGPoint(x: -x * zoomScale, y: -y * zoomScale)
+                redraw()
+                afterStep()
+                steps += 1
+            }
+        }
+        return steps
+    }
+}

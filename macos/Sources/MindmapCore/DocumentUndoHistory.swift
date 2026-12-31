@@ -132,7 +132,7 @@ public struct DocumentUndoHistory {
     public var redoActionName: String? { future.nearest?.labels.actionName }
 
     /// Nodes stored in differences, for tests and measurements.
-    var storedNodeCount: Int { past.storedNodeCount + future.storedNodeCount }
+    public var storedNodeCount: Int { past.storedNodeCount + future.storedNodeCount }
 
     /// Records a new state if it differs from `current`, clearing redo history.
     /// `assumeChanged` skips the comparison if the caller already made it.

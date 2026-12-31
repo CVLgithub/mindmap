@@ -382,3 +382,47 @@ final class DotTile {
         self.step == step && self.scale == scale && self.isDark == isDark && self.colorSpace == colorSpace
     }
 }
+
+// MARK: - Measurement
+
+/// For `EfficiencyProbe`. Bytes are those of the pixels, texts are only counted.
+extension CanvasCaches {
+    struct Contents: Encodable {
+        let texts: Int
+        let textCharacters: Int
+        let labels: Int
+        let thumbnails: Int
+        let thumbnailBytes: Int
+        let shadows: Int
+        let shadowBytes: Int
+        let dotBytes: Int
+    }
+
+    func contents(imageKeys: Set<String>) -> Contents {
+        let known = imageKeys.compactMap { thumbnails.object(forKey: $0 as NSString) }
+        return Contents(
+            texts: texts.count,
+            textCharacters: texts.values.reduce(0) { $0 + $1.attributed.length },
+            labels: labels.count,
+            thumbnails: known.count,
+            thumbnailBytes: known.reduce(0) { $0 + $1.cost },
+            shadows: Self.shadows.count,
+            shadowBytes: Self.shadows.values.reduce(0) { $0 + $1.byteCount },
+            dotBytes: dots?.byteCount ?? 0
+        )
+    }
+}
+
+private extension ShadowImage {
+    /// The slices share the pixels of one picture.
+    var byteCount: Int {
+        let pixels = Int((corner * 2 + 2) * Self.density)
+        return pixels * pixels * 4
+    }
+}
+
+private extension DotTile {
+    var byteCount: Int {
+        (row.map { $0.bytesPerRow * $0.height } ?? 0) + (majorRow === row ? 0 : majorRow.map { $0.bytesPerRow * $0.height } ?? 0)
+    }
+}

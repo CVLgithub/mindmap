@@ -514,3 +514,10 @@ enum GlassBudgetCheck {
         return total
     }
 }
+
+/// For `EfficiencyProbe`.
+extension GlassEdge {
+    static var cachedPictures: (count: Int, bytes: Int) {
+        (pictures.count, pictures.values.reduce(0) { $0 + $1.bytesPerRow * $1.height })
+    }
+}
