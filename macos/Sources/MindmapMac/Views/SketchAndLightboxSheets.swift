@@ -330,7 +330,9 @@ private final class SketchDrawingView: NSView {
     }
 
     private func drawFinished(width: Int, height: Int) -> CGImage? {
-        guard let space = window?.colorSpace?.cgColorSpace ?? CGColorSpace(name: CGColorSpace.sRGB), let ctx = CGContext(
+        // A screen can have a profile for gray or CMYK, which a bitmap like this one does not take.
+        let own = (window?.colorSpace?.cgColorSpace).flatMap { $0.model == .rgb ? $0 : nil }
+        guard let space = own ?? CGColorSpace(name: CGColorSpace.sRGB), let ctx = CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
             bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
         ) else { return nil }
@@ -951,5 +953,10 @@ extension SketchSheetController {
     var checkCanvas: NSView { drawingView }
     var checkStrokes: [SketchStroke] { drawingView.strokes }
     func checkUseEraser() { drawingView.tool = .eraser }
+    var checkHasPicture: Bool { drawingView.checkHasPicture }
+}
+
+private extension SketchDrawingView {
+    var checkHasPicture: Bool { finished != nil }
 }
 #endif

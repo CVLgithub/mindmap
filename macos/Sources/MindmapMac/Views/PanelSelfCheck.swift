@@ -250,6 +250,17 @@ final class PanelSelfCheck {
         mouse(.leftMouseUp, 100, 415)
         expect(sheet.checkStrokes == [line], "the eraser has missed the line")
         compare("sketch erased line", picture(of: canvas), empty)
+
+        // A screen with a gray profile
+        let gray = SketchSheetController(initialSVG: SketchSVGCodec.encodeSVG(strokes: [line]), onSave: { _, _ in }, onClose: {})
+        gray.window?.colorSpace = .genericGray
+        if gray.window?.colorSpace?.cgColorSpace?.model == .monochrome {
+            gray.checkCanvas.window?.contentView?.layoutSubtreeIfNeeded()
+            _ = picture(of: gray.checkCanvas)
+            expect(gray.checkHasPicture, "no paper and no lines on a gray screen")
+        } else {
+            fputs("[panel-check] this Mac has no gray windows, skipped\n", stderr)
+        }
     }
 }
 #endif
