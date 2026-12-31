@@ -364,6 +364,19 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         canvasOrigin = CGPoint(x: CGFloat(clamped.x), y: CGFloat(clamped.y))
     }
 
+    /// Draws only if the map really moved: at its edge, and with the last events of a gesture, nothing changes.
+    @discardableResult
+    private func moveCanvas(by delta: CGPoint) -> Bool {
+        let before = canvasOrigin
+        canvasOrigin.x += delta.x
+        canvasOrigin.y += delta.y
+        clampCanvasOrigin()
+        guard canvasOrigin != before else { return false }
+        repositionInlineEditorIfNeeded()
+        redraw()
+        return true
+    }
+
     override func setFrameSize(_ newSize: NSSize) {
         let oldSize = frame.size
         super.setFrameSize(newSize)
@@ -803,12 +816,10 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             if hypot(point.x - panStartPoint.x, point.y - panStartPoint.y) > 3 {
                 panMoved = true
             }
-            canvasOrigin.x += point.x - panLastPoint.x
-            canvasOrigin.y += point.y - panLastPoint.y
+            let delta = CGPoint(x: point.x - panLastPoint.x, y: point.y - panLastPoint.y)
             panLastPoint = point
-            clampCanvasOrigin()
-            repositionInlineEditorIfNeeded()
-            redraw()
+            // The end of a new link follows the pointer even where the map stops.
+            if !moveCanvas(by: delta), linkingFromNodeId != nil { redrawLinesFollowingPointer() }
             return
         }
 
@@ -1020,11 +1031,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             setZoom(zoomScale * factor, anchorViewPoint: point)
         } else {
             let multiplier: CGFloat = event.hasPreciseScrollingDeltas ? 1.0 : 8.0
-            canvasOrigin.x += event.scrollingDeltaX * multiplier
-            canvasOrigin.y += event.scrollingDeltaY * multiplier
-            clampCanvasOrigin()
-            repositionInlineEditorIfNeeded()
-            redraw()
+            moveCanvas(by: CGPoint(x: event.scrollingDeltaX * multiplier, y: event.scrollingDeltaY * multiplier))
         }
     }
 

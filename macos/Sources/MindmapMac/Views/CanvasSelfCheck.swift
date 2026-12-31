@@ -165,6 +165,27 @@ final class CanvasSelfCheck {
         canvas.mouseUp(with: event(at: newTarget))
         expect("link \(first.id) to \(second.id)")
         compare("link-done")
+
+        // Scrolling, also where the map does not move any further
+        scroll(x: 0, y: 0)
+        if !invalid.isEmpty { fail("scrolling by nothing draws the map again") }
+        scroll(x: 15, y: -10)
+        if invalid.isEmpty { fail("scrolling does not draw the map again") }
+        compare("scrolled")
+        for _ in 0..<3 { scroll(x: 20_000, y: 20_000) }
+        compare("scrolled-to-the-edge")
+        scroll(x: 20_000, y: 20_000)
+        if !invalid.isEmpty { fail("scrolling at the edge draws the map again") }
+        compare("scrolled-at-the-edge")
+    }
+
+    private func scroll(x: Int32, y: Int32) {
+        guard let source = CGEvent(
+            scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: y, wheel2: x, wheel3: 0
+        ) else { return fail("no scroll event") }
+        source.flags = []
+        guard let event = NSEvent(cgEvent: source) else { return fail("no scroll event") }
+        canvas.scrollWheel(with: event)
     }
 
     // MARK: - Steps
