@@ -2,19 +2,12 @@ import AppKit
 import MindmapCore
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
-    private let state = AppState()
+    /// Reads settings and drafts, so it is only made once the app has started and really needs it.
+    private lazy var state = AppState()
     private var mainWindowController: MainWindowController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMainMenu()
-        applyAppearance()
-
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(applyAppearance),
-            name: AppState.appearanceDidChangeNotification,
-            object: state
-        )
 
         // Internal watchdog probe for heavy benchmarks (e.g. unoptimized 5,000-node OutlineView)
         if let probeName = argumentValue(after: "--benchmark-probe"),
@@ -37,6 +30,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             }
             return
         }
+
+        applyAppearance()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(applyAppearance),
+            name: AppState.appearanceDidChangeNotification,
+            object: state
+        )
 
         let controller = MainWindowController(state: state)
         mainWindowController = controller

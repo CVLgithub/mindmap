@@ -569,39 +569,56 @@ final class AppState {
         }
         if openUnsent() { return }
 
-        // The version the server had last can be shown at once. Whether there is a newer one shows soon.
-        if let copy = session.cache.load(mapId: id), serverMaps.first(where: { $0.id == id })?.revision == copy.revision {
-            showCopy(copy, problem: listProblem)
-            shown()
-            loadNewerVersion()
-            return
+        let request = openRequest
+        func waitForMap() {
+            guard openingMapId != id else { return }
+            openingMapId = id
+            if !isMapOpen { placeholder = .loading }
+            notifyChange()
         }
 
-        openingMapId = id
-        if !isMapOpen { placeholder = .loading }
-        notifyChange()
-        let request = openRequest
-        session.client.getMap(id: id) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self, self.openRequest == request else { return }
-                self.openingMapId = nil
-                if openUnsent() { return }
-                switch result {
-                case .success(let document):
-                    self.showFromServer(document)
-                    shown()
-                case .failure(let error):
-                    if MapSaver.problem(of: error) != .deleted, let copy = session.cache.load(mapId: id) {
-                        self.showCopy(copy, problem: error)
+        func askServer(orShow copy: MindmapDocument?) {
+            waitForMap()
+            session.client.getMap(id: id) { [weak self] result in
+                DispatchQueue.main.async {
+                    guard let self = self, self.openRequest == request else { return }
+                    self.openingMapId = nil
+                    if openUnsent() { return }
+                    switch result {
+                    case .success(let document):
+                        self.showFromServer(document)
                         shown()
-                    } else {
-                        self.reportNotOpened(id: id, error: error, retry: { [weak self] in
-                            self?.openMap(id: id, selecting: nodeId, completion: completion)
-                        })
+                    case .failure(let error):
+                        if MapSaver.problem(of: error) != .deleted, let copy = copy {
+                            self.showCopy(copy, problem: error)
+                            shown()
+                        } else {
+                            self.reportNotOpened(id: id, error: error, retry: { [weak self] in
+                                self?.openMap(id: id, selecting: nodeId, completion: completion)
+                            })
+                        }
                     }
                 }
             }
         }
+
+        // The version the server had last can be shown at once. Whether there is a newer one shows soon.
+        var isRead = false
+        session.cache.load(mapId: id) { [weak self] copy in
+            isRead = true
+            guard let self = self, self.openRequest == request else { return }
+            if let copy = copy, self.serverMaps.first(where: { $0.id == id })?.revision == copy.revision {
+                self.openingMapId = nil
+                if openUnsent() { return }
+                self.showCopy(copy, problem: self.listProblem)
+                shown()
+                self.loadNewerVersion()
+                return
+            }
+            askServer(orShow: copy)
+        }
+        // Only if the copy has to come from the disk.
+        if !isRead { waitForMap() }
     }
 
     private func reportNotOpened(id: String, error: MindmapAPIError, retry: @escaping () -> Void) {
@@ -944,19 +961,17 @@ final class AppState {
             updateMapList()
             notifyChange()
         }
-        if let local = session.saver.unsent(mapId: id) ?? session.cache.load(mapId: id) {
-            applyRename(to: local)
-            return
-        }
-        session.client.getMap(id: id) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self, self.session === session else { return }
-                switch result {
-                case .success(let doc):
+        loadClosedMap(id: id, session: session) { [weak self] result in
+            guard let self = self, self.session === session else { return }
+            switch result {
+            case .success(let doc):
+                if self.isMapOpen, self.currentDocument.id == id {
+                    self.renameCurrentMap(title: cleaned)
+                } else {
                     applyRename(to: doc)
-                case .failure(let err):
-                    self.postToast(message: err.userText("Umbenennen hat nicht geklappt."), actionTitle: nil, action: nil)
                 }
+            case .failure(let err):
+                self.postToast(message: err.userText("Umbenennen hat nicht geklappt."), actionTitle: nil, action: nil)
             }
         }
     }
@@ -990,18 +1005,31 @@ final class AppState {
             createDuplicate(from: currentDocument)
             return
         }
-        if let local = session.saver.unsent(mapId: id) ?? session.cache.load(mapId: id) {
-            createDuplicate(from: local)
-            return
+        loadClosedMap(id: id, session: session) { [weak self] result in
+            guard let self = self, self.session === session else { return }
+            switch result {
+            case .success(let doc):
+                createDuplicate(from: doc)
+            case .failure(let err):
+                self.postToast(message: err.userText("Duplizieren hat nicht geklappt."), actionTitle: nil, action: nil)
+            }
         }
-        session.client.getMap(id: id) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self, self.session === session else { return }
-                switch result {
-                case .success(let doc):
-                    createDuplicate(from: doc)
-                case .failure(let err):
-                    self.postToast(message: err.userText("Duplizieren hat nicht geklappt."), actionTitle: nil, action: nil)
+    }
+
+    /// A map that is not on screen: with its unsent changes, otherwise the copy on this Mac, otherwise from
+    /// the server. `completion` runs on the main queue.
+    private func loadClosedMap(
+        id: String,
+        session: ServerSession,
+        completion: @escaping (Result<MindmapDocument, MindmapAPIError>) -> Void
+    ) {
+        if let unsent = session.saver.unsent(mapId: id) { return completion(.success(unsent)) }
+        session.cache.load(mapId: id) { copy in
+            // The user may have opened and changed the map while the copy was being read.
+            if let local = session.saver.unsent(mapId: id) ?? copy { return completion(.success(local)) }
+            session.client.getMap(id: id) { result in
+                DispatchQueue.main.async {
+                    completion(session.saver.unsent(mapId: id).map { .success($0) } ?? result)
                 }
             }
         }
@@ -1024,13 +1052,7 @@ final class AppState {
             completion(.failure(.invalidURL(serverURLString)))
             return
         }
-        if let local = session.saver.unsent(mapId: id) ?? session.cache.load(mapId: id) {
-            completion(.success(local))
-            return
-        }
-        session.client.getMap(id: id) { result in
-            DispatchQueue.main.async { completion(result) }
-        }
+        loadClosedMap(id: id, session: session, completion: completion)
     }
 
     private func updateMapList() {

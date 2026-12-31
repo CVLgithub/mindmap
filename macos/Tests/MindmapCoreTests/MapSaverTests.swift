@@ -106,12 +106,17 @@ private final class MemoryStore: PendingStore {
     var drafts: [String: PendingDraft] = [:]
     var sent: [String: [String]] = [:]
     var isFull = false
+    private(set) var loads = 0
 
     func save(_ draft: PendingDraft) -> Bool {
         if !isFull { drafts[draft.map.id] = draft }
         return !isFull
     }
-    func load(mapId: String) -> PendingDraft? { drafts[mapId] }
+    func load(mapId: String) -> PendingDraft? {
+        loads += 1
+        return drafts[mapId]
+    }
+    func mapIds() -> [String] { Array(drafts.keys) }
     func saveSent(mapId: String, fingerprints: [String]) { sent[mapId] = fingerprints }
     func loadSent(mapId: String) -> [String] { sent[mapId] ?? [] }
     func clear(mapId: String) {
@@ -361,6 +366,17 @@ final class MapSaverTests: XCTestCase {
         server.isOffline = false
         saver.resume()
         XCTAssertEqual(server.rootText(), "A")
+    }
+
+    /// Runs whenever the user comes back to the app.
+    func testResumeReadsEveryDraftOnlyOnce() {
+        server.isOffline = true
+        saver.change(write(base, "A"))
+        saver = start()
+        let before = store.loads
+        for _ in 0..<3 { saver.resume() }
+        XCTAssertEqual(store.loads, before + 1)
+        XCTAssertEqual(saver.unsent(mapId: "m").map(text), "A")
     }
 
     func testDoesNotClearACopySomebodyElseWrote() {
@@ -864,6 +880,78 @@ final class MapCacheTests: XCTestCase {
         XCTAssertEqual(MapCache(directoryURL: folder, server: "https://eins.example").mapIds, ["b"])
     }
 
+    func testLoadsInTheBackgroundAndKeepsTheLastMapsAtHand() throws {
+        let server = "https://eins.example"
+        let maps = ["a", "b", "c", "d"].map { MindmapOperations.createMindmap(id: $0, title: $0) }
+        let first = MapCache(directoryURL: folder, server: server)
+        for map in maps { first.save(map) }
+        first.waitUntilWritten()
+
+        let cache = MapCache(directoryURL: folder, server: server)
+        var isAtOnce = false
+        for map in maps {
+            let read = expectation(description: map.id)
+            isAtOnce = true
+            cache.load(mapId: map.id) {
+                XCTAssertTrue(Thread.isMainThread)
+                XCTAssertFalse(isAtOnce)
+                XCTAssertEqual($0, map)
+                read.fulfill()
+            }
+            isAtOnce = false
+            wait(for: [read], timeout: 5)
+        }
+
+        // Without the files, only the last three are still there.
+        cache.waitUntilWritten()
+        try FileManager.default.removeItem(at: folder)
+        var found: [String] = []
+        for map in maps.dropFirst() { cache.load(mapId: map.id) { found.append($0?.id ?? "-") } }
+        XCTAssertEqual(found, ["b", "c", "d"])
+        let missing = expectation(description: "a")
+        cache.load(mapId: "a") { XCTAssertNil($0); missing.fulfill() }
+        cache.load(mapId: "unbekannt") { found.append($0?.id ?? "-") }
+        XCTAssertEqual(found.last, "-")
+        wait(for: [missing], timeout: 5)
+    }
+
+    func testAMapSavedOrRemovedWhileLoadingIsNeverShownInItsOldVersion() {
+        let server = "https://eins.example"
+        let old = MindmapOperations.createMindmap(id: "a", title: "Alt")
+        let first = MapCache(directoryURL: folder, server: server)
+        first.save(old)
+        first.waitUntilWritten()
+
+        let cache = MapCache(directoryURL: folder, server: server)
+        let saved = expectation(description: "saved")
+        cache.load(mapId: "a") { XCTAssertEqual($0?.title, "Neu"); saved.fulfill() }
+        cache.save(MindmapOperations.renameMap(in: old, title: "Neu"))
+        wait(for: [saved], timeout: 5)
+
+        let other = MapCache(directoryURL: folder, server: server)
+        other.waitUntilWritten()
+        let removed = expectation(description: "removed")
+        other.load(mapId: "a") { XCTAssertNil($0); removed.fulfill() }
+        other.remove(mapId: "a")
+        wait(for: [removed], timeout: 5)
+    }
+
+    func testAnUnchangedListIsNotWrittenAgain() throws {
+        let list = [MapSummary(MindmapOperations.createMindmap(id: "a", title: "A"))]
+        let cache = MapCache(directoryURL: folder, server: "https://eins.example")
+        cache.saveList(list)
+        cache.waitUntilWritten()
+        let file = folder.appendingPathComponent(LocalStorage.folderName(server: "https://eins.example"))
+            .appendingPathComponent("list.json")
+        try FileManager.default.removeItem(at: file)
+        cache.saveList(list)
+        cache.waitUntilWritten()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        cache.saveList([])
+        cache.waitUntilWritten()
+        XCTAssertEqual(cache.loadList(), [])
+    }
+
     func testDamagedCopyIsIgnored() throws {
         let cache = MapCache(directoryURL: folder, server: "https://eins.example")
         cache.save(MindmapOperations.createMindmap(id: "a", title: "A"))
@@ -871,7 +959,7 @@ final class MapCacheTests: XCTestCase {
         let file = folder.appendingPathComponent(LocalStorage.folderName(server: "https://eins.example"))
             .appendingPathComponent("a.map.json")
         try Data("{".utf8).write(to: file)
-        XCTAssertNil(cache.load(mapId: "a"))
+        XCTAssertNil(MapCache(directoryURL: folder, server: "https://eins.example").load(mapId: "a"))
     }
 }
 
