@@ -73,6 +73,15 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+      # Das Paket enthält das Programm ohne lokale Symbole. Mit diesem hier lassen sich Absturzberichte lesen.
+      - name: Upload program with symbols
+        uses: actions/upload-artifact@v4
+        with:
+          name: MindmapMac-with-symbols
+          path: macos/.build/x86_64-apple-macosx/release/MindmapMac
+          retention-days: 90
+          if-no-files-found: error
+
       - name: Render Demo UI screenshots (optional or on release tags)
         if: ${{ github.event_name == 'push' || inputs.render_screenshots == true }}
         timeout-minutes: 10

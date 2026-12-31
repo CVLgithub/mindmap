@@ -18,6 +18,8 @@ mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources"
 
 cp "${BINARY_PATH}" "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}"
 chmod +x "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}"
+# Local symbols only help to read crash reports. The complete program stays at BINARY_PATH, see the workflow.
+strip -x "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}"
 
 printf 'APPL????' > "${APP_BUNDLE}/Contents/PkgInfo"
 
