@@ -102,6 +102,11 @@ public final class MapCache {
         queue.async { try? FileManager.default.removeItem(at: url) }
     }
 
+    /// Memory is getting short. Other maps are read from the disk again when they are opened.
+    public func forgetRecent(except mapId: String?) {
+        recent.removeAll { $0.id != mapId }
+    }
+
     /// Sizes of the maps kept in memory, for measurements.
     public var recentNodeCounts: [Int] { recent.map { $0.nodes.count } }
 

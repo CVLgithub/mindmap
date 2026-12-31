@@ -81,6 +81,7 @@ final class MainWindowController: NSWindowController,
     /// Where the images on the canvas came from.
     private var imageSource: AttachmentImages?
     private var checkTimer: Timer?
+    private var memoryPressure: DispatchSourceMemoryPressure?
     private var isInFullScreen = false
     private var displayMode: DisplayMode = .mindmap
 
@@ -148,6 +149,7 @@ final class MainWindowController: NSWindowController,
         setupUI()
         observeState()
         watchForChanges()
+        watchMemory()
         state.willReplaceDocument = { [weak self] in
             guard let self = self, self.isEditingMapText else { return }
             self.commitPendingEdits()
@@ -511,6 +513,19 @@ final class MainWindowController: NSWindowController,
     /// The network needs a moment after sleep.
     @objc private func handleWake() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.state.checkServer() }
+    }
+
+    /// The system asks all apps to give back what they can do without.
+    private func watchMemory() {
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        source.setEventHandler { [weak self] in self?.releaseMemory() }
+        source.activate()
+        memoryPressure = source
+    }
+
+    func releaseMemory() {
+        state.releaseMemory()
+        canvasView.releaseMemory()
     }
 
     // MARK: - Window Delegate
@@ -2262,6 +2277,8 @@ final class MainWindowController: NSWindowController,
     func benchmarkTeardown() {
         checkTimer?.invalidate()
         checkTimer = nil
+        memoryPressure?.cancel()
+        memoryPressure = nil
         inMapSearchDebounce?.cancel()
         inMapSearchDebounce = nil
         NotificationCenter.default.removeObserver(self)

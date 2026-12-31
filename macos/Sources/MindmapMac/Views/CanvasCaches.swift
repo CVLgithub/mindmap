@@ -30,6 +30,13 @@ final class CanvasCaches {
         nodesWithoutImage.removeAll()
     }
 
+    /// Memory is getting short. Nodes that still wait for their image go on waiting.
+    func releaseMemory() {
+        texts.removeAll()
+        labels.removeAll()
+        thumbnails.removeAllObjects()
+    }
+
     /// Drops the texts of deleted nodes once there are many of them.
     func trim(to scene: CanvasScene) {
         guard texts.count > scene.items.count * 2 + 200 else { return }

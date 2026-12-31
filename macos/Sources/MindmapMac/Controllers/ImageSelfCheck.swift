@@ -321,6 +321,17 @@ final class ImageSelfCheck {
         }
         expect(found == ["red", "green", "blue"], "the canvas shows \(found.sorted())")
 
+        // Memory is getting short: everything is dropped and comes back with the next drawing
+        controller.releaseMemory()
+        expect(state.images.cached(of: state.currentDocument).count == 0, "images stay in memory")
+        expect(canvas.cacheContents.thumbnails == 0 && canvas.cacheContents.texts == 0, "the canvas keeps its texts and images")
+        wait {
+            found = colors()
+            return found == ["red", "green", "blue"]
+        }
+        expect(found == ["red", "green", "blue"], "after giving back memory, the canvas shows \(found.sorted())")
+        expect(canvas.cacheContents.texts > 0, "the texts do not come back")
+
         // Closed in the meantime
         let before = state.currentDocument.nodes[node]?.attachments.count
         controller.attachImages([photo], to: node)

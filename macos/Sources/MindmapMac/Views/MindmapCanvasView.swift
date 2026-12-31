@@ -174,6 +174,9 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         redraw()
     }
 
+    /// What is on screen stays there. The next drawing prepares again what it needs.
+    func releaseMemory() { caches.releaseMemory() }
+
     /// Redraws everything, including the views that lie on top during a drag.
     private func redraw() {
         needsDisplay = true

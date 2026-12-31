@@ -1038,6 +1038,21 @@ final class MapCacheTests: XCTestCase {
         super.tearDown()
     }
 
+    func testForgettingRecentMapsKeepsTheOpenOneAndTheFiles() {
+        let cache = MapCache(directoryURL: folder, server: "https://eins.example")
+        for (id, title) in [("a", "A"), ("b", "B"), ("c", "C")] { cache.save(MindmapOperations.createMindmap(id: id, title: title)) }
+        XCTAssertEqual(cache.recentNodeCounts.count, 3)
+        cache.forgetRecent(except: "b")
+        XCTAssertEqual(cache.recentNodeCounts.count, 1)
+        var isLoadedAtOnce = false
+        cache.load(mapId: "b") { isLoadedAtOnce = $0?.title == "B" }
+        XCTAssertTrue(isLoadedAtOnce)
+        XCTAssertEqual(cache.load(mapId: "a")?.title, "A")
+        cache.forgetRecent(except: nil)
+        XCTAssertEqual(cache.recentNodeCounts, [])
+        XCTAssertEqual(cache.load(mapId: "b")?.title, "B")
+    }
+
     func testMapsAndListSurviveARestartPerServer() {
         let cache = MapCache(directoryURL: folder, server: "https://eins.example")
         XCTAssertNil(cache.loadList())

@@ -2006,6 +2006,12 @@ final class AppState {
         session?.saver.waitUntilStored()
     }
 
+    /// Memory is getting short. Everything dropped here comes back from the disk or the server when it is needed.
+    func releaseMemory() {
+        images.releaseMemory()
+        session?.cache.forgetRecent(except: currentDocument.id)
+    }
+
     /// The user goes to another app or the Mac falls asleep: nothing waits for the pause after typing any more.
     func leaveForeground() {
         session?.saver.sendNewChanges()

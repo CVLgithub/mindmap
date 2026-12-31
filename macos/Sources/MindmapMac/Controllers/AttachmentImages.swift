@@ -83,6 +83,9 @@ final class AttachmentImages {
         unreadable.removeAll()
     }
 
+    /// Images are read from the disk again once somebody shows them.
+    func releaseMemory() { images.removeAllObjects() }
+
     /// All images of a map for printing and exporting. Holds them itself, the cache may drop any at any time.
     func loadAll(of document: MindmapDocument, completion: @escaping (_ images: Loaded, _ missing: Int) -> Void) {
         var loaded: Loaded = [:]

@@ -80,23 +80,40 @@ public final class MindmapAPIClient {
 
     public let baseURL: URL
     private let session: URLSession
+    /// A session that was handed in belongs to somebody else.
+    private let ownsSession: Bool
     /// Large maps and images take a while to encode, so this never happens on the main queue.
     private static let encodeQueue = DispatchQueue(label: "de.cvl.mindmap-mac.encode", qos: .userInitiated)
 
     public init(baseURL: URL, session: URLSession? = nil) {
         self.baseURL = baseURL
-        if let session = session {
-            self.session = session
-        } else {
-            let config = URLSessionConfiguration.ephemeral
-            config.timeoutIntervalForRequest = 15
-            config.timeoutIntervalForResource = 30
-            config.httpAdditionalHeaders = [
-                "Accept": "application/json",
-                "User-Agent": "MindmapMac/1.0 (macOS 10.15)"
-            ]
-            self.session = URLSession(configuration: config)
-        }
+        self.session = session ?? URLSession(configuration: Self.makeConfiguration())
+        ownsSession = session == nil
+    }
+
+    /// For tests: a session of its own that answers without a network.
+    init(baseURL: URL, configuration: URLSessionConfiguration, delegate: URLSessionDelegate) {
+        self.baseURL = baseURL
+        session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+        ownsSession = true
+    }
+
+    /// A session stays in memory until it is told to end. Requests that are still running arrive as usual.
+    deinit {
+        if ownsSession { session.finishTasksAndInvalidate() }
+    }
+
+    static func makeConfiguration() -> URLSessionConfiguration {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 15
+        config.timeoutIntervalForResource = 30
+        config.httpAdditionalHeaders = [
+            "Accept": "application/json",
+            "User-Agent": "MindmapMac/1.0 (macOS 10.15)"
+        ]
+        // Every request ignores it anyway, and maps and images have their own copies.
+        config.urlCache = nil
+        return config
     }
 
     public convenience init?(baseURLString: String, session: URLSession? = nil) {
