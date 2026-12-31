@@ -493,6 +493,7 @@ final class HistorySheetController: NSWindowController {
     /// The version in the preview. Nothing else can be restored.
     private var selectedDocument: MindmapDocument?
     private var listItems: [NSView] = []
+    private var rowByVersionId: [String: SheetListRow] = [:]
     private let retryButton = CustomButton(title: "Erneut versuchen", style: .pillNeutral, cornerRadius: 13)
 
     init(state: AppState, onDismiss: @escaping () -> Void) {
@@ -643,10 +644,8 @@ final class HistorySheetController: NSWindowController {
     private func rebuildRows() {
         for r in listItems { r.removeFromSuperview() }
         listItems.removeAll(keepingCapacity: true)
+        rowByVersionId.removeAll()
 
-        if !versions.isEmpty {
-            statusLabel.stringValue = "\(versions.count) gespeicherte Stände"
-        }
         let groups = VersionCompare.groupByDay(versions)
         for group in groups {
             let header = NSTextField(labelWithString: group.dayLabel.uppercased())
@@ -670,13 +669,17 @@ final class HistorySheetController: NSWindowController {
                 }
                 docView.addSubview(row)
                 listItems.append(row)
+                rowByVersionId[ver.versionId] = row
             }
         }
         layoutRows()
     }
 
     private func selectVersion(_ ver: HistoryVersionInfo) {
+        if let old = selectedVersionId { rowByVersionId[old]?.setSelected(false) }
+        rowByVersionId[ver.versionId]?.setSelected(true)
         selectedVersionId = ver.versionId
+        statusLabel.stringValue = "\(versions.count) gespeicherte Stände"
         selectedDocument = nil
         restoreButton.isEnabled = false
         retryButton.isHidden = true
@@ -684,7 +687,6 @@ final class HistorySheetController: NSWindowController {
         previewView = nil
         previewHeadLabel.stringValue = "Stand von \(MindmapIdentifiers.formatGermanMoment(ver.savedAt))"
         missingCountLabel.stringValue = ""
-        rebuildRows()
 
         state.fetchHistoryVersion(versionId: ver.versionId) { [weak self] result in
             guard let self = self, self.selectedVersionId == ver.versionId else { return }

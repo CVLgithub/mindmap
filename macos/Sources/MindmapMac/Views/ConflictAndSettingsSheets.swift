@@ -9,6 +9,7 @@ final class TreePreviewView: NSView {
     private let previewData: TreePreviewData
     private let onBringBack: ((String) -> Void)?
     private var rowViews: [NSView] = []
+    private let moreLabel = NSTextField(labelWithString: "")
 
     init(
         document: MindmapDocument,
@@ -50,23 +51,18 @@ final class TreePreviewView: NSView {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyColors()
-        buildRows()
     }
 
     private func applyColors() {
         let palette = MindmapTheme.palette(for: effectiveAppearance)
         layer?.backgroundColor = palette.canvas.cgColor
+        moreLabel.textColor = palette.textSecondary.nsColor
     }
 
     private func buildRows() {
-        for v in rowViews { v.removeFromSuperview() }
-        rowViews.removeAll(keepingCapacity: true)
-
-        let palette = MindmapTheme.palette(for: effectiveAppearance)
         for row in previewData.rows {
             let rowView = TreePreviewRowView(
                 row: row,
-                palette: palette,
                 onBringBack: (row.isMissingTop && onBringBack != nil) ? { [weak self] in
                     self?.onBringBack?(row.nodeId)
                 } : nil
@@ -75,12 +71,11 @@ final class TreePreviewView: NSView {
             rowViews.append(rowView)
         }
         if previewData.omittedCount > 0 {
-            let more = NSTextField(labelWithString: "… und \(previewData.omittedCount) weitere Knoten")
-            more.font = NSFont.systemFont(ofSize: 11.5)
-            more.textColor = palette.textSecondary.nsColor
-            more.isSelectable = false
-            docView.addSubview(more)
-            rowViews.append(more)
+            moreLabel.stringValue = "… und \(previewData.omittedCount) weitere Knoten"
+            moreLabel.font = NSFont.systemFont(ofSize: 11.5)
+            moreLabel.isSelectable = false
+            docView.addSubview(moreLabel)
+            rowViews.append(moreLabel)
         }
         layoutRows()
 
@@ -111,7 +106,7 @@ private final class TreePreviewRowView: NSView {
     private let textLabel = NSTextField(labelWithString: "")
     private let bringBackButton: CustomButton?
 
-    init(row: TreePreviewRow, palette: MindmapPalette, onBringBack: (() -> Void)?) {
+    init(row: TreePreviewRow, onBringBack: (() -> Void)?) {
         self.row = row
         if let onBringBack = onBringBack {
             let btn = CustomButton(title: "Ast zurückholen", style: .pillNeutral, cornerRadius: 9, onClick: onBringBack)
@@ -130,15 +125,22 @@ private final class TreePreviewRowView: NSView {
         markerLabel.isSelectable = false
         markerLabel.stringValue = row.markerSymbol
 
-        let bullet: String
-        if let checked = row.taskChecked {
-            bullet = checked ? "✓ " : "○ "
-        } else {
-            bullet = row.depth == 0 ? "" : "· "
-        }
-        let fullText = bullet + row.text
-        let font = NSFont.systemFont(ofSize: row.depth == 0 ? 12.5 : 12, weight: row.depth == 0 ? .semibold : .regular)
+        textLabel.lineBreakMode = .byTruncatingTail
+        textLabel.isSelectable = false
 
+        addSubview(markerLabel)
+        addSubview(textLabel)
+        if let btn = bringBackButton { addSubview(btn) }
+        applyColors()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyColors()
+    }
+
+    private func applyColors() {
+        let palette = MindmapTheme.palette(for: effectiveAppearance)
         let fg: NSColor
         switch row.marker {
         case .unchanged:
@@ -158,16 +160,22 @@ private final class TreePreviewRowView: NSView {
             layer?.backgroundColor = palette.dangerSoft.cgColor
         }
 
-        let attrs: [NSAttributedString.Key: Any] = row.marker == .removed
-            ? [.font: font, .foregroundColor: fg, .strikethroughStyle: NSUnderlineStyle.single.rawValue]
-            : [.font: font, .foregroundColor: fg]
-        textLabel.attributedStringValue = NSAttributedString(string: fullText, attributes: attrs)
-        textLabel.lineBreakMode = .byTruncatingTail
-        textLabel.isSelectable = false
-
-        addSubview(markerLabel)
-        addSubview(textLabel)
-        if let btn = bringBackButton { addSubview(btn) }
+        let bullet: String
+        if let checked = row.taskChecked {
+            bullet = checked ? "✓ " : "○ "
+        } else {
+            bullet = row.depth == 0 ? "" : "· "
+        }
+        let font = NSFont.systemFont(ofSize: row.depth == 0 ? 12.5 : 12, weight: row.depth == 0 ? .semibold : .regular)
+        if row.marker == .removed {
+            textLabel.attributedStringValue = NSAttributedString(string: bullet + row.text, attributes: [
+                .font: font, .foregroundColor: fg, .strikethroughStyle: NSUnderlineStyle.single.rawValue
+            ])
+        } else {
+            textLabel.font = font
+            textLabel.textColor = fg
+            textLabel.stringValue = bullet + row.text
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
