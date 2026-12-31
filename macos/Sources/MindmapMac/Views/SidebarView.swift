@@ -282,6 +282,10 @@ final class SidebarView: NSView {
             for case let row as SidebarMapRowView in oldRows.reversed() { oldMapRows[row.mapId, default: []].append(row) }
         }
         rowViews.removeAll(keepingCapacity: true)
+        func appendHeader(_ title: String, isFirst: Bool) {
+            let known = oldRows.lazy.compactMap { $0 as? SidebarSectionHeaderView }.first { $0.title == title && $0.isFirst == isFirst }
+            rowViews.append(known ?? SidebarSectionHeaderView(title: title, isFirst: isFirst))
+        }
         /// Also puts the rows into the right order for the keyboard and VoiceOver.
         func showRows() {
             if !rowViews.elementsEqual(oldRows, by: ===) { listDocumentView.subviews = rowViews }
@@ -374,18 +378,15 @@ final class SidebarView: NSView {
             let sections = MapList.sections(maps: maps, openedIds: openedMapIds)
             let hasUpperSections = !sections.pinned.isEmpty || !sections.recent.isEmpty
             if !sections.pinned.isEmpty {
-                let header = SidebarSectionHeaderView(title: "ANGEPINNT", isFirst: true)
-                rowViews.append(header)
+                appendHeader("ANGEPINNT", isFirst: true)
                 for map in sections.pinned { appendMapRow(map) }
             }
             if !sections.recent.isEmpty {
-                let header = SidebarSectionHeaderView(title: "ZULETZT", isFirst: sections.pinned.isEmpty)
-                rowViews.append(header)
+                appendHeader("ZULETZT", isFirst: sections.pinned.isEmpty)
                 for map in sections.recent { appendMapRow(map) }
             }
             if hasUpperSections {
-                let header = SidebarSectionHeaderView(title: "ALLE", isFirst: false)
-                rowViews.append(header)
+                appendHeader("ALLE", isFirst: false)
             }
             for map in sections.all { appendMapRow(map) }
         }
@@ -490,11 +491,15 @@ final class SidebarView: NSView {
 // MARK: - Sidebar Section Header & Empty Trash Footer
 
 private final class SidebarSectionHeaderView: NSView {
+    let title: String
+    let isFirst: Bool
     let preferredHeight: CGFloat
     private let label: NSTextField
     private let topInset: CGFloat
 
     init(title: String, isFirst: Bool) {
+        self.title = title
+        self.isFirst = isFirst
         self.topInset = isFirst ? 2 : 10
         self.preferredHeight = topInset + 16
         self.label = NSTextField(labelWithString: title)
