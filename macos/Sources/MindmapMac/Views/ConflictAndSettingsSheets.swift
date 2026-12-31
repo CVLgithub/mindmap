@@ -1115,9 +1115,7 @@ final class TrashPreviewSheetController: NSWindowController {
         titleLabel.isSelectable = false
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        let fmt = DateFormatter()
-        fmt.locale = Locale(identifier: "de_DE")
-        fmt.dateFormat = "dd.MM.yyyy, HH:mm"
+        let fmt = MindmapIdentifiers.dateFormatter("dd.MM.yyyy, HH:mm")
         let deletedText: String
         if let date = MindmapIdentifiers.parseISOTimestamp(item.deletedAt) {
             deletedText = "Gelöscht am \(fmt.string(from: date)) · \(item.nodeCount) Knoten"

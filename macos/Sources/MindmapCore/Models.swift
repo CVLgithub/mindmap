@@ -676,7 +676,7 @@ public enum MindmapIdentifiers {
 
     // MARK: - Dates
 
-    static let germanLocale = Locale(identifier: "de_DE")
+    public static let germanLocale = Locale(identifier: "de_DE")
 
     /// One formatter per thread and key, because creating one is slow and they are not thread-safe on 10.15.
     private static func threadCached<T: AnyObject>(_ key: String, create: () -> T) -> T {
@@ -689,7 +689,7 @@ public enum MindmapIdentifiers {
 
     /// Cached `DateFormatter` for a fixed format. It follows the system time zone: a formatter keeps the
     /// zone it was created with, so the zone is compared on every use.
-    static func dateFormatter(_ format: String, locale: Locale = germanLocale) -> DateFormatter {
+    public static func dateFormatter(_ format: String, locale: Locale = germanLocale) -> DateFormatter {
         let formatter = threadCached("mindmap.date.\(locale.identifier).\(format)") { () -> DateFormatter in
             let created = DateFormatter()
             created.locale = locale

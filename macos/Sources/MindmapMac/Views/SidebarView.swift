@@ -746,28 +746,14 @@ private final class SidebarMapRowView: NSView {
 // MARK: - Sidebar Trash Row
 
 private enum SidebarDateFormat {
-    private static let dateTimeFormatter: DateFormatter = {
-        let fmt = DateFormatter()
-        fmt.locale = Locale(identifier: "de_DE")
-        fmt.dateFormat = "dd.MM.yyyy, HH:mm"
-        return fmt
-    }()
-
-    private static let shortDateFormatter: DateFormatter = {
-        let fmt = DateFormatter()
-        fmt.locale = Locale(identifier: "de_DE")
-        fmt.dateFormat = "dd.MM."
-        return fmt
-    }()
-
     static func shortDateTime(_ iso: String) -> String {
         guard let date = MindmapIdentifiers.parseISOTimestamp(iso) else { return "" }
-        return dateTimeFormatter.string(from: date)
+        return MindmapIdentifiers.dateFormatter("dd.MM.yyyy, HH:mm").string(from: date)
     }
 
     static func shortDate(_ iso: String) -> String {
         guard let date = MindmapIdentifiers.parseISOTimestamp(iso) else { return "" }
-        return shortDateFormatter.string(from: date)
+        return MindmapIdentifiers.dateFormatter("dd.MM.").string(from: date)
     }
 }
 
