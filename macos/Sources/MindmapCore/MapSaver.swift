@@ -156,6 +156,9 @@ public final class MapSaver {
         /// Counts local changes; the map is dirty while it is ahead of `syncedVersion`.
         var version = 0
         var syncedVersion = 0
+        /// Up to this version nothing waits for a pause in typing: somebody leaves the map, quits or asked for it.
+        var urgentVersion = 0
+        var changedAt: TimeInterval = 0
         var sent: [String] = []
         /// Marks our own local copy, see `PendingDraft.stamp`.
         var stamp: String?
@@ -238,6 +241,7 @@ public final class MapSaver {
             }
         }
         entry.document = document
+        entry.changedAt = clock.now
         entry.version += 1
         persist(entry)
         if entry.canSend {
@@ -270,6 +274,12 @@ public final class MapSaver {
                 if open == 0 { completion?(self?.entries.values.allSatisfy { !$0.isDirty } ?? true) }
             }
         }
+    }
+
+    /// When the app goes to the background: nothing waits for the pause after typing any more. What the server
+    /// did not take keeps its own times for the next attempt.
+    public func sendNewChanges() {
+        for entry in Array(entries.values) where entry.isDirty && entry.canSend && entry.problem == nil { send(entry) }
     }
 
     /// On start, on wake-up and when the connection may be back: send everything that is still waiting.
@@ -476,16 +486,31 @@ public final class MapSaver {
         entry.cancelSend = clock.schedule(after: delay) { [weak self, weak entry] in
             guard let self = self, let entry = entry else { return }
             entry.cancelSend = nil
-            self.send(entry)
+            // Otherwise `sendRest` decides once the answer is there.
+            if !entry.isSending { self.send(entry) }
         }
     }
 
-    /// Sends until the newest version has arrived or an attempt fails. Never runs twice for one map.
+    /// Sends at once until this version has arrived or an attempt fails. Never runs twice for one map.
     private func send(_ entry: Entry, completion: ((Bool) -> Void)? = nil) {
         if let completion = completion { entry.waiters.append(completion) }
+        entry.urgentVersion = entry.version
         guard !entry.isSending else { return }
         entry.isSending = true
         sendNext(entry)
+    }
+
+    /// After a confirmed version. Changes made since then wait for a pause in typing as always, unless somebody
+    /// waits for them. Without this, one save follows the other for as long as somebody types.
+    private func sendRest(_ entry: Entry) {
+        let pause = Self.sendDelay - (clock.now - entry.changedAt)
+        guard isCurrent(entry), entry.isDirty, !isClosed, pause > 0,
+              entry.waiters.isEmpty, entry.urgentVersion <= entry.syncedVersion else {
+            sendNext(entry)
+            return
+        }
+        finishSending(entry)
+        sendLater(entry, delay: pause)
     }
 
     private func finishSending(_ entry: Entry) {
@@ -521,7 +546,7 @@ public final class MapSaver {
             switch result {
             case .success(let saved):
                 self.confirm(entry, version: version, saved: saved)
-                self.sendNext(entry)
+                self.sendRest(entry)
             case .failure(.alreadyExists) where isNew:
                 self.findExisting(entry, version: version, fingerprint: fingerprint)
             case .failure(let error):
@@ -541,7 +566,7 @@ public final class MapSaver {
             let serverFingerprint = MapFingerprint.of(details.serverMap)
             if serverFingerprint == fingerprint {
                 confirm(entry, version: version, saved: details.serverMap)
-                sendNext(entry)
+                sendRest(entry)
                 return
             }
             if MapFingerprint.list(entry.sent, contains: details.serverMap, fingerprint: serverFingerprint) {

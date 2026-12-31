@@ -2006,6 +2006,12 @@ final class AppState {
         session?.saver.waitUntilStored()
     }
 
+    /// The user goes to another app or the Mac falls asleep: nothing waits for the pause after typing any more.
+    func leaveForeground() {
+        session?.saver.sendNewChanges()
+        waitUntilStored()
+    }
+
     /// Sends what is left, but nobody waits longer than two seconds: the rest is stored on this Mac and
     /// goes out on the next start. `completion` gets false if something could not even be stored.
     func finishBeforeQuitting(completion: @escaping (_ isSafe: Bool) -> Void) {

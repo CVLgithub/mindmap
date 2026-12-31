@@ -506,7 +506,7 @@ final class MainWindowController: NSWindowController,
     }
 
     @objc private func handleReturn() { state.checkServer() }
-    @objc private func handleLeaving() { state.waitUntilStored() }
+    @objc private func handleLeaving() { state.leaveForeground() }
 
     /// The network needs a moment after sleep.
     @objc private func handleWake() {

@@ -189,6 +189,161 @@ final class MapSaverTests: XCTestCase {
         XCTAssertFalse(server.received.isEmpty)
     }
 
+    /// A letter every 0.2 s while every answer takes 0.3 s.
+    private func type(_ letters: Int) {
+        for i in 1...letters {
+            server.holds = true
+            saver.change(write(base, String(repeating: "x", count: i)))
+            XCTAssertEqual(stored()?.count, i) // every letter is stored at once
+            clock.advance(0.1)
+            if i % 3 == 0 { server.release() }
+            clock.advance(0.1)
+        }
+    }
+
+    func testTypingDoesNotSendOneVersionAfterTheOther() {
+        type(50) // 10 s
+        server.release()
+        clock.advance(3)
+        server.release()
+        XCTAssertEqual(server.rootText()?.count, 50)
+        XCTAssertEqual(status(), .saved)
+        XCTAssertNil(stored())
+        XCTAssertEqual(server.mostOpenRequestsPerMap, 1)
+        // About one every two seconds and one at the end
+        XCTAssertTrue((4...7).contains(server.received.count), "\(server.received.count)")
+        // "Saving" appears once and stays until everything has arrived.
+        let changes = statuses.reduce(into: [MapSaveStatus]()) { if $0.last != $1 { $0.append($1) } }
+        XCTAssertEqual(changes, [.saved, .saving, .saved])
+    }
+
+    func testAChangeWhileSendingWaitsForThePauseAfterTyping() {
+        server.holds = true
+        saver.change(write(base, "A"))
+        clock.advance(0.5)
+        saver.change(write(base, "A+B"))
+        clock.advance(0.1)
+        server.release()
+        XCTAssertEqual(server.received, ["A"])
+        XCTAssertEqual(stored(), "A+B")
+        XCTAssertEqual(store.drafts["m"]?.expectedRevision, base.revision + 1)
+        XCTAssertEqual(saver.waiting().map { text($0.document) }, ["A+B"])
+        clock.advance(0.3)
+        XCTAssertEqual(server.received, ["A"])
+        clock.advance(0.1) // 0.45 s after the change, not after the answer
+        XCTAssertEqual(server.received, ["A", "A+B"])
+        XCTAssertNil(stored())
+    }
+
+    func testNobodyWaitsLongerThanTwoSecondsAfterAnAnswer() {
+        server.holds = true
+        saver.change(write(base, "A"))
+        clock.advance(0.5)
+        saver.change(write(base, "0"))
+        server.release()
+        for i in 1...9 {
+            clock.advance(0.2)
+            saver.change(write(base, "\(i)"))
+        }
+        XCTAssertEqual(server.received, ["A"])
+        clock.advance(0.2)
+        XCTAssertEqual(server.received, ["A", "9"])
+    }
+
+    func testFlushWhileSendingSendsTheRestAtOnce() {
+        server.holds = true
+        saver.change(write(base, "A"))
+        clock.advance(0.5)
+        saver.change(write(base, "A+B"))
+        var results: [Bool] = []
+        saver.flush(mapId: "m") { results.append($0) }
+        saver.change(write(base, "A+B+C")) // also belongs to what somebody waits for
+        server.release()
+        XCTAssertEqual(server.received, ["A", "A+B+C"])
+        XCTAssertEqual(results, [true])
+        XCTAssertNil(stored())
+        XCTAssertEqual(server.mostOpenRequestsPerMap, 1)
+    }
+
+    /// The pause runs, nothing is on its way.
+    func testFlushDuringThePauseSendsAtOnce() {
+        for flush in [{ self.saver.flush(mapId: "m") }, { self.saver.flushAll() }, { self.saver.resume() },
+                      { self.saver.sendNewChanges() }, { self.saver.close() }] as [() -> Void] {
+            setUp()
+            server.holds = true
+            saver.change(write(base, "A"))
+            clock.advance(0.5)
+            saver.change(write(base, "A+B"))
+            server.release()
+            XCTAssertEqual(server.received, ["A"])
+            flush()
+            XCTAssertEqual(server.received, ["A", "A+B"])
+            clock.advance(5)
+            XCTAssertEqual(server.received, ["A", "A+B"])
+        }
+    }
+
+    func testClosingWhileSendingSendsTheRestAtOnce() {
+        server.holds = true
+        saver.change(write(base, "A"))
+        clock.advance(0.5)
+        saver.change(write(base, "A+B"))
+        saver.close()
+        server.release()
+        XCTAssertEqual(server.received, ["A", "A+B"])
+        XCTAssertEqual(server.mostOpenRequestsPerMap, 1)
+        XCTAssertNil(stored())
+    }
+
+    func testGoingToTheBackgroundWhileSendingSendsTheRestAtOnce() {
+        server.holds = true
+        saver.change(write(base, "A"))
+        clock.advance(0.5)
+        saver.change(write(base, "A+B"))
+        saver.sendNewChanges()
+        server.release()
+        XCTAssertEqual(server.received, ["A", "A+B"])
+
+        // Without connection it does not add attempts of its own.
+        server.isOffline = true
+        saver.change(write(base, "C"))
+        clock.advance(0.5)
+        XCTAssertEqual(status(), .offline)
+        server.isOffline = false
+        saver.sendNewChanges()
+        XCTAssertEqual(server.rootText(), "A+B")
+        clock.advance(2)
+        XCTAssertEqual(server.rootText(), "C")
+    }
+
+    func testAConflictFoundAfterThePauseIsReported() {
+        server.holds = true
+        saver.change(write(base, "A"))
+        clock.advance(0.5)
+        saver.change(write(base, "A+B"))
+        server.release()
+        otherDevice("Vom iPhone")
+        clock.advance(0.5)
+        XCTAssertEqual(status(), .conflict)
+        XCTAssertEqual(server.rootText(), "Vom iPhone")
+        XCTAssertEqual(stored(), "A+B")
+    }
+
+    func testAnAnswerLostWhileTypingIsRecognised() {
+        server.losesNextAnswer = true
+        server.holds = true
+        saver.change(write(base, "A"))
+        clock.advance(0.5)
+        saver.change(write(base, "A+B"))
+        server.release()
+        XCTAssertEqual(status(), .offline)
+        clock.advance(2)
+        XCTAssertEqual(server.rootText(), "A+B")
+        XCTAssertEqual(status(), .saved)
+        XCTAssertFalse(statuses.contains(.conflict))
+        XCTAssertNil(stored())
+    }
+
     func testSaysSavingWhenAChangeTakesLonger() {
         server.holds = true
         saver.change(write(base, "A"))
