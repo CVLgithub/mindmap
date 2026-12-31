@@ -472,7 +472,9 @@ final class EfficiencyProbe {
     /// 50 letters into the note of the inspector, five per second. Contains the saves that happen meanwhile.
     private func measureNote(_ id: String) {
         openFirstMap(id)
-        guard let nodeId = state.currentDocument.nodes[state.currentDocument.rootId]?.childIds.first else {
+        let doc = state.currentDocument
+        // Some of the invented nodes already have a note
+        guard let nodeId = doc.nodes[doc.rootId]?.childIds.first(where: { doc.nodes[$0]?.note == nil }) else {
             return problem("no node for the note")
         }
         act {
@@ -568,12 +570,12 @@ final class EfficiencyProbe {
         notesOfStep = [:]
         let draws = ViewCalls.counts["MindmapMac.MindmapCanvasView draw", default: 0]
         let start = CACurrentMediaTime()
-        let mainThread = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        let mainThread = threadCpuMs()
         let before = ProcessUsage()
         action()
         let usage = ProcessUsage().since(before)
         var notes = notesOfStep
-        notes["mainThreadCpuMs"] = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - mainThread) / 1_000_000
+        notes["mainThreadCpuMs"] = threadCpuMs() - mainThread
         notes["ms"] = (CACurrentMediaTime() - start) * 1000
         notes["cpuMs"] = usage.userMs + usage.systemMs
         notes["cpuMsPerMinute"] = (usage.userMs + usage.systemMs) * 60_000 / max(1, notes["ms"] ?? 1)
@@ -581,6 +583,24 @@ final class EfficiencyProbe {
         notes["wakeups"] = Double(usage.wakeups)
         notes["canvasDraws"] = Double(ViewCalls.counts["MindmapMac.MindmapCanvasView draw", default: 0] - draws)
         sample(label, notes, settling: settling)
+    }
+
+    /// CPU time of the calling thread. Not from `clock_gettime`, which counts in another unit under Rosetta.
+    private func threadCpuMs() -> Double {
+        var info = thread_basic_info()
+        var count = mach_msg_type_number_t(MemoryLayout<thread_basic_info>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                thread_info(pthread_mach_thread_np(pthread_self()), thread_flavor_t(THREAD_BASIC_INFO), $0, &count)
+            }
+        }
+        guard result == KERN_SUCCESS else {
+            problem("the time of the main thread is unknown")
+            return 0
+        }
+        let seconds = Double(info.user_time.seconds) + Double(info.system_time.seconds)
+        let microseconds = Double(info.user_time.microseconds) + Double(info.system_time.microseconds)
+        return seconds * 1000 + microseconds / 1000
     }
 
     private func temporaryFile(_ type: String) -> URL {
