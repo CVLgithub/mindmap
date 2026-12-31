@@ -304,7 +304,7 @@ final class PanelSelfCheck {
             CGContext(
                 data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
                 bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-            )?.makeImage().map { NSImage(cgImage: $0, size: NSSize(width: 40, height: 40)) }
+            )?.makeImage().map { NSImage(pixels: $0, size: NSSize(width: 40, height: 40)) }
         }
         let small = photo(10), sharp = photo(20)
         images["a"] = small

@@ -349,7 +349,7 @@ final class AttachmentImages {
         // Both have to agree on which way is up.
         let height = CGFloat(image.width) * size.height / size.width
         guard abs(height - CGFloat(image.height)) <= max(2, height / 100) else { return nil }
-        return NSImage(cgImage: image, size: size)
+        return NSImage(pixels: image, size: size)
     }
 
     /// For rare files such as gray or CMYK pictures. `NSImage(data:)` only reads the beginning of a file and would
@@ -376,11 +376,21 @@ final class AttachmentImages {
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
         NSGraphicsContext.current?.imageInterpolation = .high
         image.draw(in: rect, from: .zero, operation: .copy, fraction: 1.0)
-        return ctx.makeImage().map { NSImage(cgImage: $0, size: image.size) }
+        return ctx.makeImage().map { NSImage(pixels: $0, size: image.size) }
     }
 
     private static func bytes(of image: NSImage) -> Int {
         image.representations.reduce(0) { $0 + max(0, $1.pixelsWide) * max(0, $1.pixelsHigh) * 4 }
+    }
+}
+
+extension NSImage {
+    /// Knows how many pixels it has. `NSImage(cgImage:size:)` only tells its size in points.
+    convenience init(pixels: CGImage, size: NSSize) {
+        self.init(size: size)
+        let rep = NSBitmapImageRep(cgImage: pixels)
+        rep.size = size
+        addRepresentation(rep)
     }
 }
 
