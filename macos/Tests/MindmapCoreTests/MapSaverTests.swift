@@ -204,6 +204,36 @@ final class MapSaverTests: XCTestCase {
         XCTAssertFalse(statuses.contains(.saving))
     }
 
+    func testKeepsNothingInMemoryOnceItIsSaved() {
+        saver.change(write(base, "A"))
+        XCTAssertEqual(saver.heldMapIds, ["m"])
+        clock.advance(0.5)
+        XCTAssertEqual(saver.heldMapIds, [])
+        XCTAssertEqual(saver.revision(mapId: "m"), base.revision + 1)
+        saver.flush(mapId: "m")
+        saver.resume()
+        XCTAssertEqual(server.received, ["A"])
+
+        saver.change(write(base, "B"))
+        XCTAssertEqual(saver.unsent(mapId: "m").map(text), "B")
+        clock.advance(0.5)
+        XCTAssertEqual(server.rootText(), "B")
+        XCTAssertEqual(saver.heldMapIds, [])
+
+        // What still waits for the user stays.
+        otherDevice("Vom iPhone")
+        saver.change(write(base, "C"))
+        clock.advance(0.5)
+        XCTAssertEqual(saver.heldMapIds, ["m"])
+        XCTAssertEqual(saver.state(mapId: "m").conflict.map { text($0.localDocument) }, "C")
+        saver.keepLocal(mapId: "m") { _ in }
+        XCTAssertEqual(saver.heldMapIds, [])
+        server.maps["m"] = nil
+        saver.change(write(base, "D"))
+        clock.advance(0.5)
+        XCTAssertEqual(saver.waitingForDecision().map { text($0.document) }, ["D"])
+    }
+
     // MARK: - Leaving a map (S2-01, S5-01)
 
     func testChangeMadeWhileSavingSurvivesLeavingTheMap() {

@@ -148,7 +148,7 @@ public final class MapSaver {
 
     private final class Entry {
         let mapId: String
-        /// Newest local version, nil if nothing was changed since the map was loaded.
+        /// Newest local version, nil if the server has everything.
         var document: MindmapDocument?
         /// Server revision the local version is based on.
         var revision: Int
@@ -346,6 +346,9 @@ public final class MapSaver {
     public var hasUnsecured: Bool {
         return entries.values.contains { $0.isDirty && ($0.isWriting || !$0.isStored) }
     }
+
+    /// Maps this saver keeps in memory, for tests.
+    var heldMapIds: [String] { entries.values.filter { $0.document != nil }.map { $0.mapId } }
 
     // MARK: - Decisions
 
@@ -593,6 +596,8 @@ public final class MapSaver {
             persist(entry)
         } else {
             entry.sent = []
+            // Otherwise every map that was ever changed stays in memory until the app quits.
+            entry.document = nil
             entry.stopTimers()
             entry.isSlow = false
             store.clear(mapId: entry.mapId, ifStamp: entry.stamp)
