@@ -141,17 +141,17 @@ extension NSView {
 // MARK: - CALayer Helpers
 
 extension CALayer {
-    func stopImplicitAnimations() {
+    private static let noActions: [String: CAAction] = {
         let keys = [
             "bounds", "position", "contents", "contentsCenter", "contentsScale",
             "backgroundColor", "cornerRadius", "hidden", "opacity", "sublayers",
             "onOrderIn", "onOrderOut", "shadowOpacity", "shadowPath"
         ]
-        var none: [String: CAAction] = [:]
-        for key in keys {
-            none[key] = NSNull()
-        }
-        actions = none
+        return Dictionary(uniqueKeysWithValues: keys.map { ($0, NSNull() as CAAction) })
+    }()
+
+    func stopImplicitAnimations() {
+        actions = Self.noActions
     }
 }
 
