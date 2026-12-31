@@ -270,6 +270,10 @@ final class PanelSelfCheck {
         } else {
             fputs("[panel-check] this Mac has no gray windows, skipped\n", stderr)
         }
+        // The window lives on for a while, and AppKit cannot draw the icons of the buttons in gray: the next time
+        // anything in the app is drawn, that would end in an exception.
+        gray.window?.contentView = NSView()
+        gray.window?.colorSpace = nil
     }
 
     // MARK: - Lightbox
