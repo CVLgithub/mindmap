@@ -140,7 +140,7 @@ public struct CanvasScene {
             guard index != last else { return false }
             last = index
             let rect = items[index].rect
-            return rect.left <= area.right && rect.right >= area.left && rect.top <= area.bottom && rect.bottom >= area.top
+            return rect.touches(area)
         }
     }
 
@@ -225,5 +225,9 @@ extension CanvasRect {
             left: min(left, other.left), top: min(top, other.top),
             right: max(right, other.right), bottom: max(bottom, other.bottom)
         )
+    }
+
+    public func touches(_ other: CanvasRect) -> Bool {
+        left <= other.right && right >= other.left && top <= other.bottom && bottom >= other.top
     }
 }

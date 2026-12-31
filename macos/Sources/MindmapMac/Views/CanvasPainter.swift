@@ -69,6 +69,14 @@ extension CGRect {
     }
 }
 
+extension CGPoint {
+    init(_ point: CanvasPoint) { self.init(x: CGFloat(point.x), y: CGFloat(point.y)) }
+}
+
+extension CanvasPoint {
+    init(_ point: CGPoint) { self.init(x: Double(point.x), y: Double(point.y)) }
+}
+
 extension CanvasRect {
     init(_ rect: CGRect) {
         self.init(left: Double(rect.minX), top: Double(rect.minY), right: Double(rect.maxX), bottom: Double(rect.maxY))
@@ -76,10 +84,6 @@ extension CanvasRect {
 
     func expanded(by margin: Double) -> CanvasRect {
         CanvasRect(left: left - margin, top: top - margin, right: right + margin, bottom: bottom + margin)
-    }
-
-    func touches(_ other: CanvasRect) -> Bool {
-        left <= other.right && right >= other.left && top <= other.bottom && bottom >= other.top
     }
 }
 
@@ -245,22 +249,22 @@ struct CanvasPainter {
                 pill = CGRect(x: mid.x - size.width / 2, y: mid.y - size.height / 2, width: size.width, height: size.height)
             }
 
-            // A curve never leaves the box around its control points
-            let extent = CGRect(
-                x: min(p0.x, p3.x), y: min(p0.y, p1.y, p2.y, p3.y),
-                width: abs(p3.x - p0.x), height: max(p0.y, p1.y, p2.y, p3.y) - min(p0.y, p1.y, p2.y, p3.y)
-            ).union(pill)
-            if !isExport && !CanvasRect(extent).expanded(by: 24 + 2 / Double(zoom)).touches(area) { continue }
+            let curve = BezierCurve(start: CanvasPoint(p0), control1: CanvasPoint(p1), control2: CanvasPoint(p2), end: CanvasPoint(p3))
+            // Room for the arrowhead and half of the line
+            let nearby = area.expanded(by: 24 + 2 / Double(zoom))
+            if !isExport && !curve.bounds.touches(nearby) && !(label != nil && CanvasRect(pill).touches(nearby)) { continue }
 
             ctx.saveGState()
             ctx.setStrokeColor((link.color.map { theme.branch($0).line } ?? theme.link).cg)
             ctx.setLineWidth(1.5)
             ctx.setLineCap(.round)
-            ctx.setLineDash(phase: 0, lengths: [6, 4])
-            ctx.beginPath()
-            ctx.move(to: p0)
-            ctx.addCurve(to: p3, control1: p1, control2: p2)
-            ctx.strokePath()
+            for piece in isExport ? [BezierCurve.Piece(curve: curve, offset: 0)] : curve.pieces(touching: nearby) {
+                ctx.setLineDash(phase: CGFloat(piece.offset.truncatingRemainder(dividingBy: 10)), lengths: [6, 4])
+                ctx.beginPath()
+                ctx.move(to: CGPoint(piece.curve.start))
+                ctx.addCurve(to: CGPoint(piece.curve.end), control1: CGPoint(piece.curve.control1), control2: CGPoint(piece.curve.control2))
+                ctx.strokePath()
+            }
 
             // Open triangle arrowhead at p3
             let angle = atan2(p3.y - p2.y, p3.x - p2.x)
