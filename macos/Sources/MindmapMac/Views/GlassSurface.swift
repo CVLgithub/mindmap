@@ -2,6 +2,10 @@ import AppKit
 import MindmapCore
 import QuartzCore
 
+private extension CGFloat {
+    var roundedToHalf: CGFloat { (self * 2).rounded() / 2 }
+}
+
 // MARK: - 9-Slice Cached Glass Edge (rim, inner glow, hairline, two-part shadow)
 
 final class GlassEdge {
@@ -17,6 +21,8 @@ final class GlassEdge {
     }
 
     private static var pictures: [Look: CGImage] = [:]
+    /// The most recently used last.
+    private static var recentLooks: [Look] = []
 
     let layer = CALayer()
     private var look: Look?
@@ -39,12 +45,14 @@ final class GlassEdge {
         scale: CGFloat
     ) {
         guard bounds.width > 0, bounds.height > 0 else { return }
-        let clampedRadius = min(radius, bounds.width / 2, bounds.height / 2)
-        let isCapsule = GlassEdgeStyle.isCapsule(radius: clampedRadius, height: bounds.height)
+        // Half points: otherwise every step of an animation would get a picture of its own.
+        let clampedRadius = min(radius, bounds.width / 2, bounds.height / 2).roundedToHalf
+        let height = bounds.height.roundedToHalf
+        let isCapsule = GlassEdgeStyle.isCapsule(radius: clampedRadius, height: height)
         let next = Look(
             radius: clampedRadius,
-            capsuleHeight: isCapsule ? bounds.height : 0,
-            height: isCapsule ? bounds.height : min(bounds.height, 100),
+            capsuleHeight: isCapsule ? height : 0,
+            height: isCapsule ? height : min(height, 100),
             shadow: shadow,
             mode: mode,
             isDark: isDark,
@@ -68,10 +76,15 @@ final class GlassEdge {
     }
 
     private static func picture(of look: Look, _ slice: GlassEdgeSlice) -> CGImage? {
-        if let known = pictures[look] { return known }
+        if let known = pictures[look] {
+            recentLooks.removeAll { $0 == look }
+            recentLooks.append(look)
+            return known
+        }
         guard let picture = draw(look, slice) else { return nil }
-        if pictures.count > 80 { pictures.removeAll() }
+        if recentLooks.count >= 80 { pictures[recentLooks.removeFirst()] = nil }
         pictures[look] = picture
+        recentLooks.append(look)
         return picture
     }
 
@@ -300,7 +313,10 @@ final class GlassSurfaceView: NSView {
         effectView.maskImage = (blending == .behindWindow) ? Self.roundedMask(radius: cornerRadius) : nil
     }
 
+    private static var roundedMasks: [CGFloat: NSImage] = [:]
+
     private static func roundedMask(radius: CGFloat) -> NSImage {
+        if let known = roundedMasks[radius] { return known }
         let side = 2 * radius + 1
         let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
             NSColor.black.setFill()
@@ -309,6 +325,7 @@ final class GlassSurfaceView: NSView {
         }
         image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
         image.resizingMode = .stretch
+        roundedMasks[radius] = image
         return image
     }
 
@@ -364,7 +381,12 @@ final class GlassBackdropView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    func setCapsules(_ rects: [NSRect]) {
+    func setCapsules(_ exactRects: [NSRect]) {
+        let rects = exactRects.map {
+            NSRect(
+                x: $0.minX.roundedToHalf, y: $0.minY.roundedToHalf, width: $0.width.roundedToHalf, height: $0.height.roundedToHalf
+            )
+        }
         guard rects != capsuleRects || bounds.size != cachedSize else { return }
         capsuleRects = rects
         cachedSize = bounds.size
@@ -391,19 +413,31 @@ final class GlassBackdropView: NSView {
         updateMask()
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        updateMask()
+    }
+
+    /// A finished picture. With a drawing block, AppKit would draw the mask again whenever it needs it.
     private func updateMask() {
         guard !effectView.isHidden, bounds.width > 0, bounds.height > 0 else { return }
-        let rects = capsuleRects
         let size = bounds.size
-        // Non-flipped image matches non-flipped view coordinates 1:1.
-        effectView.maskImage = NSImage(size: size, flipped: false) { _ in
-            NSColor.black.setFill()
-            for r in rects where r.width > 0 && r.height > 0 {
-                let radius = r.height / 2
-                NSBezierPath(roundedRect: r, xRadius: radius, yRadius: radius).fill()
-            }
-            return true
+        let scale = window?.backingScaleFactor ?? 2
+        let width = Int((size.width * scale).rounded(.up)), height = Int((size.height * scale).rounded(.up))
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB), let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return }
+        // The context is not flipped, just like this view.
+        context.scaleBy(x: CGFloat(width) / size.width, y: CGFloat(height) / size.height)
+        context.setFillColor(RGBAColor.black(1).cgColor)
+        for rect in capsuleRects where rect.width > 0 && rect.height > 0 {
+            let radius = min(rect.width, rect.height) / 2
+            context.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
         }
+        context.fillPath()
+        guard let picture = context.makeImage() else { return }
+        effectView.maskImage = NSImage(cgImage: picture, size: size)
     }
 }
 
