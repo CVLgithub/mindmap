@@ -18,6 +18,7 @@ final class PanelSelfCheck {
         check.checkInspector()
         check.checkPreview()
         check.checkSketch()
+        check.checkLightbox()
         check.window.close()
         fputs("[panel-check] \(check.checks) checks, \(check.failures) failures\n", stderr)
         return check.failures == 0
@@ -261,6 +262,38 @@ final class PanelSelfCheck {
         } else {
             fputs("[panel-check] this Mac has no gray windows, skipped\n", stderr)
         }
+    }
+
+    // MARK: - Lightbox
+
+    private func checkLightbox() {
+        let attachments = ["a", "b"].map {
+            NodeAttachment(id: $0, type: .image, filename: "\($0).png", mimeType: "image/png", createdAt: "2026-12-01T10:00:00.000Z")
+        }
+        let first = NSImage(size: NSSize(width: 40, height: 20)), second = NSImage(size: NSSize(width: 20, height: 40))
+        var images: [String: NSImage] = [:]
+        let lightbox = AttachmentLightboxSheetController(
+            attachments: attachments, initialIndex: 0, hostSize: NSSize(width: 1000, height: 700),
+            imageProvider: { images[$0.id] }, browserURLProvider: { _ in nil }, onAction: { _ in }
+        )
+        func change() { NotificationCenter.default.post(name: AppState.didChangeNotification, object: nil) }
+
+        expect(lightbox.checkImage == nil && lightbox.checkIsLoadingShown, "the lightbox does not say that it is loading")
+        images["a"] = first
+        change()
+        expect(lightbox.checkImage === first && !lightbox.checkIsLoadingShown, "the image has not appeared")
+        images["a"] = nil
+        change()
+        expect(lightbox.checkImage === first && !lightbox.checkIsLoadingShown, "the image has gone although there is no other")
+        images["a"] = second
+        change()
+        expect(lightbox.checkImage === second, "the new image has not replaced the old one")
+        images["a"] = nil
+        lightbox.checkStep(by: 1)
+        expect(lightbox.checkImage == nil && lightbox.checkIsLoadingShown, "the next image shows the one before")
+        images["b"] = first
+        change()
+        expect(lightbox.checkImage === first, "the next image has not appeared")
     }
 }
 #endif

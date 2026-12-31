@@ -884,7 +884,8 @@ final class AttachmentLightboxSheetController: NSWindowController {
         let att = currentAttachment
         // Every change anywhere in the app asks. Images are always the same object once they are loaded.
         let image = imageProvider(att)
-        if let shown = shown, shown.index == currentIndex, shown.image === image { return }
+        // Under memory pressure they may be gone for a moment: the one on screen stays until there is another.
+        if let shown = shown, shown.index == currentIndex, shown.image === image || image == nil { return }
         shown = (currentIndex, image)
         let displayName = (att.alt?.isEmpty == false) ? (att.alt ?? att.filename) : att.filename
         titleLabel.stringValue = displayName
@@ -958,5 +959,12 @@ extension SketchSheetController {
 
 private extension SketchDrawingView {
     var checkHasPicture: Bool { finished != nil }
+}
+
+extension AttachmentLightboxSheetController {
+    /// Nil while it says that the image is loading.
+    var checkImage: NSImage? { imgView.isHidden ? nil : imgView.image }
+    var checkIsLoadingShown: Bool { !statusLabel.isHidden }
+    func checkStep(by delta: Int) { step(by: delta) }
 }
 #endif
