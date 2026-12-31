@@ -45,6 +45,9 @@ final class MainWindowController: NSWindowController,
     private var inMapSearchDebounce: DispatchWorkItem?
     /// The matches still belong to an earlier text.
     private var isInMapSearchOutdated = false
+    /// Imports and exports on `fileQueue`.
+    private let fileJobs = DispatchGroup()
+    private static let fileQueue = DispatchQueue(label: "de.cvl.mindmap-mac.files", qos: .userInitiated)
 
     // Leading topbar controls
     private let sidebarToggleButton: CustomButton
@@ -821,6 +824,13 @@ final class MainWindowController: NSWindowController,
 
     private func finishAndQuit(completion: @escaping (_ mayQuit: Bool) -> Void) {
         if !isInFullScreen { window?.orderOut(nil) }
+        // An export that is still being written
+        guard fileJobs.wait(timeout: .now()) == .success else {
+            return fileJobs.notify(queue: .main) { [weak self] in
+                guard let self = self else { return completion(true) }
+                self.finishAndQuit(completion: completion)
+            }
+        }
         state.finishBeforeQuitting { [weak self] isSafe in
             guard let self = self, !isSafe else {
                 completion(true)
@@ -877,20 +887,28 @@ final class MainWindowController: NSWindowController,
         panel.message = "Ordner für die Freeplane-Dateien wählen"
         panel.beginSheetModal(for: win) { [weak self] response in
             guard let self = self, response == .OK, let folder = panel.url else { return completion(false) }
-            do {
-                for map in self.state.changedDemoMaps {
+            let maps = self.state.changedDemoMaps
+            self.inBackground({
+                for map in maps {
                     let name = ImportExport.fileName(for: map.title, extension: "mm") {
                         FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path)
                     }
                     try ImportExport.exportToFreeplaneXml(map)
                         .write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8)
                 }
+            }, then: { [weak self] (result: Result<Void, Error>) in
+                guard let self = self else { return completion(false) }
+                guard case .success = result else {
+                    self.toastView.show(message: "Der Export hat nicht geklappt. Bitte wähle einen anderen Ordner.")
+                    return completion(false)
+                }
+                guard self.state.changedDemoMaps == maps else {
+                    self.toastView.show(message: "Inzwischen hat sich etwas geändert. Bitte exportiere noch einmal.")
+                    return completion(false)
+                }
                 self.state.forgetDemoChanges()
                 completion(true)
-            } catch {
-                self.toastView.show(message: "Der Export hat nicht geklappt. Bitte wähle einen anderen Ordner.")
-                completion(false)
-            }
+            })
         }
     }
 
@@ -1465,16 +1483,7 @@ final class MainWindowController: NSWindowController,
         panel.allowedFileTypes = ["md", "markdown", "txt"]
         panel.beginSheetModal(for: win) { [weak self] response in
             guard let self = self, response == .OK, let url = panel.url else { return }
-            guard let data = try? Data(contentsOf: url),
-                  let text = ImportExport.decodeTextData(data) else {
-                self.toastView.show(message: ImportExport.ImportError.unreadableText.localizedDescription)
-                return
-            }
-            let fallbackTitle = url.deletingPathExtension().lastPathComponent
-            let doc = ImportExport.parseMarkdownToMindmap(text, title: fallbackTitle.isEmpty ? nil : fallbackTitle)
-            self.state.importDocument(doc) { [weak self] _ in
-                self?.canvasView.applyInitialView(insets: self?.visibleCanvasInsets() ?? NSEdgeInsets())
-            }
+            self.importFile(url) { (ImportExport.parseMarkdownToMindmap($0, title: $1), 0) }
         }
     }
 
@@ -1486,24 +1495,70 @@ final class MainWindowController: NSWindowController,
         panel.allowedFileTypes = ["mm", "xml"]
         panel.beginSheetModal(for: win) { [weak self] response in
             guard let self = self, response == .OK, let url = panel.url else { return }
-            guard let data = try? Data(contentsOf: url),
-                  let xml = ImportExport.decodeTextData(data) else {
-                self.toastView.show(message: ImportExport.ImportError.unreadableText.localizedDescription)
-                return
-            }
-            let fallbackTitle = url.deletingPathExtension().lastPathComponent
-            do {
-                let result = try ImportExport.importFromFreeplaneXmlWithReport(
-                    xml,
-                    title: fallbackTitle.isEmpty ? nil : fallbackTitle
-                )
-                self.state.importDocument(result.document, skippedCount: result.skippedLinks) { [weak self] _ in
-                    self?.canvasView.applyInitialView(insets: self?.visibleCanvasInsets() ?? NSEdgeInsets())
-                }
-            } catch {
-                self.toastView.show(message: error.localizedDescription)
+            self.importFile(url) {
+                let result = try ImportExport.importFromFreeplaneXmlWithReport($0, title: $1)
+                return (result.document, result.skippedLinks)
             }
         }
+    }
+
+    /// `parse` gets the text and the name of the file and runs in the background.
+    private func importFile(
+        _ url: URL,
+        parse: @escaping (_ text: String, _ title: String?) throws -> (document: MindmapDocument, skippedCount: Int)
+    ) {
+        let isSameSession = state.sessionCheck()
+        inBackground({ () -> (document: MindmapDocument, skippedCount: Int) in
+            guard let data = try? Data(contentsOf: url), let text = ImportExport.decodeTextData(data) else {
+                throw ImportExport.ImportError.unreadableText
+            }
+            let name = url.deletingPathExtension().lastPathComponent
+            return try parse(text, name.isEmpty ? nil : name)
+        }, then: { [weak self] result in
+            guard let self = self else { return }
+            switch result {
+            case .failure(let error):
+                self.toastView.show(message: error.localizedDescription)
+            case .success(let imported):
+                guard isSameSession() else {
+                    self.toastView.show(message: "Nicht importiert: Die Verbindung wurde gewechselt.")
+                    return
+                }
+                self.commitPendingEdits()
+                self.state.importDocument(imported.document, skippedCount: imported.skippedCount) { [weak self] _ in
+                    self?.canvasView.applyInitialView(insets: self?.visibleCanvasInsets() ?? NSEdgeInsets())
+                }
+            }
+        })
+    }
+
+    /// For reading, writing and converting files. `then` runs on the main queue.
+    private func inBackground<T>(_ work: @escaping () throws -> T, then: @escaping (Result<T, Error>) -> Void) {
+        fileJobs.enter()
+        Self.fileQueue.async { [fileJobs] in
+            let result = autoreleasepool { Result(catching: work) }
+            DispatchQueue.main.async {
+                then(result)
+                fileJobs.leave()
+            }
+        }
+    }
+
+    /// `write` runs in the background.
+    private func export(
+        _ doneText: String,
+        to url: URL,
+        missingImages: Int = 0,
+        write: @escaping (URL) throws -> Void
+    ) {
+        inBackground({ try write(url) }, then: { [weak self] (result: Result<Void, Error>) in
+            switch result {
+            case .success:
+                self?.showExportToast(doneText, url: url, missingImages: missingImages)
+            case .failure(let error):
+                self?.toastView.show(message: "Export fehlgeschlagen: \(error.localizedDescription)")
+            }
+        })
     }
 
     @objc func saveNow() {
@@ -1521,7 +1576,7 @@ final class MainWindowController: NSWindowController,
                 let suffix = missing == 1 ? "1 Bild fehlt" : "\(missing) Bilder fehlen"
                 self.toastView.show(message: "Druckvorschau vorbereitet (\(suffix))")
             }
-            let exportView = self.currentCanvas.makeExportCanvasView(images: images)
+            let exportView = self.canvasView.makeExportCanvasView(of: doc, images: images)
             let printInfo = (NSPrintInfo.shared.copy() as? NSPrintInfo) ?? NSPrintInfo()
             printInfo.orientation = .landscape
             printInfo.horizontalPagination = .fit
@@ -1562,12 +1617,9 @@ final class MainWindowController: NSWindowController,
         panel.nameFieldStringValue = ImportExport.fileName(for: state.currentDocument.title, extension: "md")
         panel.beginSheetModal(for: win) { [weak self] response in
             guard let self = self, response == .OK, let url = panel.url else { return }
-            let md = MindmapOperations.generateMarkdown(self.state.currentDocument)
-            do {
-                try md.write(to: url, atomically: true, encoding: .utf8)
-                self.showExportToast("Markdown exportiert", url: url)
-            } catch {
-                self.toastView.show(message: "Export fehlgeschlagen: \(error.localizedDescription)")
+            let doc = self.state.currentDocument
+            self.export("Markdown exportiert", to: url) {
+                try MindmapOperations.generateMarkdown(doc).write(to: $0, atomically: true, encoding: .utf8)
             }
         }
     }
@@ -1581,12 +1633,9 @@ final class MainWindowController: NSWindowController,
         panel.nameFieldStringValue = ImportExport.fileName(for: state.currentDocument.title, extension: "mm")
         panel.beginSheetModal(for: win) { [weak self] response in
             guard let self = self, response == .OK, let url = panel.url else { return }
-            let xml = ImportExport.exportToFreeplaneXml(self.state.currentDocument)
-            do {
-                try xml.write(to: url, atomically: true, encoding: .utf8)
-                self.showExportToast("Freeplane-Datei exportiert", url: url)
-            } catch {
-                self.toastView.show(message: "Export fehlgeschlagen: \(error.localizedDescription)")
+            let doc = self.state.currentDocument
+            self.export("Freeplane-Datei exportiert", to: url) {
+                try ImportExport.exportToFreeplaneXml(doc).write(to: $0, atomically: true, encoding: .utf8)
             }
         }
     }
@@ -1603,15 +1652,15 @@ final class MainWindowController: NSWindowController,
             guard let self = self, response == .OK, let url = panel.url else { return }
             self.state.images.loadAll(of: doc) { [weak self] images, missing in
                 guard let self = self else { return }
-                guard let data = self.currentCanvas.renderExportPNGData(scale: 2.0, images: images) else {
+                guard let bitmap = self.canvasView.renderExportBitmap(of: doc, scale: 2.0, images: images) else {
                     self.toastView.show(message: "PNG-Export fehlgeschlagen")
                     return
                 }
-                do {
-                    try data.write(to: url, options: .atomic)
-                    self.showExportToast("PNG-Bild exportiert", url: url, missingImages: missing)
-                } catch {
-                    self.toastView.show(message: "Export fehlgeschlagen: \(error.localizedDescription)")
+                self.export("PNG-Bild exportiert", to: url, missingImages: missing) {
+                    guard let png = bitmap.representation(using: .png, properties: [:]) else {
+                        throw CocoaError(.fileWriteUnknown)
+                    }
+                    try png.write(to: $0, options: .atomic)
                 }
             }
         }
@@ -1629,13 +1678,8 @@ final class MainWindowController: NSWindowController,
             guard let self = self, response == .OK, let url = panel.url else { return }
             self.state.images.loadAll(of: doc) { [weak self] images, missing in
                 guard let self = self else { return }
-                let pdfData = self.currentCanvas.renderExportPDFData(images: images)
-                do {
-                    try pdfData.write(to: url, options: .atomic)
-                    self.showExportToast("PDF exportiert", url: url, missingImages: missing)
-                } catch {
-                    self.toastView.show(message: "Export fehlgeschlagen: \(error.localizedDescription)")
-                }
+                let pdf = self.canvasView.renderExportPDFData(of: doc, images: images)
+                self.export("PDF exportiert", to: url, missingImages: missing) { try pdf.write(to: $0, options: .atomic) }
             }
         }
     }
@@ -1656,12 +1700,7 @@ final class MainWindowController: NSWindowController,
             self.state.downloadAllMapsZip { result in
                 switch result {
                 case .success(let data):
-                    do {
-                        try data.write(to: url, options: .atomic)
-                        self.showExportToast("Sicherung gespeichert", url: url)
-                    } catch {
-                        self.toastView.show(message: "Speichern fehlgeschlagen: \(error.localizedDescription)")
-                    }
+                    self.export("Sicherung gespeichert", to: url) { try data.write(to: $0, options: .atomic) }
                 case .failure(let err):
                     self.toastView.show(message: err.userText("Sicherung hat nicht geklappt."))
                 }
@@ -2058,17 +2097,11 @@ final class MainWindowController: NSWindowController,
                 panel.message = isMarkdown ? "Als Markdown exportieren" : "Als Freeplane (.mm) exportieren"
                 panel.beginSheetModal(for: win) { response in
                     guard response == .OK, let url = panel.url else { return }
-                    let content = isMarkdown
-                        ? MindmapOperations.generateMarkdown(doc)
-                        : ImportExport.exportToFreeplaneXml(doc)
-                    do {
-                        try content.write(to: url, atomically: true, encoding: .utf8)
-                        let msg = isMarkdown ? "Markdown exportiert" : "Freeplane-Datei exportiert"
-                        self.toastView.show(message: msg, actionTitle: "Im Finder zeigen") {
-                            NSWorkspace.shared.activateFileViewerSelecting([url])
-                        }
-                    } catch {
-                        self.toastView.show(message: "Export fehlgeschlagen.")
+                    self.export(isMarkdown ? "Markdown exportiert" : "Freeplane-Datei exportiert", to: url) {
+                        let content = isMarkdown
+                            ? MindmapOperations.generateMarkdown(doc)
+                            : ImportExport.exportToFreeplaneXml(doc)
+                        try content.write(to: $0, atomically: true, encoding: .utf8)
                     }
                 }
             }

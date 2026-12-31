@@ -1557,8 +1557,11 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
 
     // MARK: - Etappe 5: Full-Canvas PNG (2x) & PDF Export
 
-    func renderExportPNGData(scale: CGFloat = 2.0, images: [String: NSImage]) -> Data? {
-        let offscreen = makeExportCanvasView(images: images)
+    /// Compressing it takes longer than drawing it and belongs in the background.
+    func renderExportBitmap(
+        of document: MindmapDocument, scale: CGFloat = 2.0, images: [String: NSImage]
+    ) -> NSBitmapImageRep? {
+        let offscreen = makeExportCanvasView(of: document, images: images)
         let pixelW = max(1, Int((offscreen.bounds.width * scale).rounded()))
         let pixelH = max(1, Int((offscreen.bounds.height * scale).rounded()))
         guard let rep = NSBitmapImageRep(
@@ -1590,11 +1593,11 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         }
         NSGraphicsContext.restoreGraphicsState()
         NSAppearance.current = prevAppearance
-        return rep.representation(using: .png, properties: [:])
+        return rep
     }
 
-    func renderExportPDFData(images: [String: NSImage]) -> Data {
-        let offscreen = makeExportCanvasView(images: images)
+    func renderExportPDFData(of document: MindmapDocument, images: [String: NSImage]) -> Data {
+        let offscreen = makeExportCanvasView(of: document, images: images)
         let prevAppearance = NSAppearance.current
         NSAppearance.current = offscreen.appearance
         let data = offscreen.dataWithPDF(inside: offscreen.bounds)
@@ -1604,7 +1607,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
 
     /// Always light, without dot grid, with all collapsed branches expanded (S6-11).
     /// `images` as `AttachmentImages.loadAll` hands them over.
-    func makeExportCanvasView(images: [String: NSImage]) -> MindmapCanvasView {
+    func makeExportCanvasView(of document: MindmapDocument, images: [String: NSImage]) -> MindmapCanvasView {
         var expanded = document
         var didExpand = false
         for (id, var node) in expanded.nodes where node.collapsed {

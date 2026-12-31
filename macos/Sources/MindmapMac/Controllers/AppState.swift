@@ -1499,11 +1499,17 @@ final class AppState {
     /// True as long as this map of this server stays open. For work that ends later.
     func openMapCheck() -> () -> Bool {
         let mapId = currentDocument.id
-        let source = images
+        let isSameSession = sessionCheck()
         return { [weak self] in
             guard let self = self else { return false }
-            return self.isMapOpen && self.currentDocument.id == mapId && self.images === source
+            return isSameSession() && self.isMapOpen && self.currentDocument.id == mapId
         }
+    }
+
+    /// True until the user logs out or changes the server.
+    func sessionCheck() -> () -> Bool {
+        let source = images
+        return { [weak self] in self?.images === source }
     }
 
     func saveNow() {
