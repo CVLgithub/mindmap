@@ -898,6 +898,22 @@ public enum PerformanceBenchmarks {
                 }
             })
 
+            // Opening from the disk: a new cache each time, so that nothing is left in memory
+            var coldCache = mapCache
+            results.append(measure(
+                category: "core",
+                name: "cache.mapCacheLoadFromDisk",
+                nodeCount: n,
+                detail: "new MapCache per run, read + decode",
+                warmup: warm,
+                iterations: iters,
+                beforeEach: { coldCache = MapCache(directoryURL: mapCacheDir, server: "https://bench.invalid") }
+            ) {
+                if let loaded = coldCache.load(mapId: doc.id) {
+                    sinkCount &+= loaded.nodes.count
+                }
+            })
+
             // 12. UndoHistory (20x push + 20x undo + 20x redo)
             var variants: [MindmapDocument] = []
             variants.reserveCapacity(20)

@@ -54,6 +54,7 @@ final class PerformanceBenchmarksTests: XCTestCase {
             "cache.draftLoad",
             "cache.mapCacheSave",
             "cache.mapCacheLoad",
+            "cache.mapCacheLoadFromDisk",
             "undo.push20Undo20Redo20",
             "undo.document.push20Undo20Redo20",
             "importExport.markdownExport",
