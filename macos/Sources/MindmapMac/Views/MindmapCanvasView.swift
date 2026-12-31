@@ -46,14 +46,13 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     weak var delegate: MindmapCanvasDelegate?
     var assetImageProvider: ((String, NodeAttachment) -> NSImage?)?
 
-    private(set) var document: MindmapDocument = MindmapOperations.createMindmap(title: "Mindmap")
+    private(set) var document: MindmapDocument
+    /// Visible nodes with everything needed to draw and hit them. Belongs to `document`.
+    private var scene: CanvasScene
+    private let caches = CanvasCaches()
     private(set) var selectedNodeId: String?
-    private(set) var zoomScale: CGFloat = 1.0 {
-        didSet { cachedAccessibilityRows = nil }
-    }
-    private var canvasOrigin: CGPoint = .zero {
-        didSet { cachedAccessibilityRows = nil }
-    }
+    private(set) var zoomScale: CGFloat = 1.0
+    private var canvasOrigin: CGPoint = .zero
     private var hasInitializedOrigin = false
     /// Export / print rendering: always light, no dot grid, all branches expanded (S6-11).
     private var isExportMode = false
@@ -76,15 +75,15 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     private var dragGrabOffsetWorld: CGPoint = .zero
     private var isDraggingNode = false
     private var draggingNodeId: String?
-    private var dragCurrentPoint: CGPoint = .zero
     private var dragDeltaWorld: CGPoint = .zero
     private var dragMoveSubtree = true
-    private var dragMovingIds: Set<String> = []
     private var dropTargetNodeId: String?
     private var dropTargetSide: NodeSide?
     private var dropInsertParentId: String?
     private var dropInsertIndex: Int?
-    private var dropInsertLineWorld: (x: CGFloat, y: CGFloat, width: CGFloat)?
+    private var dropInsertLine: CGRect?
+    /// Which nodes move with the dragged one. Only changes with ⌥ or the document, not with the pointer.
+    private var dragState: (isMoving: [Bool], subtree: Set<String>, bounds: CGRect, restingEnds: CGRect)?
 
     // Inline editor overlay
     private(set) var editingNodeId: String?
@@ -96,24 +95,20 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     /// Animation timer for smooth 160 ms reveal (S5-09).
     private var cameraAnimTimer: Timer?
 
-    // Cached hit-test rects in view coordinates (recomputed during draw)
-    private var nodeViewRects: [String: CGRect] = [:]
-    private var checkboxViewRects: [String: CGRect] = [:]
-    private var collapseBadgeViewRects: [String: CGRect] = [:]
-    private var attachmentViewRects: [(nodeId: String, attachment: NodeAttachment, rect: CGRect)] = []
-    private var paperlessChipRects: [(link: PaperlessLink, rect: CGRect)] = []
-
     private var trackingArea: NSTrackingArea?
     private var glassObserver: GlassObserver?
-    /// Built lazily on demand for VoiceOver and cleared on state/camera changes (zero cost when off, S7-04).
+    /// Built lazily on demand for VoiceOver and cleared when the map changes (zero cost when off, S7-04).
     private var cachedAccessibilityRows: [CanvasNodeAccessibilityElement]?
 
     override init(frame frameRect: NSRect) {
+        let empty = MindmapOperations.createMindmap(title: "Mindmap")
+        document = empty
+        scene = CanvasScene(document: empty)
         super.init(frame: frameRect)
         wantsLayer = true
         layerContentsRedrawPolicy = .onSetNeedsDisplay
         glassObserver = GlassObserver { [weak self] in
-            self?.needsDisplay = true
+            self?.redraw()
         }
     }
 
@@ -125,20 +120,71 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     // MARK: - Public Updates
 
     func update(document: MindmapDocument, selectedNodeId: String?) {
-        let mapChanged = self.document.id != document.id
-        let selectionChanged = self.selectedNodeId != selectedNodeId
+        let previous = self.document
+        let previousSelection = self.selectedNodeId
+        let mapChanged = previous.id != document.id
+        // Compares the content and not `updatedAt`: undo, a reset position or the version of the server can
+        // bring other nodes with any date. Unchanged nodes share their storage, which makes this immediate.
+        let contentChanged = mapChanged || previous.rootId != document.rootId
+            || previous.crossLinks != document.crossLinks || previous.nodes != document.nodes
         self.document = document
         self.selectedNodeId = selectedNodeId
-        cachedAccessibilityRows = nil
+        if contentChanged {
+            if mapChanged { caches.removeTexts() }
+            scene = CanvasScene(document: document, previous: mapChanged ? nil : scene)
+            caches.trim(to: scene)
+            cachedAccessibilityRows = nil
+        }
         if mapChanged {
+            resetDragState()
             finishInlineEditing(commit: false)
             linkingFromNodeId = nil
             hasInitializedOrigin = false
         }
-        needsDisplay = true
-        if selectionChanged {
+
+        if contentChanged {
+            if isDraggingNode, let draggedId = draggingNodeId {
+                dragState = makeDragState(for: draggedId, movesSubtree: dragMoveSubtree)
+                // Another device deleted the node or hid it in a collapsed branch
+                if dragState == nil { resetDragState() }
+            }
+            redraw()
+        } else {
+            // An image that was still missing may have arrived
+            let waiting = caches.nodesWithoutImage
+            caches.nodesWithoutImage.removeAll()
+            for id in waiting { redrawNode(id) }
+            if previousSelection != selectedNodeId {
+                redrawNode(previousSelection)
+                redrawNode(selectedNodeId)
+            }
+        }
+        if previousSelection != selectedNodeId {
+            cachedAccessibilityRows = nil
             NSAccessibility.post(element: self, notification: .selectedRowsChanged)
         }
+    }
+
+    /// Redraws everything, including the views that lie on top during a drag.
+    private func redraw() {
+        cachedAccessibilityRows = nil
+        needsDisplay = true
+        updateInteractionViews()
+    }
+
+    /// Redraws one node with its ring and shadow. What else lies there is drawn again with it.
+    private func redrawNode(_ nodeId: String?) {
+        guard let item = nodeId.flatMap({ scene.item($0) }) else { return }
+        let area = worldRectToViewRect(CGRect(item.rect).insetBy(dx: -14, dy: -14)).insetBy(dx: -2, dy: -2).integral
+        guard area.intersects(bounds) else { return }
+        setNeedsDisplay(area)
+        restingNodesView?.setNeedsDisplay(area)
+        if isDraggingNode { movingNodesView?.needsDisplay = true }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        redraw()
     }
 
     var isInCrossLinkMode: Bool { linkingFromNodeId != nil }
@@ -147,14 +193,14 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         guard document.nodes[nodeId] != nil else { return }
         finishInlineEditing(commit: true)
         linkingFromNodeId = nodeId
-        needsDisplay = true
+        redraw()
     }
 
     func cancelCrossLinkMode() {
         guard linkingFromNodeId != nil else { return }
         linkingFromNodeId = nil
         delegate?.canvasDidCancelCrossLink()
-        needsDisplay = true
+        redraw()
     }
 
     func setZoom(_ newZoom: CGFloat, anchorViewPoint: CGPoint? = nil, allowFitMin: Bool = false) {
@@ -172,7 +218,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         clampCanvasOrigin()
         repositionInlineEditorIfNeeded()
         delegate?.canvasDidChangeZoom(zoomScale)
-        needsDisplay = true
+        redraw()
     }
 
     func zoomIn() {
@@ -194,9 +240,8 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     func fitToBounds(insets: NSEdgeInsets) {
         guard bounds.width > 40, bounds.height > 40 else { return }
         cancelCameraAnimation()
-        let box = LayoutEngine.boundingBox(of: document)
         let cam = CameraMath.fitCamera(
-            bounds: box,
+            bounds: scene.bounds,
             viewport: CanvasSize(width: Double(bounds.width), height: Double(bounds.height)),
             insets: CameraMath.Insets(top: Double(insets.top), left: Double(insets.left), bottom: Double(insets.bottom), right: Double(insets.right))
         )
@@ -206,7 +251,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         savedSmartMagnifyCamera = nil
         repositionInlineEditorIfNeeded()
         delegate?.canvasDidChangeZoom(zoomScale)
-        needsDisplay = true
+        redraw()
     }
 
     /// First view when opening a map (D-02 / S6-11): never below 60%, centered on root if larger.
@@ -215,6 +260,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         cancelCameraAnimation()
         let cam = CameraMath.initialCamera(
             for: document,
+            docBounds: scene.bounds,
             viewport: CanvasSize(width: Double(bounds.width), height: Double(bounds.height)),
             insets: CameraMath.Insets(top: Double(insets.top), left: Double(insets.left), bottom: Double(insets.bottom), right: Double(insets.right))
         )
@@ -224,7 +270,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         savedSmartMagnifyCamera = nil
         repositionInlineEditorIfNeeded()
         delegate?.canvasDidChangeZoom(zoomScale)
-        needsDisplay = true
+        redraw()
     }
 
     /// Shifts the viewport minimally so `nodeId` (or its active editor frame) sits inside the free area
@@ -265,7 +311,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             canvasOrigin = endOrigin
             repositionInlineEditorIfNeeded()
             if abs(endZoom - startZoom) > 0.001 { delegate?.canvasDidChangeZoom(zoomScale) }
-            needsDisplay = true
+            redraw()
             return
         }
 
@@ -282,7 +328,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
                 y: startOrigin.y + (endOrigin.y - startOrigin.y) * CGFloat(eased)
             )
             self.repositionInlineEditorIfNeeded()
-            self.needsDisplay = true
+            self.redraw()
             if progress >= 1.0 {
                 t.invalidate()
                 self.cameraAnimTimer = nil
@@ -300,11 +346,10 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
 
     private func clampCanvasOrigin() {
         guard bounds.width > 40, bounds.height > 40 else { return }
-        let box = LayoutEngine.boundingBox(of: document)
         let clamped = CameraMath.clampOrigin(
             CanvasPoint(x: Double(canvasOrigin.x), y: Double(canvasOrigin.y)),
             zoom: Double(zoomScale),
-            docBounds: box,
+            docBounds: scene.bounds,
             viewport: CanvasSize(width: Double(bounds.width), height: Double(bounds.height)),
             minVisible: 80
         )
@@ -322,7 +367,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             canvasOrigin.y += (newSize.height - oldSize.height) / 2
         }
         repositionInlineEditorIfNeeded()
-        needsDisplay = true
+        redraw()
     }
 
     override func updateTrackingAreas() {
@@ -355,8 +400,16 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     }
 
     private func worldRect(for node: MindmapNode) -> CGRect {
-        let r = LayoutEngine.nodeRect(for: node)
-        return CGRect(x: CGFloat(r.left), y: CGFloat(r.top), width: CGFloat(r.width), height: CGFloat(r.height))
+        CGRect(LayoutEngine.nodeRect(for: node))
+    }
+
+    private func viewRectToWorld(_ rect: CGRect) -> CanvasRect {
+        CanvasRect(
+            left: Double((rect.minX - canvasOrigin.x) / zoomScale),
+            top: Double((rect.minY - canvasOrigin.y) / zoomScale),
+            right: Double((rect.maxX - canvasOrigin.x) / zoomScale),
+            bottom: Double((rect.maxY - canvasOrigin.y) / zoomScale)
+        )
     }
 
     private func worldRectToViewRect(_ rect: CGRect) -> CGRect {
@@ -376,778 +429,232 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let palette = MindmapTheme.palette(for: effectiveAppearance)
-
         if !hasInitializedOrigin && bounds.width > 0 && bounds.height > 0 {
             canvasOrigin = CGPoint(x: bounds.midX, y: bounds.midY)
             hasInitializedOrigin = true
         }
-
-        // 1. Canvas background
-        ctx.setFillColor(palette.canvas.cgColor)
-        ctx.fill(dirtyRect)
-
-        // 2. 24 pt dot grid (DESIGN.md §4.1) in view coordinates (omitted in export/print, S6-11)
-        if !isExportMode {
-            drawDotGrid(in: ctx, dirtyRect: dirtyRect, palette: palette)
-        }
-
-        let visible = MindmapOperations.visibleNodeIds(in: document)
-        nodeViewRects.removeAll(keepingCapacity: true)
-        checkboxViewRects.removeAll(keepingCapacity: true)
-        collapseBadgeViewRects.removeAll(keepingCapacity: true)
-        attachmentViewRects.removeAll(keepingCapacity: true)
-        paperlessChipRects.removeAll(keepingCapacity: true)
-
-        var nodeWorldRects: [String: CGRect] = [:]
-        for id in visible {
-            if let node = document.nodes[id] {
-                var wr = worldRect(for: node)
-                if isDraggingNode && dragMovingIds.contains(id) {
-                    wr = wr.offsetBy(dx: dragDeltaWorld.x, dy: dragDeltaWorld.y)
-                }
-                nodeWorldRects[id] = wr
-                nodeViewRects[id] = worldRectToViewRect(wr)
-            }
-        }
-
-        // Enter uniform 1.0x world-coordinate transform so text, badges, thumbnails and chips
-        // scale 100% proportionally at every zoom level (25%..300%) and never overflow their node box!
-        ctx.saveGState()
-        ctx.translateBy(x: canvasOrigin.x, y: canvasOrigin.y)
-        ctx.scaleBy(x: zoomScale, y: zoomScale)
-
-        // 3. Parent -> Child cubic Bézier branches
-        drawBranches(in: ctx, visibleIds: visible, worldRects: nodeWorldRects, palette: palette)
-
-        // 4. Cross-links (dashed + pill labels)
-        drawCrossLinks(in: ctx, visibleIds: visible, worldRects: nodeWorldRects, palette: palette)
-
-        // 5. Active cross-link preview line
-        if let fromId = linkingFromNodeId, let fromWorldRect = nodeWorldRects[fromId] {
-            let pointerWorld = viewToCanvas(currentPointerInView)
-            drawCrossLinkPreview(
-                in: ctx,
-                fromRect: fromWorldRect,
-                toPoint: CGPoint(x: CGFloat(pointerWorld.x), y: CGFloat(pointerWorld.y)),
-                palette: palette
-            )
-        }
-
-        // 5b. Sibling reorder insertion line (3 pt pill)
-        if isDraggingNode, let line = dropInsertLineWorld {
-            let lineRect = CGRect(x: line.x - line.width / 2, y: line.y - 1.5, width: line.width, height: 3.0)
-            let linePath = CGPath(roundedRect: lineRect, cornerWidth: 1.5, cornerHeight: 1.5, transform: nil)
-            ctx.saveGState()
-            ctx.addPath(linePath)
-            ctx.setFillColor(palette.nodeSelectedRing.cgColor)
-            ctx.fillPath()
-            ctx.restoreGState()
-        }
-
-        // 6. Nodes (root above non-dragged nodes; actively dragged node & subtree on top)
-        let isReparentingDrag = isDraggingNode && (dropTargetNodeId != nil || dropInsertLineWorld != nil)
-        let orderedIds = visible.sorted { a, b in
-            let aMoving = isDraggingNode && dragMovingIds.contains(a)
-            let bMoving = isDraggingNode && dragMovingIds.contains(b)
-            if aMoving != bMoving { return !aMoving }
-            if a == draggingNodeId { return false }
-            if b == draggingNodeId { return true }
-            if a == document.rootId { return false }
-            if b == document.rootId { return true }
-            return a < b
-        }
-        for id in orderedIds {
-            guard let node = document.nodes[id], let wr = nodeWorldRects[id] else { continue }
-            if isReparentingDrag && id == draggingNodeId {
-                ctx.saveGState()
-                ctx.setAlpha(0.72)
-                drawNode(node, in: wr, ctx: ctx, palette: palette, isGhost: false)
-                ctx.restoreGState()
-            } else {
-                drawNode(node, in: wr, ctx: ctx, palette: palette)
-            }
-        }
-
-        ctx.restoreGState()
+        draw(restingNodesView == nil ? .everything : .base, dirtyRect: dirtyRect, offset: .zero, in: ctx)
     }
 
-    private func drawDotGrid(in ctx: CGContext, dirtyRect: NSRect, palette: MindmapPalette) {
-        guard zoomScale > 0.35 else { return }
-        let fadeAlpha: CGFloat = zoomScale >= 0.5 ? 1.0 : max(0, (zoomScale - 0.35) / 0.15)
-        let step = DesignMetrics.gridSpacing * zoomScale
-        guard step >= 7 else { return }
-
-        let startCol = Int(floor((dirtyRect.minX - canvasOrigin.x) / step))
-        let endCol = Int(ceil((dirtyRect.maxX - canvasOrigin.x) / step))
-        let startRow = Int(floor((dirtyRect.minY - canvasOrigin.y) / step))
-        let endRow = Int(ceil((dirtyRect.maxY - canvasOrigin.y) / step))
-
-        let showMajor = zoomScale >= 0.70
-        let dotRadius = max(0.85, 0.90 * zoomScale)
-        let majorRadius = max(1.15, 1.25 * zoomScale)
-
-        let minorColor = palette.canvasDot.withAlpha(palette.canvasDot.alpha * Double(fadeAlpha)).cgColor
-        let majorColor = palette.canvasDotMajor.withAlpha(palette.canvasDotMajor.alpha * Double(fadeAlpha)).cgColor
-
-        ctx.saveGState()
-        for col in startCol...endCol {
-            let x = canvasOrigin.x + CGFloat(col) * step
-            for row in startRow...endRow {
-                let y = canvasOrigin.y + CGFloat(row) * step
-                let isMajor = showMajor && (col % 5 == 0) && (row % 5 == 0)
-                let r = isMajor ? majorRadius : dotRadius
-                ctx.setFillColor(isMajor ? majorColor : minorColor)
-                ctx.fillEllipse(in: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2))
-            }
-        }
-        ctx.restoreGState()
-    }
-
-    private func drawBranches(in ctx: CGContext, visibleIds: Set<String>, worldRects: [String: CGRect], palette: MindmapPalette) {
-        ctx.saveGState()
-        ctx.setLineCap(.round)
-
-        for id in visibleIds {
-            guard let node = document.nodes[id],
-                  let parentId = node.parentId,
-                  visibleIds.contains(parentId),
-                  let parentRect = worldRects[parentId],
-                  let childRect = worldRects[id] else {
-                continue
-            }
-
-            let depth = MindmapOperations.nodeDepth(in: document, nodeId: id)
-            let relX = childRect.midX - parentRect.midX
-            let relY = childRect.midY - parentRect.midY
-            let horizOverlap = abs(relX) < (parentRect.width + childRect.width) * 0.42
-            let vertSeparated = abs(relY) > (parentRect.height + childRect.height) * 0.55
-
-            let p0: CGPoint
-            let p1: CGPoint
-            let p2: CGPoint
-            let p3: CGPoint
-            if horizOverlap && vertSeparated {
-                let isAbove = relY < 0
-                p0 = CGPoint(x: parentRect.midX, y: isAbove ? parentRect.minY : parentRect.maxY)
-                p3 = CGPoint(x: childRect.midX, y: isAbove ? childRect.maxY : childRect.minY)
-                let vdy = p3.y - p0.y
-                p1 = CGPoint(x: p0.x, y: p0.y + 0.5 * vdy)
-                p2 = CGPoint(x: p3.x, y: p3.y - 0.5 * vdy)
-            } else {
-                let isLeft = abs(relX) > 1.0 ? (relX < 0) : (node.side == .left)
-                p0 = CGPoint(x: isLeft ? parentRect.minX : parentRect.maxX, y: parentRect.midY)
-                p3 = CGPoint(x: isLeft ? childRect.maxX : childRect.minX, y: childRect.midY)
-                let dx = p3.x - p0.x
-                p1 = CGPoint(x: p0.x + 0.5 * dx, y: p0.y)
-                p2 = CGPoint(x: p3.x - 0.5 * dx, y: p3.y)
-            }
-
-            let colorId = MindmapOperations.effectiveColor(in: document, for: id) ?? .slate
-            let branchTokens = MindmapTheme.branchTokens(for: colorId, appearance: effectiveAppearance)
-            let completed = MindmapOperations.isSubtreeCompleted(in: document, nodeId: id)
-            let highContrast = GlassEnvironment.shared.isHighContrast
-            let isDarkCanvas = MindmapTheme.isDark(effectiveAppearance)
-            let doneAlpha: Double = highContrast ? 1.0 : (isDarkCanvas ? 0.70 : 0.85)
-            let strokeColor = completed ? branchTokens.line.withAlpha(doneAlpha) : branchTokens.line
-
-            let baseWidth: CGFloat = (depth == 1) ? 3.0 : (depth == 2 ? 2.0 : 1.5)
-            // Keep strokes legible when zoomed far out (< 0.5)
-            let lineWidth = zoomScale < 0.5 ? (baseWidth * 0.5 / max(0.25, zoomScale)) : baseWidth
-
-            ctx.setStrokeColor(strokeColor.cgColor)
-            ctx.setLineWidth(lineWidth)
-            ctx.beginPath()
-            ctx.move(to: p0)
-            ctx.addCurve(to: p3, control1: p1, control2: p2)
-            ctx.strokePath()
-        }
-
-        ctx.restoreGState()
-    }
-
-    private func drawCrossLinks(in ctx: CGContext, visibleIds: Set<String>, worldRects: [String: CGRect], palette: MindmapPalette) {
-        let rootRect = worldRects[document.rootId]
-
-        for link in document.crossLinks {
-            guard visibleIds.contains(link.fromId),
-                  visibleIds.contains(link.toId),
-                  let fromRect = worldRects[link.fromId],
-                  let toRect = worldRects[link.toId] else {
-                continue
-            }
-
-            // Anchor on free top or bottom side midpoints (never left/right sides occupied by tree branches).
-            let rootMidY = rootRect?.midY ?? 0
-            let bothBelowRoot = (fromRect.midY > rootMidY + 32) && (toRect.midY > rootMidY + 32)
-            let archDownward = bothBelowRoot
-
-            let p0 = CGPoint(x: fromRect.midX, y: archDownward ? fromRect.maxY : fromRect.minY)
-            let p3 = CGPoint(x: toRect.midX, y: archDownward ? toRect.maxY : toRect.minY)
-            let dist = hypot(p3.x - p0.x, p3.y - p0.y)
-            var lift = max(64, dist * 0.22)
-
-            // Extra clearance when spanning horizontally across the central root node.
-            if let rr = rootRect {
-                let minX = min(p0.x, p3.x)
-                let maxX = max(p0.x, p3.x)
-                if minX < rr.midX && maxX > rr.midX {
-                    let neededY = archDownward ? (rr.maxY + 42) : (rr.minY - 42)
-                    let baseMidY = (p0.y + p3.y) / 2
-                    let clearance = archDownward ? max(0, neededY - baseMidY) : max(0, baseMidY - neededY)
-                    lift = max(lift, clearance + 28)
-                }
-            }
-
-            let sign: CGFloat = archDownward ? 1.0 : -1.0
-            let p1 = CGPoint(x: p0.x, y: p0.y + sign * lift)
-            let p2 = CGPoint(x: p3.x, y: p3.y + sign * lift)
-
-            let strokeColor: RGBAColor
-            if let c = link.color {
-                strokeColor = MindmapTheme.branchTokens(for: c, appearance: effectiveAppearance).line
-            } else {
-                strokeColor = palette.link
-            }
-
-            ctx.saveGState()
-            ctx.setStrokeColor(strokeColor.cgColor)
-            ctx.setLineWidth(1.5)
-            ctx.setLineCap(.round)
-            ctx.setLineDash(phase: 0, lengths: [6, 4])
-            ctx.beginPath()
-            ctx.move(to: p0)
-            ctx.addCurve(to: p3, control1: p1, control2: p2)
-            ctx.strokePath()
-
-            // Open triangle arrowhead at p3
-            let tangentX = p3.x - p2.x
-            let tangentY = p3.y - p2.y
-            let angle = atan2(tangentY, tangentX)
-            let arrowLen: CGFloat = 8
-            let spread: CGFloat = .pi / 6.0
-            let leftWing = CGPoint(x: p3.x - arrowLen * cos(angle - spread), y: p3.y - arrowLen * sin(angle - spread))
-            let rightWing = CGPoint(x: p3.x - arrowLen * cos(angle + spread), y: p3.y - arrowLen * sin(angle + spread))
-
-            ctx.setLineDash(phase: 0, lengths: [])
-            ctx.beginPath()
-            ctx.move(to: leftWing)
-            ctx.addLine(to: p3)
-            ctx.addLine(to: rightWing)
-            ctx.strokePath()
-            ctx.restoreGState()
-
-            // Optional label pill at t = 0.5 (opaque pill cleanly interrupts the dashed stroke)
-            let trimmed = link.label.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
-                let mid = cubicBezierPoint(t: 0.5, p0: p0, p1: p1, p2: p2, p3: p3)
-                let font = NSFont.systemFont(ofSize: 12, weight: .medium)
-                let attrs: [NSAttributedString.Key: Any] = [
-                    .font: font,
-                    .foregroundColor: palette.linkLabelText.nsColor
-                ]
-                let textSize = (trimmed as NSString).size(withAttributes: attrs)
-                let pillW = textSize.width + 16
-                let pillH = textSize.height + 6
-                let pillRect = CGRect(x: mid.x - pillW / 2, y: mid.y - pillH / 2, width: pillW, height: pillH)
-                let pillPath = CGPath(roundedRect: pillRect, cornerWidth: pillH / 2, cornerHeight: pillH / 2, transform: nil)
-
-                ctx.saveGState()
-                ctx.addPath(pillPath)
-                ctx.setFillColor(palette.linkLabelBg.cgColor)
-                ctx.fillPath()
-                ctx.addPath(pillPath)
-                ctx.setStrokeColor(palette.borderMedium.cgColor)
-                ctx.setLineWidth(1.0)
-                ctx.strokePath()
-                ctx.restoreGState()
-
-                let textRect = CGRect(
-                    x: pillRect.minX + 8,
-                    y: pillRect.minY + (pillH - textSize.height) / 2,
-                    width: textSize.width,
-                    height: textSize.height
-                )
-                (trimmed as NSString).draw(in: textRect, withAttributes: attrs)
-            }
-        }
-    }
-
-    private func drawCrossLinkPreview(in ctx: CGContext, fromRect: CGRect, toPoint: CGPoint, palette: MindmapPalette) {
-        let p0 = CGPoint(x: fromRect.midX, y: fromRect.midY)
-        ctx.saveGState()
-        ctx.setStrokeColor(palette.nodeSelectedRing.cgColor)
-        ctx.setLineWidth(2.0)
-        ctx.setLineCap(.round)
-        ctx.setLineDash(phase: 0, lengths: [6, 4])
-        ctx.beginPath()
-        ctx.move(to: p0)
-        ctx.addLine(to: toPoint)
-        ctx.strokePath()
-        ctx.restoreGState()
-    }
-
-    /// Draws a node in pure 1.0x world coordinates (CGContext handles all zoom scaling uniformly).
-    private func drawNode(
-        _ node: MindmapNode,
-        in rect: CGRect,
-        ctx: CGContext,
-        palette: MindmapPalette,
-        isGhost: Bool = false
-    ) {
-        let depth = MindmapOperations.nodeDepth(in: document, nodeId: node.id)
-        let isSelected = !isGhost && (selectedNodeId == node.id)
-        let isDropTarget = !isGhost && (dropTargetNodeId == node.id)
-        let isDark = MindmapTheme.isDark(effectiveAppearance)
-
-        let baseRadius: CGFloat
-        if depth == 0 {
-            baseRadius = DesignMetrics.radiusRootNode
-        } else if depth == 1 {
-            baseRadius = DesignMetrics.radiusBranchNode
-        } else {
-            baseRadius = DesignMetrics.radiusSubNode
-        }
-        let radius = min(baseRadius, rect.height / 2, rect.width / 2)
-        let nodePath = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
-
-        // Determine node colors according to DESIGN.md §3.3 & §4.2
-        let effectiveBranchColor = MindmapOperations.effectiveColor(in: document, for: node.id) ?? .slate
-        let branchTokens = MindmapTheme.branchTokens(for: effectiveBranchColor, appearance: effectiveAppearance)
-
-        let bgColor: RGBAColor
-        let borderColor: RGBAColor?
-        let borderWidth: CGFloat
-        let textColor: RGBAColor
-
-        let highContrast = GlassEnvironment.shared.isHighContrast
-        if isDropTarget {
-            bgColor = palette.nodeDropBg
-            borderColor = palette.nodeDropBorder
-            borderWidth = 2.0
-            textColor = (depth == 0) ? palette.nodeRootText : palette.nodeText
-        } else if depth == 0 {
-            bgColor = palette.nodeRootBg
-            borderColor = nil
-            borderWidth = 0
-            textColor = palette.nodeRootText
-        } else if depth == 1 {
-            bgColor = branchTokens.fill
-            borderColor = highContrast ? branchTokens.line : branchTokens.border
-            borderWidth = 1.5
-            let doneTextColor = highContrast ? palette.text : palette.textSecondary
-            textColor = node.task?.checked == true ? doneTextColor : branchTokens.text
-        } else {
-            bgColor = isSelected ? palette.nodeSelectedBg : palette.nodeBg
-            borderColor = highContrast ? palette.borderControl : palette.nodeBorder
-            borderWidth = 1.0
-            let doneTextColor = highContrast ? palette.text : palette.nodeTextDone
-            textColor = node.task?.checked == true ? doneTextColor : palette.nodeText
-        }
-
-        // Selection ring (2 pt canvas gap + accent ring; 3 pt in high contrast, S7-07)
-        if isSelected {
-            let ringRect = rect.insetBy(dx: -3.5, dy: -3.5)
-            let ringRadius = min(radius + 3.5, ringRect.height / 2)
-            let ringPath = CGPath(roundedRect: ringRect, cornerWidth: ringRadius, cornerHeight: ringRadius, transform: nil)
-            ctx.saveGState()
-            ctx.addPath(ringPath)
-            ctx.setStrokeColor(palette.nodeSelectedRing.cgColor)
-            ctx.setLineWidth(highContrast ? 3.0 : 2.2)
-            ctx.strokePath()
-            ctx.restoreGState()
-        }
-
-        // Node fill + subtle shadow (CGContext shadow offsets/blur use base pixel space)
-        ctx.saveGState()
-        ctx.setShadow(
-            offset: CGSize(width: 0, height: (isDark ? 2 : 1.5) * zoomScale),
-            blur: (isDark ? 8 : 5) * zoomScale,
-            color: RGBAColor.black(isDark ? 0.35 : 0.08).cgColor
+    /// Draws one part of the map. `offset` is where the view that asks for it lies in this view.
+    private func draw(_ part: CanvasPart, dirtyRect: CGRect, offset: CGPoint, in ctx: CGContext) {
+        var painter = CanvasPainter(
+            ctx: ctx,
+            scene: scene,
+            document: document,
+            theme: CanvasTheme.theme(for: effectiveAppearance),
+            caches: caches,
+            zoom: zoomScale,
+            isExport: isExportMode,
+            isHighContrast: GlassEnvironment.shared.isHighContrast
         )
-        ctx.addPath(nodePath)
-        ctx.setFillColor(bgColor.cgColor)
-        ctx.fillPath()
-        ctx.restoreGState()
+        painter.selectedNodeId = selectedNodeId
+        painter.editingNodeId = editingNodeId
+        painter.dropTargetNodeId = dropTargetNodeId
+        painter.drag = currentDrag
+        painter.imageProvider = assetImageProvider
 
-        // Optional 3 pt left color accent bar when a subnode (depth >= 2) has its own custom color
-        if depth >= 2, let ownColor = node.color {
-            let ownTokens = MindmapTheme.branchTokens(for: ownColor, appearance: effectiveAppearance)
-            ctx.saveGState()
-            ctx.addPath(nodePath)
-            ctx.clip()
-            ctx.setFillColor(ownTokens.line.cgColor)
-            ctx.fill(CGRect(x: rect.minX, y: rect.minY, width: 3.0, height: rect.height))
-            ctx.restoreGState()
+        if part == .everything || part == .base {
+            ctx.setFillColor(painter.theme.canvas.cg)
+            ctx.fill(dirtyRect)
+            // The dot grid is omitted in export/print (S6-11)
+            if !isExportMode { painter.drawDotGrid(in: dirtyRect.intersection(bounds), origin: canvasOrigin) }
         }
 
-        // Border (solid or dashed for drop target)
-        if let stroke = borderColor, borderWidth > 0 {
-            ctx.saveGState()
-            ctx.addPath(nodePath)
-            ctx.setStrokeColor(stroke.cgColor)
-            ctx.setLineWidth(borderWidth)
-            if isDropTarget {
-                ctx.setLineDash(phase: 0, lengths: [5, 4])
-            }
-            ctx.strokePath()
-            ctx.restoreGState()
-        }
-
-        // Clip all interior elements cleanly to the node's rounded box so nothing can ever spill out.
+        // Uniform 1.0x world-coordinate transform, so that text, badges, thumbnails and chips scale
+        // proportionally at every zoom level (25%..300%) and never overflow their node box
         ctx.saveGState()
-        ctx.addPath(nodePath)
-        ctx.clip()
+        ctx.translateBy(x: canvasOrigin.x - offset.x, y: canvasOrigin.y - offset.y)
+        ctx.scaleBy(x: zoomScale, y: zoomScale)
+        let area = viewRectToWorld(dirtyRect.offsetBy(dx: offset.x, dy: offset.y))
 
-        let padH: CGFloat = (depth == 0 ? 20 : (depth == 1 ? 16 : 12))
-        let padV: CGFloat = (depth == 0 ? 14 : (depth == 1 ? 10 : 8))
-        var contentMinX = rect.minX + padH
-        var contentMaxX = rect.maxX - padH
-
-        let hasAttachments = !node.attachments.isEmpty
-        let hasPaperless = !node.paperlessLinks.isEmpty
-        let reservedBelowH: CGFloat = (hasAttachments ? 84 : 0) + (hasPaperless ? CGFloat(min(node.paperlessLinks.count, 2)) * 26 + 4 : 0)
-        let textAreaHeight = max(22, rect.height - padV * 2 - reservedBelowH)
-        let textAreaTop = rect.minY + padV
-        let headerMidY = (hasAttachments || hasPaperless) ? (textAreaTop + textAreaHeight / 2) : rect.midY
-
-        // Optional checkbox (18x18 world pt)
-        if let task = node.task {
-            let cbSize: CGFloat = 18
-            let cbRect = CGRect(
-                x: contentMinX,
-                y: headerMidY - cbSize / 2,
-                width: cbSize,
-                height: cbSize
-            )
-            if !isGhost {
-                checkboxViewRects[node.id] = worldRectToViewRect(cbRect).insetBy(dx: -5, dy: -5)
-            }
-            let cbPath = CGPath(roundedRect: cbRect, cornerWidth: 5, cornerHeight: 5, transform: nil)
-
-            ctx.saveGState()
-            if task.checked {
-                ctx.addPath(cbPath)
-                ctx.setFillColor(palette.success.cgColor)
-                ctx.fillPath()
-
-                ctx.setStrokeColor(palette.successCheckmark.cgColor)
-                ctx.setLineWidth(2.0)
-                ctx.setLineCap(.round)
-                ctx.setLineJoin(.round)
-                ctx.beginPath()
-                ctx.move(to: CGPoint(x: cbRect.minX + cbSize * 0.24, y: cbRect.minY + cbSize * 0.52))
-                ctx.addLine(to: CGPoint(x: cbRect.minX + cbSize * 0.44, y: cbRect.minY + cbSize * 0.72))
-                ctx.addLine(to: CGPoint(x: cbRect.minX + cbSize * 0.78, y: cbRect.minY + cbSize * 0.30))
-                ctx.strokePath()
-            } else {
-                ctx.addPath(cbPath)
-                let cbStroke = (depth == 1 || highContrast) ? branchTokens.line : palette.borderControl
-                ctx.setStrokeColor(cbStroke.cgColor)
-                ctx.setLineWidth(1.5)
-                ctx.strokePath()
-            }
-            ctx.restoreGState()
-
-            contentMinX = cbRect.maxX + 8
+        if part == .everything || part == .base || (part == .lines && isDraggingNode) {
+            painter.drawBranches(part, in: area)
         }
-
-        // Optional progress pill ("3/5") on right side of node
-        let progress = MindmapOperations.taskProgress(in: document, for: node.id)
-        if progress.total > 0 {
-            let pillFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
-            let pillTextColor = progress.isAllDone ? palette.successText : palette.textSecondary
-            let pillBgColor = progress.isAllDone ? palette.successSoft : palette.pill
-            let pillStr = progress.label as NSString
-            let pillAttrs: [NSAttributedString.Key: Any] = [
-                .font: pillFont,
-                .foregroundColor: pillTextColor.nsColor
-            ]
-            let textSize = pillStr.size(withAttributes: pillAttrs)
-            let pillH: CGFloat = 20
-            let pillW = textSize.width + 14
-            let pillRect = CGRect(
-                x: contentMaxX - pillW,
-                y: headerMidY - pillH / 2,
-                width: pillW,
-                height: pillH
-            )
-            let pillPath = CGPath(roundedRect: pillRect, cornerWidth: pillH / 2, cornerHeight: pillH / 2, transform: nil)
-            ctx.saveGState()
-            ctx.addPath(pillPath)
-            ctx.setFillColor(pillBgColor.cgColor)
-            ctx.fillPath()
-            ctx.restoreGState()
-
-            let drawRect = CGRect(
-                x: pillRect.minX + (pillW - textSize.width) / 2,
-                y: pillRect.minY + (pillH - textSize.height) / 2,
-                width: textSize.width,
-                height: textSize.height
-            )
-            pillStr.draw(in: drawRect, withAttributes: pillAttrs)
-            contentMaxX = pillRect.minX - 8
+        // During a drag all links lie above all branches, so they move to the view with the moving lines
+        if part == .everything || (part == .lines && isDraggingNode) || (part == .base && !isDraggingNode) {
+            painter.drawCrossLinks(in: area)
         }
-
-        // Node text (with Etappe 2 typographic math rendering + error badge)
-        if editingNodeId != node.id || isGhost {
-            let fontSize: CGFloat = (depth == 0 ? 21 : (depth == 1 ? 17 : 16))
-            let fontWeight: NSFont.Weight = depth == 0 ? .semibold : (depth == 1 ? .semibold : .regular)
-            let baseFont = NSFont.systemFont(ofSize: fontSize, weight: fontWeight)
-            let para = NSMutableParagraphStyle()
-            para.lineBreakMode = .byWordWrapping
-            para.alignment = depth == 0 && node.task == nil && progress.total == 0 ? .center : .left
-
-            let segments = MathSupport.parseMathSegments(node.text)
-            let hasMathSegs = segments.contains { $0.isMath }
-            let hasDisplayMath = segments.contains {
-                if case .displayMath = $0 { return true }
-                return false
-            }
-            let mathErrors = segments.compactMap { seg -> String? in
-                guard seg.isMath else { return nil }
-                return MathSupport.validateLatex(seg.content)
-            }
-
-            let attributed: NSAttributedString
-            if hasMathSegs {
-                let built = NSMutableAttributedString()
-                let mathFont = NSFontManager.shared.convert(baseFont, toHaveTrait: .italicFontMask)
-                for seg in segments {
-                    switch seg {
-                    case .text(let t):
-                        built.append(NSAttributedString(string: t, attributes: [
-                            .font: baseFont,
-                            .foregroundColor: textColor.nsColor,
-                            .paragraphStyle: para
-                        ]))
-                    case .inlineMath(let latex):
-                        let isValid = MathSupport.validateLatex(latex) == nil
-                        let rendered = isValid ? MathSupport.renderMathUnicode(latex) : seg.raw
-                        built.append(NSAttributedString(string: rendered, attributes: [
-                            .font: mathFont,
-                            .foregroundColor: (isValid ? textColor : palette.danger).nsColor,
-                            .paragraphStyle: para
-                        ]))
-                    case .displayMath(let latex):
-                        let isValid = MathSupport.validateLatex(latex) == nil
-                        let rendered = isValid ? MathSupport.renderMathUnicode(latex) : seg.raw
-                        built.append(NSAttributedString(string: rendered, attributes: [
-                            .font: mathFont,
-                            .foregroundColor: (isValid ? textColor : palette.danger).nsColor,
-                            .paragraphStyle: para
-                        ]))
-                    }
-                }
-                attributed = built
-            } else {
-                attributed = NSAttributedString(string: node.text, attributes: [
-                    .font: baseFont,
-                    .foregroundColor: textColor.nsColor,
-                    .paragraphStyle: para
-                ])
-            }
-
-            let availW = max(16, contentMaxX - contentMinX)
-            let measured = attributed.boundingRect(
-                with: NSSize(width: availW, height: textAreaHeight + 24),
-                options: [.usesLineFragmentOrigin, .usesFontLeading]
-            )
-            let drawH = min(textAreaHeight, ceil(measured.height))
-            let drawY = (hasAttachments || hasPaperless) ? textAreaTop : (rect.midY - drawH / 2)
-            let textRect = CGRect(x: contentMinX, y: drawY, width: availW, height: drawH + 2)
-
-            if hasDisplayMath && mathErrors.isEmpty {
-                let tintBg = (depth == 0) ? RGBAColor.white(0.10) : palette.surfaceSubtle.withAlpha(0.7)
-                let boxRect = textRect.insetBy(dx: -4, dy: -2)
-                let boxPath = CGPath(roundedRect: boxRect, cornerWidth: 6, cornerHeight: 6, transform: nil)
-                ctx.saveGState()
-                ctx.addPath(boxPath)
-                ctx.setFillColor(tintBg.cgColor)
-                ctx.fillPath()
-                ctx.restoreGState()
-            }
-
-            attributed.draw(with: textRect, options: [.usesLineFragmentOrigin, .usesFontLeading])
-
-            // Calm math syntax error badge if any formula has invalid LaTeX
-            if !mathErrors.isEmpty && !isGhost {
-                let errText = "Formelfehler" as NSString
-                let errFont = NSFont.systemFont(ofSize: 10, weight: .semibold)
-                let errAttrs: [NSAttributedString.Key: Any] = [.font: errFont, .foregroundColor: palette.danger.nsColor]
-                let eSize = errText.size(withAttributes: errAttrs)
-                let eRect = CGRect(x: rect.maxX - eSize.width - 14, y: rect.minY + 3, width: eSize.width + 10, height: eSize.height + 3)
-                let ePath = CGPath(roundedRect: eRect, cornerWidth: eRect.height / 2, cornerHeight: eRect.height / 2, transform: nil)
-                ctx.saveGState()
-                ctx.addPath(ePath)
-                ctx.setFillColor(palette.dangerSoft.cgColor)
-                ctx.fillPath()
-                ctx.restoreGState()
-                errText.draw(in: CGRect(x: eRect.minX + 5, y: eRect.minY + 1.5, width: eSize.width, height: eSize.height), withAttributes: errAttrs)
-            }
+        if part == .everything || part == .lines {
+            if let line = linkPreviewLine() { painter.drawLinkPreview(from: line.start, to: line.end) }
+            painter.drawInsertLine()
         }
-
-        // Etappe 3: Attachment thumbnail preview inside node
-        var extraCursorY = textAreaTop + textAreaHeight + 4
-        if let firstAttachment = node.attachments.first {
-            let thumbW = min(144, max(48, rect.width - padH * 2))
-            let thumbH: CGFloat = 74
-            let thumbRect = CGRect(x: rect.minX + padH, y: extraCursorY, width: thumbW, height: thumbH)
-            if !isGhost {
-                attachmentViewRects.append((nodeId: node.id, attachment: firstAttachment, rect: worldRectToViewRect(thumbRect)))
-            }
-            let tPath = CGPath(roundedRect: thumbRect, cornerWidth: 7, cornerHeight: 7, transform: nil)
-            ctx.saveGState()
-            ctx.addPath(tPath)
-            ctx.setFillColor(palette.surfaceSubtle.cgColor)
-            ctx.fillPath()
-            if let img = assetImageProvider?(document.id, firstAttachment) {
-                ctx.saveGState()
-                ctx.addPath(tPath)
-                ctx.clip()
-                img.draw(in: thumbRect, from: .zero, operation: .sourceOver, fraction: 1.0, respectFlipped: true, hints: nil)
-                ctx.restoreGState()
-            } else {
-                let placeholder = (firstAttachment.type == .sketch ? "Skizze" : "Bild") as NSString
-                let pAttrs: [NSAttributedString.Key: Any] = [
-                    .font: NSFont.systemFont(ofSize: 11, weight: .medium),
-                    .foregroundColor: palette.textSecondary.nsColor
-                ]
-                let pSize = placeholder.size(withAttributes: pAttrs)
-                placeholder.draw(in: CGRect(x: thumbRect.midX - pSize.width / 2, y: thumbRect.midY - pSize.height / 2, width: pSize.width, height: pSize.height), withAttributes: pAttrs)
-            }
-            ctx.addPath(tPath)
-            ctx.setStrokeColor(palette.borderSubtle.cgColor)
-            ctx.setLineWidth(1.0)
-            ctx.strokePath()
-            ctx.restoreGState()
-
-            extraCursorY += thumbH + 6
+        if part == .everything || part == .restingNodes || part == .movingNodes {
+            painter.drawNodes(part, in: area)
         }
+        ctx.restoreGState()
+    }
 
-        // Etappe 4: Paperless-ngx document chips inside node
-        if hasPaperless {
-            let chipFont = NSFont.systemFont(ofSize: 11, weight: .medium)
-            let chipMaxW = max(54, rect.width - padH * 2)
-            let chipH: CGFloat = 21
-            for link in node.paperlessLinks.prefix(2) {
-                let chipRect = CGRect(x: rect.minX + padH, y: extraCursorY, width: chipMaxW, height: chipH)
-                if !isGhost {
-                    paperlessChipRects.append((link: link, rect: worldRectToViewRect(chipRect)))
-                }
-                let cPath = CGPath(roundedRect: chipRect, cornerWidth: chipH / 2, cornerHeight: chipH / 2, transform: nil)
-                ctx.saveGState()
-                ctx.addPath(cPath)
-                ctx.setFillColor((depth == 0 ? RGBAColor.white(0.14) : palette.accentSoft).cgColor)
-                ctx.fillPath()
-                ctx.restoreGState()
+    private func linkPreviewLine() -> (start: CGPoint, end: CGPoint)? {
+        guard let item = linkingFromNodeId.flatMap({ scene.item($0) }) else { return nil }
+        let pointer = viewToCanvas(currentPointerInView)
+        return (
+            CGPoint(x: CGFloat(item.rect.midX), y: CGFloat(item.rect.midY)),
+            CGPoint(x: CGFloat(pointer.x), y: CGFloat(pointer.y))
+        )
+    }
 
-                let para = NSMutableParagraphStyle()
-                para.lineBreakMode = .byTruncatingTail
-                let labelStr = "Dok: \(link.title)" as NSString
-                let cAttrs: [NSAttributedString.Key: Any] = [
-                    .font: chipFont,
-                    .foregroundColor: (depth == 0 ? palette.nodeRootText : palette.accentText).nsColor,
-                    .paragraphStyle: para
-                ]
-                let textH: CGFloat = 14
-                labelStr.draw(
-                    in: CGRect(x: chipRect.minX + 8, y: chipRect.midY - textH / 2, width: chipMaxW - 16, height: textH),
-                    withAttributes: cAttrs
-                )
-                extraCursorY += chipH + 5
-            }
+    // MARK: - Views on Top During Drags and While Linking
+
+    // From bottom to top: this view with everything that rests except the nodes, moving lines, resting
+    // nodes, moving nodes. So the pointer only moves or redraws what follows it, and lines still run
+    // behind nodes.
+    private var linesView: CanvasPartView?
+    private var restingNodesView: CanvasPartView?
+    private var movingNodesView: CanvasPartView?
+    /// Where the moving lines were drawn last, in view coordinates.
+    private var linesArea: CGRect = .null
+
+    /// Adds, places or removes these views to match the current state and redraws them.
+    private func updateInteractionViews() {
+        let isNeeded = isDraggingNode || linkingFromNodeId != nil
+        if restingNodesView != nil, !isNeeded || isDraggingNode != (movingNodesView != nil) {
+            for view in [linesView, restingNodesView, movingNodesView] { view?.removeFromSuperview() }
+            linesView = nil
+            restingNodesView = nil
+            movingNodesView = nil
+            linesArea = .null
+            needsDisplay = true
         }
+        guard isNeeded else { return }
 
-        ctx.restoreGState() // End interior clip
-
-        // Collapse badge ("+N") with 10 pt branch stub outside the node box (DESIGN.md §4.6)
-        let hiddenCount = MindmapOperations.hiddenDescendantCount(in: document, for: node.id)
-        if hiddenCount > 0 && !isGhost {
-            let isLeft = node.side == .left
-            let badgeText = "+\(hiddenCount)" as NSString
-            let badgeFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
-            let badgeAttrs: [NSAttributedString.Key: Any] = [
-                .font: badgeFont,
-                .foregroundColor: branchTokens.text.nsColor
-            ]
-            let tSize = badgeText.size(withAttributes: badgeAttrs)
-            let badgeH: CGFloat = 22
-            let badgeW = max(badgeH, tSize.width + 14)
-            let stubLen: CGFloat = 10
-
-            let badgeX = isLeft ? (rect.minX - stubLen - badgeW) : (rect.maxX + stubLen)
-            let badgeRect = CGRect(x: badgeX, y: rect.midY - badgeH / 2, width: badgeW, height: badgeH)
-            collapseBadgeViewRects[node.id] = worldRectToViewRect(badgeRect).insetBy(dx: -6, dy: -6)
-
-            // Stub line
-            ctx.saveGState()
-            ctx.setStrokeColor(branchTokens.line.cgColor)
-            ctx.setLineWidth(2.0)
-            ctx.setLineCap(.round)
-            ctx.beginPath()
-            if isLeft {
-                ctx.move(to: CGPoint(x: rect.minX, y: rect.midY))
-                ctx.addLine(to: CGPoint(x: badgeRect.maxX, y: rect.midY))
-            } else {
-                ctx.move(to: CGPoint(x: rect.maxX, y: rect.midY))
-                ctx.addLine(to: CGPoint(x: badgeRect.minX, y: rect.midY))
+        func makeView(_ part: CanvasPart) -> CanvasPartView {
+            let view = CanvasPartView(frame: bounds)
+            view.drawContent = { [weak self, weak view] dirtyRect, ctx in
+                guard let self = self, let view = view else { return }
+                self.draw(part, dirtyRect: dirtyRect, offset: view.frame.origin, in: ctx)
             }
-            ctx.strokePath()
+            // Below the text editor
+            addSubview(view, positioned: .below, relativeTo: subviews.first)
+            return view
+        }
+        if restingNodesView == nil {
+            if isDraggingNode { movingNodesView = makeView(.movingNodes) }
+            restingNodesView = makeView(.restingNodes)
+            linesView = makeView(.lines)
+            needsDisplay = true
+        }
+        for view in [linesView, restingNodesView] {
+            view?.frame = bounds
+            view?.needsDisplay = true
+        }
+        linesArea = linesFollowingPointer()
+        placeMovingNodes()
+        movingNodesView?.needsDisplay = true
+    }
 
-            let bPath = CGPath(roundedRect: badgeRect, cornerWidth: badgeH / 2, cornerHeight: badgeH / 2, transform: nil)
-            ctx.addPath(bPath)
-            ctx.setFillColor(palette.surface.cgColor)
-            ctx.fillPath()
-            ctx.addPath(bPath)
-            ctx.setStrokeColor(branchTokens.line.cgColor)
-            ctx.setLineWidth(1.5)
-            ctx.strokePath()
-            ctx.restoreGState()
-
-            let textRect = CGRect(
-                x: badgeRect.minX + (badgeW - tSize.width) / 2,
-                y: badgeRect.minY + (badgeH - tSize.height) / 2,
-                width: tSize.width,
-                height: tSize.height
-            )
-            badgeText.draw(in: textRect, withAttributes: badgeAttrs)
+    /// Moves the image of the dragged nodes to the pointer. Only a branch that is much larger than the
+    /// window is redrawn instead, because its image would take too much memory.
+    private func placeMovingNodes() {
+        guard let view = movingNodesView, let drag = dragState else { return }
+        let area = worldRectToViewRect(drag.bounds.offsetBy(dx: dragDeltaWorld.x, dy: dragDeltaWorld.y))
+            .insetBy(dx: -96 * zoomScale - 2, dy: -24 * zoomScale - 2)
+        guard area.width <= max(bounds.width * 2, 1000), area.height <= max(bounds.height * 2, 1000) else {
+            if view.frame != bounds { view.frame = bounds }
+            view.needsDisplay = true
+            return
+        }
+        // On whole pixels, so that text stays sharp
+        let scale = window?.backingScaleFactor ?? 2
+        let origin = CGPoint(x: (area.minX * scale).rounded() / scale, y: (area.minY * scale).rounded() / scale)
+        let size = CGSize(width: ceil(area.width), height: ceil(area.height))
+        if abs(view.frame.width - size.width) > 1 || abs(view.frame.height - size.height) > 1 {
+            view.frame = CGRect(origin: origin, size: size)
+            view.needsDisplay = true
+        } else {
+            view.setFrameOrigin(origin)
         }
     }
 
-    // MARK: - Geometry Math
+    /// The area in which lines depend on the pointer, in view coordinates.
+    private func linesFollowingPointer() -> CGRect {
+        if let drag = dragState {
+            // The curve of a link depends on the root and reaches far beyond its nodes
+            guard document.crossLinks.isEmpty else { return bounds }
+            var area = drag.bounds.offsetBy(dx: dragDeltaWorld.x, dy: dragDeltaWorld.y).union(drag.restingEnds)
+            if let line = dropInsertLine { area = area.union(line) }
+            return worldRectToViewRect(area).insetBy(dx: -6 * zoomScale - 4, dy: -6 * zoomScale - 4)
+        }
+        guard let line = linkPreviewLine() else { return .null }
+        let area = CGRect(
+            x: min(line.start.x, line.end.x), y: min(line.start.y, line.end.y),
+            width: abs(line.end.x - line.start.x), height: abs(line.end.y - line.start.y)
+        )
+        return worldRectToViewRect(area).insetBy(dx: -2 * zoomScale - 2, dy: -2 * zoomScale - 2)
+    }
 
-    private func cubicBezierPoint(t: CGFloat, p0: CGPoint, p1: CGPoint, p2: CGPoint, p3: CGPoint) -> CGPoint {
-        let u = 1 - t
-        let x = u * u * u * p0.x + 3 * u * u * t * p1.x + 3 * u * t * t * p2.x + t * t * t * p3.x
-        let y = u * u * u * p0.y + 3 * u * u * t * p1.y + 3 * u * t * t * p2.y + t * t * t * p3.y
-        return CGPoint(x: x, y: y)
+    /// After the pointer moved: redraws the lines that follow it, at the old and the new place.
+    private func redrawLinesFollowingPointer() {
+        let area = linesFollowingPointer()
+        let dirty = area.union(linesArea).intersection(bounds)
+        if !dirty.isNull { linesView?.setNeedsDisplay(dirty.integral) }
+        linesArea = area
     }
 
     // MARK: - Hit Testing
 
+    // Nothing here depends on what was drawn. Where nodes overlap, the uppermost one gets the click, also
+    // instead of a checkbox or badge it covers.
+
     private func hitNode(at point: CGPoint) -> String? {
-        if let rootRect = nodeViewRects[document.rootId], rootRect.contains(point) {
-            return document.rootId
-        }
-        for (id, rect) in nodeViewRects where id != document.rootId {
-            if rect.contains(point) { return id }
+        scene.topItem(at: viewToCanvas(point)).map { scene.items[$0].node.id }
+    }
+
+    /// The uppermost node for which `isHit` is true and that no other node covers at this point.
+    private func topNode(near point: CGPoint, tolerance: CGFloat, where isHit: (CanvasScene.Item, NodeGeometry) -> Bool) -> CanvasScene.Item? {
+        let world = viewToCanvas(point)
+        let covering = scene.topItem(at: world) ?? 0
+        let area = CanvasRect(left: world.x, top: world.y, right: world.x, bottom: world.y)
+            .expanded(by: Double(tolerance / zoomScale))
+        for index in scene.items(in: area).reversed() where index >= covering {
+            let item = scene.items[index]
+            if isHit(item, NodeGeometry(node: item.node, depth: item.depth, rect: CGRect(item.rect))) { return item }
         }
         return nil
     }
 
     private func hitCheckbox(at point: CGPoint) -> String? {
-        for (id, rect) in checkboxViewRects where rect.contains(point) {
-            return id
+        topNode(near: point, tolerance: 5) { _, geometry in
+            guard let box = geometry.checkbox else { return false }
+            return self.worldRectToViewRect(box).insetBy(dx: -5, dy: -5).contains(point)
+        }?.node.id
+    }
+
+    private func hitCollapseBadge(at point: CGPoint) -> String? {
+        let world = viewToCanvas(point)
+        let covering = scene.topItem(at: world) ?? 0
+        let theme = CanvasTheme.theme(for: effectiveAppearance)
+        for index in scene.collapsed.reversed() where index >= covering {
+            let item = scene.items[index]
+            // Most badges are far away, their text need not be measured
+            guard abs(world.x - item.rect.midX) < item.rect.width / 2 + 200, abs(world.y - item.rect.midY) < 60 else { continue }
+            let width = caches.badgeLabel(for: item, theme: theme).size.width
+            let badge = NodeGeometry.collapseBadge(for: item, in: CGRect(item.rect), labelWidth: width)
+            if worldRectToViewRect(badge).insetBy(dx: -6, dy: -6).contains(point) { return item.node.id }
         }
         return nil
     }
 
-    private func hitCollapseBadge(at point: CGPoint) -> String? {
-        for (id, rect) in collapseBadgeViewRects where rect.contains(point) {
-            return id
+    private func hitAttachment(at point: CGPoint) -> (nodeId: String, attachment: NodeAttachment)? {
+        guard zoomScale >= 0.25 else { return nil }
+        let item = topNode(near: point, tolerance: 0) { _, geometry in
+            geometry.thumbnail.map { self.worldRectToViewRect($0).contains(point) } ?? false
         }
-        return nil
+        return item.flatMap { item in item.node.attachments.first.map { (item.node.id, $0) } }
+    }
+
+    private func hitPaperlessLink(at point: CGPoint) -> PaperlessLink? {
+        guard zoomScale >= 0.25 else { return nil }
+        var found: PaperlessLink?
+        _ = topNode(near: point, tolerance: 0) { item, geometry in
+            for (link, chip) in zip(item.node.paperlessLinks, geometry.paperlessChips)
+            where self.worldRectToViewRect(chip).contains(point) {
+                found = link
+                return true
+            }
+            return false
+        }
+        return found
     }
 
     // MARK: - Benchmark Helpers (used only by `--run-benchmarks`)
@@ -1158,7 +665,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         canvasOrigin.y += dy
         clampCanvasOrigin()
         repositionInlineEditorIfNeeded()
-        needsDisplay = true
+        redraw()
     }
 
     func benchmarkHitTest(at point: CGPoint) -> String? {
@@ -1171,9 +678,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
 
     override func mouseMoved(with event: NSEvent) {
         currentPointerInView = convert(event.locationInWindow, from: nil)
-        if linkingFromNodeId != nil {
-            needsDisplay = true
-        }
+        if linkingFromNodeId != nil { redrawLinesFollowingPointer() }
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -1203,7 +708,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             if let targetId = hitNode(at: point), targetId != fromId {
                 linkingFromNodeId = nil
                 delegate?.canvasDidCreateCrossLink(from: fromId, to: targetId)
-                needsDisplay = true
+                redraw()
             } else {
                 cancelCrossLinkMode()
             }
@@ -1223,15 +728,15 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         }
 
         // 2b. Attachment thumbnail click -> Lightbox
-        for entry in attachmentViewRects where entry.rect.contains(point) {
-            delegate?.canvasDidSelectNode(entry.nodeId)
-            delegate?.canvasDidClickAttachment(nodeId: entry.nodeId, attachment: entry.attachment)
+        if let hit = hitAttachment(at: point) {
+            delegate?.canvasDidSelectNode(hit.nodeId)
+            delegate?.canvasDidClickAttachment(nodeId: hit.nodeId, attachment: hit.attachment)
             return
         }
 
         // 2c. Paperless document chip click -> Open in browser
-        for entry in paperlessChipRects where entry.rect.contains(point) {
-            delegate?.canvasDidClickPaperlessLink(entry.link)
+        if let link = hitPaperlessLink(at: point) {
+            delegate?.canvasDidClickPaperlessLink(link)
             return
         }
 
@@ -1246,7 +751,6 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
                 let worldStart = viewToCanvas(point)
                 dragCandidateNodeId = nodeId
                 dragStartPoint = point
-                dragCurrentPoint = point
                 dragGrabOffsetWorld = CGPoint(
                     x: CGFloat(worldStart.x - node.position.x),
                     y: CGFloat(worldStart.y - node.position.y)
@@ -1281,7 +785,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             panLastPoint = point
             clampCanvasOrigin()
             repositionInlineEditorIfNeeded()
-            needsDisplay = true
+            redraw()
             return
         }
 
@@ -1292,100 +796,123 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
                 draggingNodeId = candidate
             }
             if isDraggingNode, let draggedId = draggingNodeId, let dragged = document.nodes[draggedId] {
-                dragCurrentPoint = point
                 let cursorWorld = viewToCanvas(point)
-                dragMoveSubtree = !event.modifierFlags.contains(.option)
-
-                let targetX = CGFloat(cursorWorld.x) - dragGrabOffsetWorld.x
-                let targetY = CGFloat(cursorWorld.y) - dragGrabOffsetWorld.y
+                let movesSubtree = !event.modifierFlags.contains(.option)
+                let isFirst = dragState == nil || movesSubtree != dragMoveSubtree
+                dragMoveSubtree = movesSubtree
                 dragDeltaWorld = CGPoint(
-                    x: targetX - CGFloat(dragged.position.x),
-                    y: targetY - CGFloat(dragged.position.y)
+                    x: CGFloat(cursorWorld.x) - dragGrabOffsetWorld.x - CGFloat(dragged.position.x),
+                    y: CGFloat(cursorWorld.y) - dragGrabOffsetWorld.y - CGFloat(dragged.position.y)
                 )
+                if isFirst { dragState = makeDragState(for: draggedId, movesSubtree: movesSubtree) }
 
-                if dragMoveSubtree {
-                    var ids = MindmapOperations.descendantIds(in: document, of: draggedId)
-                    ids.insert(draggedId)
-                    dragMovingIds = ids
+                let previousTarget = dropTargetNodeId
+                let wasReparenting = isReparentingDrag
+                updateDropTarget(for: dragged, at: cursorWorld)
+
+                if isFirst {
+                    redraw()
                 } else {
-                    dragMovingIds = [draggedId]
-                }
-
-                dropTargetNodeId = nil
-                dropTargetSide = nil
-                dropInsertParentId = nil
-                dropInsertIndex = nil
-                dropInsertLineWorld = nil
-
-                if draggedId != document.rootId {
-                    let visible = MindmapOperations.visibleNodeIds(in: document)
-                    let cursorCG = CGPoint(x: CGFloat(cursorWorld.x), y: CGFloat(cursorWorld.y))
-
-                    for id in visible {
-                        if id == draggedId { continue }
-                        if MindmapOperations.isDescendant(in: document, candidateId: id, of: draggedId) { continue }
-                        if id == dragged.parentId && dragged.manualPosition != true { continue }
-                        guard let candidateNode = document.nodes[id] else { continue }
-                        let hitRect = worldRect(for: candidateNode).insetBy(dx: -4, dy: -4)
-                        if hitRect.contains(cursorCG) {
-                            dropTargetNodeId = id
-                            if id == document.rootId {
-                                dropTargetSide = (cursorWorld.x < candidateNode.position.x) ? .left : .right
-                            }
-                            break
-                        }
+                    placeMovingNodes()
+                    redrawLinesFollowingPointer()
+                    if previousTarget != dropTargetNodeId {
+                        redrawRestingNode(previousTarget)
+                        redrawRestingNode(dropTargetNodeId)
                     }
-
-                    // Narrow sibling reorder gap only between/outside other same-side siblings when order changes
-                    if dropTargetNodeId == nil,
-                       let parentId = dragged.parentId,
-                       let parent = document.nodes[parentId],
-                       parent.childIds.count > 1 {
-                        let oldIdx = parent.childIds.firstIndex(of: draggedId) ?? -1
-                        let otherSameSide = parent.childIds.filter { cid -> Bool in
-                            guard cid != draggedId, let sib = document.nodes[cid] else { return false }
-                            if parentId == document.rootId && document.layout.direction == .balanced {
-                                return sib.side == dragged.side
-                            }
-                            return true
-                        }
-
-                        var bestAdjusted: Int? = nil
-                        var bestDist = CGFloat.greatestFiniteMagnitude
-                        var bestLine: (x: CGFloat, y: CGFloat, width: CGFloat)? = nil
-
-                        for sibId in otherSameSide {
-                            guard let sib = document.nodes[sibId],
-                                  let sibRawIdx = parent.childIds.firstIndex(of: sibId) else { continue }
-                            if abs(cursorCG.x - CGFloat(sib.position.x)) > CGFloat(sib.size.width) * 0.65 {
-                                continue
-                            }
-                            let topEdge = CGFloat(sib.position.y - sib.size.height / 2.0 - 9.0)
-                            let botEdge = CGFloat(sib.position.y + sib.size.height / 2.0 + 9.0)
-                            let candidates: [(rawIdx: Int, edgeY: CGFloat)] = [
-                                (sibRawIdx, topEdge),
-                                (sibRawIdx + 1, botEdge)
-                            ]
-                            for c in candidates {
-                                let adjusted = (oldIdx != -1 && c.rawIdx > oldIdx) ? (c.rawIdx - 1) : c.rawIdx
-                                if adjusted == oldIdx { continue }
-                                let dist = abs(cursorCG.y - c.edgeY)
-                                if dist < 10.0 && dist < bestDist {
-                                    bestDist = dist
-                                    bestAdjusted = adjusted
-                                    bestLine = (CGFloat(sib.position.x), c.edgeY, CGFloat(sib.size.width) + 10.0)
-                                }
-                            }
-                        }
-
-                        if let idx = bestAdjusted, let line = bestLine {
-                            dropInsertParentId = parentId
-                            dropInsertIndex = idx
-                            dropInsertLineWorld = line
-                        }
-                    }
+                    if wasReparenting != isReparentingDrag { movingNodesView?.needsDisplay = true }
                 }
-                needsDisplay = true
+            }
+        }
+    }
+
+    private var isReparentingDrag: Bool { isDraggingNode && (dropTargetNodeId != nil || dropInsertLine != nil) }
+
+    /// Highlight of a drop target. Only the view with the resting nodes shows it during a drag.
+    private func redrawRestingNode(_ nodeId: String?) {
+        guard let item = nodeId.flatMap({ scene.item($0) }) else { return }
+        let area = worldRectToViewRect(CGRect(item.rect).insetBy(dx: -14, dy: -14)).insetBy(dx: -2, dy: -2).integral
+        restingNodesView?.setNeedsDisplay(area)
+    }
+
+    private func makeDragState(
+        for nodeId: String, movesSubtree: Bool
+    ) -> (isMoving: [Bool], subtree: Set<String>, bounds: CGRect, restingEnds: CGRect)? {
+        guard let dragged = scene.index(of: nodeId) else { return nil }
+        let subtree = MindmapOperations.descendantIds(in: document, of: nodeId).union([nodeId])
+        var isMoving = [Bool](repeating: false, count: scene.items.count)
+        if movesSubtree {
+            for id in subtree {
+                if let index = scene.index(of: id) { isMoving[index] = true }
+            }
+        } else {
+            isMoving[dragged] = true
+        }
+        var bounds = CGRect.null
+        var restingEnds = CGRect.null
+        for index in scene.items.indices {
+            let rect = CGRect(scene.items[index].rect)
+            if isMoving[index] { bounds = bounds.union(rect) }
+            let parent = scene.items[index].parent
+            guard parent >= 0, isMoving[index] != isMoving[parent] else { continue }
+            restingEnds = restingEnds.union(isMoving[index] ? CGRect(scene.items[parent].rect) : rect)
+        }
+        return (isMoving, subtree, bounds, restingEnds)
+    }
+
+    private var currentDrag: CanvasDrag? {
+        guard isDraggingNode, let state = dragState, let dragged = draggingNodeId.flatMap({ scene.index(of: $0) }) else { return nil }
+        return CanvasDrag(
+            isMoving: state.isMoving,
+            draggedIndex: dragged,
+            delta: dragDeltaWorld,
+            isReparenting: isReparentingDrag,
+            insertLine: dropInsertLine
+        )
+    }
+
+    /// Finds out what happens if the button is released here: into another node, between two siblings or
+    /// neither, which leaves the node at this place.
+    private func updateDropTarget(for dragged: MindmapNode, at cursor: CanvasPoint) {
+        dropTargetNodeId = nil
+        dropTargetSide = nil
+        dropInsertParentId = nil
+        dropInsertIndex = nil
+        dropInsertLine = nil
+        guard dragged.id != document.rootId, let subtree = dragState?.subtree else { return }
+
+        let nearby = CanvasRect(left: cursor.x, top: cursor.y, right: cursor.x, bottom: cursor.y).expanded(by: 4)
+        for index in scene.items(in: nearby).reversed() {
+            let candidate = scene.items[index]
+            let id = candidate.node.id
+            if subtree.contains(id) || (id == dragged.parentId && dragged.manualPosition != true) { continue }
+            dropTargetNodeId = id
+            if id == document.rootId { dropTargetSide = (cursor.x < candidate.node.position.x) ? .left : .right }
+            return
+        }
+
+        // Narrow sibling reorder gap only between/outside other same-side siblings when order changes
+        guard let parentId = dragged.parentId, let parent = document.nodes[parentId], parent.childIds.count > 1 else { return }
+        let oldIdx = parent.childIds.firstIndex(of: dragged.id) ?? -1
+        var bestDist = Double.greatestFiniteMagnitude
+        for (sibRawIdx, sibId) in parent.childIds.enumerated() where sibId != dragged.id {
+            guard let sib = document.nodes[sibId] else { continue }
+            if parentId == document.rootId && document.layout.direction == .balanced && sib.side != dragged.side { continue }
+            if abs(cursor.x - sib.position.x) > sib.size.width * 0.65 { continue }
+            let candidates = [
+                (rawIdx: sibRawIdx, edgeY: sib.position.y - sib.size.height / 2.0 - 9.0),
+                (rawIdx: sibRawIdx + 1, edgeY: sib.position.y + sib.size.height / 2.0 + 9.0)
+            ]
+            for c in candidates {
+                let adjusted = (oldIdx != -1 && c.rawIdx > oldIdx) ? (c.rawIdx - 1) : c.rawIdx
+                if adjusted == oldIdx { continue }
+                let dist = abs(cursor.y - c.edgeY)
+                if dist < 10.0 && dist < bestDist {
+                    bestDist = dist
+                    dropInsertParentId = parentId
+                    dropInsertIndex = adjusted
+                    let width = CGFloat(sib.size.width) + 10.0
+                    dropInsertLine = CGRect(x: CGFloat(sib.position.x) - width / 2, y: CGFloat(c.edgeY) - 1.5, width: width, height: 3.0)
+                }
             }
         }
     }
@@ -1399,12 +926,13 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         draggingNodeId = nil
         dragDeltaWorld = .zero
         dragMoveSubtree = true
-        dragMovingIds.removeAll()
+        dragState = nil
         dropTargetNodeId = nil
         dropTargetSide = nil
         dropInsertParentId = nil
         dropInsertIndex = nil
-        dropInsertLineWorld = nil
+        dropInsertLine = nil
+        if restingNodesView != nil { redraw() }
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -1433,7 +961,6 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             if clickedEmptySpace { delegate?.canvasDidSelectNode(nil) }
         }
         if isSpaceHeld { NSCursor.openHand.set() }
-        needsDisplay = true
     }
 
     override func otherMouseDown(with event: NSEvent) {
@@ -1474,7 +1001,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             canvasOrigin.y += event.scrollingDeltaY * multiplier
             clampCanvasOrigin()
             repositionInlineEditorIfNeeded()
-            needsDisplay = true
+            redraw()
         }
     }
 
@@ -1499,17 +1026,8 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             zoom: Double(zoomScale)
         )
         var box = LayoutEngine.nodeRect(for: hitNode)
-        let visible = MindmapOperations.visibleNodeIds(in: document)
-        for descId in MindmapOperations.descendantIds(in: document, of: hitId) where visible.contains(descId) {
-            if let n = document.nodes[descId] {
-                let r = LayoutEngine.nodeRect(for: n)
-                box = CanvasRect(
-                    left: min(box.left, r.left),
-                    top: min(box.top, r.top),
-                    right: max(box.right, r.right),
-                    bottom: max(box.bottom, r.bottom)
-                )
-            }
+        for descId in MindmapOperations.descendantIds(in: document, of: hitId) {
+            if let item = scene.item(descId) { box = box.union(item.rect) }
         }
         let target = CameraMath.fitCamera(
             bounds: box,
@@ -1610,9 +1128,8 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     private func hasPasteableContent() -> Bool {
         let pb = NSPasteboard.general
         let custom = NSPasteboard.PasteboardType("de.cvl.mindmap.subtree")
-        return pb.data(forType: custom) != nil
-            || pb.data(forType: .png) != nil
-            || pb.data(forType: .tiff) != nil
+        // Asks only for the types: reading a large image just to open the menu takes noticeable time
+        return pb.availableType(from: [custom, .png, .tiff]) != nil
             || (pb.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
     }
 
@@ -1670,7 +1187,6 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         if event.keyCode == 53 { // Escape
             if isDraggingNode {
                 resetDragState()
-                needsDisplay = true
             } else if linkingFromNodeId != nil {
                 cancelCrossLinkMode()
             } else {
@@ -1886,7 +1402,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         } else {
             tv.selectAll(nil)
         }
-        needsDisplay = true
+        redraw()
     }
 
     private func handleEditorTab(isShift: Bool) {
@@ -1929,7 +1445,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             }
         }
         window?.makeFirstResponder(self)
-        needsDisplay = true
+        redraw()
     }
 
     private func editorFontSize(forDepth depth: Int) -> CGFloat {
@@ -2079,6 +1595,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         exportView.isExportMode = true
         exportView.assetImageProvider = assetImageProvider
         exportView.document = expanded
+        exportView.scene = CanvasScene(document: expanded)
         exportView.selectedNodeId = nil
         exportView.zoomScale = 1.0
         exportView.canvasOrigin = CGPoint(x: width / 2 - CGFloat(box.midX), y: height / 2 - CGFloat(box.midY))
@@ -2139,6 +1656,31 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     override func accessibilitySelectedRows() -> [Any]? {
         guard let selId = selectedNodeId else { return [] }
         return buildAccessibilityRowsIfNeeded().filter { $0.nodeId == selId }
+    }
+}
+
+/// Shows one part of the map while a node is dragged or a link is created, see `CanvasPart`.
+private final class CanvasPartView: NSView {
+    var drawContent: ((CGRect, CGContext) -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+        layer?.stopImplicitAnimations()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var isFlipped: Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func isAccessibilityElement() -> Bool { false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        drawContent?(dirtyRect, ctx)
     }
 }
 

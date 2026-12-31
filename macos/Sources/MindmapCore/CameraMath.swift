@@ -81,13 +81,15 @@ public enum CameraMath {
 
     /// First view when opening a map (D-02 / S6-11):
     /// fits the whole map if that is at least 60%, otherwise opens at 60% centered on the root node.
+    /// - Parameter docBounds: `LayoutEngine.boundingBox(of: doc)` if already known.
     public static func initialCamera(
         for doc: MindmapDocument,
+        docBounds: CanvasRect? = nil,
         viewport: CanvasSize,
         insets: Insets,
         padding: Double = 36
     ) -> Camera {
-        let box = LayoutEngine.boundingBox(of: doc)
+        let box = docBounds ?? LayoutEngine.boundingBox(of: doc)
         let fit = fitCamera(bounds: box, viewport: viewport, insets: insets, padding: padding, maxScale: 1.0)
         if fit.zoom >= initialMinZoom {
             return fit
