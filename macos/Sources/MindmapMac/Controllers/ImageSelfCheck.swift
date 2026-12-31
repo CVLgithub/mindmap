@@ -326,6 +326,16 @@ final class ImageSelfCheck {
                     if width > CanvasCaches.smallThumbnail.width { pairs.append((before, after)) }
                 }
 
+                // An exported picture has at most 288 x 148 pixels for it
+                let map = MindmapOperations.createMindmap(id: "export", title: "Export")
+                var exported: NSSize?
+                AttachmentImages { _, _ in data }.loadAll(
+                    of: MindmapOperations.addAttachment(in: map, nodeId: map.rootId, attachment: file), size: .picture
+                ) { exported = pixels($0.values.first) }
+                wait { exported != nil }
+                expect(exported.map { $0.width >= 288 && $0.height >= 148 && $0.width * $0.height < 600_000 } == true,
+                       "\(shape.name) in an export: \(String(describing: exported))")
+
                 // Closed: the sharp one goes, also one that is still on its way
                 images.releaseLarge()
                 expect(images.largeImage(mapId: "m", attachment: file) === onMap, "\(shape.name): the sharp image stays")

@@ -12,17 +12,25 @@ final class AttachmentImages {
     var onChange: (() -> Void)?
 
     /// How large a photo is decoded.
-    private enum Size: String {
+    enum Size: String {
+        /// For an exported picture with two pixels per point. An export holds all images of a map at once.
+        case picture
         /// Sharp on the map at the highest zoom on a Retina display, see `CanvasCaches`.
         case map
         /// Sharp in the largest window on a Retina display. Only for the lightbox.
         case large
 
         func longSide(width: CGFloat, height: CGFloat) -> Int {
-            let area = CanvasCaches.largeThumbnail
+            let area = self == .picture ? CanvasCaches.smallThumbnail : CanvasCaches.largeThumbnail
+            let atLeast: Int
+            switch self {
+            case .picture: atLeast = 576
+            case .map: atLeast = 1152
+            case .large: atLeast = 3200
+            }
             return PixelSize.longSide(
                 width: Double(width), height: Double(height), covering: (Double(area.width), Double(area.height)),
-                atLeast: self == .map ? 1152 : 3200, atMost: 3200
+                atLeast: atLeast, atMost: 3200
             )
         }
     }
@@ -164,7 +172,9 @@ final class AttachmentImages {
     }
 
     /// All images of a map for printing and exporting. Holds them itself, the cache may drop any at any time.
-    func loadAll(of document: MindmapDocument, completion: @escaping (_ images: Loaded, _ missing: Int) -> Void) {
+    func loadAll(
+        of document: MindmapDocument, size: Size = .map, completion: @escaping (_ images: Loaded, _ missing: Int) -> Void
+    ) {
         var loaded: Loaded = [:]
         var missing = 0
         var seen: Set<String> = []
@@ -180,7 +190,7 @@ final class AttachmentImages {
                 continue
             }
             group.enter()
-            load(mapId: document.id, attachment: attachment, size: .map) { picture, _ in
+            load(mapId: document.id, attachment: attachment, size: size) { picture, _ in
                 if let picture = picture { loaded[key] = picture.image } else { missing += 1 }
                 group.leave()
             }
