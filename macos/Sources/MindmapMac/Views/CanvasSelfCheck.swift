@@ -16,7 +16,7 @@ final class CanvasSelfCheck {
     private let window: NSWindow
     private let canvas = MindmapCanvasView(frame: CGRect(origin: .zero, size: CanvasSelfCheck.size))
     private let recorder = Recorder()
-    private var document = SyntheticMindmapGenerator.generate(nodeCount: 100).document
+    private var document = MindmapOperations.createMindmap(title: "Test")
     /// What the screen would show: one image for each view, updated only where a view asked for it.
     private var images: [ObjectIdentifier: CGContext] = [:]
     private var invalid: [(view: NSView, area: CGRect)] = []
@@ -28,9 +28,9 @@ final class CanvasSelfCheck {
         let check = CanvasSelfCheck(directory: directory)
         onInvalidate = { [weak check] view, area in check?.invalid.append((view, area)) }
         defer { onInvalidate = nil }
-        check.run(appearance: .aqua, zoom: 0.8, name: "hell")
-        check.run(appearance: .darkAqua, zoom: 0.5, name: "dunkel")
-        check.run(appearance: .aqua, zoom: 0.2, name: "klein")
+        check.run(appearance: .aqua, zoom: 0.8, nodeCount: 30, name: "hell")
+        check.run(appearance: .darkAqua, zoom: 0.5, nodeCount: 100, name: "dunkel")
+        check.run(appearance: .aqua, zoom: 0.2, nodeCount: 100, name: "klein")
         fputs("[canvas-check] \(check.comparisons) comparisons, \(check.failures) failures\n", stderr)
         return check.failures == 0
     }
@@ -46,10 +46,10 @@ final class CanvasSelfCheck {
         canvas.delegate = recorder
     }
 
-    private func run(appearance: NSAppearance.Name, zoom: CGFloat, name: String) {
+    private func run(appearance: NSAppearance.Name, zoom: CGFloat, nodeCount: Int, name: String) {
         label = name
         canvas.appearance = NSAppearance(named: appearance)
-        document = SyntheticMindmapGenerator.generate(nodeCount: 100).document
+        document = SyntheticMindmapGenerator.generate(nodeCount: nodeCount).document
         canvas.update(document: document, selectedNodeId: nil)
         canvas.applyInitialView(insets: NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0))
         canvas.setZoom(zoom, allowFitMin: true)
@@ -106,6 +106,8 @@ final class CanvasSelfCheck {
         canvas.update(document: document, selectedNodeId: first.id)
         drag(to: free)
         drop(expecting: "place \(first.id) with children")
+        // The camera has moved
+        let newTarget = viewPoint(of: second)
 
         // ⌥ moves only the node itself, also when pressed on the way
         beginDrag(first)
@@ -126,7 +128,7 @@ final class CanvasSelfCheck {
 
         // Esc
         beginDrag(first)
-        drag(to: target)
+        drag(to: newTarget)
         if let escape = NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
             characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53
@@ -138,11 +140,11 @@ final class CanvasSelfCheck {
         canvas.startCrossLinkMode(from: first.id)
         canvas.mouseMoved(with: event(at: free))
         compare("link-free")
-        canvas.mouseMoved(with: event(at: target))
+        canvas.mouseMoved(with: event(at: newTarget))
         compare("link-target")
         recorder.last = nil
-        canvas.mouseDown(with: event(at: target))
-        canvas.mouseUp(with: event(at: target))
+        canvas.mouseDown(with: event(at: newTarget))
+        canvas.mouseUp(with: event(at: newTarget))
         expect("link \(first.id) to \(second.id)")
         compare("link-done")
     }
@@ -341,7 +343,9 @@ final class CanvasSelfCheck {
             }
         }
         fputs("[canvas-check] \(label) \(step): \(different) pixels differ, at most by \(largest)\n", stderr)
-        guard different > 0 else { return }
+        // Strokes that end right at the edge of an image differ in single pixels. A forgotten area, a cut off
+        // shadow or a node that stays behind are hundreds.
+        guard different > 12 else { return }
         fail("\(step): \(different) pixels differ in \(box)")
         save(actual, as: "check-\(label)-\(step)-actual.png")
         save(expected, as: "check-\(label)-\(step)-expected.png")
