@@ -1659,13 +1659,21 @@ public enum MindmapOperations {
     /// "Kraft 1, Aufgabe offen, 1 von 2 erledigt, Notiz, eingeklappt, 3 verborgen".
     public static func accessibleNodeLabel(in doc: MindmapDocument, nodeId: String) -> String {
         guard let node = doc.nodes[nodeId] else { return "" }
+        return accessibleNodeLabel(
+            of: node,
+            progress: taskProgress(in: doc, for: nodeId),
+            hiddenCount: node.collapsed ? hiddenDescendantCount(in: doc, for: nodeId) : 0
+        )
+    }
+
+    /// The same label if progress and the number of hidden nodes are already known.
+    public static func accessibleNodeLabel(of node: MindmapNode, progress: TaskProgress, hiddenCount: Int) -> String {
         var parts: [String] = [readableNodeText(node.text)]
 
         if let task = node.task {
             parts.append(task.checked ? "Aufgabe erledigt" : "Aufgabe offen")
         }
 
-        let progress = taskProgress(in: doc, for: nodeId)
         if progress.total > 0 {
             parts.append("\(progress.done) von \(progress.total) erledigt")
         }
@@ -1676,9 +1684,8 @@ public enum MindmapOperations {
 
         if node.collapsed && !node.childIds.isEmpty {
             parts.append("eingeklappt")
-            let hidden = hiddenDescendantCount(in: doc, for: nodeId)
-            if hidden > 0 {
-                parts.append("\(hidden) verborgen")
+            if hiddenCount > 0 {
+                parts.append("\(hiddenCount) verborgen")
             }
         }
 

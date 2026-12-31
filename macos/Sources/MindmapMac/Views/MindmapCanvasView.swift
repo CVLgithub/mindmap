@@ -98,7 +98,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     private var trackingArea: NSTrackingArea?
     private var glassObserver: GlassObserver?
     /// Built lazily on demand for VoiceOver and cleared when the map changes (zero cost when off, S7-04).
-    private var cachedAccessibilityRows: [CanvasNodeAccessibilityElement]?
+    private var cachedAccessibilityRows: (all: [CanvasNodeAccessibilityElement], byId: [String: CanvasNodeAccessibilityElement])?
 
     override init(frame frameRect: NSRect) {
         let empty = MindmapOperations.createMindmap(title: "Mindmap")
@@ -160,14 +160,14 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             }
         }
         if previousSelection != selectedNodeId {
-            cachedAccessibilityRows = nil
+            previousSelection.flatMap { cachedAccessibilityRows?.byId[$0] }?.setAccessibilitySelected(false)
+            selectedNodeId.flatMap { cachedAccessibilityRows?.byId[$0] }?.setAccessibilitySelected(true)
             NSAccessibility.post(element: self, notification: .selectedRowsChanged)
         }
     }
 
     /// Redraws everything, including the views that lie on top during a drag.
     private func redraw() {
-        cachedAccessibilityRows = nil
         needsDisplay = true
         updateInteractionViews()
     }
@@ -1618,53 +1618,38 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     override func accessibilityRole() -> NSAccessibility.Role? { .outline }
     override func accessibilityLabel() -> String? { document.title }
 
-    private func buildAccessibilityRowsIfNeeded() -> [CanvasNodeAccessibilityElement] {
+    private func accessibilityRowsBuiltIfNeeded() -> (all: [CanvasNodeAccessibilityElement], byId: [String: CanvasNodeAccessibilityElement]) {
         if let cached = cachedAccessibilityRows { return cached }
-        let order = MindmapOperations.visibleOutlineOrder(in: document)
-        var elements: [CanvasNodeAccessibilityElement] = []
-        elements.reserveCapacity(order.count)
-
-        for id in order {
-            guard let node = document.nodes[id] else { continue }
-            let depth = MindmapOperations.nodeDepth(in: document, nodeId: id)
-            let label = MindmapOperations.accessibleNodeLabel(in: document, nodeId: id)
-            let viewRect = worldRectToViewRect(worldRect(for: node))
-            let screenRect: NSRect
-            if let win = window {
-                screenRect = win.convertToScreen(convert(viewRect, to: nil))
-            } else {
-                screenRect = viewRect
-            }
-
-            let elem = CanvasNodeAccessibilityElement(
-                nodeId: id,
-                parent: self,
-                label: label,
-                depth: depth,
-                hasChildren: !node.childIds.isEmpty,
-                isExpanded: !node.collapsed,
-                isSelected: id == selectedNodeId,
-                screenFrame: screenRect
-            ) { [weak self] targetId in
-                self?.delegate?.canvasDidSelectNode(targetId)
-            }
-            elements.append(elem)
+        var all: [CanvasNodeAccessibilityElement] = []
+        var byId: [String: CanvasNodeAccessibilityElement] = [:]
+        all.reserveCapacity(scene.items.count)
+        byId.reserveCapacity(scene.items.count)
+        for id in MindmapOperations.visibleOutlineOrder(in: document) {
+            guard let item = scene.item(id) else { continue }
+            let row = CanvasNodeAccessibilityElement(item: item, canvas: self, isSelected: id == selectedNodeId)
+            all.append(row)
+            byId[id] = row
         }
-        cachedAccessibilityRows = elements
-        return elements
+        cachedAccessibilityRows = (all, byId)
+        return (all, byId)
     }
 
     override func accessibilityChildren() -> [Any]? {
-        buildAccessibilityRowsIfNeeded()
+        accessibilityRowsBuiltIfNeeded().all
     }
 
     override func accessibilityRows() -> [Any]? {
-        buildAccessibilityRowsIfNeeded()
+        accessibilityRowsBuiltIfNeeded().all
     }
 
     override func accessibilitySelectedRows() -> [Any]? {
-        guard let selId = selectedNodeId else { return [] }
-        return buildAccessibilityRowsIfNeeded().filter { $0.nodeId == selId }
+        guard let selId = selectedNodeId, let row = accessibilityRowsBuiltIfNeeded().byId[selId] else { return [] }
+        return [row]
+    }
+
+    fileprivate func accessibilityFrame(ofNode rect: CGRect) -> NSRect {
+        let viewRect = worldRectToViewRect(rect)
+        return window?.convertToScreen(convert(viewRect, to: nil)) ?? viewRect
     }
 }
 
@@ -1693,37 +1678,36 @@ private final class CanvasPartView: NSView {
     }
 }
 
+/// A node for VoiceOver. Its place on the screen is only computed when asked for, so moving the map costs nothing.
 private final class CanvasNodeAccessibilityElement: NSAccessibilityElement {
-    let nodeId: String
-    private let onPress: (String) -> Void
+    private let nodeId: String
+    private let rect: CGRect
+    private weak var canvas: MindmapCanvasView?
 
-    init(
-        nodeId: String,
-        parent: NSView,
-        label: String,
-        depth: Int,
-        hasChildren: Bool,
-        isExpanded: Bool,
-        isSelected: Bool,
-        screenFrame: NSRect,
-        onPress: @escaping (String) -> Void
-    ) {
-        self.nodeId = nodeId
-        self.onPress = onPress
+    init(item: CanvasScene.Item, canvas: MindmapCanvasView, isSelected: Bool) {
+        nodeId = item.node.id
+        rect = CGRect(item.rect)
+        self.canvas = canvas
         super.init()
         setAccessibilityRole(.row)
-        setAccessibilityParent(parent)
-        setAccessibilityLabel(label)
-        setAccessibilityDisclosureLevel(depth)
-        if hasChildren {
-            setAccessibilityDisclosed(isExpanded)
+        setAccessibilityParent(canvas)
+        setAccessibilityLabel(MindmapOperations.accessibleNodeLabel(
+            of: item.node, progress: item.progress, hiddenCount: item.hiddenCount
+        ))
+        setAccessibilityDisclosureLevel(item.depth)
+        if !item.node.childIds.isEmpty {
+            setAccessibilityDisclosed(!item.node.collapsed)
         }
         setAccessibilitySelected(isSelected)
-        setAccessibilityFrame(screenFrame)
+    }
+
+    override func accessibilityFrame() -> NSRect {
+        canvas?.accessibilityFrame(ofNode: rect) ?? .zero
     }
 
     override func accessibilityPerformPress() -> Bool {
-        onPress(nodeId)
+        guard let canvas = canvas else { return false }
+        canvas.delegate?.canvasDidSelectNode(nodeId)
         return true
     }
 }
