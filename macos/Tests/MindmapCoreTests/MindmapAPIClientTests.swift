@@ -10,6 +10,72 @@ final class MindmapAPIClientTests: XCTestCase {
         XCTAssertNil(MindmapAPIClient.makeConfiguration().urlCache)
     }
 
+    // MARK: - Backup
+
+    private let folder = FileManager.default.temporaryDirectory.appendingPathComponent("backup-\(UUID().uuidString)", isDirectory: true)
+
+    override func setUpWithError() throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: folder)
+        super.tearDown()
+    }
+
+    /// What the app gets once a download has ended with `text` in its file.
+    private func keep(_ text: String, status: Int = 200) throws -> Result<URL, MindmapAPIError> {
+        let file = folder.appendingPathComponent("download.tmp")
+        try Data(text.utf8).write(to: file)
+        let url = try XCTUnwrap(URL(string: "https://mindmap.example/api/export/zip"))
+        return MindmapAPIClient.keepZip(
+            file, response: HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil), host: "mindmap.example"
+        )
+    }
+
+    func testBackupReplacesTheOldOneOnlyOnceItIsComplete() throws {
+        let target = folder.appendingPathComponent("sicherung.zip")
+        let kept = try keep("PK neu").get()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("download.tmp").path))
+        try Data("PK alt".utf8).write(to: target)
+        try LocalStorage.place(kept, at: target)
+        XCTAssertEqual(try Data(contentsOf: target), Data("PK neu".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: kept.path))
+
+        let first = folder.appendingPathComponent("erste.zip")
+        try LocalStorage.place(try keep("PK erste").get(), at: first)
+        XCTAssertEqual(try Data(contentsOf: first), Data("PK erste".utf8))
+        let rights = try FileManager.default.attributesOfItem(atPath: first.path)[.posixPermissions] as? NSNumber
+        XCTAssertEqual(rights?.intValue, 0o644)
+
+        // There is no such folder: nothing is left behind
+        let lost = try keep("PK weg").get()
+        XCTAssertThrowsError(try LocalStorage.place(lost, at: folder.appendingPathComponent("fehlt/sicherung.zip")))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: lost.path))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted(), ["erste.zip", "sicherung.zip"])
+    }
+
+    /// Linux keeps /dev/shm on a file system of its own.
+    func testBackupGoesOntoAnotherDisk() throws {
+        let other = URL(fileURLWithPath: "/dev/shm/sicherung-\(UUID().uuidString).zip")
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: "/dev/shm"))
+        defer { try? FileManager.default.removeItem(at: other) }
+        try Data("PK alt".utf8).write(to: other)
+        try LocalStorage.place(try keep("PK neu").get(), at: other)
+        XCTAssertEqual(try Data(contentsOf: other), Data("PK neu".utf8))
+    }
+
+    func testAnErrorIsNoBackup() throws {
+        XCTAssertEqual(try keep(#"{"error":"busy","message":"Gerade nicht"}"#, status: 503), .failure(.server(503, "Gerade nicht")))
+        XCTAssertEqual(try keep(#"{"error":"not_found","message":"Fehlt"}"#, status: 404), .failure(.notFound("Fehlt")))
+        XCTAssertEqual(try keep("<html>Anmeldung</html>"), .failure(.decoding("keine ZIP-Datei")))
+        XCTAssertEqual(try keep(""), .failure(.decoding("keine ZIP-Datei")))
+        XCTAssertEqual(
+            MindmapAPIClient.keepZip(nil, response: nil, host: "mindmap.example"),
+            .failure(.network("Ungültige Serverantwort von „mindmap.example“."))
+        )
+    }
+
     /// Another server address, or just testing a connection, leaves a client behind while it still waits.
     func testRunningRequestArrivesAfterTheClientIsGoneAndThenTheSessionEnds() throws {
         let url = try XCTUnwrap(URL(string: "https://mindmap.example"))

@@ -116,6 +116,21 @@ public enum LocalStorage {
         }
         return identity
     }
+
+    /// Moves a finished file to where the user wants it, also onto another disk. What lies there stays until the new
+    /// file is complete next to it. The file is gone from its old place afterwards, even if this fails.
+    public static func place(_ file: URL, at target: URL) throws {
+        let staged = target.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).tmp", isDirectory: false)
+        defer {
+            unlink(file.path)
+            unlink(staged.path)
+        }
+        try FileManager.default.moveItem(at: file, to: staged)
+        // A download may only be read by its owner. Disks without permissions refuse this, which does not matter.
+        let known = try? FileManager.default.attributesOfItem(atPath: target.path)[.posixPermissions]
+        try? FileManager.default.setAttributes([.posixPermissions: known ?? 0o644], ofItemAtPath: staged.path)
+        guard rename(staged.path, target.path) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+    }
 }
 
 /// Atomic local store for changes the server does not have yet. Use it from the main queue: it encodes,

@@ -1910,7 +1910,7 @@ final class AppState {
         }) { $0.createMap(title: doc.title, id: doc.id, map: doc, completion: $1) }
     }
 
-    func downloadAllMapsZip(completion: @escaping (Result<Data, MindmapAPIError>) -> Void) {
+    func downloadAllMapsZip(completion: @escaping (Result<URL, MindmapAPIError>) -> Void) {
         if isDemoMode {
             completion(.failure(.network("Sicherung aller Mindmaps erfordert eine Server-Verbindung.")))
             return

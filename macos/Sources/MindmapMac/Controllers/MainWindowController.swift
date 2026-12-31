@@ -1777,8 +1777,8 @@ final class MainWindowController: NSWindowController,
     func exportZip(to url: URL) {
         state.downloadAllMapsZip { [weak self] result in
             switch result {
-            case .success(let data):
-                self?.export("Sicherung gespeichert", to: url) { try data.write(to: $0, options: .atomic) }
+            case .success(let file):
+                self?.export("Sicherung gespeichert", to: url) { try LocalStorage.place(file, at: $0) }
             case .failure(let err):
                 self?.toastView.show(message: err.userText("Sicherung hat nicht geklappt."))
             }
@@ -2294,6 +2294,9 @@ final class MainWindowController: NSWindowController,
     var benchmarkCanvasView: MindmapCanvasView { canvasView }
     var benchmarkOutlineView: OutlineView { outlineView }
     var benchmarkInspectorView: InspectorView { inspectorView }
+
+    /// What the user is being told at the bottom of the window.
+    var benchmarkToast: String { toastView.shownText ?? "" }
 
     /// True while files are being read or written.
     var benchmarkHasFileJobs: Bool { fileJobs.wait(timeout: .now()) != .success }

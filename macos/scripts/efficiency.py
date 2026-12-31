@@ -165,7 +165,9 @@ class Server:
         request.send_header("Content-Type", "application/zip")
         request.send_header("Content-Length", str(BACKUP_BYTES))
         request.end_headers()
-        for _ in range(BACKUP_BYTES // len(part)):
+        # The app looks at the first bytes, a backup is a ZIP file
+        request.wfile.write(b"PK" + part[2:])
+        for _ in range(BACKUP_BYTES // len(part) - 1):
             request.wfile.write(part)
 
     def result(self, method, path, body):

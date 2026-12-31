@@ -471,8 +471,45 @@ public final class MindmapAPIClient {
         }
     }
 
-    public func downloadAllMapsZip(completion: @escaping (Result<Data, MindmapAPIError>) -> Void) {
-        performRawRequest(method: "GET", path: "/api/export/zip", completion: completion)
+    /// The backup can be as large as all images together, so it goes directly onto the disk. The temporary file
+    /// belongs to whoever gets it, see `LocalStorage.place`.
+    public func downloadAllMapsZip(completion: @escaping (Result<URL, MindmapAPIError>) -> Void) {
+        let path = "/api/export/zip"
+        guard let url = endpointURL(for: path) else {
+            completion(.failure(.invalidURL(path)))
+            return
+        }
+        var request = URLRequest(url: url)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        let host = baseURL.host ?? baseURL.absoluteString
+        let task = session.downloadTask(with: request) { file, response, error in
+            if let error = error { return completion(.failure(Self.classifyTransportError(error, host: host))) }
+            completion(Self.keepZip(file, response: response, host: host))
+        }
+        task.resume()
+    }
+
+    /// The system deletes `file` as soon as the handler of the download returns, so it is moved away before that.
+    static func keepZip(_ file: URL?, response: URLResponse?, host: String) -> Result<URL, MindmapAPIError> {
+        guard let http = response as? HTTPURLResponse, let file = file else {
+            return .failure(.network("Ungültige Serverantwort von „\(host)“."))
+        }
+        let handle = try? FileHandle(forReadingFrom: file)
+        defer { handle?.closeFile() }
+        guard (200...299).contains(http.statusCode) else {
+            // A text of the server, but nobody knows what is in between.
+            let text = handle?.readData(ofLength: 1024 * 1024) ?? Data()
+            return .failure(parseErrorResponse(statusCode: http.statusCode, data: text))
+        }
+        // In a hotel, the page of its Wi-Fi comes instead. It must not replace an older backup.
+        guard handle?.readData(ofLength: 2) == Data("PK".utf8) else { return .failure(.decoding("keine ZIP-Datei")) }
+        let kept = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).zip", isDirectory: false)
+        do {
+            try FileManager.default.moveItem(at: file, to: kept)
+            return .success(kept)
+        } catch {
+            return .failure(.decoding(error.localizedDescription))
+        }
     }
 
     // MARK: - Conflict Payload Parsing (exposed for unit tests)

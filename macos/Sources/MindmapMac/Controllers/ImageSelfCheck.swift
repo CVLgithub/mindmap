@@ -673,6 +673,21 @@ final class ImageSelfCheck {
         other.exportZip(to: url)
         wait { FileManager.default.fileExists(atPath: url.path) }
         expect((try? Data(contentsOf: url)) == zip, "the backup is not what the server sent")
+
+        // An error must not replace the backup that is already there
+        for answer in [nil, Data("<html>Anmeldung</html>".utf8)] {
+            FakeAssetServer.files["zip"] = answer
+            var problem: MindmapAPIError?
+            online.downloadAllMapsZip { result in
+                if case .failure(let error) = result { problem = error }
+            }
+            wait { problem != nil }
+            expect(problem == (answer == nil ? .server(404, "") : .decoding("keine ZIP-Datei")), "no backup, but \(String(describing: problem))")
+            let requests = FakeAssetServer.requests["zip"] ?? 0
+            other.exportZip(to: url)
+            wait { FakeAssetServer.requests["zip"] == requests + 1 && other.benchmarkToast.hasPrefix("Sicherung hat nicht geklappt") }
+            expect((try? Data(contentsOf: url)) == zip, "an error has replaced the backup")
+        }
     }
 
     // MARK: - Steps

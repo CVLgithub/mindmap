@@ -486,6 +486,7 @@ final class ToastView: NSView {
 
     /// On screen for a few seconds.
     private var current: Message?
+    var shownText: String? { current?.text }
     /// Plain messages wait until one with an action had its time.
     private var queue: [Message] = []
     /// Stays until it is answered or no longer true. Other toasts only cover it for a while.
