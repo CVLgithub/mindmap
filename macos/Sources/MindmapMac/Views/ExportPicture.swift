@@ -23,9 +23,10 @@ final class ExportPicture {
         pixelsPerPoint = Double(pixels.width) / Double(size.width)
     }
 
-    /// Parts of `bounds` one below the other, each a whole number of pixels high.
+    /// Parts of `bounds` one below the other, each a whole number of pixels high. With more of them, long lines are
+    /// calculated more often. With fewer, Core Graphics needs more memory next to the picture while it draws.
     func strips(of bounds: CGRect) -> [CGRect] {
-        let count = max(4, context.width * context.height / 10_000_000)
+        let count = 4
         let rows = (0...count).map { CGFloat(context.height * $0 / count) * bounds.height / CGFloat(context.height) }
         return zip(rows, rows.dropFirst()).map {
             CGRect(x: bounds.minX, y: bounds.minY + $0, width: bounds.width, height: $1 - $0)
