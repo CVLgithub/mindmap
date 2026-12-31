@@ -216,7 +216,7 @@ jobs:
     needs: build-macos
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_efficiency == true }}
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
@@ -232,7 +232,7 @@ jobs:
           path: app
 
       - name: Measure
-        timeout-minutes: 36
+        timeout-minutes: 50
         env:
           ONLY: ${{ inputs.efficiency_only }}
         run: |
