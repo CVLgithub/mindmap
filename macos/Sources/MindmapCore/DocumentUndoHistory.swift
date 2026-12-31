@@ -49,6 +49,18 @@ struct MindmapDocumentPatch {
         if shared < source.nodes.count {
             removedIds = source.nodes.keys.filter { target.nodes[$0] == nil }
         }
+        changed = Self.fitted(changed)
+        moved = Self.fitted(moved)
+        removedIds = Self.fitted(removedIds)
+    }
+
+    /// A growing array reserves up to twice of what it needs, and a patch stays for up to 200 steps.
+    private static func fitted<Element>(_ array: [Element]) -> [Element] {
+        guard array.capacity - array.count > array.count / 8 else { return array }
+        var result: [Element] = []
+        result.reserveCapacity(array.count)
+        result.append(contentsOf: array)
+        return result
     }
 
     func apply(to source: MindmapDocument) -> MindmapDocument {
@@ -66,6 +78,8 @@ struct MindmapDocumentPatch {
 
     /// Number of nodes the patch stores, for tests and measurements.
     var storedNodeCount: Int { changed.count + moved.count + removedIds.count }
+    /// Number of nodes there is room for, for tests.
+    var reservedNodeCount: Int { changed.capacity + moved.capacity + removedIds.capacity }
 }
 
 /// Undo and redo for mindmaps with the same behavior as `UndoHistory<MindmapDocument>`.

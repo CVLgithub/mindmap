@@ -262,6 +262,24 @@ final class PerformanceParityTests: XCTestCase {
         XCTAssertEqual(history.storedNodeCount, 49)
     }
 
+    /// Growing arrays reserve up to twice of what they hold, and each of them stays for many steps.
+    func testPatchReservesOnlyWhatItStores() {
+        let source = SyntheticMindmapGenerator.generate(nodeCount: 3000).document
+        var target = source
+        for (index, id) in source.nodes.keys.sorted().enumerated() where id != source.rootId {
+            switch index {
+            case 0..<700: target.nodes[id]?.text += "!"
+            case 700..<1400: target.nodes[id]?.position.x += 1
+            case 1400..<2100: target.nodes[id] = nil
+            default: break
+            }
+        }
+        let patch = MindmapDocumentPatch(from: source, to: target)
+        XCTAssertGreaterThan(patch.storedNodeCount, 2000)
+        XCTAssertLessThan(patch.reservedNodeCount, patch.storedNodeCount * 9 / 8 + 24)
+        XCTAssertTrue(patch.apply(to: source) == target)
+    }
+
     private func assertSameStep(
         _ new: (value: MindmapDocument, selection: String?)?,
         _ old: (value: MindmapDocument, selection: String?)?,
