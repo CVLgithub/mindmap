@@ -4,11 +4,12 @@
 Every scenario runs in a new process of the app, several times. All data is invented: the app itself writes the
 maps and photos, and a small server on 127.0.0.1 hands them out. Nothing else is ever contacted.
 
-    efficiency.py --app dist/MindmapMac.app --zip dist/….zip --out folder [--group memory|cpu|idle] [--repeat 3]
+    efficiency.py --app dist/MindmapMac.app --zip dist/….zip --out folder --group memory|cpu|idle [--repeat 3] [--only 'note-*,edits']
 
 The measured app is a copy with another bundle id, so its settings do not mix with those of an installed app.
 """
 import argparse
+import fnmatch
 import http.server
 import json
 import os
@@ -60,6 +61,8 @@ IDLE = [
     ("idle-background", ["bench-map-1000"], 200),
     ("idle-outline", ["bench-map-1000"], 200),
     ("idle-editor", ["bench-map-1000"], 200),
+    # A window without anything of the app in it, to know what the system itself costs
+    ("idle-bare", None, 200),
 ]
 # Started a second time with the same server, so that everything is already on the disk
 AGAIN = {"photos": "photos-again", "photo-times": "photo-times-again"}
@@ -400,10 +403,25 @@ def main():
     parser.add_argument("--out", type=pathlib.Path, required=True)
     parser.add_argument("--group", choices=["memory", "cpu", "idle"], required=True)
     parser.add_argument("--repeat", type=int, default=3)
-    parser.add_argument("--only", help="names of scenarios, separated by commas")
+    parser.add_argument("--only", default="", help="names of scenarios, separated by commas, * is allowed")
     options = parser.parse_args()
 
+    groups = {"memory": MEMORY, "cpu": CPU, "idle": IDLE}
+    patterns = [pattern.strip() for pattern in options.only.split(",") if pattern.strip()]
+    for pattern in patterns:
+        if not any(fnmatch.fnmatchcase(item[0], pattern) for group in groups.values() for item in group):
+            parser.error(f"no scenario is called {pattern}")
+    scenarios = [
+        item for item in groups[options.group] if not patterns or any(fnmatch.fnmatchcase(item[0], pattern) for pattern in patterns)
+    ]
+
     out = options.out.resolve()
+    if not scenarios:
+        out.mkdir(parents=True, exist_ok=True)
+        empty = {"schemaVersion": 1, "group": options.group, "gitSha": os.environ.get("GITHUB_SHA"), "summary": [], "reports": []}
+        (out / f"efficiency-{options.group}.json").write_text(json.dumps(empty, indent=1) + "\n", encoding="utf-8")
+        print(f"[efficiency] nothing to measure in the group {options.group}")
+        return
     work = out / "work"
     shutil.rmtree(work, ignore_errors=True)
     raw = work / "raw"
@@ -414,9 +432,6 @@ def main():
     photos = [path.stat().st_size for path in files.glob("*.jpg")]
     print(f"[efficiency] {len(photos)} photos, {sum(photos) / len(photos) / 1024 / 1024:.1f} MB each", flush=True)
 
-    scenarios = {"memory": MEMORY, "cpu": CPU, "idle": IDLE}[options.group]
-    if options.only:
-        scenarios = [item for item in scenarios if item[0] in options.only.split(",")]
     reports = []
 
     def write():
@@ -438,7 +453,7 @@ def main():
             write()
     failed = [report for report in reports if report.get("problems")]
 
-    if options.group == "memory" and not options.only:
+    if options.group == "memory" and not patterns:
         for scenario, map_ids, seconds in MEMORY:
             if scenario in WITH_TOOLS:
                 run(binary, scenario, map_ids, seconds, files, raw, "tools", tools=True)

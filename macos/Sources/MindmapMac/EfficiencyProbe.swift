@@ -69,6 +69,7 @@ final class EfficiencyProbe {
     private let output: URL
     private var report: Report
     private var controller: MainWindowController!
+    private var bareWindow: NSWindow?
     private var state: AppState { controller.state }
     private var canvas: MindmapCanvasView { controller.benchmarkCanvasView }
 
@@ -95,7 +96,23 @@ final class EfficiencyProbe {
         settings["de.cvl.mindmap-mac.inspectorVisible"] = false
         defaults.removeVolatileDomain(forName: UserDefaults.argumentDomain)
         defaults.setVolatileDomain(settings, forName: UserDefaults.argumentDomain)
-        ViewCalls.install()
+        if !isBare { ViewCalls.install() }
+    }
+
+    /// Only an empty window, to compare with: what it costs while nothing happens is not the fault of the app.
+    var isBare: Bool { scenario == "idle-bare" }
+
+    func startBare() {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        bareWindow = window
+        Timer.scheduledTimer(withTimeInterval: 6, repeats: false) { _ in self.rest { self.finish() } }
     }
 
     func start(_ controller: MainWindowController) {
@@ -769,23 +786,30 @@ final class EfficiencyProbe {
             self.report.samples.append(
                 Sample(label: "beforeRest", memory: ProcessMemory(), usage: ProcessUsage(), contents: self.contents(), notes: [:])
             )
-            let isActive = NSApp.isActive
-            let calls = ViewCalls.counts
-            let from = Date().timeIntervalSince1970
-            let before = ProcessUsage()
-            Timer.scheduledTimer(withTimeInterval: Self.idleSeconds, repeats: false) { _ in
-                let usage = ProcessUsage().since(before)
-                let to = Date().timeIntervalSince1970
-                self.report.idle = Idle(
-                    seconds: to - from, from: from, to: to, isActiveAtStart: isActive, isActiveAtEnd: NSApp.isActive, usage: usage,
-                    viewCalls: ViewCalls.counts.merging(calls) { $0 - $1 }.filter { $0.value > 0 }
-                )
+            self.rest {
                 if self.scenario == "idle-editor", self.canvas.editingNodeId == nil { self.problem("the editor has closed") }
                 self.report.samples.append(
                     Sample(label: "afterRest", memory: ProcessMemory(), usage: ProcessUsage(), contents: self.contents(), notes: [:])
                 )
                 self.finish()
             }
+        }
+    }
+
+    /// Lets the time of `idleSeconds` pass and notes what it cost.
+    private func rest(then done: @escaping () -> Void) {
+        let isActive = NSApp.isActive
+        let calls = ViewCalls.counts
+        let from = Date().timeIntervalSince1970
+        let before = ProcessUsage()
+        Timer.scheduledTimer(withTimeInterval: Self.idleSeconds, repeats: false) { _ in
+            let usage = ProcessUsage().since(before)
+            let to = Date().timeIntervalSince1970
+            self.report.idle = Idle(
+                seconds: to - from, from: from, to: to, isActiveAtStart: isActive, isActiveAtEnd: NSApp.isActive, usage: usage,
+                viewCalls: ViewCalls.counts.merging(calls) { $0 - $1 }.filter { $0.value > 0 }
+            )
+            done()
         }
     }
 
@@ -845,7 +869,7 @@ final class EfficiencyProbe {
             runTool("heap", ["-s"], "end")
             runTool("leaks", [], "end")
         }
-        if let window = controller.window {
+        if let window = controller?.window ?? bareWindow {
             report.window = [
                 "width": Double(window.frame.width), "height": Double(window.frame.height),
                 "scale": Double(window.backingScaleFactor),

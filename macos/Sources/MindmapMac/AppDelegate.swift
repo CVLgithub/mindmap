@@ -7,6 +7,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var mainWindowController: MainWindowController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // CI measurement of memory and idle CPU, see `scripts/efficiency.py`
+        let probe = argumentValue(after: "--efficiency-probe").map {
+            EfficiencyProbe(
+                scenario: $0, server: argumentValue(after: "--probe-server"), outputPath: argumentValue(after: "--probe-output")
+            )
+        }
+        if let probe = probe, probe.isBare { return probe.startBare() }
+
         buildMainMenu()
 
         // Internal watchdog probe for heavy benchmarks (e.g. unoptimized 5,000-node OutlineView)
@@ -31,14 +39,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return
         }
 
-        // CI measurement of memory and idle CPU, see `scripts/efficiency.py`
+        // The maps for the measurement
         if let mapsPath = argumentValue(after: "--write-efficiency-maps") {
             exit(EfficiencyMaps.write(to: URL(fileURLWithPath: mapsPath, isDirectory: true)) ? 0 : 1)
-        }
-        let probe = argumentValue(after: "--efficiency-probe").map {
-            EfficiencyProbe(
-                scenario: $0, server: argumentValue(after: "--probe-server"), outputPath: argumentValue(after: "--probe-output")
-            )
         }
 
         applyAppearance()

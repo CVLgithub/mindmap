@@ -20,6 +20,11 @@ on:
         required: false
         default: false
         type: boolean
+      efficiency_only:
+        description: 'Nur diese Szenarien messen, mit Kommas getrennt, * erlaubt (z. B. note-*,edits). Leer: alle'
+        required: false
+        default: ''
+        type: string
   push:
     tags:
       - 'v*'
@@ -228,10 +233,12 @@ jobs:
 
       - name: Measure
         timeout-minutes: 36
+        env:
+          ONLY: ${{ inputs.efficiency_only }}
         run: |
           ditto -x -k app/MindmapMac-macos10.15-x86_64.zip app
           python3 macos/scripts/efficiency.py --app app/MindmapMac.app --zip app/MindmapMac-macos10.15-x86_64.zip \
-            --out efficiency --group ${{ matrix.group }}
+            --out efficiency --group ${{ matrix.group }} --only "${ONLY}"
 
       - name: Upload results
         if: ${{ !cancelled() }}
