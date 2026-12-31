@@ -48,44 +48,44 @@ enum SketchSVGCodec {
         return delegate.strokes
     }
 
+    /// A finished picture in twice the size for Retina displays. Runs in the background: with a drawing block,
+    /// all strokes would be drawn on the main queue as soon as the sketch shows up.
     static func renderImage(svg: String, targetSize: NSSize = NSSize(width: 400, height: 260)) -> NSImage? {
-        let strokes = decodeSVG(svg)
-        let image = NSImage(size: targetSize, flipped: true) { rect in
-            NSColor.white.setFill()
-            NSBezierPath(rect: rect).fill()
+        let pixels = CGSize(width: targetSize.width * 2, height: targetSize.height * 2)
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB), let context = CGContext(
+            data: nil, width: Int(pixels.width), height: Int(pixels.height), bitsPerComponent: 8, bytesPerRow: 0, space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        ) else { return nil }
+        context.setFillColor(NSColor.white.cgColor)
+        context.fill(CGRect(origin: .zero, size: pixels))
 
-            let scaleX = rect.width / canvasWidth
-            let scaleY = rect.height / canvasHeight
-            let scale = min(scaleX, scaleY)
-            let offsetX = (rect.width - canvasWidth * scale) / 2
-            let offsetY = (rect.height - canvasHeight * scale) / 2
-
-            for stroke in strokes where !stroke.points.isEmpty {
-                let color = nsColor(fromHex: stroke.colorHex)
-                color.setStroke()
-                color.setFill()
-                if stroke.points.count == 1 {
-                    let p = stroke.points[0]
-                    let r = max(1.0, stroke.width * scale * 0.5)
-                    let dot = NSRect(x: offsetX + p.x * scale - r, y: offsetY + p.y * scale - r, width: r * 2, height: r * 2)
-                    NSBezierPath(ovalIn: dot).fill()
-                } else {
-                    let path = NSBezierPath()
-                    path.lineWidth = max(1.0, stroke.width * scale)
-                    path.lineCapStyle = .round
-                    path.lineJoinStyle = .round
-                    let first = stroke.points[0]
-                    path.move(to: NSPoint(x: offsetX + first.x * scale, y: offsetY + first.y * scale))
-                    for i in 1..<stroke.points.count {
-                        let p = stroke.points[i]
-                        path.line(to: NSPoint(x: offsetX + p.x * scale, y: offsetY + p.y * scale))
-                    }
-                    path.stroke()
-                }
-            }
-            return true
+        let scale = min(pixels.width / canvasWidth, pixels.height / canvasHeight)
+        // Sketches count from the top
+        context.translateBy(x: (pixels.width - canvasWidth * scale) / 2, y: (pixels.height + canvasHeight * scale) / 2)
+        context.scaleBy(x: scale, y: -scale)
+        for stroke in decodeSVG(svg) {
+            // At least one point wide in the picture, which has two pixels for a point
+            draw(stroke, in: context, color: nsColor(fromHex: stroke.colorHex).cgColor, minWidth: 2 / scale)
         }
-        return image
+        return context.makeImage().map { NSImage(cgImage: $0, size: targetSize) }
+    }
+
+    /// Draws a stroke in the coordinates of the sketch.
+    static func draw(_ stroke: SketchStroke, in context: CGContext, color: CGColor, minWidth: CGFloat) {
+        guard let first = stroke.points.first else { return }
+        if stroke.points.count == 1 {
+            let r = max(minWidth, stroke.width / 2)
+            context.setFillColor(color)
+            context.fillEllipse(in: CGRect(x: first.x - r, y: first.y - r, width: r * 2, height: r * 2))
+            return
+        }
+        context.setStrokeColor(color)
+        context.setLineWidth(max(minWidth, stroke.width))
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        context.beginPath()
+        context.addLines(between: stroke.points)
+        context.strokePath()
     }
 
     static func nsColor(fromHex hex: String) -> NSColor {
@@ -160,10 +160,19 @@ private final class SketchDrawingView: NSView {
     var selectedColorHex: String = SketchSVGCodec.paletteHexes[0].hex
     var strokeWidth: CGFloat = 3.0
     var strokes: [SketchStroke] = [] {
-        didSet { needsDisplay = true }
+        didSet {
+            finished = nil
+            strokeAreas = nil
+            needsDisplay = true
+        }
     }
     var onStrokesChanged: (() -> Void)?
 
+    /// Paper, grid and all strokes but the one being drawn.
+    private var finished: CGImage?
+    /// The part of the sketch each stroke lies in, for the eraser.
+    private var strokeAreas: [CGRect]?
+    private var colors: [String: CGColor] = [:]
     private var activeStroke: SketchStroke?
     private var hasEraseUndo = false
     private var undoStack: [[SketchStroke]] = []
@@ -253,9 +262,16 @@ private final class SketchDrawingView: NSView {
         case .pen:
             guard var current = activeStroke else { return }
             if let last = current.points.last, hypot(last.x - pt.x, last.y - pt.y) < 1.5 { return }
+            let last = current.points.last ?? pt
             current.points.append(pt)
             activeStroke = current
-            needsDisplay = true
+            // The new piece and the round end of the previous one
+            let from = canvasToView(last), to = canvasToView(pt)
+            let margin = max(2, current.width * bounds.width / SketchSVGCodec.canvasWidth) + 2
+            setNeedsDisplay(NSRect(
+                x: min(from.x, to.x) - margin, y: min(from.y, to.y) - margin,
+                width: abs(from.x - to.x) + 2 * margin, height: abs(from.y - to.y) + 2 * margin
+            ))
         case .eraser:
             if !isLocked { eraseAt(pt) }
         }
@@ -271,9 +287,19 @@ private final class SketchDrawingView: NSView {
 
     private func eraseAt(_ canvasPt: CGPoint) {
         let radius: CGFloat = 16
-        let remaining = strokes.filter { stroke in
-            !stroke.points.contains { hypot($0.x - canvasPt.x, $0.y - canvasPt.y) <= radius }
+        let areas = strokeAreas ?? strokes.map { stroke in
+            let xs = stroke.points.map { $0.x }, ys = stroke.points.map { $0.y }
+            guard let left = xs.min(), let right = xs.max(), let top = ys.min(), let bottom = ys.max() else { return .null }
+            // A little more than the radius, so that rounding never leaves out a stroke
+            return CGRect(x: left, y: top, width: right - left, height: bottom - top).insetBy(dx: -radius - 1, dy: -radius - 1)
         }
+        strokeAreas = areas
+        let remaining = zip(strokes, areas).filter { stroke, area in
+            !area.contains(canvasPt) || !stroke.points.contains {
+                let dx = $0.x - canvasPt.x, dy = $0.y - canvasPt.y
+                return dx * dx + dy * dy <= radius * radius
+            }
+        }.map { $0.0 }
         if remaining.count != strokes.count {
             // One undo step per eraser drag, even if the first hit comes while dragging.
             if !hasEraseUndo { pushUndo() }
@@ -284,49 +310,58 @@ private final class SketchDrawingView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        guard let ctx = NSGraphicsContext.current?.cgContext, bounds.width > 0, bounds.height > 0 else { return }
+        let scale = window?.backingScaleFactor ?? 2
+        let width = Int((bounds.width * scale).rounded()), height = Int((bounds.height * scale).rounded())
+        if finished?.width != width || finished?.height != height { finished = drawFinished(width: width, height: height) }
+        if let picture = finished {
+            ctx.saveGState()
+            ctx.interpolationQuality = .none
+            ctx.translateBy(x: 0, y: bounds.height)
+            ctx.scaleBy(x: 1, y: -1)
+            ctx.draw(picture, in: bounds)
+            ctx.restoreGState()
+        }
+        if let stroke = activeStroke {
+            ctx.saveGState()
+            draw(stroke, in: ctx)
+            ctx.restoreGState()
+        }
+    }
+
+    private func drawFinished(width: Int, height: Int) -> CGImage? {
+        guard let space = window?.colorSpace?.cgColorSpace ?? CGColorSpace(name: CGColorSpace.sRGB), let ctx = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        ) else { return nil }
+        // From the top, just like this view
+        ctx.translateBy(x: 0, y: CGFloat(height))
+        ctx.scaleBy(x: CGFloat(width) / bounds.width, y: -CGFloat(height) / bounds.height)
         ctx.setFillColor(NSColor.white.cgColor)
         ctx.fill(bounds)
 
         // Subtle drawing grid dots
         ctx.setFillColor(RGBAColor(0x111114, 0.07).cgColor)
         let step: CGFloat = 24
-        var x: CGFloat = step
-        while x < bounds.width {
-            var y: CGFloat = step
-            while y < bounds.height {
+        for x in stride(from: step, to: bounds.width, by: step) {
+            for y in stride(from: step, to: bounds.height, by: step) {
                 ctx.fillEllipse(in: CGRect(x: x - 0.8, y: y - 0.8, width: 1.6, height: 1.6))
-                y += step
             }
-            x += step
         }
-
-        let scale = bounds.width / max(1, SketchSVGCodec.canvasWidth)
-        let allStrokes = activeStroke.map { strokes + [$0] } ?? strokes
-        for stroke in allStrokes where !stroke.points.isEmpty {
-            let color = SketchSVGCodec.nsColor(fromHex: stroke.colorHex)
+        for stroke in strokes {
             ctx.saveGState()
-            ctx.setStrokeColor(color.cgColor)
-            ctx.setFillColor(color.cgColor)
-            ctx.setLineWidth(max(1.2, stroke.width * scale))
-            ctx.setLineCap(.round)
-            ctx.setLineJoin(.round)
-
-            if stroke.points.count == 1 {
-                let p = canvasToView(stroke.points[0])
-                let r = max(1.0, stroke.width * scale * 0.5)
-                ctx.fillEllipse(in: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2))
-            } else {
-                ctx.beginPath()
-                let first = canvasToView(stroke.points[0])
-                ctx.move(to: first)
-                for i in 1..<stroke.points.count {
-                    ctx.addLine(to: canvasToView(stroke.points[i]))
-                }
-                ctx.strokePath()
-            }
+            draw(stroke, in: ctx)
             ctx.restoreGState()
         }
+        return ctx.makeImage()
+    }
+
+    private func draw(_ stroke: SketchStroke, in ctx: CGContext) {
+        let color = colors[stroke.colorHex] ?? SketchSVGCodec.nsColor(fromHex: stroke.colorHex).cgColor
+        colors[stroke.colorHex] = color
+        let scale = bounds.width / SketchSVGCodec.canvasWidth
+        ctx.scaleBy(x: scale, y: bounds.height / SketchSVGCodec.canvasHeight)
+        SketchSVGCodec.draw(stroke, in: ctx, color: color, minWidth: 1.2 / scale)
     }
 }
 
@@ -653,6 +688,8 @@ final class AttachmentLightboxSheetController: NSWindowController {
     private let openInBrowserBtn: CustomButton
     private let editBtn: CustomButton
     private var observer: NSObjectProtocol?
+    /// What `refreshCurrent` has set up. Without an image it is still loading.
+    private var shown: (index: Int, image: NSImage?)?
 
     private var currentAttachment: NodeAttachment {
         attachments[max(0, min(currentIndex, attachments.count - 1))]
@@ -843,6 +880,10 @@ final class AttachmentLightboxSheetController: NSWindowController {
 
     private func refreshCurrent() {
         let att = currentAttachment
+        // Every change anywhere in the app asks. Images are always the same object once they are loaded.
+        let image = imageProvider(att)
+        if let shown = shown, shown.index == currentIndex, shown.image === image { return }
+        shown = (currentIndex, image)
         let displayName = (att.alt?.isEmpty == false) ? (att.alt ?? att.filename) : att.filename
         titleLabel.stringValue = displayName
         window?.title = displayName
@@ -868,7 +909,7 @@ final class AttachmentLightboxSheetController: NSWindowController {
         }
 
         openInBrowserBtn.isHidden = true
-        if let image = imageProvider(att) {
+        if let image = image {
             imgView.image = image
             imgView.isHidden = false
             statusLabel.isHidden = true
