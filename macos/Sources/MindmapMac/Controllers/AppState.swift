@@ -59,6 +59,12 @@ final class AppState {
     private(set) lazy var images = makeImages()
     /// Node IDs currently uploading an image, for "Lädt hoch…" in the inspector (runde-6 kleine Punkte).
     private(set) var uploadingNodeCounts: [String: Int] = [:]
+    /// Every upload holds its image twice while it runs.
+    private let uploads = LimitedQueue(limit: 2)
+    /// Of all images that wait for their upload or are on their way.
+    private var uploadBytes = 0
+    /// Called once when there is room for another image.
+    private var onUploadRoom: [() -> Void] = []
     private(set) var paperlessBaseURLString: String = "https://paperless.pi"
 
     private(set) var serverURLString: String
@@ -1589,32 +1595,53 @@ final class AppState {
 
         let isStillOpen = openMapCheck()
         let source = images
+        // Of now: until it is the turn of this image, there may be another server, which it does not belong to.
+        let session = self.session
         beginImageUpload(nodeId: nodeId)
-        whenOnServer(mapId: mapId) { [weak self] client, problem in
-            guard let self = self else { return }
-            guard let client = client else {
-                self.finishImageUpload(nodeId: nodeId)
-                self.postToast(message: problem ?? "", actionTitle: nil, action: nil)
-                return
+        uploadBytes += data.count
+        uploads.add { [weak self] done in
+            guard let self = self else { return done() }
+            let finish = { [weak self] in
+                done()
+                self?.uploadBytes -= data.count
+                self?.finishImageUpload(nodeId: nodeId)
+                self?.continueWithUploadRoom()
             }
-            client.uploadImageAsset(
-                mapId: mapId,
-                data: data,
-                filename: filename,
-                mimeType: mimeType,
-                width: size.map { Double($0.width) },
-                height: size.map { Double($0.height) },
-                alt: filename
-            ) { [weak self] result in
-                DispatchQueue.main.async {
-                    if case .success(let uploaded) = result {
-                        source.remember(data, mapId: mapId, filename: uploaded.attachment.filename)
+            self.whenOnServer(mapId: mapId, in: session) { [weak self] client, problem in
+                guard let client = client else {
+                    finish()
+                    self?.postToast(message: problem ?? "", actionTitle: nil, action: nil)
+                    return
+                }
+                client.uploadImageAsset(
+                    mapId: mapId,
+                    data: data,
+                    filename: filename,
+                    mimeType: mimeType,
+                    width: size.map { Double($0.width) },
+                    height: size.map { Double($0.height) },
+                    alt: filename
+                ) { [weak self] result in
+                    DispatchQueue.main.async {
+                        if case .success(let uploaded) = result {
+                            source.remember(data, mapId: mapId, filename: uploaded.attachment.filename)
+                        }
+                        finish()
+                        self?.handleUploadedImage(result, nodeId: nodeId, isStillOpen: isStillOpen())
                     }
-                    self?.finishImageUpload(nodeId: nodeId)
-                    self?.handleUploadedImage(result, nodeId: nodeId, isStillOpen: isStillOpen())
                 }
             }
         }
+    }
+
+    /// Runs `next` as soon as another image fits into memory, usually at once.
+    func whenUploadHasRoom(_ next: @escaping () -> Void) {
+        onUploadRoom.append(next)
+        continueWithUploadRoom()
+    }
+
+    private func continueWithUploadRoom() {
+        while uploadBytes < 64 * 1024 * 1024, !onUploadRoom.isEmpty { onUploadRoom.removeFirst()() }
     }
 
     /// For "Lädt hoch…". Every call needs a `finishImageUpload`.
@@ -1688,7 +1715,7 @@ final class AppState {
             return
         }
 
-        whenOnServer(mapId: mapId) { client, problem in
+        whenOnServer(mapId: mapId, in: session) { client, problem in
             guard let client = client else { return completion(problem) }
             client.createSketchAsset(mapId: mapId, svg: svg, alt: "Skizze") { result in
                 DispatchQueue.main.async {
@@ -1705,7 +1732,9 @@ final class AppState {
     }
 
     /// Files need their map on the server. Waits if it is just being created there.
-    private func whenOnServer(mapId: String, _ body: @escaping (_ client: MindmapAPIClient?, _ problem: String?) -> Void) {
+    private func whenOnServer(
+        mapId: String, in session: ServerSession?, _ body: @escaping (_ client: MindmapAPIClient?, _ problem: String?) -> Void
+    ) {
         guard let session = session else { return body(nil, "Die Server-Adresse ist ungültig.") }
         guard !session.saver.isOnServer(mapId: mapId) else { return body(session.client, nil) }
         session.saver.flush(mapId: mapId) { _ in

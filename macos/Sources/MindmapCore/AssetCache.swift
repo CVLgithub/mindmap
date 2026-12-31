@@ -17,19 +17,16 @@ public final class AssetCache {
         queue.async { self.trim() }
     }
 
-    /// `completion` runs in the background, with nil if there is no copy.
-    public func load(mapId: String, filename: String, completion: @escaping (Data?) -> Void) {
-        guard let url = url(mapId: mapId, filename: filename) else {
-            queue.async { completion(nil) }
-            return
-        }
-        // Somebody is waiting for this one, unlike for the writes.
-        queue.async(qos: .userInitiated, flags: .enforceQoS) {
+    /// Nil if there is no copy. Waits for the disk, so never on the main queue.
+    public func load(mapId: String, filename: String) -> Data? {
+        guard let url = url(mapId: mapId, filename: filename) else { return nil }
+        // After all writes from before, which hurry up because somebody is waiting.
+        return queue.sync {
             let data = try? Data(contentsOf: url)
             if data != nil {
                 try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
             }
-            completion(data)
+            return data
         }
     }
 

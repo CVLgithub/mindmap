@@ -42,7 +42,7 @@ final class AttachmentImages {
     private static let mapLimit = 32 * 1024 * 1024
     /// Two photos, for going back and forth.
     private static let largeLimit = 64 * 1024 * 1024
-    private static let queue = DispatchQueue(label: "de.cvl.mindmap-mac.images", qos: .userInitiated)
+    private static let queue = DispatchQueue(label: "de.cvl.mindmap-mac.images", qos: .userInitiated, attributes: .concurrent)
 
     private let client: MindmapAPIClient?
     private let disk: AssetCache?
@@ -58,6 +58,17 @@ final class AttachmentImages {
     /// Counts the calls of `forgetUnreadable`.
     private var recoveries = 0
     private var isChangePlanned = false
+
+    /// Two photos at a time, each read and decoded in one go. Files from the server have a queue of their own, so
+    /// that they do not hold up what is on the disk.
+    private let reads = LimitedQueue(limit: 2)
+    private let downloads = LimitedQueue(limit: 2)
+    /// Who waits for which file in which size.
+    private var waiting: [String: [(Picture?, _ isUnreadable: Bool) -> Void]] = [:]
+    /// Grows with every pass of the event loop in which images are asked for. What is on the screen now goes before
+    /// what was scrolled past or belongs to the last map.
+    private var round = 0
+    private var isRoundPlanned = false
 
     init(client: MindmapAPIClient, disk: AssetCache?) {
         self.client = client
@@ -110,7 +121,12 @@ final class AttachmentImages {
         let name = Self.key(mapId: mapId, filename: attachment.filename)
         if let known = cache.object(forKey: name as NSString) { return known }
         let key = "\(size.rawValue) \(name)"
-        guard Self.canDraw(attachment), !unreadable.contains(key), loading.insert(key).inserted else { return nil }
+        guard Self.canDraw(attachment), !unreadable.contains(key) else { return nil }
+        beginRound()
+        guard loading.insert(key).inserted else {
+            for queue in [reads, downloads] { queue.raise(key, to: round) }
+            return nil
+        }
         let recoveriesBefore = recoveries
         load(mapId: mapId, attachment: attachment, size: size) { [weak self] picture, isUnreadable in
             guard let self = self else { return }
@@ -180,8 +196,8 @@ final class AttachmentImages {
         }
         guard let client = client else { return finish(demoFile(mapId, filename)) }
         let disk = self.disk
-        Self.readFromDisk(disk, mapId: mapId, filename: filename) { data in
-            if let data = data, Self.sketchSource(data) != nil { return finish(data) }
+        Self.queue.async {
+            if let data = disk?.load(mapId: mapId, filename: filename), Self.sketchSource(data) != nil { return finish(data) }
             client.fetchAssetData(mapId: mapId, filename: filename) { result in
                 let data = try? result.get()
                 if let data = data, Self.sketchSource(data) != nil {
@@ -209,15 +225,11 @@ final class AttachmentImages {
         }
     }
 
-    /// Runs `completion` in the background.
-    private static func readFromDisk(
-        _ disk: AssetCache?, mapId: String, filename: String, completion: @escaping (Data?) -> Void
-    ) {
-        if let disk = disk {
-            disk.load(mapId: mapId, filename: filename, completion: completion)
-        } else {
-            queue.async { completion(nil) }
-        }
+    private func beginRound() {
+        guard !isRoundPlanned else { return }
+        isRoundPlanned = true
+        round += 1
+        DispatchQueue.main.async { [weak self] in self?.isRoundPlanned = false }
     }
 
     /// `completion` runs on the main queue, never before this returns.
@@ -227,33 +239,58 @@ final class AttachmentImages {
         size: Size,
         completion: @escaping (_ picture: Picture?, _ isUnreadable: Bool) -> Void
     ) {
-        let filename = attachment.filename
-        let finish: (Picture?, Bool) -> Void = { picture, isUnreadable in
-            DispatchQueue.main.async { completion(picture, isUnreadable) }
-        }
-        guard let client = client else {
-            let data = demoFile(mapId, filename)
-            Self.queue.async {
-                let image = data.flatMap { Self.decode($0, attachment, size: size) }
-                finish(image, data != nil && image == nil)
-            }
+        let key = "\(size.rawValue) \(Self.key(mapId: mapId, filename: attachment.filename))"
+        guard waiting[key] == nil else {
+            waiting[key]?.append(completion)
             return
         }
-        let disk = self.disk
-        Self.readFromDisk(disk, mapId: mapId, filename: filename) { data in
-            Self.queue.async {
+        waiting[key] = [completion]
+        // Holds on to `self`: an export has to get its answer even if the server was changed meanwhile.
+        let finish: (Picture?, Bool) -> Void = { picture, isUnreadable in
+            for completion in self.waiting.removeValue(forKey: key) ?? [] { completion(picture, isUnreadable) }
+        }
+        reads.add(key, priority: round) { done in
+            self.read(mapId: mapId, attachment: attachment, size: size) { picture, isUnreadable in
+                done()
                 // A damaged copy counts as none.
-                if let data = data, let image = Self.decode(data, attachment, size: size) {
-                    return finish(image, false)
-                }
-                client.fetchAssetData(mapId: mapId, filename: filename) { result in
-                    guard case .success(let data) = result else { return finish(nil, false) }
-                    Self.queue.async {
-                        let image = Self.decode(data, attachment, size: size)
-                        if image != nil { disk?.save(data, mapId: mapId, filename: filename) }
-                        finish(image, image == nil)
+                guard picture == nil, let client = self.client else { return finish(picture, isUnreadable) }
+                self.downloads.add(key, priority: self.round) { done in
+                    self.download(client, mapId: mapId, attachment: attachment, size: size) { picture, isUnreadable in
+                        done()
+                        finish(picture, isUnreadable)
                     }
                 }
+            }
+        }
+    }
+
+    /// From the disk, or from the memory of the demo mode.
+    private func read(
+        mapId: String, attachment: NodeAttachment, size: Size, completion: @escaping (Picture?, _ isUnreadable: Bool) -> Void
+    ) {
+        let demoData = client == nil ? demoFile(mapId, attachment.filename) : nil
+        let disk = self.disk
+        Self.queue.async {
+            let (picture, isUnreadable) = autoreleasepool { () -> (Picture?, Bool) in
+                let data = demoData ?? disk?.load(mapId: mapId, filename: attachment.filename)
+                let picture = data.flatMap { Self.decode($0, attachment, size: size) }
+                return (picture, data != nil && picture == nil)
+            }
+            DispatchQueue.main.async { completion(picture, isUnreadable) }
+        }
+    }
+
+    private func download(
+        _ client: MindmapAPIClient, mapId: String, attachment: NodeAttachment, size: Size,
+        completion: @escaping (Picture?, _ isUnreadable: Bool) -> Void
+    ) {
+        let disk = self.disk
+        client.fetchAssetData(mapId: mapId, filename: attachment.filename) { result in
+            Self.queue.async {
+                let data = try? result.get()
+                let picture = data.flatMap { Self.decode($0, attachment, size: size) }
+                if let data = data, picture != nil { disk?.save(data, mapId: mapId, filename: attachment.filename) }
+                DispatchQueue.main.async { completion(picture, data != nil && picture == nil) }
             }
         }
     }

@@ -21,14 +21,7 @@ final class AssetCacheTests: XCTestCase {
     }
 
     private func load(_ cache: AssetCache, _ mapId: String, _ filename: String) -> Data? {
-        let done = expectation(description: "geladen")
-        var loaded: Data?
-        cache.load(mapId: mapId, filename: filename) {
-            loaded = $0
-            done.fulfill()
-        }
-        wait(for: [done], timeout: 5)
-        return loaded
+        cache.load(mapId: mapId, filename: filename)
     }
 
     func testKeepsFilesForTheNextStart() {

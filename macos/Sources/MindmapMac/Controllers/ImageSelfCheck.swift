@@ -22,6 +22,7 @@ final class ImageSelfCheck {
         check.checkRecovery()
         check.checkRegularChecks()
         check.checkAttaching()
+        check.checkLimits()
         check.checkFiles()
         fputs("[image-check] \(check.checks) checks, \(check.failures) failures\n", stderr)
         return check.failures == 0
@@ -548,6 +549,68 @@ final class ImageSelfCheck {
         expect(before == 1, "attached twice")
     }
 
+    /// Every image on its way is a whole file in memory, so only two of them go through the network at once.
+    private func checkLimits() {
+        let address = "https://mindmap.invalid", map = MindmapOperations.createMindmap(id: "viele", title: "Viele Bilder")
+        guard let png = encoded(picture(isTransparent: false), "public.png"), let client = FakeAssetServer.client(address) else {
+            return fail("nothing to upload")
+        }
+        let saver = MapSaver(
+            transport: SilentTransport(), store: DraftCache(directoryURL: folder.appendingPathComponent("many-drafts"), server: address)
+        )
+        let state = AppState(benchmarkDocument: map, session: ServerSession(
+            address: address, client: client, saver: saver,
+            cache: MapCache(directoryURL: folder.appendingPathComponent("many-maps"), server: address)
+        ))
+        let controller = MainWindowController(state: state)
+        defer {
+            controller.benchmarkTeardown()
+            state.teardownForBenchmark()
+            FakeAssetServer.delay = 0
+            FakeAssetServer.counted = ""
+        }
+        let uploaded = AssetUploadResult(attachment: attachment("oben.png"), url: "oben.png")
+        FakeAssetServer.files["assets"] = try? JSONEncoder().encode(uploaded)
+        FakeAssetServer.delay = 0.05
+        FakeAssetServer.counted = "assets"
+        FakeAssetServer.mostAtOnce = 0
+        let urls = (0..<5).map { folder.appendingPathComponent("viele-\($0).png") }
+        for url in urls { try? png.write(to: url) }
+        let root = map.rootId
+        controller.attachImages(urls, to: root)
+        var wasIdleInBetween = false
+        wait {
+            let isUploading = state.uploadingNodeCounts[root] != nil, count = state.currentDocument.nodes[root]?.attachments.count ?? 0
+            if !isUploading, count < urls.count { wasIdleInBetween = true }
+            return count == urls.count && !isUploading
+        }
+        expect(!wasIdleInBetween, "the hint about the upload goes too early")
+        expect(FakeAssetServer.requests["assets"] == 5, "\(FakeAssetServer.requests["assets"] ?? 0) uploads for 5 images")
+        expect(FakeAssetServer.mostAtOnce == 2, "\(FakeAssetServer.mostAtOnce) uploads at once")
+
+        // Without connection, each one says so and the hint goes away
+        FakeAssetServer.files["assets"] = nil
+        controller.attachImages(Array(urls.prefix(3)), to: root)
+        wait { state.uploadingNodeCounts[root] == nil }
+        expect(state.currentDocument.nodes[root]?.attachments.count == 5, "a failed upload was attached")
+
+        let names = (0..<6).map { "netz-\($0).png" }
+        for name in names { FakeAssetServer.files[name] = png }
+        let images = AttachmentImages(client: client, disk: nil)
+        FakeAssetServer.counted = "netz-"
+        FakeAssetServer.mostAtOnce = 0
+        var isExported = false
+        var many = map
+        for name in names { many = MindmapOperations.addAttachment(in: many, nodeId: root, attachment: attachment(name)) }
+        for name in names { _ = images.image(mapId: many.id, attachment: attachment(name)) }
+        // Joins what is already on its way
+        images.loadAll(of: many) { loaded, missing in isExported = loaded.count == names.count && missing == 0 }
+        wait { isExported && !images.checkIsLoading }
+        expect(names.allSatisfy { images.image(mapId: many.id, attachment: attachment($0)) != nil }, "not every image has arrived")
+        expect(names.allSatisfy { FakeAssetServer.requests[$0] == 1 }, "an image was loaded more than once")
+        expect(FakeAssetServer.mostAtOnce == 2, "\(FakeAssetServer.mostAtOnce) images at once")
+    }
+
     /// Import and export through the background, there and back.
     private func checkFiles() {
         let state = AppState()
@@ -639,6 +702,12 @@ final class ImageSelfCheck {
 private final class FakeAssetServer: URLProtocol {
     static var files: [String: Data] = [:]
     static var requests: [String: Int] = [:]
+    /// Seconds until an answer comes.
+    static var delay = 0.0
+    /// Of the files whose names begin with `counted`.
+    static var mostAtOnce = 0
+    static var counted = ""
+    private static var running = 0
 
     static func client(_ address: String) -> MindmapAPIClient? {
         let configuration = URLSessionConfiguration.ephemeral
@@ -655,14 +724,25 @@ private final class FakeAssetServer: URLProtocol {
         DispatchQueue.main.async {
             let name = url.lastPathComponent
             Self.requests[name, default: 0] += 1
-            let data = Self.files[name]
-            guard let response = HTTPURLResponse(
-                url: url, statusCode: data == nil ? 404 : 200, httpVersion: nil, headerFields: nil
-            ) else { return }
-            self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            self.client?.urlProtocol(self, didLoad: data ?? Data("{}".utf8))
-            self.client?.urlProtocolDidFinishLoading(self)
+            Self.running += name.hasPrefix(Self.counted) ? 1 : 0
+            Self.mostAtOnce = max(Self.mostAtOnce, Self.running)
+            if Self.delay > 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + Self.delay) { self.answer(url, name) }
+            } else {
+                self.answer(url, name)
+            }
         }
+    }
+
+    private func answer(_ url: URL, _ name: String) {
+        Self.running -= name.hasPrefix(Self.counted) ? 1 : 0
+        let data = Self.files[name]
+        guard let response = HTTPURLResponse(
+            url: url, statusCode: data == nil ? 404 : 200, httpVersion: nil, headerFields: nil
+        ) else { return }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data ?? Data("{}".utf8))
+        client?.urlProtocolDidFinishLoading(self)
     }
 }
 

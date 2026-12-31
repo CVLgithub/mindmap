@@ -1358,19 +1358,21 @@ final class MainWindowController: NSWindowController,
         attachImages(to: nodeId, count: 1) { _ in ImageImport.read(clipboard) }
     }
 
-    /// Reads and converts one image after the other in the background. `read` runs there.
+    /// Reads and converts one image after the other in the background. `read` runs there. Only waits for the uploads if
+    /// there are many large images.
     private func attachImages(to nodeId: String, count: Int, read: @escaping (Int) -> ImageImport.Prepared?) {
+        guard count > 0 else { return }
         let isStillOpen = state.openMapCheck()
         var unreadableCount = 0
         state.beginImageUpload(nodeId: nodeId)
-        for index in 0..<count {
+        func attach(_ index: Int) {
             ImageImport.queue.async {
                 let image = read(index)
                 DispatchQueue.main.async { [weak self] in
                     guard let self = self else { return }
                     if image == nil { unreadableCount += 1 }
                     if let image = image, isStillOpen() { self.state.attachImage(to: nodeId, image) }
-                    guard index == count - 1 else { return }
+                    guard index == count - 1 else { return self.state.whenUploadHasRoom { attach(index + 1) } }
                     self.state.finishImageUpload(nodeId: nodeId)
                     if !isStillOpen() {
                         self.toastView.show(message: "Nicht angehängt: Die Mindmap wurde gewechselt.")
@@ -1382,6 +1384,7 @@ final class MainWindowController: NSWindowController,
                 }
             }
         }
+        attach(0)
     }
 
     @objc func drawSketchForSelected() {
