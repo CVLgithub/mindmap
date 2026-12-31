@@ -57,6 +57,50 @@ public final class EncodedMap {
         }
     }
 
+    /// What the server changes when it saves a map, and enough of the rest to see that it is the same one.
+    private struct SavedAnswer: Decodable {
+        struct Head: Decodable {
+            let id: String
+            let revision: Int
+            let updatedAt: String
+            let nodeCount: Int
+
+            private enum Keys: String, CodingKey { case id, revision, updatedAt, nodes }
+
+            init(from decoder: Decoder) throws {
+                let content = try decoder.container(keyedBy: Keys.self)
+                id = try content.decode(String.self, forKey: .id)
+                revision = try content.decode(Int.self, forKey: .revision)
+                updatedAt = try content.decode(String.self, forKey: .updatedAt)
+                nodeCount = try content.nestedContainer(keyedBy: AnyKey.self, forKey: .nodes).allKeys.count
+            }
+        }
+
+        let head: Head
+        let isAlone: Bool
+
+        init(from decoder: Decoder) throws {
+            let content = try decoder.container(keyedBy: AnyKey.self)
+            head = try content.decode(Head.self, forKey: AnyKey("map"))
+            isAlone = content.allKeys.count == 1
+        }
+    }
+
+    /// Reads the answer to saving `sent`. The server only sets `revision` and `updatedAt`, so everything else is taken
+    /// from `sent`, whose nodes are in memory anyway. Any doubt leads to the whole answer.
+    convenience init(answer: Data, to sent: EncodedMap) throws {
+        guard let saved = try? JSONDecoder().decode(SavedAnswer.self, from: answer),
+              saved.head.id == sent.document.id, saved.head.nodeCount == sent.document.nodes.count
+        else {
+            try self.init(answer: answer)
+            return
+        }
+        var document = sent.document
+        document.revision = saved.head.revision
+        document.updatedAt = saved.head.updatedAt
+        self.init(document, json: saved.isAlone ? Self.map(in: answer) : nil)
+    }
+
     /// Reads `{"map":{…}}`.
     convenience init(answer: Data) throws {
         let content = try JSONDecoder().decode(Answer.self, from: answer)

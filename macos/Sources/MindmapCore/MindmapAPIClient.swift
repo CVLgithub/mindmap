@@ -219,7 +219,7 @@ public final class MindmapAPIClient {
         struct Rest: Encodable { let expectedRevision: Int }
         performRequest(
             method: "PUT", path: "/api/maps/\(encodedId)", body: { try map.json(with: Rest(expectedRevision: expectedRevision)) },
-            decode: EncodedMap.init(answer:), completion: completion
+            decode: { try EncodedMap(answer: $0, to: map) }, completion: completion
         )
     }
 

@@ -54,6 +54,40 @@ final class EncodedMapTests: XCTestCase {
         }
     }
 
+    func testSavedVersionIsTheSentOneWithWhatTheServerSets() throws {
+        let sent = EncodedMap(map())
+        var saved = sent.document
+        saved.revision = 8
+        saved.updatedAt = "2026-12-31T10:00:00.000Z"
+        let json = try serverJSON(saved)
+        let answer = try EncodedMap(answer: Data(#"{"map":\#(json)}"#.utf8), to: sent)
+        XCTAssertEqual(answer.document, saved)
+        XCTAssertEqual(try answer.json(), Data(json.utf8))
+
+        // Another frame: nothing changes for the map, only its JSON is made here
+        let framed = try EncodedMap(answer: Data(#"{"map":\#(json),"x":1}"#.utf8), to: sent)
+        XCTAssertEqual(framed.document, saved)
+        XCTAssertEqual(try JSONDecoder().decode(MindmapDocument.self, from: framed.json()), saved)
+    }
+
+    func testAnAnswerWithAnotherMapIsReadCompletely() throws {
+        let sent = EncodedMap(map())
+        var other = sent.document
+        other.id = "andere"
+        other.title = "Andere"
+        var smaller = sent.document
+        smaller.title = "Kleiner"
+        smaller.nodes.removeValue(forKey: try XCTUnwrap(smaller.nodes.keys.first { $0 != smaller.rootId }))
+        for document in [other, smaller] {
+            let answer = try EncodedMap(answer: Data(#"{"map":\#(try serverJSON(document))}"#.utf8), to: sent)
+            XCTAssertEqual(answer.document, document)
+        }
+        // As before, these are no successful saves
+        for broken in ["", "{}", #"{"map":{}}"#, #"{"map":{"id":"\#(sent.document.id)","revision":2,"updatedAt":""}}"#, "<html></html>"] {
+            XCTAssertThrowsError(try EncodedMap(answer: Data(broken.utf8), to: sent), broken)
+        }
+    }
+
     /// The same fields as before, for the server and for older versions of this app.
     func testFramesHaveEveryFieldAndTheSameMap() throws {
         let map = EncodedMap(map())
