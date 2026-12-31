@@ -85,12 +85,31 @@ public protocol MapTransport: AnyObject {
 public protocol PendingStore: AnyObject {
     /// Returns false if the copy could not be written.
     func save(_ draft: PendingDraft) -> Bool
+    /// The same without waiting. `completion` runs on the main queue, or never if a newer version of the map
+    /// replaces this one first or if it is cleared.
+    func saveLater(_ draft: PendingDraft, completion: @escaping (Bool) -> Void)
     func load(mapId: String) -> PendingDraft?
     /// Fingerprints of versions the server may have although no answer came back.
     func saveSent(mapId: String, fingerprints: [String])
     func loadSent(mapId: String) -> [String]
     func clear(mapId: String)
+    /// Only if the newest copy is the one with this stamp.
+    func clear(mapId: String, ifStamp stamp: String?)
     func list() -> [PendingDraft]
+    /// Maps with a local copy. Unlike `list()`, this need not read them.
+    func mapIds() -> [String]
+    /// Returns once everything has been written, with all results of `saveLater` reported.
+    func waitUntilWritten()
+}
+
+/// For stores that write at once.
+public extension PendingStore {
+    func saveLater(_ draft: PendingDraft, completion: @escaping (Bool) -> Void) { completion(save(draft)) }
+    func clear(mapId: String, ifStamp stamp: String?) {
+        if let stored = load(mapId: mapId), stored.stamp == stamp { clear(mapId: mapId) }
+    }
+    func mapIds() -> [String] { list().map { $0.map.id } }
+    func waitUntilWritten() {}
 }
 
 /// Time for the saver, replaceable in tests.
@@ -113,7 +132,7 @@ public final class MainQueueClock: SaverClock {
 }
 
 /// Brings local changes to the server, for the open map and for maps that were left or that still wait
-/// from an earlier session. Rules: a change is stored locally before anything else, the local copy is
+/// from an earlier session. Rules: a change goes to the local store before anything else, the local copy is
 /// only removed once exactly this version is on the server, there is never more than one request per
 /// map, and a conflict is never resolved here. Not thread-safe: use it from the main queue only.
 public final class MapSaver {
@@ -145,8 +164,10 @@ public final class MapSaver {
         var waiters: [(Bool) -> Void] = []
         var problem: SaveProblem?
         var error: MindmapAPIError?
-        /// The newest version is stored on this Mac.
+        /// Result of the last finished attempt to store the map on this Mac.
         var isStored = true
+        /// The newest version is on its way to the disk.
+        var isWriting = false
         var attempts = 0
         var conflict: ConflictDetails?
         /// The change has been waiting long enough to say so.
@@ -253,7 +274,7 @@ public final class MapSaver {
 
     /// On start, on wake-up and when the connection may be back: send everything that is still waiting.
     public func resume() {
-        for draft in store.list() { _ = entry(draft.map.id) }
+        for mapId in store.mapIds() where entries[mapId] == nil { _ = entry(mapId) }
         for entry in Array(entries.values) {
             entry.attempts = 0
             send(entry)
@@ -266,6 +287,12 @@ public final class MapSaver {
         flushAll()
         for entry in entries.values { entry.stopTimers() }
         isClosed = true
+        waitUntilStored()
+    }
+
+    /// Before leaving a map, the app or the server: waits until the local copies are on the disk.
+    public func waitUntilStored() {
+        store.waitUntilWritten()
     }
 
     private var isClosed = false
@@ -314,9 +341,10 @@ public final class MapSaver {
         }
     }
 
-    /// True while quitting would lose changes.
+    /// True while quitting would lose changes. Call `waitUntilStored()` first, unless something is lost
+    /// anyway while it is still being written.
     public var hasUnsecured: Bool {
-        return entries.values.contains { $0.isDirty && !$0.isStored }
+        return entries.values.contains { $0.isDirty && ($0.isWriting || !$0.isStored) }
     }
 
     // MARK: - Decisions
@@ -421,12 +449,16 @@ public final class MapSaver {
         guard let document = entry.document else { return }
         let stamp = UUID().uuidString
         entry.stamp = stamp
-        entry.isStored = store.save(PendingDraft(
-            map: document,
-            expectedRevision: entry.revision,
-            isNewMap: entry.isNew,
-            stamp: stamp
-        ))
+        entry.isWriting = true
+        let draft = PendingDraft(map: document, expectedRevision: entry.revision, isNewMap: entry.isNew, stamp: stamp)
+        store.saveLater(draft) { [weak self, weak entry] isWritten in
+            // A newer version is on its way, or the server has this one by now.
+            guard let self = self, let entry = entry, entry.stamp == stamp else { return }
+            let before = self.status(entry)
+            entry.isWriting = false
+            entry.isStored = isWritten
+            if self.status(entry) != before { self.notify(entry) }
+        }
     }
 
     private func setSent(_ entry: Entry, _ fingerprints: [String]) {
@@ -509,7 +541,7 @@ public final class MapSaver {
                 sendNext(entry)
                 return
             }
-            if entry.sent.contains(serverFingerprint) {
+            if MapFingerprint.list(entry.sent, contains: details.serverMap, fingerprint: serverFingerprint) {
                 entry.revision = details.serverRevision
                 setSent(entry, [])
                 persist(entry)
@@ -563,10 +595,10 @@ public final class MapSaver {
             entry.sent = []
             entry.stopTimers()
             entry.isSlow = false
+            store.clear(mapId: entry.mapId, ifStamp: entry.stamp)
+            entry.stamp = nil
             entry.isStored = true
-            if let stored = store.load(mapId: entry.mapId), stored.stamp == entry.stamp {
-                store.clear(mapId: entry.mapId)
-            }
+            entry.isWriting = false
         }
         notify(entry, saved: saved)
     }
@@ -580,7 +612,7 @@ public final class MapSaver {
             entry.problem = Self.problem(of: error)
         }
         // There may be room again since the last attempt.
-        if !entry.isStored { persist(entry) }
+        if !entry.isStored, !entry.isWriting { persist(entry) }
         if entry.problem == .offline || entry.problem == .retrying {
             let delay = Self.retryDelays[min(entry.attempts, Self.retryDelays.count - 1)]
             entry.attempts += 1
@@ -601,12 +633,128 @@ public final class MapSaver {
 
 /// Fingerprint of what the user wrote and arranged. Leaves out `revision` and `updatedAt`, the only two
 /// fields the server changes when saving, so a document and its saved version have the same fingerprint.
+/// Everything else that is stored has to be in it, or a change made elsewhere could pass for our own.
 public enum MapFingerprint {
+    /// Fingerprints are also stored, see `PendingStore.saveSent`. A new way to calculate them needs a new
+    /// prefix, and `list(_:contains:fingerprint:)` has to know the old one.
+    private static let prefix = "v2-"
+
     public static func of(_ document: MindmapDocument) -> String {
+        var hash = Hasher()
+        hash.add(document.formatVersion)
+        hash.add(document.id)
+        hash.add(document.title)
+        hash.add(document.createdAt)
+        hash.add(document.rootId)
+        hash.add(document.layout.direction.rawValue)
+        hash.add(document.layout.horizontalGap)
+        hash.add(document.layout.verticalGap)
+        hash.add(document.nodes.count)
+        for id in document.nodes.keys.sorted() {
+            hash.add(id)
+            if let node = document.nodes[id] { hash.add(node) }
+        }
+        hash.add(document.crossLinks.count)
+        for link in document.crossLinks {
+            hash.add(link.id)
+            hash.add(link.fromId)
+            hash.add(link.toId)
+            hash.add(link.label)
+            hash.add(link.color?.rawValue)
+        }
+        return prefix + String(hash.value, radix: 36)
+    }
+
+    /// Whether `document`, whose fingerprint is `fingerprint`, is one of the versions in `list`. That list
+    /// may come from an older version of the app, whose fingerprints were made differently.
+    static func list(_ list: [String], contains document: MindmapDocument, fingerprint: String) -> Bool {
+        if list.contains(fingerprint) { return true }
+        return list.contains { !$0.hasPrefix(prefix) } && list.contains(version1(of: document))
+    }
+
+    /// FNV-1a with 64 bits. Every value ends with a byte that is in no text, so that none runs into the next.
+    private struct Hasher {
+        private(set) var value: UInt64 = 0xcbf2_9ce4_8422_2325
+
+        private mutating func add(byte: UInt8) {
+            value = (value ^ UInt64(byte)) &* 0x0000_0100_0000_01b3
+        }
+
+        mutating func add(_ text: String) {
+            let isDone: Void? = text.utf8.withContiguousStorageIfAvailable { for byte in $0 { add(byte: byte) } }
+            if isDone == nil { for byte in text.utf8 { add(byte: byte) } }
+            add(byte: 0xff)
+        }
+
+        mutating func add(_ text: String?) {
+            if let text = text { add(text) } else { add(byte: 0xfe) }
+        }
+
+        private mutating func add(bits: UInt64) {
+            var rest = bits
+            for _ in 0..<8 {
+                add(byte: UInt8(truncatingIfNeeded: rest))
+                rest >>= 8
+            }
+        }
+
+        mutating func add(_ number: Int) { add(bits: UInt64(bitPattern: Int64(number))) }
+
+        /// JavaScript writes -0 as 0, so a saved map comes back with 0.
+        mutating func add(_ number: Double) { add(bits: (number == 0 ? 0 : number).bitPattern) }
+
+        mutating func add(_ number: Double?) {
+            add(byte: number == nil ? 0 : 1)
+            if let number = number { add(number) }
+        }
+
+        mutating func add(_ isOn: Bool) { add(byte: isOn ? 1 : 0) }
+
+        mutating func add(_ node: MindmapNode) {
+            add(node.id)
+            add(node.parentId)
+            add(node.childIds.count)
+            for id in node.childIds { add(id) }
+            add(node.text)
+            add(node.color?.rawValue)
+            add(node.collapsed)
+            add(node.side?.rawValue)
+            add(byte: node.task.map { $0.checked ? 2 : 1 } ?? 0)
+            add(node.position.x)
+            add(node.position.y)
+            // Only `true` is ever stored.
+            add(node.manualPosition == true)
+            add(node.size.width)
+            add(node.size.height)
+            add(node.attachments.count)
+            for attachment in node.attachments {
+                add(attachment.id)
+                add(attachment.type.rawValue)
+                add(attachment.filename)
+                add(attachment.mimeType)
+                add(attachment.width)
+                add(attachment.height)
+                add(attachment.alt)
+                add(attachment.createdAt)
+            }
+            add(node.paperlessLinks.count)
+            for link in node.paperlessLinks {
+                add(link.documentId)
+                add(link.title)
+                add(link.correspondent)
+                add(link.documentType)
+            }
+            add(node.note)
+            add(node.createdAt)
+            add(node.updatedAt)
+        }
+    }
+
+    /// What versions up to 1.1.0 calculated: over the sorted JSON.
+    static func version1(of document: MindmapDocument) -> String {
         var content = document
         content.revision = 0
         content.updatedAt = ""
-        // JavaScript writes -0 as 0, so a saved map comes back with 0.
         for (id, var node) in content.nodes where node.position.x == 0 || node.position.y == 0 {
             node.position.x += 0
             node.position.y += 0
@@ -615,7 +763,6 @@ public enum MapFingerprint {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         guard let data = try? encoder.encode(content) else { return "" }
-        // FNV-1a, 64 bits
         var hash: UInt64 = 0xcbf2_9ce4_8422_2325
         for byte in data {
             hash = (hash ^ UInt64(byte)) &* 0x0000_0100_0000_01b3

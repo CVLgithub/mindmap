@@ -3,7 +3,7 @@ import XCTest
 @testable import MindmapCore
 
 /// Runs everything that is due when the test moves the time, on the calling thread.
-private final class TestClock: SaverClock {
+final class TestClock: SaverClock {
     private(set) var now: TimeInterval = 0
     private var jobs: [(id: Int, due: TimeInterval, work: () -> Void)] = []
     private var nextId = 0
@@ -27,7 +27,7 @@ private final class TestClock: SaverClock {
 }
 
 /// Behaves like the server: checks the revision, counts it up, can be slow, offline or lose answers.
-private final class FakeServer: MapTransport {
+final class FakeServer: MapTransport {
     var maps: [String: MindmapDocument] = [:]
     var received: [String] = []
     var isOffline = false

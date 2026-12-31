@@ -2022,12 +2022,21 @@ final class AppState {
     /// Leaving a map must not wait for the pause after typing.
     private func sendOpenChanges() {
         session?.saver.flush(mapId: currentDocument.id)
+        waitUntilStored()
+    }
+
+    /// Changes are written in the background. Before anything that could end or freeze the app, and when
+    /// leaving a map, they have to be on the disk.
+    func waitUntilStored() {
+        session?.saver.waitUntilStored()
     }
 
     /// Sends what is left, but nobody waits longer than two seconds: the rest is stored on this Mac and
     /// goes out on the next start. `completion` gets false if something could not even be stored.
     func finishBeforeQuitting(completion: @escaping (_ isSafe: Bool) -> Void) {
         guard let saver = session?.saver else {
+            // Drafts of a server that was left before.
+            DraftCache.finishWriting()
             completion(true)
             return
         }
@@ -2035,6 +2044,7 @@ final class AppState {
         let finish = {
             guard !isFinished else { return }
             isFinished = true
+            saver.waitUntilStored()
             completion(!saver.hasUnsecured)
         }
         saver.flushAll { _ in finish() }

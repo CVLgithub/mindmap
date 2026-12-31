@@ -475,6 +475,18 @@ final class MainWindowController: NSWindowController,
             name: NSWorkspace.didWakeNotification,
             object: nil
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleLeaving),
+            name: NSApplication.willResignActiveNotification,
+            object: nil
+        )
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(handleLeaving),
+            name: NSWorkspace.willSleepNotification,
+            object: nil
+        )
         let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
             // The saver repeats failed attempts itself.
             if NSApp.isActive { self?.state.checkServer(resending: false) }
@@ -485,6 +497,7 @@ final class MainWindowController: NSWindowController,
     }
 
     @objc private func handleReturn() { state.checkServer() }
+    @objc private func handleLeaving() { state.waitUntilStored() }
 
     /// The network needs a moment after sleep.
     @objc private func handleWake() {

@@ -83,16 +83,51 @@ public enum LocalStorage {
     }
 }
 
-/// Atomic local store for changes the server does not have yet.
+/// Atomic local store for changes the server does not have yet. Use it from the main queue: it encodes,
+/// writes and waits for the disk in the background, strictly in the order of the calls. Of several versions
+/// of one map that are waiting, only the newest is written, so a crash costs at most the write that is
+/// running and the one behind it.
 public final class DraftCache: PendingStore {
     private static let draftSuffix = ".draft.json"
     private static let sentSuffix = ".sent.json"
+    /// One queue for all of them: a session that was left may still finish while the next one already
+    /// works on the same files.
+    private static let queue = DispatchQueue(label: "de.cvl.mindmap-mac.drafts", qos: .userInitiated)
+
+    /// Returns once nothing is waiting any more, whichever session it came from.
+    public static func finishWriting() {
+        queue.sync {}
+    }
+
+    private final class Job {
+        let draft: PendingDraft
+        let completion: (Bool) -> Void
+
+        init(_ draft: PendingDraft, _ completion: @escaping (Bool) -> Void) {
+            self.draft = draft
+            self.completion = completion
+        }
+    }
 
     public let directoryURL: URL
     private let rootURL: URL
     private let fileManager: FileManager
-    private let encoder: JSONEncoder
+    /// Encoder and decoder are only used on the queue.
+    private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
+    /// For tests with a slow or a full disk. Runs on the queue.
+    var writeFile: (Data, URL) throws -> Void = LocalStorage.writeAtomically
+
+    /// Newest stamp this cache was asked to store or has handed out, per map. Main queue only.
+    private var newestStamps: [String: String] = [:]
+    /// Stamp of the file this cache has written or read, per map. Only used on the queue.
+    private var ownStamps: [String: String] = [:]
+
+    private let lock = NSLock()
+    /// The next write of a map, until it starts. Guarded by `lock`.
+    private var waitingJobs: [String: Job] = [:]
+    /// Results that still have to be reported on the main queue. Guarded by `lock`.
+    private var results: [() -> Void] = []
 
     /// Without `server`, drafts lie directly in `directoryURL`, as versions up to 1.0.2 wrote them.
     public init(directoryURL: URL? = nil, server: String? = nil, fileManager: FileManager = .default) {
@@ -102,19 +137,18 @@ public final class DraftCache: PendingStore {
         self.directoryURL = server.map {
             root.appendingPathComponent(LocalStorage.folderName(server: $0), isDirectory: true)
         } ?? root
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted]
-        self.encoder = encoder
     }
 
     /// Drafts of versions up to 1.0.2 do not know their server. They belong to the one in the settings.
     public func adoptDraftsWithoutServer() {
         guard directoryURL != rootURL else { return }
-        for file in files(in: rootURL) where file.lastPathComponent.hasSuffix(Self.draftSuffix) {
-            let target = directoryURL.appendingPathComponent(file.lastPathComponent, isDirectory: false)
-            guard !fileManager.fileExists(atPath: target.path) else { continue }
-            try? fileManager.createDirectory(at: directoryURL, withIntermediateDirectories: true)
-            try? fileManager.moveItem(at: file, to: target)
+        Self.queue.sync {
+            for file in files(in: rootURL) where file.lastPathComponent.hasSuffix(Self.draftSuffix) {
+                let target = directoryURL.appendingPathComponent(file.lastPathComponent, isDirectory: false)
+                guard !fileManager.fileExists(atPath: target.path) else { continue }
+                try? fileManager.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+                try? fileManager.moveItem(at: file, to: target)
+            }
         }
     }
 
@@ -122,28 +156,36 @@ public final class DraftCache: PendingStore {
         return url(for: mapId, suffix: Self.draftSuffix)
     }
 
+    /// Waits for the disk. While somebody is typing, use `saveLater`.
     public func saveDraft(_ draft: PendingDraft) throws {
-        guard let target = draftURL(for: draft.map.id) else {
-            throw NSError(domain: "DraftCache", code: 1, userInfo: [NSLocalizedDescriptionKey: "Ungültige Map-ID."])
-        }
-        try LocalStorage.writeAtomically(encoder.encode(draft), to: target)
+        newestStamps[draft.map.id] = Self.key(draft.stamp)
+        replaceWaitingJob(of: draft.map.id, with: nil)
+        try Self.queue.sync { try write(draft) }
     }
 
     public func loadDraft(for mapId: String) -> PendingDraft? {
-        return draftURL(for: mapId).flatMap(read)
+        guard let url = draftURL(for: mapId) else { return nil }
+        let draft: PendingDraft? = Self.queue.sync {
+            let draft = read(url)
+            if let draft = draft { ownStamps[mapId] = Self.key(draft.stamp) }
+            return draft
+        }
+        if let draft = draft, newestStamps[mapId] == nil { newestStamps[mapId] = Self.key(draft.stamp) }
+        return draft
     }
 
     public func removeDraft(for mapId: String) {
-        for suffix in [Self.sentSuffix, Self.draftSuffix] {
-            if let url = url(for: mapId, suffix: suffix) { try? fileManager.removeItem(at: url) }
-        }
+        newestStamps[mapId] = nil
+        replaceWaitingJob(of: mapId, with: nil)
+        Self.queue.async { self.removeFiles(of: mapId) }
     }
 
     public func allDrafts() -> [PendingDraft] {
-        return files(in: directoryURL)
-            .filter { $0.lastPathComponent.hasSuffix(Self.draftSuffix) }
-            .compactMap(read)
-            .sorted { $0.savedAt > $1.savedAt }
+        return Self.queue.sync {
+            files(in: directoryURL)
+                .filter { $0.lastPathComponent.hasSuffix(Self.draftSuffix) }
+                .compactMap(read)
+        }.sorted { $0.savedAt > $1.savedAt }
     }
 
     // MARK: - PendingStore
@@ -152,35 +194,131 @@ public final class DraftCache: PendingStore {
         return (try? saveDraft(draft)) != nil
     }
 
+    public func saveLater(_ draft: PendingDraft, completion: @escaping (Bool) -> Void) {
+        let mapId = draft.map.id
+        let job = Job(draft, completion)
+        newestStamps[mapId] = Self.key(draft.stamp)
+        replaceWaitingJob(of: mapId, with: job)
+        Self.queue.async {
+            // Replaced by a newer version or dropped by now.
+            guard self.start(job, of: mapId) else { return }
+            let isWritten = (try? self.write(job.draft)) != nil
+            self.lock.lock()
+            self.results.append { job.completion(isWritten) }
+            self.lock.unlock()
+            DispatchQueue.main.async { self.reportResults() }
+        }
+    }
+
     public func load(mapId: String) -> PendingDraft? { loadDraft(for: mapId) }
     public func clear(mapId: String) { removeDraft(for: mapId) }
     public func list() -> [PendingDraft] { allDrafts() }
 
+    /// Also drops an older version of our own that is still on the disk because writing this one failed or
+    /// was no longer necessary. Anything newer and anything somebody else wrote stays.
+    public func clear(mapId: String, ifStamp stamp: String?) {
+        guard newestStamps[mapId] == Self.key(stamp) else { return }
+        newestStamps[mapId] = nil
+        replaceWaitingJob(of: mapId, with: nil)
+        Self.queue.async {
+            guard let url = self.draftURL(for: mapId) else { return }
+            if self.fileManager.fileExists(atPath: url.path) {
+                guard let onDisk = self.readStamp(url),
+                      onDisk == Self.key(stamp) || onDisk == self.ownStamps[mapId] else { return }
+            }
+            self.removeFiles(of: mapId)
+        }
+    }
+
+    public func mapIds() -> [String] {
+        return Self.queue.sync { files(in: directoryURL) }
+            .map { $0.lastPathComponent }
+            .filter { $0.hasSuffix(Self.draftSuffix) }
+            .map { String($0.dropLast(Self.draftSuffix.count)) }
+    }
+
+    public func waitUntilWritten() {
+        Self.finishWriting()
+        reportResults()
+    }
+
     public func saveSent(mapId: String, fingerprints: [String]) {
         guard let target = url(for: mapId, suffix: Self.sentSuffix) else { return }
-        if fingerprints.isEmpty {
-            try? fileManager.removeItem(at: target)
-        } else if let data = try? encoder.encode(fingerprints) {
-            // Only helps to recognise our own version later, so it need not wait for the disk.
-            try? data.write(to: target, options: .atomic)
+        Self.queue.async {
+            if fingerprints.isEmpty {
+                try? self.fileManager.removeItem(at: target)
+            } else if let data = try? self.encoder.encode(fingerprints) {
+                // Only helps to recognise our own version later, so it need not wait for the disk.
+                try? data.write(to: target, options: .atomic)
+            }
         }
     }
 
     public func loadSent(mapId: String) -> [String] {
-        guard let url = url(for: mapId, suffix: Self.sentSuffix), let data = try? Data(contentsOf: url) else { return [] }
-        return (try? decoder.decode([String].self, from: data)) ?? []
+        guard let url = url(for: mapId, suffix: Self.sentSuffix) else { return [] }
+        return Self.queue.sync {
+            (try? Data(contentsOf: url)).flatMap { try? decoder.decode([String].self, from: $0) } ?? []
+        }
     }
 
-    // MARK: - Files
+    // MARK: - Order
 
-    private func url(for mapId: String, suffix: String) -> URL? {
-        guard MindmapIdentifiers.isValidId(mapId) else { return nil }
-        return directoryURL.appendingPathComponent("\(mapId)\(suffix)", isDirectory: false)
+    /// Drafts of old versions have no stamp.
+    private static func key(_ stamp: String?) -> String { stamp ?? "" }
+
+    private func replaceWaitingJob(of mapId: String, with job: Job?) {
+        lock.lock()
+        waitingJobs[mapId] = job
+        lock.unlock()
+    }
+
+    private func start(_ job: Job, of mapId: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard waitingJobs[mapId] === job else { return false }
+        waitingJobs[mapId] = nil
+        return true
+    }
+
+    private func reportResults() {
+        lock.lock()
+        let ready = results
+        results = []
+        lock.unlock()
+        for report in ready { report() }
+    }
+
+    // MARK: - Files (only on the queue)
+
+    private func write(_ draft: PendingDraft) throws {
+        guard let target = draftURL(for: draft.map.id) else {
+            throw NSError(domain: "DraftCache", code: 1, userInfo: [NSLocalizedDescriptionKey: "Ungültige Map-ID."])
+        }
+        try writeFile(encoder.encode(draft), target)
+        ownStamps[draft.map.id] = Self.key(draft.stamp)
+    }
+
+    private func removeFiles(of mapId: String) {
+        ownStamps[mapId] = nil
+        for suffix in [Self.sentSuffix, Self.draftSuffix] {
+            if let url = url(for: mapId, suffix: suffix) { try? fileManager.removeItem(at: url) }
+        }
     }
 
     private func read(_ url: URL) -> PendingDraft? {
         guard let data = try? Data(contentsOf: url) else { return nil }
         return try? decoder.decode(PendingDraft.self, from: data)
+    }
+
+    private func readStamp(_ url: URL) -> String? {
+        struct Stamp: Decodable { let stamp: String? }
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return (try? decoder.decode(Stamp.self, from: data)).map { Self.key($0.stamp) }
+    }
+
+    private func url(for mapId: String, suffix: String) -> URL? {
+        guard MindmapIdentifiers.isValidId(mapId) else { return nil }
+        return directoryURL.appendingPathComponent("\(mapId)\(suffix)", isDirectory: false)
     }
 
     private func files(in directory: URL) -> [URL] {
