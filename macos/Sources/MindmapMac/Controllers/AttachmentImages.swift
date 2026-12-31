@@ -26,8 +26,10 @@ final class AttachmentImages {
         return cache
     }()
     private var loading: Set<String> = []
-    /// Files that arrived but are no images. Asking again would not help.
+    /// Files that arrived but are no images. Asking again only helps after an interruption, see `forgetUnreadable`.
     private var unreadable: Set<String> = []
+    /// Counts the calls of `forgetUnreadable`.
+    private var recoveries = 0
     private var isChangePlanned = false
 
     init(client: MindmapAPIClient, disk: AssetCache?) {
@@ -54,15 +56,31 @@ final class AttachmentImages {
         let key = Self.key(mapId: mapId, filename: attachment.filename)
         if let known = images.object(forKey: key as NSString) { return known }
         guard Self.canDraw(attachment), !unreadable.contains(key), loading.insert(key).inserted else { return nil }
+        let recoveriesBefore = recoveries
         load(mapId: mapId, attachment: attachment, maxPixels: Self.maxPixels) { [weak self] image, isUnreadable in
             guard let self = self else { return }
             self.loading.remove(key)
-            if isUnreadable { self.unreadable.insert(key) }
-            guard let image = image else { return }
+            guard let image = image else {
+                guard isUnreadable else { return }
+                if self.recoveries == recoveriesBefore {
+                    self.unreadable.insert(key)
+                } else {
+                    // Asked for while something else answered: whoever shows it may ask once more.
+                    self.planChange()
+                }
+                return
+            }
             self.images.setObject(image, forKey: key as NSString, cost: Self.cost(of: image))
             self.planChange()
         }
         return nil
+    }
+
+    /// The server answers again after an interruption. Until then, the page of a Wi-Fi may have come instead of
+    /// an image. What is really damaged is loaded once more and then left alone again.
+    func forgetUnreadable() {
+        recoveries += 1
+        unreadable.removeAll()
     }
 
     /// All images of a map for printing and exporting. Holds them itself, the cache may drop any at any time.

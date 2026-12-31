@@ -18,6 +18,7 @@ final class ImageSelfCheck {
         defer { try? FileManager.default.removeItem(at: check.folder) }
         check.checkReading()
         check.checkServerImages()
+        check.checkRecovery()
         check.checkAttaching()
         check.checkFiles()
         fputs("[image-check] \(check.checks) checks, \(check.failures) failures\n", stderr)
@@ -217,6 +218,63 @@ final class ImageSelfCheck {
         makeImages().loadAll(of: map) { result = ($0.count, $1) }
         wait { result != nil }
         expect(result?.count == 2 && result?.missing == 1, "export gets \(String(describing: result))")
+    }
+
+    /// In a hotel, the page of its Wi-Fi comes instead of everything. Once the server is back, images have to appear
+    /// without a restart, and what is really damaged must not be loaded for ever.
+    private func checkRecovery() {
+        let page = Data("<html>Anmeldung</html>".utf8), address = "https://mindmap.invalid"
+        let good = attachment("hotel.png"), bad = attachment("immer-kaputt.png")
+        let map = MindmapOperations.createMindmap(id: "m", title: "Hotel")
+        guard let png = encoded(picture(isTransparent: false), "public.png"), let client = FakeAssetServer.client(address),
+              let list = try? JSONEncoder().encode(["maps": [MapSummary(map)]]) else { return fail("nothing to recover") }
+        let saver = MapSaver(
+            transport: SilentTransport(), store: DraftCache(directoryURL: folder.appendingPathComponent("hotel-drafts"), server: address)
+        )
+        let state = AppState(benchmarkDocument: map, session: ServerSession(
+            address: address, client: client, saver: saver,
+            cache: MapCache(directoryURL: folder.appendingPathComponent("hotel-maps"), server: address)
+        ))
+        defer { state.teardownForBenchmark() }
+        let images = state.images
+        func ask() -> [NSImage?] { [good, bad].map { images.image(mapId: "m", attachment: $0) } }
+        func requests() -> [Int] { [good, bad].map { FakeAssetServer.requests[$0.filename] ?? 0 } }
+
+        for name in ["maps", good.filename, bad.filename] { FakeAssetServer.files[name] = page }
+        state.retryLoading()
+        wait { state.listProblem != nil }
+        _ = ask()
+        wait { !images.checkIsLoading }
+        expect(ask().allSatisfy { $0 == nil } && !images.checkIsLoading, "the page of the Wi-Fi is no image, but is loaded again")
+        expect(requests() == [1, 1], "loaded \(requests()) times without connection")
+
+        FakeAssetServer.files["maps"] = list
+        FakeAssetServer.files[good.filename] = png
+        state.retryLoading()
+        wait { state.listProblem == nil }
+        wait { ask()[0] != nil && !images.checkIsLoading }
+        expect(ask()[1] == nil && !images.checkIsLoading, "a damaged image is loaded again and again")
+        expect(requests() == [2, 2], "loaded \(requests()) times after the connection was back")
+
+        // Everything is fine: the next look at the list changes nothing
+        let lists = FakeAssetServer.requests["maps"] ?? 0
+        state.retryLoading()
+        wait { FakeAssetServer.requests["maps"] == lists + 1 }
+        var isAnswered = false
+        client.listMaps { _ in DispatchQueue.main.async { isAnswered = true } }
+        wait { isAnswered }
+        _ = ask()
+        expect(!images.checkIsLoading && requests() == [2, 2], "loaded again without an interruption")
+
+        // Still on its way when the connection comes back
+        let late = attachment("spaet.png")
+        FakeAssetServer.files[late.filename] = page
+        _ = images.image(mapId: "m", attachment: late)
+        images.forgetUnreadable()
+        wait { !images.checkIsLoading }
+        FakeAssetServer.files[late.filename] = png
+        wait { images.image(mapId: "m", attachment: late) != nil }
+        expect(FakeAssetServer.requests[late.filename] == 2, "the late image was loaded \(FakeAssetServer.requests[late.filename] ?? 0) times")
     }
 
     /// The way from "Bild anhängen" to the small picture on the canvas.

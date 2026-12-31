@@ -408,6 +408,7 @@ final class AppState {
                 case .success(let maps):
                     session.cache.saveList(maps)
                     // Mostly nothing is new, and this runs whenever the user comes back to the app.
+                    if self.listProblem != nil { self.images.forgetUnreadable() }
                     if !self.hasMapList || self.listProblem != nil || self.serverMaps != maps {
                         self.listProblem = nil
                         self.serverMaps = maps
