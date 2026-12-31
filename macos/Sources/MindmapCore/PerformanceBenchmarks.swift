@@ -842,7 +842,10 @@ public enum PerformanceBenchmarks {
             // 10. DraftCache save & load (temp directory)
             let draftDir = tempRoot.appendingPathComponent("drafts-\(n)", isDirectory: true)
             let draftCache = DraftCache(directoryURL: draftDir, server: "https://bench.invalid")
-            let draft = PendingDraft(map: doc, expectedRevision: doc.revision, isNewMap: false, stamp: "bench-stamp")
+            // A new one each time, because a map is only encoded once
+            func makeDraft() -> PendingDraft {
+                PendingDraft(map: EncodedMap(doc), expectedRevision: doc.revision, isNewMap: false, stamp: "bench-stamp")
+            }
 
             results.append(measure(
                 category: "core",
@@ -852,10 +855,10 @@ public enum PerformanceBenchmarks {
                 warmup: warm,
                 iterations: isHeavy ? max(3, heavyIterations) : iters
             ) {
-                try? draftCache.saveDraft(draft)
+                try? draftCache.saveDraft(makeDraft())
             })
 
-            try? draftCache.saveDraft(draft)
+            try? draftCache.saveDraft(makeDraft())
             results.append(measure(
                 category: "core",
                 name: "cache.draftLoad",

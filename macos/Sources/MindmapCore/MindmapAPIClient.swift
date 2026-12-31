@@ -184,21 +184,19 @@ public final class MindmapAPIClient {
     }
 
     public func createMap(
-        title: String? = nil,
-        id: String? = nil,
-        map: MindmapDocument? = nil,
-        completion: @escaping (Result<MindmapDocument, MindmapAPIError>) -> Void
+        title: String,
+        id: String,
+        map: EncodedMap,
+        completion: @escaping (Result<EncodedMap, MindmapAPIError>) -> Void
     ) {
-        struct CreateBody: Encodable {
-            let id: String?
-            let title: String?
-            let map: MindmapDocument?
+        struct Rest: Encodable {
+            let id: String
+            let title: String
         }
-        struct MapEnvelope: Decodable { let map: MindmapDocument }
-        let body = CreateBody(id: id, title: title, map: map)
-        performRequest(method: "POST", path: "/api/maps", body: body) { (result: Result<MapEnvelope, MindmapAPIError>) in
-            completion(result.map { $0.map })
-        }
+        performRequest(
+            method: "POST", path: "/api/maps", body: { try map.json(with: Rest(id: id, title: title)) },
+            decode: EncodedMap.init(answer:), completion: completion
+        )
     }
 
     public func getMap(id: String, completion: @escaping (Result<EncodedMap, MindmapAPIError>) -> Void) {
@@ -210,20 +208,17 @@ public final class MindmapAPIClient {
     }
 
     public func saveMap(
-        _ map: MindmapDocument,
-        expectedRevision: Int? = nil,
+        _ map: EncodedMap,
+        expectedRevision: Int,
         completion: @escaping (Result<EncodedMap, MindmapAPIError>) -> Void
     ) {
-        guard let encodedId = encodePathComponent(map.id) else {
-            completion(.failure(.invalidURL(map.id)))
+        guard let encodedId = encodePathComponent(map.document.id) else {
+            completion(.failure(.invalidURL(map.document.id)))
             return
         }
-        struct SaveBody: Encodable {
-            let map: MindmapDocument
-            let expectedRevision: Int?
-        }
+        struct Rest: Encodable { let expectedRevision: Int }
         performRequest(
-            method: "PUT", path: "/api/maps/\(encodedId)", body: SaveBody(map: map, expectedRevision: expectedRevision),
+            method: "PUT", path: "/api/maps/\(encodedId)", body: { try map.json(with: Rest(expectedRevision: expectedRevision)) },
             decode: EncodedMap.init(answer:), completion: completion
         )
     }
@@ -615,19 +610,19 @@ public final class MindmapAPIClient {
         body: Body,
         completion: @escaping (Result<T, MindmapAPIError>) -> Void
     ) {
-        performRequest(method: method, path: path, body: body, decode: Self.decode, completion: completion)
+        performRequest(method: method, path: path, body: { try JSONEncoder().encode(body) }, decode: Self.decode, completion: completion)
     }
 
-    private func performRequest<Body: Encodable, T>(
+    private func performRequest<T>(
         method: String,
         path: String,
-        body: Body,
+        body: @escaping () throws -> Data,
         decode: @escaping (Data) throws -> T,
         completion: @escaping (Result<T, MindmapAPIError>) -> Void
     ) {
         Self.encodeQueue.async {
             do {
-                let data = try JSONEncoder().encode(body)
+                let data = try body()
                 self.performRequest(method: method, path: path, bodyData: data, decode: decode, completion: completion)
             } catch {
                 completion(.failure(.decoding(error.localizedDescription)))

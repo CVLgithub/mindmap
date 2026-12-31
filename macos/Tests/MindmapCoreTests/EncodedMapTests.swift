@@ -54,6 +54,28 @@ final class EncodedMapTests: XCTestCase {
         }
     }
 
+    /// The same fields as before, for the server and for older versions of this app.
+    func testFramesHaveEveryFieldAndTheSameMap() throws {
+        let map = EncodedMap(map())
+        func fields(_ data: Data) throws -> [String: Any] {
+            XCTAssertNotNil(data.range(of: try map.json()), "the map was encoded again")
+            var all = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let inside = try JSONSerialization.data(withJSONObject: XCTUnwrap(all.removeValue(forKey: "map")))
+            XCTAssertEqual(try JSONDecoder().decode(MindmapDocument.self, from: inside), map.document)
+            return all
+        }
+        XCTAssertTrue(try fields(map.json(with: [String: Int]())).isEmpty)
+        XCTAssertEqual(try fields(map.json(with: ["expectedRevision": 7])) as? [String: Int], ["expectedRevision": 7])
+
+        let draft = PendingDraft(map: map, expectedRevision: 3, savedAt: "2026-12-01T10:00:00.000Z", isNewMap: true, stamp: "s")
+        let stored = try fields(draft.json())
+        XCTAssertEqual(stored.keys.sorted(), ["expectedRevision", "isNewMap", "savedAt", "stamp"])
+        XCTAssertEqual(try JSONDecoder().decode(PendingDraft.self, from: draft.json()), draft)
+        let old = PendingDraft(map: map, expectedRevision: 3, savedAt: "2026-12-01T10:00:00.000Z")
+        XCTAssertEqual(try fields(old.json()).keys.sorted(), ["expectedRevision", "isNewMap", "savedAt"])
+        XCTAssertNotEqual(old, draft)
+    }
+
     func testIsEncodedOnceAlsoOnSeveralThreads() throws {
         let map = EncodedMap(map())
         let lock = NSLock()

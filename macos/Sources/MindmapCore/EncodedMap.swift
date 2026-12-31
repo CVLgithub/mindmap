@@ -24,6 +24,18 @@ public final class EncodedMap {
         return data
     }
 
+    /// `{"map":{…},…}` with everything that `rest` has. The map itself is not encoded again for it.
+    func json<Rest: Encodable>(with rest: Rest) throws -> Data {
+        let map = try json(), others = try JSONEncoder().encode(rest)
+        var data = Data(#"{"map":"#.utf8)
+        data.reserveCapacity(data.count + map.count + others.count + 1)
+        data.append(map)
+        // `{}` or `{"name":…}`
+        if others.count > 2 { data.append(UInt8(ascii: ",")) }
+        data.append(others.dropFirst())
+        return data
+    }
+
     // MARK: - Answers of the server
 
     private struct AnyKey: CodingKey {

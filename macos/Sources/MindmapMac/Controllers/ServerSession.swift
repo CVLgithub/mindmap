@@ -47,13 +47,12 @@ private final class ClientTransport: MapTransport {
         return { result in DispatchQueue.main.async { completion(result) } }
     }
 
-    func save(_ document: MindmapDocument, expectedRevision: Int, completion: @escaping Completion) {
-        client.saveMap(document, expectedRevision: expectedRevision, completion: onMain(completion))
+    func save(_ map: EncodedMap, expectedRevision: Int, completion: @escaping Completion) {
+        client.saveMap(map, expectedRevision: expectedRevision, completion: onMain(completion))
     }
 
-    func create(_ document: MindmapDocument, completion: @escaping Completion) {
-        let answer = onMain(completion)
-        client.createMap(title: document.title, id: document.id, map: document) { answer($0.map { EncodedMap($0) }) }
+    func create(_ map: EncodedMap, completion: @escaping Completion) {
+        client.createMap(title: map.document.title, id: map.document.id, map: map, completion: onMain(completion))
     }
 
     func load(mapId: String, completion: @escaping Completion) {

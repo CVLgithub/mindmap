@@ -1,7 +1,9 @@
 import Foundation
 
-public struct PendingDraft: Codable, Equatable {
-    public let map: MindmapDocument
+public struct PendingDraft: Decodable, Equatable {
+    /// The same one that goes to the server, so that it is only encoded once.
+    public let encoded: EncodedMap
+    public var map: MindmapDocument { encoded.document }
     public let expectedRevision: Int
     public let savedAt: String
     /// The server does not have this map yet.
@@ -10,17 +12,46 @@ public struct PendingDraft: Codable, Equatable {
     public let stamp: String?
 
     public init(
-        map: MindmapDocument,
+        map: EncodedMap,
         expectedRevision: Int,
         savedAt: String = MindmapIdentifiers.isoTimestamp(),
         isNewMap: Bool = false,
         stamp: String? = nil
     ) {
-        self.map = map
+        encoded = map
         self.expectedRevision = expectedRevision
         self.savedAt = savedAt
         self.isNewMap = isNewMap
         self.stamp = stamp
+    }
+
+    /// Everything in the file except the map
+    private struct Rest: Codable, Equatable {
+        let expectedRevision: Int
+        let savedAt: String
+        let isNewMap: Bool
+        let stamp: String?
+    }
+
+    private var rest: Rest {
+        Rest(expectedRevision: expectedRevision, savedAt: savedAt, isNewMap: isNewMap, stamp: stamp)
+    }
+
+    private enum CodingKeys: String, CodingKey { case map }
+
+    public init(from decoder: Decoder) throws {
+        let map = try decoder.container(keyedBy: CodingKeys.self).decode(MindmapDocument.self, forKey: .map)
+        let rest = try Rest(from: decoder)
+        self.init(
+            map: EncodedMap(map), expectedRevision: rest.expectedRevision, savedAt: rest.savedAt,
+            isNewMap: rest.isNewMap, stamp: rest.stamp
+        )
+    }
+
+    func json() throws -> Data { try encoded.json(with: rest) }
+
+    public static func == (one: PendingDraft, other: PendingDraft) -> Bool {
+        return one.rest == other.rest && one.map == other.map
     }
 }
 
@@ -375,7 +406,7 @@ public final class DraftCache: PendingStore {
         guard let target = draftURL(for: draft.map.id) else {
             throw NSError(domain: "DraftCache", code: 1, userInfo: [NSLocalizedDescriptionKey: "Ungültige Map-ID."])
         }
-        ownFiles[draft.map.id] = try writeFile(encoder.encode(draft), target)
+        ownFiles[draft.map.id] = try writeFile(draft.json(), target)
         ownStamps[draft.map.id] = Self.key(draft.stamp)
     }
 

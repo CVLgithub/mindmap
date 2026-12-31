@@ -75,9 +75,9 @@ public struct WaitingMap: Equatable {
 public protocol MapTransport: AnyObject {
     typealias Completion = (Result<EncodedMap, MindmapAPIError>) -> Void
 
-    func save(_ document: MindmapDocument, expectedRevision: Int, completion: @escaping Completion)
+    func save(_ map: EncodedMap, expectedRevision: Int, completion: @escaping Completion)
     /// Puts a map on the server that was created on this Mac.
-    func create(_ document: MindmapDocument, completion: @escaping Completion)
+    func create(_ map: EncodedMap, completion: @escaping Completion)
     func load(mapId: String, completion: @escaping Completion)
 }
 
@@ -149,7 +149,8 @@ public final class MapSaver {
     private final class Entry {
         let mapId: String
         /// Newest local version, nil if the server has everything.
-        var document: MindmapDocument?
+        var map: EncodedMap?
+        var document: MindmapDocument? { map?.document }
         /// Server revision the local version is based on.
         var revision: Int
         var isNew = false
@@ -240,7 +241,7 @@ public final class MapSaver {
                 self.notify(entry)
             }
         }
-        entry.document = document
+        entry.map = EncodedMap(document)
         entry.changedAt = clock.now
         entry.version += 1
         persist(entry)
@@ -429,7 +430,7 @@ public final class MapSaver {
         if let known = entries[mapId] { return known }
         guard let stored = store.load(mapId: mapId) else { return nil }
         let entry = Entry(mapId: mapId, revision: stored.expectedRevision)
-        entry.document = stored.map
+        entry.map = stored.encoded
         entry.version = 1
         entry.isNew = stored.isNewMap
         entry.stamp = stored.stamp
@@ -460,11 +461,11 @@ public final class MapSaver {
     }
 
     private func persist(_ entry: Entry) {
-        guard let document = entry.document else { return }
+        guard let map = entry.map else { return }
         let stamp = UUID().uuidString
         entry.stamp = stamp
         entry.isWriting = true
-        let draft = PendingDraft(map: document, expectedRevision: entry.revision, isNewMap: entry.isNew, stamp: stamp)
+        let draft = PendingDraft(map: map, expectedRevision: entry.revision, isNewMap: entry.isNew, stamp: stamp)
         store.saveLater(draft) { [weak self, weak entry] isWritten in
             // A newer version is on its way, or the server has this one by now.
             guard let self = self, let entry = entry, entry.stamp == stamp else { return }
@@ -527,14 +528,14 @@ public final class MapSaver {
 
     // The closures keep the saver alive on purpose: an answer has to be handled even after `close()`.
     private func sendNext(_ entry: Entry) {
-        guard isCurrent(entry), let document = entry.document, entry.isDirty, entry.canSend else {
+        guard isCurrent(entry), let map = entry.map, entry.isDirty, entry.canSend else {
             finishSending(entry)
             return
         }
         entry.cancelSend?()
         entry.cancelSend = nil
         let version = entry.version
-        let fingerprint = MapFingerprint.of(document)
+        let fingerprint = MapFingerprint.of(map.document)
         if !entry.sent.contains(fingerprint) {
             setSent(entry, Array((entry.sent + [fingerprint]).suffix(Self.maxSentFingerprints)))
         }
@@ -555,9 +556,9 @@ public final class MapSaver {
             }
         }
         if isNew {
-            transport.create(document, completion: handle)
+            transport.create(map, completion: handle)
         } else {
-            transport.save(document, expectedRevision: entry.revision, completion: handle)
+            transport.save(map, expectedRevision: entry.revision, completion: handle)
         }
     }
 
@@ -624,7 +625,7 @@ public final class MapSaver {
         } else {
             entry.sent = []
             // Otherwise every map that was ever changed stays in memory until the app quits.
-            entry.document = nil
+            entry.map = nil
             entry.stopTimers()
             entry.isSlow = false
             store.clear(mapId: entry.mapId, ifStamp: entry.stamp)

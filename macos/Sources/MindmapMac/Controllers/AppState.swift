@@ -1895,11 +1895,12 @@ final class AppState {
             completion?(stored)
             return
         }
-        ask({ [weak self] (result: Result<MindmapDocument, MindmapAPIError>) in
+        ask({ [weak self] (result: Result<EncodedMap, MindmapAPIError>) in
             guard let self = self else { return }
             switch result {
-            case .success(let created):
-                if self.openRequest == request { self.showFromServer(EncodedMap(created)) }
+            case .success(let answer):
+                let created = answer.document
+                if self.openRequest == request { self.showFromServer(answer) }
                 self.loadLists()
                 self.postToast(message: toastText(created), actionTitle: nil, action: nil)
                 self.notifyChange()
@@ -1907,7 +1908,7 @@ final class AppState {
             case .failure(let error):
                 self.postToast(message: error.userText("Der Import hat nicht geklappt."), actionTitle: nil, action: nil)
             }
-        }) { $0.createMap(title: doc.title, id: doc.id, map: doc, completion: $1) }
+        }) { $0.createMap(title: doc.title, id: doc.id, map: EncodedMap(doc), completion: $1) }
     }
 
     func downloadAllMapsZip(completion: @escaping (Result<URL, MindmapAPIError>) -> Void) {
@@ -1966,18 +1967,18 @@ final class AppState {
     private func createCopy(
         of version: MindmapDocument,
         title: String,
-        completion: @escaping (Result<MindmapDocument, MindmapAPIError>) -> Void
+        completion: @escaping (Result<EncodedMap, MindmapAPIError>) -> Void
     ) {
         guard let client = apiClient else { return completion(.failure(.invalidURL(serverURLString))) }
         let key = "\(title) \(MapFingerprint.of(version))"
         let id = copyIds[key] ?? MindmapIdentifiers.generateId(prefix: "map")
         copyIds[key] = id
-        let finish: (Result<MindmapDocument, MindmapAPIError>) -> Void = { result in
+        let finish: (Result<EncodedMap, MindmapAPIError>) -> Void = { result in
             DispatchQueue.main.async { completion(result) }
         }
-        client.createMap(title: title, id: id, map: version) { result in
+        client.createMap(title: title, id: id, map: EncodedMap(version)) { result in
             if case .failure(.alreadyExists) = result {
-                client.getMap(id: id) { finish($0.map { $0.document }) }
+                client.getMap(id: id, completion: finish)
             } else {
                 finish(result)
             }
@@ -1992,7 +1993,7 @@ final class AppState {
             switch result {
             case .success(let created):
                 self.forgetMap(id: local.id)
-                if self.currentDocument.id == local.id { self.showFromServer(EncodedMap(created)) }
+                if self.currentDocument.id == local.id { self.showFromServer(created) }
                 self.loadLists()
                 self.notifyChange()
                 completion(nil)
@@ -2163,7 +2164,7 @@ final class AppState {
             case .success(let copy):
                 self.keepLocal(conflict, completion: completion) { _ in
                     self.postToast(message: "Beide Fassungen gespeichert", actionTitle: "Kopie öffnen") { [weak self] in
-                        self?.openMap(id: copy.id)
+                        self?.openMap(id: copy.document.id)
                     }
                 }
             }
@@ -2207,7 +2208,7 @@ final class AppState {
             switch result {
             case .failure(let error): failed(error)
             case .success(let backup):
-                session.client.deleteMap(id: backup.id) { result in
+                session.client.deleteMap(id: backup.document.id) { result in
                     DispatchQueue.main.async {
                         if case .failure(let error) = result { return failed(error) }
                         session.saver.discard(mapId: conflict.mapId)

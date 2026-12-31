@@ -180,7 +180,7 @@ final class DraftQueueTests: XCTestCase {
     /// Size, date and file number each decide on their own that the stamp has to be read.
     func testAnyDoubtAboutTheFileReadsTheStamp() throws {
         let path = try XCTUnwrap(cache.draftURL(for: "m")?.path)
-        let foreign = try JSONEncoder().encode(draft("B")) // as long as A
+        let foreign = try draft("B").json() // as long as A
 
         // Same file and size, other date
         XCTAssertTrue(cache.save(draft("A")))

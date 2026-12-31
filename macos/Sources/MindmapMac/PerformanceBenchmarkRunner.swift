@@ -749,8 +749,8 @@ enum PerformanceBenchmarkRunner {
 }
 
 private final class BenchmarkNoopTransport: MapTransport {
-    func save(_ document: MindmapDocument, expectedRevision: Int, completion: @escaping Completion) {}
-    func create(_ document: MindmapDocument, completion: @escaping Completion) {}
+    func save(_ map: EncodedMap, expectedRevision: Int, completion: @escaping Completion) {}
+    func create(_ map: EncodedMap, completion: @escaping Completion) {}
     func load(mapId: String, completion: @escaping Completion) {}
 }
 

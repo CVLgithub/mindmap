@@ -38,6 +38,15 @@ final class FakeServer: MapTransport {
     private(set) var openRequests: [String: Int] = [:]
     private(set) var mostOpenRequestsPerMap = 0
     private var held: [() -> Void] = []
+    /// Every attempt, also without connection
+    var onAttempt: ((EncodedMap) -> Void)?
+
+    /// What goes over the network is the JSON. It must never be the one of another version.
+    private func check(_ map: EncodedMap) -> MindmapDocument {
+        XCTAssertEqual(try JSONDecoder().decode(MindmapDocument.self, from: map.json()), map.document)
+        onAttempt?(map)
+        return map.document
+    }
 
     func add(_ document: MindmapDocument) -> MindmapDocument {
         maps[document.id] = document
@@ -51,7 +60,8 @@ final class FakeServer: MapTransport {
         for answer in answers { answer() }
     }
 
-    func save(_ document: MindmapDocument, expectedRevision: Int, completion: @escaping Completion) {
+    func save(_ map: EncodedMap, expectedRevision: Int, completion: @escaping Completion) {
+        let document = check(map)
         if isOffline { return completion(.failure(.network("offline"))) }
         received.append(text(document))
         if let error = error { return completion(.failure(error)) }
@@ -67,7 +77,8 @@ final class FakeServer: MapTransport {
         if holds { held.append(answer) } else { answer() }
     }
 
-    func create(_ document: MindmapDocument, completion: @escaping Completion) {
+    func create(_ map: EncodedMap, completion: @escaping Completion) {
+        let document = check(map)
         if isOffline { return completion(.failure(.network("offline"))) }
         received.append("neu: \(text(document))")
         if maps[document.id] != nil { return completion(.failure(.alreadyExists(""))) }
@@ -102,6 +113,22 @@ final class FakeServer: MapTransport {
     func rootText(of id: String = "m") -> String? { maps[id].map(text) }
 }
 
+extension FakeServer {
+    /// Another device
+    func save(_ document: MindmapDocument, expectedRevision: Int, completion: @escaping Completion) {
+        save(EncodedMap(document), expectedRevision: expectedRevision, completion: completion)
+    }
+}
+
+extension PendingDraft {
+    init(
+        map: MindmapDocument, expectedRevision: Int, savedAt: String = MindmapIdentifiers.isoTimestamp(),
+        isNewMap: Bool = false, stamp: String? = nil
+    ) {
+        self.init(map: EncodedMap(map), expectedRevision: expectedRevision, savedAt: savedAt, isNewMap: isNewMap, stamp: stamp)
+    }
+}
+
 private final class MemoryStore: PendingStore {
     var drafts: [String: PendingDraft] = [:]
     var sent: [String: [String]] = [:]
@@ -109,6 +136,7 @@ private final class MemoryStore: PendingStore {
     private(set) var loads = 0
 
     func save(_ draft: PendingDraft) -> Bool {
+        XCTAssertEqual(try JSONDecoder().decode(PendingDraft.self, from: draft.json()), draft)
         if !isFull { drafts[draft.map.id] = draft }
         return !isFull
     }
@@ -390,6 +418,60 @@ final class MapSaverTests: XCTestCase {
     }
 
     // MARK: - Leaving a map (S2-01, S5-01)
+
+    // MARK: - One JSON for the local copy and the server
+
+    func testOnlyTheVersionThatIsStillWaitingIsKeptEncoded() throws {
+        var attempts: [EncodedMap] = []
+        server.onAttempt = { attempts.append($0) }
+        server.isOffline = true
+        saver.change(write(base, "A"))
+        let first = try XCTUnwrap(store.drafts["m"]?.encoded)
+        clock.advance(100) // several attempts without connection
+        XCTAssertGreaterThan(attempts.count, 3)
+        XCTAssertTrue(attempts.allSatisfy { $0 === first })
+
+        // A change between two attempts
+        attempts = []
+        saver.change(write(base, "B"))
+        let second = try XCTUnwrap(store.drafts["m"]?.encoded)
+        XCTAssertFalse(first === second)
+        clock.advance(100)
+        XCTAssertGreaterThan(attempts.count, 1)
+        XCTAssertTrue(attempts.allSatisfy { $0 === second })
+        server.isOffline = false
+        saver.resume()
+        XCTAssertEqual(server.rootText(), "B")
+        XCTAssertNil(stored())
+    }
+
+    func testAConflictSendsTheSameBytesOnTopOfTheNewRevision() throws {
+        var attempts: [EncodedMap] = []
+        saver.change(write(base, "Meins"))
+        let mine = try XCTUnwrap(store.drafts["m"]?.encoded)
+        otherDevice("Anderes")
+        server.onAttempt = { attempts.append($0) }
+        clock.advance(0.5)
+        XCTAssertEqual(status(), .conflict)
+        saver.keepLocal(mapId: "m") { XCTAssertTrue($0) }
+        XCTAssertEqual(server.rootText(), "Meins")
+        XCTAssertEqual(attempts.count, 2)
+        XCTAssertTrue(attempts.allSatisfy { $0 === mine })
+        XCTAssertNil(stored())
+    }
+
+    func testNothingStaysEncodedOnceItHasArrived() {
+        weak var sent: EncodedMap?
+        server.onAttempt = { sent = $0 }
+        server.holds = true
+        saver.change(write(base, "A"))
+        clock.advance(0.5)
+        XCTAssertNotNil(sent)
+        server.release()
+        XCTAssertEqual(server.rootText(), "A")
+        XCTAssertNil(sent)
+        XCTAssertEqual(saver.heldMapIds, [])
+    }
 
     func testChangeMadeWhileSavingSurvivesLeavingTheMap() {
         server.holds = true
