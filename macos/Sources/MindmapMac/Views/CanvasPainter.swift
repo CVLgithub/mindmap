@@ -119,6 +119,8 @@ struct CanvasPainter {
     let caches: CanvasCaches
     let zoom: CGFloat
     let isExport: Bool
+    /// Only for a measurement.
+    static var drainsPerNode = false
     let isHighContrast: Bool
     var selectedNodeId: String?
     var editingNodeId: String?
@@ -329,7 +331,9 @@ struct CanvasPainter {
         // Ring and shadow reach 12 pt out of the node, the "+N" badge up to 80 pt
         let margin = 80 + 2 / Double(zoom)
         guard let drag = drag else {
-            for index in isExport ? Array(scene.items.indices) : scene.items(in: area.expanded(by: margin)) { drawNode(index) }
+            for index in isExport ? Array(scene.items.indices) : scene.items(in: area.expanded(by: margin)) {
+                if isExport, Self.drainsPerNode { autoreleasepool { drawNode(index) } } else { drawNode(index) }
+            }
             return
         }
         if part != .movingNodes {
