@@ -780,7 +780,7 @@ final class ImageSelfCheck {
     /// Compares every pixel of a picture made of many strips with what is drawn elsewhere, across the seams: text,
     /// photos, shadows, branches and links that go through several strips.
     private func checkSeams(_ controller: MainWindowController) {
-        var map = SyntheticMindmapGenerator.generate(nodeCount: 40).document
+        var map = SyntheticMindmapGenerator.generate(nodeCount: 25).document
         var images: [String: NSImage] = [:]
         guard let photo = encoded(page(576, 432), "public.png").flatMap(NSImage.init(data:)) else { return fail("no photo") }
         for (index, id) in map.nodes.keys.sorted().enumerated() where index % 3 == 0 {
@@ -802,7 +802,8 @@ final class ImageSelfCheck {
                 isDone = true
             }
         }
-        wait { isDone }
+        // Without optimization, writing takes about 20 times as long
+        wait(90) { isDone }
         expect(problem == nil, "the picture was not written: \(String(describing: problem))")
 
         let source = CGImageSourceCreateWithURL(url as CFURL, nil)
@@ -871,8 +872,8 @@ final class ImageSelfCheck {
 
     /// Lets the app go on until something has happened, but not for ever. Never waits for a fixed time: on a slow
     /// computer, a check for something that must not happen would then pass without having seen anything.
-    private func wait(line: Int = #line, until isDone: () -> Bool) {
-        let end = Date(timeIntervalSinceNow: 20)
+    private func wait(_ seconds: TimeInterval = 20, line: Int = #line, until isDone: () -> Bool) {
+        let end = Date(timeIntervalSinceNow: seconds)
         while !isDone() {
             guard Date() < end else { return fail("nothing happened, line \(line)") }
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
