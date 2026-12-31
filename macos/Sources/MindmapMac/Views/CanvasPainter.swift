@@ -126,6 +126,10 @@ struct CanvasPainter {
     var drag: CanvasDrag?
     var imageProvider: ((String, NodeAttachment) -> NSImage?)?
 
+    /// A PDF gets every line in one piece. A picture is drawn in strips, and each one only needs what touches it.
+    var isStrip = false
+    private var drawsEverything: Bool { isExport && !isStrip }
+
     /// False when text would be no more than specks. Boxes, colors and checkboxes stay.
     private var showsDetails: Bool { isExport || zoom >= DesignMetrics.detailMinZoom }
 
@@ -157,7 +161,7 @@ struct CanvasPainter {
             let parent = scene.items[index].parent
             guard parent >= 0 else { continue }
             if drag == nil {
-                if !isExport && !scene.items[index].rect.union(scene.items[parent].rect).touches(area) { continue }
+                if !drawsEverything && !scene.items[index].rect.union(scene.items[parent].rect).touches(area) { continue }
             } else {
                 let follows = isMoving(index) || isMoving(parent)
                 if (part == .base && follows) || (part == .lines && !follows) { continue }
@@ -252,13 +256,13 @@ struct CanvasPainter {
             let curve = BezierCurve(start: CanvasPoint(p0), control1: CanvasPoint(p1), control2: CanvasPoint(p2), end: CanvasPoint(p3))
             // Room for the arrowhead and half of the line
             let nearby = area.expanded(by: 24 + 2 / Double(zoom))
-            if !isExport && !curve.bounds.touches(nearby) && !(label != nil && CanvasRect(pill).touches(nearby)) { continue }
+            if !drawsEverything && !curve.bounds.touches(nearby) && !(label != nil && CanvasRect(pill).touches(nearby)) { continue }
 
             ctx.saveGState()
             ctx.setStrokeColor((link.color.map { theme.branch($0).line } ?? theme.link).cg)
             ctx.setLineWidth(1.5)
             ctx.setLineCap(.round)
-            for piece in isExport ? [BezierCurve.Piece(curve: curve, offset: 0)] : curve.pieces(touching: nearby) {
+            for piece in drawsEverything ? [BezierCurve.Piece(curve: curve, offset: 0)] : curve.pieces(touching: nearby) {
                 ctx.setLineDash(phase: CGFloat(piece.offset.truncatingRemainder(dividingBy: 10)), lengths: [6, 4])
                 ctx.beginPath()
                 ctx.move(to: CGPoint(piece.curve.start))
@@ -329,7 +333,7 @@ struct CanvasPainter {
         // Ring and shadow reach 12 pt out of the node, the "+N" badge up to 80 pt
         let margin = 80 + 2 / Double(zoom)
         guard let drag = drag else {
-            for index in scene.items(in: area.expanded(by: margin)) { drawNode(index) }
+            for index in drawsEverything ? Array(scene.items.indices) : scene.items(in: area.expanded(by: margin)) { drawNode(index) }
             return
         }
         if part != .movingNodes {

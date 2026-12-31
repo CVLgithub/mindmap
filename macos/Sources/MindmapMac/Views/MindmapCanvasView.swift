@@ -56,6 +56,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     private var hasInitializedOrigin = false
     /// Export / print rendering: always light, no dot grid, all branches expanded (S6-11).
     private var isExportMode = false
+    private var isDrawnInStrips = false
 
     // Cross-link creation state
     private(set) var linkingFromNodeId: String?
@@ -477,6 +478,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         painter.dropTargetNodeId = dropTargetNodeId
         painter.drag = currentDrag
         painter.imageProvider = assetImageProvider
+        painter.isStrip = isDrawnInStrips
 
         if part == .everything || part == .base {
             ctx.setFillColor(painter.theme.canvas.cg)
@@ -1572,6 +1574,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     /// Writing it takes a while and belongs in the background.
     func renderExportPicture(of document: MindmapDocument, images: [String: NSImage]) -> ExportPicture? {
         let offscreen = makeExportCanvasView(of: document, images: images)
+        offscreen.isDrawnInStrips = true
         let bounds = offscreen.bounds
         guard let picture = ExportPicture(size: bounds.size) else { return nil }
         let prevAppearance = NSAppearance.current

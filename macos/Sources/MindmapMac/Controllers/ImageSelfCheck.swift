@@ -750,7 +750,10 @@ final class ImageSelfCheck {
         }
         autoreleasepool {
             let large = SyntheticMindmapGenerator.generate(nodeCount: 300).document
-            guard let picture = export(large, "gross.png") else { return fail("no picture of the large map") }
+            let start = CACurrentMediaTime()
+            let exported = export(large, "gross.png")
+            fputs(String(format: "[image-check] large picture exported in %.1f s\n", CACurrentMediaTime() - start), stderr)
+            guard let picture = exported else { return fail("no picture of the large map") }
             let pixels = picture.width * picture.height
             expect(pixels <= 100_000_000 && pixels > 99_000_000, "the large picture has \(pixels) pixels")
             wait { controller.benchmarkToast.contains("nur ein PDF bleibt ganz scharf") }
