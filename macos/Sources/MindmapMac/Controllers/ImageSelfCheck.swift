@@ -331,7 +331,7 @@ final class ImageSelfCheck {
                 var exported: NSSize?
                 AttachmentImages { _, _ in data }.loadAll(
                     of: MindmapOperations.addAttachment(in: map, nodeId: map.rootId, attachment: file), size: .picture
-                ) { exported = pixels($0.values.first) }
+                ) { loaded, _ in exported = pixels(loaded.values.first) }
                 wait { exported != nil }
                 expect(exported.map { $0.width >= 288 && $0.height >= 148 && $0.width * $0.height < 600_000 } == true,
                        "\(shape.name) in an export: \(String(describing: exported))")
