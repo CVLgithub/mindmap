@@ -98,7 +98,7 @@ public enum MathSupport {
     /// Parses `$$...$$` (multiline) and `$...$` (single-line, non-empty, not escaped `\$`).
     /// Unclosed `$` or `$$` safely remain plain text.
     public static func parseMathSegments(_ text: String) -> [MathSegment] {
-        guard text.contains("$") else {
+        guard text.utf8.contains(UInt8(ascii: "$")) else {
             return text.isEmpty ? [] : [.text(text)]
         }
 
@@ -244,15 +244,14 @@ public enum MathSupport {
                     continue
                 }
                 // Check `\frac` has two brace arguments and `\sqrt` has one argument
-                let rest = String(chars[i..<n])
-                if rest.hasPrefix("\\frac") {
+                if matches(chars, at: i, fracCommand) {
                     let afterIdx = i + 5
                     if afterIdx < n && !chars[afterIdx].isLetter {
                         if !hasBraceArguments(chars, startingAt: afterIdx, count: 2) {
                             return "Unvollständiger Bruch (\\frac{a}{b})"
                         }
                     }
-                } else if rest.hasPrefix("\\sqrt") {
+                } else if matches(chars, at: i, sqrtCommand) {
                     let afterIdx = i + 5
                     if afterIdx < n && !chars[afterIdx].isLetter {
                         var cursor = afterIdx
@@ -323,55 +322,10 @@ public enum MathSupport {
     public static func renderMathUnicode(_ latex: String) -> String {
         var s = latex.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        // Spacing commands
-        for sp in ["\\,", "\\;", "\\:", "\\!", "\\quad", "\\qquad"] {
-            s = s.replacingOccurrences(of: sp, with: " ")
-        }
-        // Whole tokens only: `\leftarrow` and `\rightarrow` must stay intact for the symbol table.
-        s = replaceCommandToken(s, command: "\\left", replacement: "")
-        s = replaceCommandToken(s, command: "\\right", replacement: "")
-
-        // Unwrap `\text{...}`, `\mathrm{...}`, `\mathbf{...}`
-        for cmd in ["\\text", "\\mathrm", "\\mathbf", "\\mathit", "\\operatorname"] {
-            s = replaceSingleArgCommand(s, command: cmd) { inner in inner }
-        }
-
-        // Vector arrows `\vec{v}` -> `v⃗`
-        s = replaceSingleArgCommand(s, command: "\\vec") { inner in
-            let trimmed = inner.trimmingCharacters(in: .whitespaces)
-            return trimmed.isEmpty ? "⃗" : "\(trimmed)\u{20D7}"
-        }
-        s = replaceSingleArgCommand(s, command: "\\hat") { inner in
-            let trimmed = inner.trimmingCharacters(in: .whitespaces)
-            return trimmed.isEmpty ? "̂" : "\(trimmed)\u{0302}"
-        }
-        s = replaceSingleArgCommand(s, command: "\\bar") { inner in
-            let trimmed = inner.trimmingCharacters(in: .whitespaces)
-            return trimmed.isEmpty ? "̄" : "\(trimmed)\u{0304}"
-        }
-        s = replaceSingleArgCommand(s, command: "\\dot") { inner in
-            let trimmed = inner.trimmingCharacters(in: .whitespaces)
-            return trimmed.isEmpty ? "̇" : "\(trimmed)\u{0307}"
-        }
-
-        // Fractions `\frac{a}{b}` -> `a/b` (compact) or `(a)/(b)` (compound)
-        s = replaceTwoArgCommand(s, command: "\\frac") { num, den in
-            let nStr = renderMathUnicode(num)
-            let dStr = renderMathUnicode(den)
-            let nWrap = needsParens(nStr) ? "(\(nStr))" : nStr
-            let dWrap = needsParens(dStr) ? "(\(dStr))" : dStr
-            return "\(nWrap)/\(dWrap)"
-        }
-
-        // Square roots `\sqrt{x}` -> `√(x)` or `√x`
-        s = replaceSingleArgCommand(s, command: "\\sqrt") { inner in
-            let rendered = renderMathUnicode(inner)
-            return rendered.count <= 1 ? "√\(rendered)" : "√(\(rendered))"
-        }
-
-        // Replace named LaTeX symbols (longest commands first to avoid prefix collisions)
-        for (cmd, glyph) in latexSymbols {
-            s = replaceCommandToken(s, command: cmd, replacement: glyph)
+        // The passes below run in a fixed order, and the result depends on that order. A pass is only
+        // skipped if its command does not occur, so skipping never changes the result.
+        if s.utf8.contains(backslash) {
+            s = replaceCommands(s)
         }
 
         // Superscripts `^{...}` and `^x`
@@ -380,33 +334,108 @@ public enum MathSupport {
         s = replaceScripts(s, marker: "_", table: subscriptMap)
 
         // Clean leftover braces & collapse multiple spaces
-        s = s.replacingOccurrences(of: "\\{", with: "{")
-        s = s.replacingOccurrences(of: "\\}", with: "}")
-        s = s.replacingOccurrences(of: "{", with: "")
-        s = s.replacingOccurrences(of: "}", with: "")
-        while s.contains("  ") {
-            s = s.replacingOccurrences(of: "  ", with: " ")
+        let hasOpen = s.utf8.contains(UInt8(ascii: "{"))
+        let hasClose = s.utf8.contains(UInt8(ascii: "}"))
+        if hasOpen || hasClose {
+            if s.utf8.contains(backslash) {
+                s = s.replacingOccurrences(of: "\\{", with: "{")
+                s = s.replacingOccurrences(of: "\\}", with: "}")
+            }
+            if hasOpen { s = s.replacingOccurrences(of: "{", with: "") }
+            if hasClose { s = s.replacingOccurrences(of: "}", with: "") }
+        }
+        while hasDoubleSpace(s) {
+            let collapsed = s.replacingOccurrences(of: "  ", with: " ")
+            if collapsed == s { break }
+            s = collapsed
         }
         return s.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// All passes for `\command`, in the order the result depends on.
+    private static func replaceCommands(_ input: String) -> String {
+        var s = input
+        var names = CommandNames(in: s)
+
+        // Spacing commands
+        if names.hasSpacing {
+            for sp in ["\\,", "\\;", "\\:", "\\!", "\\quad", "\\qquad"] {
+                s = s.replacingOccurrences(of: sp, with: " ")
+            }
+            names = CommandNames(in: s)
+        }
+
+        /// Runs one pass if its command occurs. Afterwards the names are read again: removing a command
+        /// can create a new one, for example `\\\text{in}` -> `\in`.
+        func pass(_ command: String, _ transform: (String) -> String) {
+            guard names.contains(command) else { return }
+            s = transform(s)
+            names = CommandNames(in: s)
+        }
+
+        // Whole tokens only: `\leftarrow` and `\rightarrow` must stay intact for the symbol table.
+        for cmd in ["\\left", "\\right"] {
+            pass(cmd) { replaceCommandToken($0, command: cmd, replacement: "") }
+        }
+
+        // Unwrap `\text{...}`, `\mathrm{...}`, `\mathbf{...}`
+        for cmd in ["\\text", "\\mathrm", "\\mathbf", "\\mathit", "\\operatorname"] {
+            pass(cmd) { replaceSingleArgCommand($0, command: cmd) { inner in inner } }
+        }
+
+        // Vector arrows `\vec{v}` -> `v⃗`
+        for (cmd, mark) in accentCommands {
+            pass(cmd) {
+                replaceSingleArgCommand($0, command: cmd) { inner in
+                    inner.trimmingCharacters(in: .whitespaces) + mark
+                }
+            }
+        }
+
+        // Fractions `\frac{a}{b}` -> `a/b` (compact) or `(a)/(b)` (compound)
+        pass("\\frac") {
+            replaceTwoArgCommand($0, command: "\\frac") { num, den in
+                let nStr = renderMathUnicode(num)
+                let dStr = renderMathUnicode(den)
+                let nWrap = needsParens(nStr) ? "(\(nStr))" : nStr
+                let dWrap = needsParens(dStr) ? "(\(dStr))" : dStr
+                return "\(nWrap)/\(dWrap)"
+            }
+        }
+
+        // Square roots `\sqrt{x}` -> `√(x)` or `√x`
+        pass("\\sqrt") {
+            replaceSingleArgCommand($0, command: "\\sqrt") { inner in
+                let rendered = renderMathUnicode(inner)
+                return rendered.count <= 1 ? "√\(rendered)" : "√(\(rendered))"
+            }
+        }
+
+        // Named symbols in table order (longest commands first). Replacing a symbol never creates a command
+        // that is still to come, so the names need not be read again.
+        for index in names.symbolIndices() {
+            let (cmd, glyph) = latexSymbols[index]
+            s = replaceCommandToken(s, command: cmd, replacement: glyph)
+        }
+        return s
     }
 
     /// Formats an entire node text string by replacing math segments with typographic Unicode
     /// (invalid math keeps its raw `$...$` source).
     public static func displayText(for nodeText: String) -> String {
-        let segments = parseMathSegments(nodeText)
+        guard nodeText.utf8.contains(UInt8(ascii: "$")) else { return nodeText }
+        return displayText(for: nodeText, segments: parseMathSegments(nodeText))
+    }
+
+    /// Same as `displayText(for:)` for a text that is already parsed.
+    static func displayText(for nodeText: String, segments: [MathSegment]) -> String {
         guard segments.contains(where: { $0.isMath }) else { return nodeText }
         var out = ""
         for seg in segments {
             switch seg {
             case .text(let t):
                 out += t
-            case .inlineMath(let latex):
-                if validateLatex(latex) != nil {
-                    out += seg.raw
-                } else {
-                    out += renderMathUnicode(latex)
-                }
-            case .displayMath(let latex):
+            case .inlineMath(let latex), .displayMath(let latex):
                 if validateLatex(latex) != nil {
                     out += seg.raw
                 } else {
@@ -419,13 +448,87 @@ public enum MathSupport {
 
     // MARK: - Helpers
 
+    private static let backslash = UInt8(ascii: "\\")
+    private static let fracCommand: [Character] = Array("\\frac")
+    private static let sqrtCommand: [Character] = Array("\\sqrt")
+
+    /// Combining marks for `\vec`, `\hat`, `\bar` and `\dot`.
+    private static let accentCommands: [(command: String, mark: String)] = [
+        ("\\vec", "\u{20D7}"), ("\\hat", "\u{0302}"), ("\\bar", "\u{0304}"), ("\\dot", "\u{0307}")
+    ]
+
+    /// The `\name` commands in a formula, found in one scan. `name` is the longest run of ASCII letters, so
+    /// every command that the exact passes would replace is included.
+    private struct CommandNames {
+        private var names: [String] = []
+        /// `\,` `\;` `\:` `\!` or a name that begins with `quad` or `qquad`.
+        private(set) var hasSpacing = false
+
+        init(in text: String) {
+            var current: [UInt8] = []
+            var inName = false
+            var text = text
+            text.withUTF8 { bytes in
+                for byte in bytes {
+                    if byte == MathSupport.backslash {
+                        finish(&current, &inName)
+                        inName = true
+                        current.append(byte)
+                    } else if inName {
+                        if (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) {
+                            current.append(byte)
+                        } else {
+                            if current.count == 1 && (byte == 44 || byte == 59 || byte == 58 || byte == 33) {
+                                hasSpacing = true
+                            }
+                            finish(&current, &inName)
+                        }
+                    }
+                }
+            }
+            finish(&current, &inName)
+        }
+
+        private mutating func finish(_ current: inout [UInt8], _ inName: inout Bool) {
+            if current.count > 1 {
+                let name = String(decoding: current, as: UTF8.self)
+                if name.hasPrefix("\\quad") || name.hasPrefix("\\qquad") { hasSpacing = true }
+                names.append(name)
+            }
+            current.removeAll(keepingCapacity: true)
+            inName = false
+        }
+
+        func contains(_ command: String) -> Bool { names.contains(command) }
+
+        /// Positions in `latexSymbols` of the symbols that occur, in table order.
+        func symbolIndices() -> [Int] {
+            Set(names.compactMap { MathSupport.symbolIndex[$0] }).sorted()
+        }
+    }
+
+    private static func hasDoubleSpace(_ s: String) -> Bool {
+        var previousWasSpace = false
+        for byte in s.utf8 {
+            let isSpace = byte == 32
+            if isSpace && previousWasSpace { return true }
+            previousWasSpace = isSpace
+        }
+        return false
+    }
+
+    private static func matches(_ chars: [Character], at index: Int, _ command: [Character]) -> Bool {
+        guard index + command.count <= chars.count else { return false }
+        for offset in 0..<command.count where chars[index + offset] != command[offset] { return false }
+        return true
+    }
+
     private static func needsParens(_ s: String) -> Bool {
         let trimmed = s.trimmingCharacters(in: .whitespaces)
         return trimmed.contains(" ") || trimmed.contains("+") || trimmed.contains("-") || trimmed.contains("−")
     }
 
     private static func replaceCommandToken(_ input: String, command: String, replacement: String) -> String {
-        guard input.contains(command) else { return input }
         let chars = Array(input)
         let cmdChars = Array(command)
         let n = chars.count
@@ -433,7 +536,7 @@ public enum MathSupport {
         var out = ""
         var i = 0
         while i < n {
-            if i + m <= n && Array(chars[i..<(i + m)]) == cmdChars {
+            if chars[i] == "\\" && matches(chars, at: i, cmdChars) {
                 let nextIdx = i + m
                 if nextIdx >= n || !chars[nextIdx].isLetter {
                     out += replacement
@@ -476,7 +579,6 @@ public enum MathSupport {
     }
 
     private static func replaceSingleArgCommand(_ input: String, command: String, transform: (String) -> String) -> String {
-        guard input.contains(command) else { return input }
         var current = input
         var iterations = 0
         while iterations < 20 {
@@ -489,7 +591,7 @@ public enum MathSupport {
             var out = ""
             var i = 0
             while i < n {
-                if i + m <= n && Array(chars[i..<(i + m)]) == cmdChars {
+                if chars[i] == "\\" && matches(chars, at: i, cmdChars) {
                     let after = i + m
                     if after >= n || !chars[after].isLetter {
                         if let arg = extractBraceGroup(chars, from: after) {
@@ -510,7 +612,6 @@ public enum MathSupport {
     }
 
     private static func replaceTwoArgCommand(_ input: String, command: String, transform: (String, String) -> String) -> String {
-        guard input.contains(command) else { return input }
         var current = input
         var iterations = 0
         while iterations < 20 {
@@ -523,7 +624,7 @@ public enum MathSupport {
             var out = ""
             var i = 0
             while i < n {
-                if i + m <= n && Array(chars[i..<(i + m)]) == cmdChars {
+                if chars[i] == "\\" && matches(chars, at: i, cmdChars) {
                     let after = i + m
                     if after >= n || !chars[after].isLetter {
                         if let first = extractBraceGroup(chars, from: after),
@@ -545,7 +646,7 @@ public enum MathSupport {
     }
 
     private static func replaceScripts(_ input: String, marker: Character, table: [Character: Character]) -> String {
-        guard input.contains(marker) else { return input }
+        guard let byte = marker.asciiValue, input.utf8.contains(byte) else { return input }
         let chars = Array(input)
         let n = chars.count
         var out = ""
@@ -654,6 +755,11 @@ public enum MathSupport {
         ("\\ge", "≥"),
         ("\\in", "∈")
     ]
+
+    /// Position of each command in `latexSymbols`.
+    private static let symbolIndex: [String: Int] = Dictionary(
+        uniqueKeysWithValues: latexSymbols.enumerated().map { ($0.element.0, $0.offset) }
+    )
 
     private static let superscriptMap: [Character: Character] = [
         "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴",
