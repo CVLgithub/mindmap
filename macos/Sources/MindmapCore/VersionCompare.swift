@@ -381,10 +381,7 @@ public enum VersionCompare {
            calendar.isDate(date, inSameDayAs: yesterday) {
             return "Gestern"
         }
-        let df = DateFormatter()
-        df.locale = Locale(identifier: "de_DE")
-        df.dateFormat = "EEEE, dd.MM.yyyy"
-        return df.string(from: date)
+        return MindmapIdentifiers.dateFormatter("EEEE, dd.MM.yyyy").string(from: date)
     }
 
     public static func groupByDay(

@@ -708,9 +708,7 @@ public enum ImportExport {
 
     /// Dated ZIP backup filename, e.g. `Mindmap-Sicherung 2026-12-29.zip`.
     public static func backupZipFileName(date: Date = Date()) -> String {
-        let df = DateFormatter()
-        df.locale = Locale(identifier: "en_US_POSIX")
-        df.dateFormat = "yyyy-MM-dd"
+        let df = MindmapIdentifiers.dateFormatter("yyyy-MM-dd", locale: Locale(identifier: "en_US_POSIX"))
         return "Mindmap-Sicherung \(df.string(from: date)).zip"
     }
 

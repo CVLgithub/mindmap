@@ -674,52 +674,113 @@ public enum MindmapIdentifiers {
         return isValidId(candidate) ? candidate : "n_\(short)"
     }
 
+    // MARK: - Dates
+
+    static let germanLocale = Locale(identifier: "de_DE")
+
+    /// One formatter per thread and key, because creating one is slow and they are not thread-safe on 10.15.
+    private static func threadCached<T: AnyObject>(_ key: String, create: () -> T) -> T {
+        let storage = Thread.current.threadDictionary
+        if let existing = storage[key] as? T { return existing }
+        let created = create()
+        storage[key] = created
+        return created
+    }
+
+    /// Cached `DateFormatter` for a fixed format. It follows the system time zone: a formatter keeps the
+    /// zone it was created with, so the zone is compared on every use.
+    static func dateFormatter(_ format: String, locale: Locale = germanLocale) -> DateFormatter {
+        let formatter = threadCached("mindmap.date.\(locale.identifier).\(format)") { () -> DateFormatter in
+            let created = DateFormatter()
+            created.locale = locale
+            created.dateFormat = format
+            return created
+        }
+        let zone = NSTimeZone.default
+        if formatter.timeZone != zone { formatter.timeZone = zone }
+        return formatter
+    }
+
+    private static func isoFormatter(fractional: Bool) -> ISO8601DateFormatter {
+        threadCached(fractional ? "mindmap.iso.fractional" : "mindmap.iso.plain") {
+            let created = ISO8601DateFormatter()
+            created.formatOptions = fractional ? [.withInternetDateTime, .withFractionalSeconds] : [.withInternetDateTime]
+            created.timeZone = TimeZone(secondsFromGMT: 0)
+            return created
+        }
+    }
+
+    /// `2026-12-31T12:00:00.000Z`. Same result as `ISO8601DateFormatter` with fractional seconds, which
+    /// rounds to the nearest millisecond, but without a formatter.
     public static func isoTimestamp(from date: Date = Date()) -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        return formatter.string(from: date)
+        let milliseconds = (date.timeIntervalSince1970 * 1000.0 + 0.5).rounded(.down)
+        // From 1970 to 9999, everything else is left to the formatter
+        guard milliseconds >= 0, milliseconds < 253_402_300_800_000 else {
+            return isoFormatter(fractional: true).string(from: date)
+        }
+        let total = Int(milliseconds)
+        let secondsOfDay = (total / 1000) % 86_400
+
+        // Days since 1970 to year, month and day in the Gregorian calendar, counting years from March
+        let days = total / 86_400_000 + 719_468
+        let era = days / 146_097
+        let dayOfEra = days % 146_097
+        let yearOfEra = (dayOfEra - dayOfEra / 1460 + dayOfEra / 36_524 - dayOfEra / 146_096) / 365
+        let dayOfYear = dayOfEra - (365 * yearOfEra + yearOfEra / 4 - yearOfEra / 100)
+        let shiftedMonth = (5 * dayOfYear + 2) / 153
+        let day = dayOfYear - (153 * shiftedMonth + 2) / 5 + 1
+        let month = shiftedMonth < 10 ? shiftedMonth + 3 : shiftedMonth - 9
+        let year = yearOfEra + era * 400 + (month <= 2 ? 1 : 0)
+
+        var text: [UInt8] = []
+        text.reserveCapacity(24)
+        func append(_ value: Int, digits: Int, then separator: Character) {
+            var divisor = 1
+            for _ in 1..<digits { divisor *= 10 }
+            while divisor > 0 {
+                text.append(UInt8(48 + (value / divisor) % 10))
+                divisor /= 10
+            }
+            text.append(separator.asciiValue ?? 0)
+        }
+        append(year, digits: 4, then: "-")
+        append(month, digits: 2, then: "-")
+        append(day, digits: 2, then: "T")
+        append(secondsOfDay / 3600, digits: 2, then: ":")
+        append(secondsOfDay / 60 % 60, digits: 2, then: ":")
+        append(secondsOfDay % 60, digits: 2, then: ".")
+        append(total % 1000, digits: 3, then: "Z")
+        return String(decoding: text, as: UTF8.self)
     }
 
     public static func parseISOTimestamp(_ string: String) -> Date? {
-        let withFrac = ISO8601DateFormatter()
-        withFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = withFrac.date(from: string) { return date }
-        let plain = ISO8601DateFormatter()
-        plain.formatOptions = [.withInternetDateTime]
-        return plain.date(from: string)
+        isoFormatter(fractional: true).date(from: string) ?? isoFormatter(fractional: false).date(from: string)
     }
 
     public static func formatGermanDateTime(_ isoString: String) -> String {
         guard let date = parseISOTimestamp(isoString) else { return isoString }
-        let df = DateFormatter()
-        df.locale = Locale(identifier: "de_DE")
-        df.dateFormat = "dd.MM.yyyy, HH:mm"
-        return df.string(from: date)
+        return formatGermanDateTime(date)
+    }
+
+    private static func formatGermanDateTime(_ date: Date) -> String {
+        dateFormatter("dd.MM.yyyy, HH:mm").string(from: date)
     }
 
     public static func formatGermanTime(_ date: Date) -> String {
-        let df = DateFormatter()
-        df.locale = Locale(identifier: "de_DE")
-        df.dateFormat = "HH:mm"
-        return df.string(from: date)
+        dateFormatter("HH:mm").string(from: date)
     }
 
     /// "heute, 14:32", "gestern, 14:32" or "27.12.2026, 14:32", as `formatDateTime` in the web app.
     public static func formatGermanMoment(_ isoString: String, now: Date = Date(), calendar: Calendar = .current) -> String {
         guard let date = parseISOTimestamp(isoString) else { return "" }
-        let time = formatGermanTime(date)
-        if calendar.isDate(date, inSameDayAs: now) { return "heute, \(time)" }
+        if calendar.isDate(date, inSameDayAs: now) { return "heute, \(formatGermanTime(date))" }
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
-            return "gestern, \(time)"
+            return "gestern, \(formatGermanTime(date))"
         }
-        return formatGermanDateTime(isoString)
+        return formatGermanDateTime(date)
     }
 
     public static func formatGermanShortDate(_ date: Date = Date()) -> String {
-        let df = DateFormatter()
-        df.locale = Locale(identifier: "de_DE")
-        df.dateFormat = "dd.MM."
-        return df.string(from: date)
+        dateFormatter("dd.MM.").string(from: date)
     }
 }
