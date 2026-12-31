@@ -300,6 +300,22 @@ final class PanelSelfCheck {
         images["a"] = second
         change()
         expect(lightbox.checkImage === second, "the new image has not replaced the old one")
+        func photo(_ side: Int) -> NSImage? {
+            CGContext(
+                data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+            )?.makeImage().map { NSImage(cgImage: $0, size: NSSize(width: 40, height: 40)) }
+        }
+        let small = photo(10), sharp = photo(20)
+        images["a"] = small
+        change()
+        expect(lightbox.checkImage === small, "the small image is not shown first")
+        images["a"] = sharp
+        change()
+        expect(lightbox.checkImage === sharp, "the sharp image has not replaced the small one")
+        images["a"] = small
+        change()
+        expect(lightbox.checkImage === sharp, "the small image has replaced the sharp one")
         images["a"] = nil
         lightbox.checkStep(by: 1)
         expect(lightbox.checkImage == nil && lightbox.checkIsLoadingShown, "the next image shows the one before")

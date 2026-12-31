@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import MindmapCore
 
 /// Images and sketches of one session. Another server or the demo mode gets another one, so that no image
@@ -10,21 +11,47 @@ final class AttachmentImages {
     /// Some images have arrived, and whoever shows them should look again.
     var onChange: (() -> Void)?
 
-    /// Large enough for the largest window on a Retina display.
-    private static let maxPixels = 3200
-    /// In an export, images are only as large as in the map.
-    private static let maxExportPixels = 1152
+    /// How large a photo is decoded.
+    private enum Size: String {
+        /// Sharp on the map at the highest zoom on a Retina display, see `CanvasCaches`.
+        case map
+        /// Sharp in the largest window on a Retina display. Only for the lightbox.
+        case large
+
+        func longSide(width: CGFloat, height: CGFloat) -> Int {
+            let area = CanvasCaches.largeThumbnail
+            return PixelSize.longSide(
+                width: Double(width), height: Double(height), covering: (Double(area.width), Double(area.height)),
+                atLeast: self == .map ? 1152 : 3200, atMost: 3200
+            )
+        }
+    }
+
+    private final class Picture {
+        let image: NSImage
+        /// Nothing sharper can be made of the file.
+        let isWhole: Bool
+
+        init(_ image: NSImage, isWhole: Bool) {
+            self.image = image
+            self.isWhole = isWhole
+        }
+    }
+
+    /// The map only needs them until it has made its small copies.
+    private static let mapLimit = 32 * 1024 * 1024
+    /// Two photos, for going back and forth.
+    private static let largeLimit = 64 * 1024 * 1024
     private static let queue = DispatchQueue(label: "de.cvl.mindmap-mac.images", qos: .userInitiated)
 
     private let client: MindmapAPIClient?
     private let disk: AssetCache?
     /// Files of demo maps, which exist only in memory.
     private let demoFile: (_ mapId: String, _ filename: String) -> Data?
-    private let images: NSCache<NSString, NSImage> = {
-        let cache = NSCache<NSString, NSImage>()
-        cache.totalCostLimit = 100 * 1024 * 1024
-        return cache
-    }()
+    private let pictures = AttachmentImages.cache(limit: AttachmentImages.mapLimit)
+    private let largePictures = AttachmentImages.cache(limit: AttachmentImages.largeLimit)
+    /// While the lightbox is open.
+    private var keepsLarge = false
     private var loading: Set<String> = []
     /// Files that arrived but are no images. Asking again only helps after an interruption, see `forgetUnreadable`.
     private var unreadable: Set<String> = []
@@ -44,6 +71,12 @@ final class AttachmentImages {
         self.demoFile = demoFile
     }
 
+    private static func cache(limit: Int) -> NSCache<NSString, Picture> {
+        let cache = NSCache<NSString, Picture>()
+        cache.totalCostLimit = limit
+        return cache
+    }
+
     static func key(mapId: String, filename: String) -> String { "\(mapId)/\(filename)" }
 
     /// Images that are not sketches of this app but SVG files cannot be drawn. The browser shows them.
@@ -53,14 +86,36 @@ final class AttachmentImages {
 
     /// Nil while the image is still on its way, `onChange` follows.
     func image(mapId: String, attachment: NodeAttachment) -> NSImage? {
+        picture(.map, mapId: mapId, attachment: attachment)?.image
+    }
+
+    /// For the lightbox: the image of the map until the sharp one is there, `onChange` follows. Call `releaseLarge`
+    /// at the end.
+    func largeImage(mapId: String, attachment: NodeAttachment) -> NSImage? {
+        keepsLarge = true
         let key = Self.key(mapId: mapId, filename: attachment.filename)
-        if let known = images.object(forKey: key as NSString) { return known }
+        if let large = largePictures.object(forKey: key as NSString) { return large.image }
+        guard let small = picture(.map, mapId: mapId, attachment: attachment) else { return nil }
+        if small.isWhole { return small.image }
+        return picture(.large, mapId: mapId, attachment: attachment)?.image ?? small.image
+    }
+
+    func releaseLarge() {
+        keepsLarge = false
+        largePictures.removeAllObjects()
+    }
+
+    private func picture(_ size: Size, mapId: String, attachment: NodeAttachment) -> Picture? {
+        let (cache, limit) = size == .map ? (pictures, Self.mapLimit) : (largePictures, Self.largeLimit)
+        let name = Self.key(mapId: mapId, filename: attachment.filename)
+        if let known = cache.object(forKey: name as NSString) { return known }
+        let key = "\(size.rawValue) \(name)"
         guard Self.canDraw(attachment), !unreadable.contains(key), loading.insert(key).inserted else { return nil }
         let recoveriesBefore = recoveries
-        load(mapId: mapId, attachment: attachment, maxPixels: Self.maxPixels) { [weak self] image, isUnreadable in
+        load(mapId: mapId, attachment: attachment, size: size) { [weak self] picture, isUnreadable in
             guard let self = self else { return }
             self.loading.remove(key)
-            guard let image = image else {
+            guard let picture = picture else {
                 guard isUnreadable else { return }
                 if self.recoveries == recoveriesBefore {
                     self.unreadable.insert(key)
@@ -70,7 +125,10 @@ final class AttachmentImages {
                 }
                 return
             }
-            self.images.setObject(image, forKey: key as NSString, cost: Self.cost(of: image))
+            // The lightbox was closed in the meantime
+            if size == .large, !self.keepsLarge { return }
+            // At most half of the limit: the cache would drop a larger image at once, and it would load again and again.
+            cache.setObject(picture, forKey: name as NSString, cost: min(limit / 2, Self.bytes(of: picture.image) + 64 * 1024))
             self.planChange()
         }
         return nil
@@ -84,7 +142,10 @@ final class AttachmentImages {
     }
 
     /// Images are read from the disk again once somebody shows them.
-    func releaseMemory() { images.removeAllObjects() }
+    func releaseMemory() {
+        pictures.removeAllObjects()
+        largePictures.removeAllObjects()
+    }
 
     /// All images of a map for printing and exporting. Holds them itself, the cache may drop any at any time.
     func loadAll(of document: MindmapDocument, completion: @escaping (_ images: Loaded, _ missing: Int) -> Void) {
@@ -94,8 +155,8 @@ final class AttachmentImages {
         let group = DispatchGroup()
         for attachment in document.nodes.values.flatMap({ $0.attachments }) where seen.insert(attachment.filename).inserted {
             let key = Self.key(mapId: document.id, filename: attachment.filename)
-            if let known = images.object(forKey: key as NSString) {
-                loaded[key] = known
+            if let known = pictures.object(forKey: key as NSString) {
+                loaded[key] = known.image
                 continue
             }
             guard Self.canDraw(attachment) else {
@@ -103,8 +164,8 @@ final class AttachmentImages {
                 continue
             }
             group.enter()
-            load(mapId: document.id, attachment: attachment, maxPixels: Self.maxExportPixels) { image, _ in
-                if let image = image { loaded[key] = image } else { missing += 1 }
+            load(mapId: document.id, attachment: attachment, size: .map) { picture, _ in
+                if let picture = picture { loaded[key] = picture.image } else { missing += 1 }
                 group.leave()
             }
         }
@@ -163,17 +224,17 @@ final class AttachmentImages {
     private func load(
         mapId: String,
         attachment: NodeAttachment,
-        maxPixels: Int,
-        completion: @escaping (_ image: NSImage?, _ isUnreadable: Bool) -> Void
+        size: Size,
+        completion: @escaping (_ picture: Picture?, _ isUnreadable: Bool) -> Void
     ) {
         let filename = attachment.filename
-        let finish: (NSImage?, Bool) -> Void = { image, isUnreadable in
-            DispatchQueue.main.async { completion(image, isUnreadable) }
+        let finish: (Picture?, Bool) -> Void = { picture, isUnreadable in
+            DispatchQueue.main.async { completion(picture, isUnreadable) }
         }
         guard let client = client else {
             let data = demoFile(mapId, filename)
             Self.queue.async {
-                let image = data.flatMap { Self.decode($0, attachment, maxPixels: maxPixels) }
+                let image = data.flatMap { Self.decode($0, attachment, size: size) }
                 finish(image, data != nil && image == nil)
             }
             return
@@ -182,13 +243,13 @@ final class AttachmentImages {
         Self.readFromDisk(disk, mapId: mapId, filename: filename) { data in
             Self.queue.async {
                 // A damaged copy counts as none.
-                if let data = data, let image = Self.decode(data, attachment, maxPixels: maxPixels) {
+                if let data = data, let image = Self.decode(data, attachment, size: size) {
                     return finish(image, false)
                 }
                 client.fetchAssetData(mapId: mapId, filename: filename) { result in
                     guard case .success(let data) = result else { return finish(nil, false) }
                     Self.queue.async {
-                        let image = Self.decode(data, attachment, maxPixels: maxPixels)
+                        let image = Self.decode(data, attachment, size: size)
                         if image != nil { disk?.save(data, mapId: mapId, filename: filename) }
                         finish(image, image == nil)
                     }
@@ -199,14 +260,25 @@ final class AttachmentImages {
 
     // MARK: - Decoding (in the background)
 
-    private static func decode(_ data: Data, _ attachment: NodeAttachment, maxPixels: Int) -> NSImage? {
+    private static func decode(_ data: Data, _ attachment: NodeAttachment, size: Size) -> Picture? {
         assert(!Thread.isMainThread)
         return autoreleasepool {
-            if attachment.type == .sketch { return sketchSource(data).flatMap { SketchSVGCodec.renderImage(svg: $0) } }
-            guard let image = NSImage(data: data) else { return nil }
+            if attachment.type == .sketch {
+                return sketchSource(data).flatMap { SketchSVGCodec.renderImage(svg: $0) }.map { Picture($0, isWhole: true) }
+            }
+            guard let original = NSImage(data: data) else { return nil }
             // A single picture would no longer move.
-            if attachment.mimeType == "image/gif" { return image }
-            return decoded(image, maxPixels: maxPixels) ?? image
+            if attachment.mimeType == "image/gif" { return Picture(original, isWhole: true) }
+            let source = original.representations.first
+            let pixels = max(source?.pixelsWide ?? 0, source?.pixelsHigh ?? 0)
+            let points = max(original.size.width, original.size.height)
+            guard pixels > 0, points > 0 else { return Picture(original, isWhole: true) }
+            // By the size in points, because a photo can lie on its side in the file.
+            let scale = CGFloat(pixels) / points
+            let longSide = size.longSide(width: original.size.width * scale, height: original.size.height * scale)
+            let image = reduced(data, longSide: longSide, size: original.size)
+                ?? drawn(original, scale: CGFloat(longSide) / points) ?? original
+            return Picture(image, isWhole: longSide >= pixels)
         }
     }
 
@@ -217,14 +289,25 @@ final class AttachmentImages {
         return text
     }
 
-    /// `NSImage(data:)` only reads the beginning of a file and would decode a photo while it is being drawn.
-    private static func decoded(_ image: NSImage, maxPixels: Int) -> NSImage? {
-        let source = image.representations.first
-        let pixels = max(source?.pixelsWide ?? 0, source?.pixelsHigh ?? 0)
-        let longSide = max(image.size.width, image.size.height)
-        guard pixels > 0, longSide > 0 else { return nil }
-        // By the size in points, because a photo can lie on its side in the file.
-        let scale = CGFloat(min(pixels, maxPixels)) / longSide
+    /// Decodes a photo directly in the size it is needed in, upright and in its own color space.
+    private static func reduced(_ data: Data, longSide: Int, size: NSSize) -> NSImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: longSide
+              ] as CFDictionary),
+              image.bitsPerComponent == 8, image.colorSpace?.model == .rgb else { return nil }
+        // Both have to agree on which way is up.
+        let height = CGFloat(image.width) * size.height / size.width
+        guard abs(height - CGFloat(image.height)) <= max(2, height / 100) else { return nil }
+        return NSImage(cgImage: image, size: size)
+    }
+
+    /// For rare files such as gray or CMYK pictures. `NSImage(data:)` only reads the beginning of a file and would
+    /// decode it while it is being drawn.
+    private static func drawn(_ image: NSImage, scale: CGFloat) -> NSImage? {
         let rect = CGRect(
             x: 0, y: 0,
             width: max(1, (image.size.width * scale).rounded()), height: max(1, (image.size.height * scale).rounded())
@@ -238,7 +321,8 @@ final class AttachmentImages {
                 )
             }
         }
-        let own = (source as? NSBitmapImageRep)?.colorSpace.cgColorSpace.flatMap { $0.model == .rgb ? $0 : nil }
+        let own = (image.representations.first as? NSBitmapImageRep)?.colorSpace.cgColorSpace
+            .flatMap { $0.model == .rgb ? $0 : nil }
         guard let ctx = context(own) ?? context(CGColorSpace(name: CGColorSpace.sRGB)) else { return nil }
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
@@ -248,11 +332,8 @@ final class AttachmentImages {
         return ctx.makeImage().map { NSImage(cgImage: $0, size: image.size) }
     }
 
-    /// At most half of the limit: the cache would drop a larger image at once, and it would load again and again.
-    private static func cost(of image: NSImage) -> Int {
-        min(50 * 1024 * 1024, image.representations.reduce(64 * 1024) {
-            $0 + max(0, $1.pixelsWide) * max(0, $1.pixelsHigh) * 4
-        })
+    private static func bytes(of image: NSImage) -> Int {
+        image.representations.reduce(0) { $0 + max(0, $1.pixelsWide) * max(0, $1.pixelsHigh) * 4 }
     }
 }
 
@@ -268,9 +349,11 @@ extension AttachmentImages {
     var isLoading: Bool { !loading.isEmpty }
 
     func cached(of document: MindmapDocument) -> (count: Int, bytes: Int) {
-        let known = Set(document.nodes.values.flatMap { $0.attachments }.map { $0.filename }).compactMap {
-            images.object(forKey: Self.key(mapId: document.id, filename: $0) as NSString)
+        let known = Set(document.nodes.values.flatMap { $0.attachments }.map { $0.filename }).flatMap { filename in
+            [pictures, largePictures].compactMap {
+                $0.object(forKey: Self.key(mapId: document.id, filename: filename) as NSString)
+            }
         }
-        return (known.count, known.flatMap { $0.representations }.reduce(0) { $0 + max(0, $1.pixelsWide) * max(0, $1.pixelsHigh) * 4 })
+        return (known.count, known.reduce(0) { $0 + Self.bytes(of: $1.image) })
     }
 }

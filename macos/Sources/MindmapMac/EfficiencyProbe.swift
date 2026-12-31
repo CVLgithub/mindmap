@@ -189,7 +189,7 @@ final class EfficiencyProbe {
             let nodeId = EfficiencyMaps.photoNodeId(index)
             guard let photo = state.currentDocument.nodes[nodeId]?.attachments.first else { return problem("photo \(index) is missing") }
             controller.canvasDidClickAttachment(nodeId: nodeId, attachment: photo)
-            wait(20) { self.state.images.image(mapId: self.state.currentDocument.id, attachment: photo) != nil }
+            wait(20, checkingEvery: 0.004) { self.isPhotoShown(in: self.controller.window?.attachedSheet?.contentView) }
             wait(0.4)
             if !isPhotoShown(in: controller.window?.attachedSheet?.contentView) { problem("photo \(index) is not shown") }
         } }

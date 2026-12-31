@@ -884,8 +884,10 @@ final class AttachmentLightboxSheetController: NSWindowController {
         let att = currentAttachment
         // Every change anywhere in the app asks. Images are always the same object once they are loaded.
         let image = imageProvider(att)
-        // Under memory pressure they may be gone for a moment: the one on screen stays until there is another.
-        if let shown = shown, shown.index == currentIndex, shown.image === image || image == nil { return }
+        // First comes a small one. Under memory pressure they may be gone for a moment: the one on screen stays until
+        // there is another that is at least as sharp.
+        if let shown = shown, shown.index == currentIndex,
+           shown.image === image || image == nil || Self.pixels(of: image) < Self.pixels(of: shown.image) { return }
         shown = (currentIndex, image)
         let displayName = (att.alt?.isEmpty == false) ? (att.alt ?? att.filename) : att.filename
         titleLabel.stringValue = displayName
@@ -922,6 +924,10 @@ final class AttachmentLightboxSheetController: NSWindowController {
             statusLabel.stringValue = "Bild wird geladen…"
             statusLabel.isHidden = false
         }
+    }
+
+    private static func pixels(of image: NSImage?) -> Int {
+        image?.representations.map { $0.pixelsWide }.max() ?? 0
     }
 
     private func openCurrentInBrowser() {

@@ -12,12 +12,13 @@ final class ImageSelfCheck {
     private var checks = 0
     private var failures = 0
 
-    static func run() -> Bool {
+    static func run(savingTo directory: URL) -> Bool {
         let check = ImageSelfCheck()
         try? FileManager.default.createDirectory(at: check.folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: check.folder) }
         check.checkReading()
         check.checkServerImages()
+        check.checkPhotoSizes(savingTo: directory)
         check.checkRecovery()
         check.checkRegularChecks()
         check.checkAttaching()
@@ -196,6 +197,7 @@ final class ImageSelfCheck {
         for name in ["broken.png", "page.svg"] {
             let file = attachment(name, name == "page.svg" ? .sketch : .image)
             for round in 0..<3 {
+                if round == 2 { expect(images.largeImage(mapId: "m", attachment: file) == nil, "\(name) is in the lightbox") }
                 expect(images.image(mapId: "m", attachment: file) == nil, "\(name) is shown")
                 expect(images.checkIsLoading == (round == 0), "\(name) is \(round == 0 ? "not loaded" : "loaded again")")
                 wait { !images.checkIsLoading }
@@ -219,6 +221,137 @@ final class ImageSelfCheck {
         makeImages().loadAll(of: map) { result = ($0.count, $1) }
         wait { result != nil }
         expect(result?.count == 2 && result?.missing == 1, "export gets \(String(describing: result))")
+    }
+
+    /// Lines and letters as on a photographed page, in the wide colors of a phone.
+    private func page(_ width: Int, _ height: Int) -> CGImage {
+        guard let space = CGColorSpace(name: CGColorSpace.displayP3), let ctx = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ) else { fatalError("no bitmap") }
+        ctx.setFillColor(CGColor(srgbRed: 0.96, green: 0.94, blue: 0.88, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        if let red = CGColor(colorSpace: space, components: [1, 0.1, 0.1, 1]) { ctx.setFillColor(red) }
+        ctx.fill(CGRect(x: 0, y: height / 2, width: width / 3, height: height / 4))
+        ctx.setStrokeColor(CGColor(gray: 0.1, alpha: 1))
+        for index in 0..<40 {
+            ctx.setLineWidth(CGFloat(2 + index % 8 * 3))
+            ctx.move(to: CGPoint(x: width * index / 40, y: 0))
+            ctx.addLine(to: CGPoint(x: width - width * index / 80, y: height))
+            ctx.strokePath()
+        }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+        for row in 0..<12 {
+            let size = CGFloat(height) / CGFloat(16 + row * 5)
+            ("Erfundene Zeile \(row) auf einem Blatt" as NSString).draw(
+                at: NSPoint(x: CGFloat(width) / 20, y: CGFloat(height * row / 12)),
+                withAttributes: [.font: NSFont.boldSystemFont(ofSize: size), .foregroundColor: NSColor.black]
+            )
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        guard let image = ctx.makeImage() else { fatalError("no image") }
+        return image
+    }
+
+    private func bitmap(_ image: CGImage) -> [UInt8] {
+        var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        bytes.withUnsafeMutableBytes { buffer in
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return }
+            CGContext(
+                data: buffer.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+            )?.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        }
+        return bytes
+    }
+
+    /// The map used to draw its small copies from a photo with 3200 pixels, now from one that is just large enough.
+    /// Nobody may see that. The lightbox still gets all 3200.
+    private func checkPhotoSizes(savingTo directory: URL) {
+        let shapes: [(name: String, width: Int, height: Int, orientation: Int?, onMap: NSSize)] = [
+            ("quer", 4032, 3024, nil, NSSize(width: 1152, height: 864)),
+            // Lies on its side in the file, as phones do it
+            ("hochkant", 4032, 3024, 6, NSSize(width: 864, height: 1152)),
+            ("schmal", 2268, 4032, nil, NSSize(width: 864, height: 1536)),
+            ("panorama", 8000, 2000, nil, NSSize(width: 1776, height: 444)),
+            ("klein", 640, 480, nil, NSSize(width: 640, height: 480))
+        ]
+        var pairs: [(CGImage, CGImage)] = []
+        for shape in shapes {
+            autoreleasepool {
+                let file = attachment("\(shape.name).jpg", .image, "image/jpeg")
+                guard let data = encoded(page(shape.width, shape.height), "public.jpeg", orientation: shape.orientation),
+                      let original = NSImage(data: data) else { return fail("no photo \(shape.name)") }
+                let images = AttachmentImages { _, _ in data }
+                func pixels(_ image: NSImage?) -> NSSize? {
+                    image?.representations.first.map { NSSize(width: $0.pixelsWide, height: $0.pixelsHigh) }
+                }
+
+                wait { images.image(mapId: "m", attachment: file) != nil }
+                guard let onMap = images.image(mapId: "m", attachment: file) else { return }
+                expect(pixels(onMap) == shape.onMap, "\(shape.name) on the map: \(String(describing: pixels(onMap)))")
+                expect(onMap.size == original.size, "\(shape.name): \(onMap.size) instead of \(original.size) points")
+
+                // The lightbox begins with what is there
+                expect(images.largeImage(mapId: "m", attachment: file) === onMap, "\(shape.name): the lightbox is empty at first")
+                let isSmall = max(shape.width, shape.height) <= 1152
+                expect(images.checkIsLoading != isSmall, "\(shape.name): the sharp image is \(isSmall ? "loaded although it is the same" : "not loaded")")
+                wait { isSmall || images.largeImage(mapId: "m", attachment: file) !== onMap }
+                guard let large = images.largeImage(mapId: "m", attachment: file), let size = pixels(large) else { return }
+                expect(max(size.width, size.height) == CGFloat(min(3200, max(shape.width, shape.height))), "\(shape.name) in the lightbox: \(size)")
+                expect(large.size == original.size, "\(shape.name) in the lightbox: \(large.size) instead of \(original.size) points")
+
+                for width in [CanvasCaches.smallThumbnail.width, CanvasCaches.largeThumbnail.width] {
+                    guard let before = CanvasCaches().thumbnail(key: "x", pixelWidth: width, image: { large }).image,
+                          let after = CanvasCaches().thumbnail(key: "x", pixelWidth: width, image: { onMap }).image else {
+                        return fail("no small copy of \(shape.name)")
+                    }
+                    let (old, new) = (bitmap(before), bitmap(after))
+                    var difference = 0, oldEdges = 0, newEdges = 0
+                    for index in stride(from: 4, to: old.count, by: 4) {
+                        for channel in index..<index + 3 {
+                            difference += abs(Int(old[channel]) - Int(new[channel]))
+                            oldEdges += abs(Int(old[channel]) - Int(old[channel - 4]))
+                            newEdges += abs(Int(new[channel]) - Int(new[channel - 4]))
+                        }
+                    }
+                    let mean = Double(difference) / Double(old.count / 4 * 3), sharpness = Double(newEdges) / Double(max(1, oldEdges))
+                    fputs(String(
+                        format: "[image-check] %@ at %d px: mean difference %.2f of 255, edges %.3f of before\n",
+                        shape.name, Int(width), mean, sharpness
+                    ), stderr)
+                    expect(mean < 3 && sharpness > 0.93, "\(shape.name) at \(Int(width)) px looks different on the map")
+                    if width > CanvasCaches.smallThumbnail.width { pairs.append((before, after)) }
+                }
+
+                // Closed: the sharp one goes, also one that is still on its way
+                images.releaseLarge()
+                expect(images.largeImage(mapId: "m", attachment: file) === onMap, "\(shape.name): the sharp image stays")
+                images.releaseLarge()
+                wait { !images.checkIsLoading }
+                expect(images.largeImage(mapId: "m", attachment: file) === onMap, "\(shape.name): the late image stays")
+                wait { !images.checkIsLoading }
+            }
+        }
+        savePairs(pairs, to: directory.appendingPathComponent("check-fotos-vorher-nachher.png"))
+    }
+
+    /// Before on the left, after on the right.
+    private func savePairs(_ pairs: [(CGImage, CGImage)], to url: URL) {
+        let size = CanvasCaches.largeThumbnail
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB), let ctx = CGContext(
+            data: nil, width: Int(size.width) * 2 + 16, height: Int(size.height + 16) * pairs.count, bitsPerComponent: 8, bytesPerRow: 0,
+            space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ) else { return }
+        for (index, pair) in pairs.enumerated() {
+            let y = CGFloat(pairs.count - 1 - index) * (size.height + 16)
+            ctx.draw(pair.0, in: CGRect(origin: CGPoint(x: 0, y: y), size: size))
+            ctx.draw(pair.1, in: CGRect(origin: CGPoint(x: size.width + 16, y: y), size: size))
+        }
+        guard let image = ctx.makeImage(), let target = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) else { return }
+        CGImageDestinationAddImage(target, image, nil)
+        if !CGImageDestinationFinalize(target) { fail("the comparison was not saved") }
     }
 
     /// In a hotel, the page of its Wi-Fi comes instead of everything. Once the server is back, images have to appear

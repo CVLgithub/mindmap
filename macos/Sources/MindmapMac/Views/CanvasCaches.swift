@@ -3,6 +3,10 @@ import MindmapCore
 
 /// Prepared texts and images of the canvas. None of them depends on where the map is scrolled to.
 final class CanvasCaches {
+    /// Pixels of an attached image of 144 x 74 points at 100 % and at 300 %, both on a Retina display.
+    static let smallThumbnail = CGSize(width: 288, height: 148)
+    static let largeThumbnail = CGSize(width: 864, height: 444)
+
     /// Nodes that were drawn while their image was not loaded yet.
     var nodesWithoutImage: Set<String> = []
 
@@ -87,13 +91,10 @@ final class CanvasCaches {
     /// and `isFinal` is false.
     func thumbnail(key: String, pixelWidth: CGFloat, image: () -> NSImage?) -> (image: CGImage?, isFinal: Bool) {
         let entry = thumbnails.object(forKey: key as NSString) ?? Thumbnail()
-        // Zoomed in: enough for 300 % on a Retina display
-        let isLarge = pixelWidth > 288
+        let isLarge = pixelWidth > Self.smallThumbnail.width
         if let known = isLarge ? entry.large : entry.small { return (known, true) }
         guard let source = image() else { return (entry.small ?? entry.large, false) }
-        let made = isLarge
-            ? Thumbnail.render(source, width: 864, height: 444)
-            : Thumbnail.render(source, width: 288, height: 148)
+        let made = Thumbnail.render(source, size: isLarge ? Self.largeThumbnail : Self.smallThumbnail)
         if isLarge { entry.large = made } else { entry.small = made }
         thumbnails.setObject(entry, forKey: key as NSString, cost: entry.cost)
         return (made, true)
@@ -105,18 +106,16 @@ private final class Thumbnail {
     var large: CGImage?
     var cost: Int { [small, large].compactMap { $0 }.reduce(0) { $0 + $1.bytesPerRow * $1.height } }
 
-    static func render(_ image: NSImage, width: Int, height: Int) -> CGImage? {
+    static func render(_ image: NSImage, size: CGSize) -> CGImage? {
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
               let ctx = CGContext(
-                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0, space: space,
                 bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
               ) else { return nil }
         ctx.interpolationQuality = .high
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
-        image.draw(
-            in: NSRect(x: 0, y: 0, width: width, height: height), from: .zero, operation: .sourceOver, fraction: 1.0
-        )
+        image.draw(in: NSRect(origin: .zero, size: size), from: .zero, operation: .sourceOver, fraction: 1.0)
         NSGraphicsContext.restoreGraphicsState()
         return ctx.makeImage()
     }

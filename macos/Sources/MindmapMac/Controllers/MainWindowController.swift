@@ -1441,12 +1441,13 @@ final class MainWindowController: NSWindowController,
             attachments: list,
             initialIndex: startIdx,
             hostSize: win.frame.size,
-            imageProvider: { images.image(mapId: mapId, attachment: $0) },
+            imageProvider: { images.largeImage(mapId: mapId, attachment: $0) },
             browserURLProvider: { [weak self] att in
                 self?.state.assetBrowserURL(mapId: mapId, attachment: att)
             }
         ) { [weak self] action in
             self?.activeLightboxSheet = nil
+            images.releaseLarge()
             MemoryRelief.shared.plan()
             switch action {
             case .close:
@@ -2448,7 +2449,7 @@ final class MainWindowController: NSWindowController,
             Timer.scheduledTimer(withTimeInterval: 0.01, repeats: false) { _ in
                 allOk = OutlineSelfCheck.leavingNoTraces {
                     [
-                        SelfCheckWatchdog.watch("image-check", seconds: 150) { ImageSelfCheck.run() },
+                        SelfCheckWatchdog.watch("image-check", seconds: 150) { ImageSelfCheck.run(savingTo: outputDirectory) },
                         SelfCheckWatchdog.watch("panel-check", seconds: 90) { PanelSelfCheck.run(savingTo: outputDirectory) },
                         SelfCheckWatchdog.watch("outline-check", seconds: 150) { OutlineSelfCheck.run(savingTo: outputDirectory) },
                         SelfCheckWatchdog.watch("menu-check", seconds: 30) { PanelSelfCheck.runMenu(of: self) }
