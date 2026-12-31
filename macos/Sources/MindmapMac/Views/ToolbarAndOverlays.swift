@@ -275,10 +275,7 @@ final class FloatingToolbarView: NSView {
     /// Fixed buttons in fixed order and width (S6-02 / DESIGN.md §7.2):
     /// nothing is ever hidden or shifted when selection changes; unavailable actions are dimmed instead.
     func update(zoom: CGFloat, selectedNode: MindmapNode?, isRoot: Bool, hasManualPositions: Bool = false) {
-        let percent = Int((zoom * 100).rounded())
-        zoomLabelBtn.setTitle("\(percent) %", weight: .medium, monospacedDigits: true)
-        zoomOutBtn.isEnabled = zoom > DesignMetrics.minZoom + 0.005
-        zoomInBtn.isEnabled = zoom < DesignMetrics.maxZoom - 0.005
+        updateZoom(zoom)
         autoLayoutBtn.isEnabled = hasManualPositions
         autoLayoutBtn.toolTip = hasManualPositions
             ? "Automatisch anordnen (⇧⌘L)"
@@ -314,6 +311,13 @@ final class FloatingToolbarView: NSView {
             linkBtn.isEnabled = false
             deleteBtn.isEnabled = false
         }
+    }
+
+    /// All that changes in every single step of a zoom gesture.
+    func updateZoom(_ zoom: CGFloat) {
+        zoomLabelBtn.setTitle("\(Int((zoom * 100).rounded())) %", weight: .medium, monospacedDigits: true)
+        zoomOutBtn.isEnabled = zoom > DesignMetrics.minZoom + 0.005
+        zoomInBtn.isEnabled = zoom < DesignMetrics.maxZoom - 0.005
     }
 
     private func wireButtons() {

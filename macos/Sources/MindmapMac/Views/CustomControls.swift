@@ -88,13 +88,15 @@ final class CustomButton: NSView {
 
     var horizontalPadding: CGFloat = 12 {
         didSet {
-            invalidateIntrinsicContentSize()
+            guard horizontalPadding != oldValue else { return }
+            contentSizeChanged()
             needsLayout = true
         }
     }
 
     var fixedSize: NSSize? {
         didSet {
+            guard fixedSize != oldValue else { return }
             invalidateIntrinsicContentSize()
             needsLayout = true
         }
@@ -109,6 +111,7 @@ final class CustomButton: NSView {
     private var hasIcon = false
     private(set) var shownIcon: VectorIcon?
     private var titleText = ""
+    private var titleWidth: CGFloat?
     private var iconSize: CGFloat = 15
     private var isHovered = false
     private var isPressed = false
@@ -229,6 +232,7 @@ final class CustomButton: NSView {
         // Bars are updated on every click and every arrow key, nearly always with the same icons.
         guard icon != shownIcon || (size ?? iconSize) != iconSize else { return }
         shownIcon = icon
+        let isSameSize = hasIcon == (icon != nil) && (size ?? iconSize) == iconSize
         if let size = size { iconSize = size }
         if let icon = icon {
             iconView.image = VectorIcons.image(icon, size: iconSize)
@@ -239,7 +243,7 @@ final class CustomButton: NSView {
             iconView.isHidden = true
             hasIcon = false
         }
-        invalidateIntrinsicContentSize()
+        if !isSameSize { contentSizeChanged() }
         needsLayout = true
         applyColors()
     }
@@ -252,13 +256,14 @@ final class CustomButton: NSView {
             : NSFont.systemFont(ofSize: fontSize, weight: fontWeight)
         guard title != titleText || font != titleLabel.font else { return }
         titleText = title
+        titleWidth = nil
         titleLabel.font = font
         titleLabel.stringValue = title
         titleLabel.isHidden = title.isEmpty
         if toolTip == nil && !title.isEmpty {
             setAccessibilityLabel(title)
         }
-        invalidateIntrinsicContentSize()
+        contentSizeChanged()
         needsLayout = true
         applyColors()
     }
@@ -270,11 +275,19 @@ final class CustomButton: NSView {
         }
     }
 
+    /// With a fixed size, neither text nor icon can move anything around the button.
+    private func contentSizeChanged() {
+        if fixedSize == nil { invalidateIntrinsicContentSize() }
+    }
+
     private func measuredTitleWidth() -> CGFloat {
         guard !titleText.isEmpty else { return 0 }
+        if let known = titleWidth { return known }
         let font = titleLabel.font ?? NSFont.systemFont(ofSize: 12.5, weight: defaultFontWeight())
         // +6 pt buffer accounts for NSTextFieldCell's internal 2 pt horizontal margins so labels never truncate with "…"
-        return ceil((titleText as NSString).size(withAttributes: [.font: font]).width) + 6
+        let width = ceil((titleText as NSString).size(withAttributes: [.font: font]).width) + 6
+        titleWidth = width
+        return width
     }
 
     override var intrinsicContentSize: NSSize {
@@ -489,6 +502,7 @@ final class CustomToggleSwitch: NSView {
 
     var isEnabled: Bool = true {
         didSet {
+            guard isEnabled != oldValue else { return }
             alphaValue = isEnabled ? 1.0 : 0.38
             setAccessibilityEnabled(isEnabled)
         }
@@ -828,6 +842,7 @@ final class ColorSwatchView: NSView {
     }
     var isEnabled: Bool = true {
         didSet {
+            guard isEnabled != oldValue else { return }
             alphaValue = isEnabled ? 1.0 : 0.38
             setAccessibilityEnabled(isEnabled)
         }

@@ -1949,15 +1949,7 @@ final class MainWindowController: NSWindowController,
         state.selectNode(nodeId)
         canvasView.reveal(nodeId: nodeId, insets: visibleCanvasInsets())
     }
-    func canvasDidChangeZoom(_ zoom: CGFloat) {
-        let selNode = state.selectedNodeId.flatMap { state.currentDocument.nodes[$0] }
-        bottomToolbar.update(
-            zoom: zoom,
-            selectedNode: selNode,
-            isRoot: state.selectedNodeId == state.currentDocument.rootId,
-            hasManualPositions: state.hasManualPositions
-        )
-    }
+    func canvasDidChangeZoom(_ zoom: CGFloat) { bottomToolbar.updateZoom(zoom) }
     func canvasDidAddChild(parentId: String) {
         if let newId = state.addChild(to: parentId) {
             canvasView.reveal(nodeId: newId, insets: visibleCanvasInsets())
