@@ -199,6 +199,7 @@ protocol FloatingToolbarDelegate: AnyObject {
     func toolbarDidSetZoom(_ zoom: CGFloat)
     func toolbarDidZoomIn()
     func toolbarDidFit()
+    func toolbarDidResetLayout()
     func toolbarDidAddMainBranch()
     func toolbarDidAddChild()
     func toolbarDidAddSibling()
@@ -220,6 +221,7 @@ final class FloatingToolbarView: NSView {
     private let zoomLabelBtn: CustomButton
     private let zoomInBtn: CustomButton
     private let fitBtn: CustomButton
+    private let autoLayoutBtn: CustomButton
     private let divider = NSView()
 
     private let childBtn: CustomButton
@@ -238,6 +240,7 @@ final class FloatingToolbarView: NSView {
         zoomLabelBtn = CustomButton(title: "100 %", tooltip: "Zoomstufe wählen", style: .glassSubtle, cornerRadius: 15)
         zoomInBtn = CustomButton(icon: .zoomIn, tooltip: "Vergrößern (⌘+)", style: .glassSubtle, cornerRadius: 15)
         fitBtn = CustomButton(icon: .fit, tooltip: "Einpassen (⇧1)", style: .glassSubtle, cornerRadius: 15)
+        autoLayoutBtn = CustomButton(icon: .autoLayout, tooltip: "Automatisch anordnen (⇧⌘L)", style: .glassSubtle, cornerRadius: 15)
 
         childBtn = CustomButton(icon: .childNode, tooltip: "Hauptast anlegen", style: .glassSubtle, cornerRadius: 15)
         siblingBtn = CustomButton(icon: .siblingNode, tooltip: "Daneben anlegen (↵)", style: .glassSubtle, cornerRadius: 15)
@@ -254,7 +257,7 @@ final class FloatingToolbarView: NSView {
 
         wireButtons()
         buildLayout()
-        update(zoom: 1.0, selectedNode: nil, isRoot: false)
+        update(zoom: 1.0, selectedNode: nil, isRoot: false, hasManualPositions: false)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
@@ -271,11 +274,15 @@ final class FloatingToolbarView: NSView {
 
     /// Fixed buttons in fixed order and width (S6-02 / DESIGN.md §7.2):
     /// nothing is ever hidden or shifted when selection changes; unavailable actions are dimmed instead.
-    func update(zoom: CGFloat, selectedNode: MindmapNode?, isRoot: Bool) {
+    func update(zoom: CGFloat, selectedNode: MindmapNode?, isRoot: Bool, hasManualPositions: Bool = false) {
         let percent = Int((zoom * 100).rounded())
         zoomLabelBtn.setTitle("\(percent) %", weight: .medium, monospacedDigits: true)
         zoomOutBtn.isEnabled = zoom > DesignMetrics.minZoom + 0.005
         zoomInBtn.isEnabled = zoom < DesignMetrics.maxZoom - 0.005
+        autoLayoutBtn.isEnabled = hasManualPositions
+        autoLayoutBtn.toolTip = hasManualPositions
+            ? "Automatisch anordnen (⇧⌘L)"
+            : "Bereits automatisch angeordnet"
 
         let hasNode = (selectedNode != nil)
         hasSelectedNode = hasNode
@@ -314,6 +321,7 @@ final class FloatingToolbarView: NSView {
         zoomLabelBtn.onClick = { [weak self] in self?.openZoomMenu() }
         zoomInBtn.onClick = { [weak self] in self?.delegate?.toolbarDidZoomIn() }
         fitBtn.onClick = { [weak self] in self?.delegate?.toolbarDidFit() }
+        autoLayoutBtn.onClick = { [weak self] in self?.delegate?.toolbarDidResetLayout() }
         childBtn.onClick = { [weak self] in
             guard let self = self else { return }
             if self.hasSelectedNode {
@@ -350,7 +358,7 @@ final class FloatingToolbarView: NSView {
             divider.heightAnchor.constraint(equalToConstant: 20)
         ])
 
-        let iconButtons = [zoomOutBtn, zoomInBtn, fitBtn, childBtn, siblingBtn, editBtn, checkBtn, colorBtn, collapseBtn, linkBtn, deleteBtn]
+        let iconButtons = [zoomOutBtn, zoomInBtn, fitBtn, autoLayoutBtn, childBtn, siblingBtn, editBtn, checkBtn, colorBtn, collapseBtn, linkBtn, deleteBtn]
         for btn in iconButtons {
             btn.fixedSize = NSSize(width: 30, height: 30)
             btn.translatesAutoresizingMaskIntoConstraints = false
@@ -375,7 +383,7 @@ final class FloatingToolbarView: NSView {
         stack.translatesAutoresizingMaskIntoConstraints = false
 
         let items: [NSView] = [
-            zoomOutBtn, zoomLabelBtn, zoomInBtn, fitBtn, divider,
+            zoomOutBtn, zoomLabelBtn, zoomInBtn, fitBtn, autoLayoutBtn, divider,
             childBtn, siblingBtn, editBtn, checkBtn, colorBtn, collapseBtn, linkBtn, deleteBtn
         ]
         for item in items {

@@ -13,6 +13,7 @@ import {
   getAllTaskProgress,
   getHiddenDescendantCount,
   getNodeSiblingPosition,
+  getSubtreeIds,
   getVisibleNodeIds,
   isDescendant,
   type CrossLink,
@@ -20,6 +21,7 @@ import {
   type MindmapNode,
   type NodeAttachment,
   type NodeColorId,
+  type Point,
   type Size,
   type TaskProgress,
 } from '@mindmap/core';
@@ -115,6 +117,11 @@ export interface MindmapCanvasProps {
     newParentId: string,
     insertIndex?: number,
     side?: 'left' | 'right',
+  ) => void;
+  onSetNodePosition: (
+    nodeId: string,
+    position: Point,
+    moveSubtree?: boolean,
   ) => void;
   onCompleteConnect: (targetNodeId: string) => void;
   onSelectLink: (link: CrossLink) => void;
@@ -226,8 +233,12 @@ function getCrossLinkGeometry(
 
 interface DragState {
   nodeId: string;
-  ghostX: number;
-  ghostY: number;
+  dx: number;
+  dy: number;
+  targetX: number;
+  targetY: number;
+  moveSubtree: boolean;
+  movingIds: Set<string>;
   dropTargetId: string | null;
   insertParentId: string | null;
   insertIndex: number | null;
@@ -242,6 +253,8 @@ interface NodeCardProps {
   mapId: string;
   node: MindmapNode;
   uploads: ImageUpload[] | undefined;
+  displayX: number;
+  displayY: number;
   depth: number;
   effectiveColor: NodeColorId | null;
   progress: TaskProgress;
@@ -254,6 +267,8 @@ interface NodeCardProps {
   editingInitialText: string | null;
   isDropTarget: boolean;
   isDragging: boolean;
+  isSubtreeDragging: boolean;
+  isReparenting: boolean;
   isSearchMatch: boolean;
   isActiveSearchMatch: boolean;
   isMobile: boolean;
@@ -311,6 +326,8 @@ const NodeCard = React.memo(function NodeCard({
   mapId,
   node,
   uploads,
+  displayX,
+  displayY,
   depth,
   effectiveColor,
   progress,
@@ -323,6 +340,8 @@ const NodeCard = React.memo(function NodeCard({
   editingInitialText,
   isDropTarget,
   isDragging,
+  isSubtreeDragging,
+  isReparenting,
   isSearchMatch,
   isActiveSearchMatch,
   isMobile,
@@ -450,6 +469,8 @@ const NodeCard = React.memo(function NodeCard({
     isEditing ? 'is-editing' : '',
     isDropTarget ? 'is-drop-target' : '',
     isDragging ? 'is-dragging' : '',
+    isSubtreeDragging ? 'is-subtree-dragging' : '',
+    isReparenting ? 'is-reparenting' : '',
     isDone ? 'is-done' : '',
     isSearchMatch ? 'is-search-match' : '',
     isActiveSearchMatch ? 'is-search-active' : '',
@@ -472,7 +493,7 @@ const NodeCard = React.memo(function NodeCard({
       aria-checked={node.task ? node.task.checked : undefined}
       className={classNames}
       style={{
-        transform: `translate3d(${node.position.x}px, ${node.position.y}px, 0) translate(-50%, -50%)`,
+        transform: `translate3d(${displayX}px, ${displayY}px, 0) translate(-50%, -50%)`,
       }}
       onPointerDown={(e) => onPointerDownNode(e, node.id)}
       onContextMenu={(e) => onContextMenuNode(e, node.id)}
@@ -695,6 +716,7 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
       onToggleChecked,
       onToggleCollapse,
       onMoveNode,
+      onSetNodePosition,
       onCompleteConnect,
       onSelectLink,
       uploads,
@@ -1311,6 +1333,8 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
       pointerType: string;
       startX: number;
       startY: number;
+      grabOffsetX: number;
+      grabOffsetY: number;
       active: boolean;
       longPressTimer: number | null;
       latestState: DragState | null;
@@ -1328,85 +1352,119 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
     }, []);
 
     const computeDropHit = useCallback(
-      (draggedId: string, worldX: number, worldY: number): DragState => {
+      (
+        draggedId: string,
+        cursorWorldX: number,
+        cursorWorldY: number,
+        grabOffsetX: number,
+        grabOffsetY: number,
+        moveSubtree: boolean,
+      ): DragState => {
         const currentDoc = docRef.current;
-        const vis = getVisibleNodeIds(currentDoc);
+        const dragged = currentDoc.nodes[draggedId];
+        const origX = dragged?.position.x ?? cursorWorldX;
+        const origY = dragged?.position.y ?? cursorWorldY;
+        const targetX = cursorWorldX - grabOffsetX;
+        const targetY = cursorWorldY - grabOffsetY;
+        const dx = targetX - origX;
+        const dy = targetY - origY;
+        const movingIds = new Set<string>(
+          moveSubtree ? getSubtreeIds(currentDoc, draggedId) : [draggedId],
+        );
+
         let dropTargetId: string | null = null;
         let targetSide: 'left' | 'right' | undefined;
-
-        for (const id of vis) {
-          if (id === draggedId) continue;
-          if (isDescendant(currentDoc, draggedId, id)) continue;
-          const n = currentDoc.nodes[id];
-          if (!n) continue;
-          const pad = 14;
-          const left = n.position.x - n.size.width / 2 - pad;
-          const right = n.position.x + n.size.width / 2 + pad;
-          const top = n.position.y - n.size.height / 2 - pad;
-          const bottom = n.position.y + n.size.height / 2 + pad;
-          if (worldX >= left && worldX <= right && worldY >= top && worldY <= bottom) {
-            dropTargetId = id;
-            if (id === currentDoc.rootId) {
-              targetSide = worldX < n.position.x ? 'left' : 'right';
-            }
-            break;
-          }
-        }
-
-        // Check sibling reorder insertion gap when not directly over another node
         let insertParentId: string | null = null;
         let insertIndex: number | null = null;
         let insertLine: { x: number; y: number; width: number } | null = null;
 
-        if (!dropTargetId) {
-          const dragged = currentDoc.nodes[draggedId];
-          const parent = dragged?.parentId ? currentDoc.nodes[dragged.parentId] : null;
-          if (dragged && parent && parent.childIds.length > 1) {
-            const sameSideSiblings = parent.childIds.filter((cid) => {
-              const sib = currentDoc.nodes[cid];
-              if (!sib) return false;
-              if (parent.id === currentDoc.rootId) {
-                return sib.side === dragged.side;
+        const isRoot = draggedId === currentDoc.rootId;
+
+        if (!isRoot && dragged) {
+          const vis = getVisibleNodeIds(currentDoc);
+          for (const id of vis) {
+            if (id === draggedId) continue;
+            if (isDescendant(currentDoc, draggedId, id)) continue;
+            // Skip own current parent unless node was manually positioned (dropping on parent re-attaches it)
+            if (id === dragged.parentId && !dragged.manualPosition) continue;
+            const n = currentDoc.nodes[id];
+            if (!n) continue;
+            const pad = 4;
+            const left = n.position.x - n.size.width / 2 - pad;
+            const right = n.position.x + n.size.width / 2 + pad;
+            const top = n.position.y - n.size.height / 2 - pad;
+            const bottom = n.position.y + n.size.height / 2 + pad;
+            if (
+              cursorWorldX >= left &&
+              cursorWorldX <= right &&
+              cursorWorldY >= top &&
+              cursorWorldY <= bottom
+            ) {
+              dropTargetId = id;
+              if (id === currentDoc.rootId) {
+                targetSide = cursorWorldX < n.position.x ? 'left' : 'right';
               }
-              return true;
-            });
+              break;
+            }
+          }
 
-            if (sameSideSiblings.length > 0) {
-              const firstSib = currentDoc.nodes[sameSideSiblings[0]!]!;
-              if (Math.abs(worldX - firstSib.position.x) < firstSib.size.width * 0.9) {
-                let bestIdx = 0;
-                let bestDist = Infinity;
-                let bestY = firstSib.position.y - firstSib.size.height / 2 - 10;
-                let widest = firstSib.size.width;
+          // Narrow sibling reorder gap only when hovering between/beyond OTHER siblings
+          // and only when dropping would genuinely change sibling order (so free positioning isn't hijacked).
+          if (!dropTargetId) {
+            const parent = dragged.parentId ? currentDoc.nodes[dragged.parentId] : null;
+            if (parent && parent.childIds.length > 1) {
+              const oldIndex = parent.childIds.indexOf(draggedId);
+              const otherSameSide = parent.childIds.filter((cid) => {
+                if (cid === draggedId) return false;
+                const sib = currentDoc.nodes[cid];
+                if (!sib) return false;
+                if (parent.id === currentDoc.rootId && currentDoc.layout.direction === 'balanced') {
+                  return sib.side === dragged.side;
+                }
+                return true;
+              });
 
-                for (let i = 0; i < sameSideSiblings.length; i++) {
-                  const sib = currentDoc.nodes[sameSideSiblings[i]!]!;
-                  if (sib.size.width > widest) widest = sib.size.width;
-                  const topEdge = sib.position.y - sib.size.height / 2 - 8;
-                  const dTop = Math.abs(worldY - topEdge);
-                  if (dTop < bestDist) {
-                    bestDist = dTop;
-                    bestIdx = parent.childIds.indexOf(sib.id);
-                    bestY = topEdge;
-                  }
-                  const botEdge = sib.position.y + sib.size.height / 2 + 8;
-                  const dBot = Math.abs(worldY - botEdge);
-                  if (dBot < bestDist) {
-                    bestDist = dBot;
-                    bestIdx = parent.childIds.indexOf(sib.id) + 1;
-                    bestY = botEdge;
+              let bestAdjustedIdx: number | null = null;
+              let bestDist = Infinity;
+              let bestY = 0;
+              let bestX = 0;
+              let bestWidth = 0;
+
+              for (const sibId of otherSameSide) {
+                const sib = currentDoc.nodes[sibId]!;
+                if (Math.abs(cursorWorldX - sib.position.x) > sib.size.width * 0.65) {
+                  continue;
+                }
+                const sibRawIdx = parent.childIds.indexOf(sibId);
+
+                const candidates: Array<{ rawIdx: number; edgeY: number }> = [
+                  { rawIdx: sibRawIdx, edgeY: sib.position.y - sib.size.height / 2 - 9 },
+                  { rawIdx: sibRawIdx + 1, edgeY: sib.position.y + sib.size.height / 2 + 9 },
+                ];
+
+                for (const c of candidates) {
+                  const adjusted =
+                    oldIndex !== -1 && c.rawIdx > oldIndex ? c.rawIdx - 1 : c.rawIdx;
+                  if (adjusted === oldIndex) continue;
+                  const dist = Math.abs(cursorWorldY - c.edgeY);
+                  if (dist < 10 && dist < bestDist) {
+                    bestDist = dist;
+                    bestAdjustedIdx = adjusted;
+                    bestY = c.edgeY;
+                    bestX = sib.position.x;
+                    bestWidth = sib.size.width + 10;
                   }
                 }
+              }
 
-                if (bestDist < 36) {
-                  insertParentId = parent.id;
-                  insertIndex = bestIdx;
-                  insertLine = {
-                    x: firstSib.position.x,
-                    y: bestY,
-                    width: widest + 8,
-                  };
-                }
+              if (bestAdjustedIdx !== null) {
+                insertParentId = parent.id;
+                insertIndex = bestAdjustedIdx;
+                insertLine = {
+                  x: bestX,
+                  y: bestY,
+                  width: bestWidth,
+                };
               }
             }
           }
@@ -1414,8 +1472,12 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
 
         return {
           nodeId: draggedId,
-          ghostX: worldX,
-          ghostY: worldY,
+          dx,
+          dy,
+          targetX,
+          targetY,
+          moveSubtree,
+          movingIds,
           dropTargetId,
           insertParentId,
           insertIndex,
@@ -1434,6 +1496,22 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
       nodeDragRef.current = null;
       setDragState(null);
     }, []);
+
+    // Cancel active node drag on Escape
+    useEffect(() => {
+      if (!dragState) return;
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          // Only the drag ends, the selection stays
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          clearNodeDrag();
+          markInteracting(false);
+        }
+      };
+      window.addEventListener('keydown', onKey, true);
+      return () => window.removeEventListener('keydown', onKey, true);
+    }, [clearNodeDrag, dragState, markInteracting]);
 
     const handlePointerDownCanvas = (e: React.PointerEvent<HTMLDivElement>) => {
       if (e.button === 2) return;
@@ -1510,31 +1588,43 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
           /* ignore */
         }
 
-        const isRoot = nodeId === docRef.current.rootId;
+        const worldStart = screenToWorld(e.clientX, e.clientY);
+        const nodeObj = docRef.current.nodes[nodeId];
+        const grabOffsetX = nodeObj ? worldStart.x - nodeObj.position.x : 0;
+        const grabOffsetY = nodeObj ? worldStart.y - nodeObj.position.y : 0;
         const entry: NonNullable<typeof nodeDragRef.current> = {
           pointerId: e.pointerId,
           nodeId,
           pointerType: e.pointerType,
           startX: e.clientX,
           startY: e.clientY,
+          grabOffsetX,
+          grabOffsetY,
           active: false,
           longPressTimer: null,
           latestState: null,
         };
 
-        if (!isRoot && e.pointerType === 'touch') {
+        if (e.pointerType === 'touch') {
           entry.longPressTimer = window.setTimeout(() => {
             if (!nodeDragRef.current || nodeDragRef.current.pointerId !== e.pointerId) return;
             nodeDragRef.current.active = true;
             const w = screenToWorld(entry.startX, entry.startY);
-            const st = computeDropHit(nodeId, w.x, w.y);
+            const st = computeDropHit(
+              nodeId,
+              w.x,
+              w.y,
+              entry.grabOffsetX,
+              entry.grabOffsetY,
+              true,
+            );
             nodeDragRef.current.latestState = st;
             setDragState(st);
             markInteracting(true);
             if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
               navigator.vibrate(8);
             }
-          }, 380);
+          }, 300);
         }
 
         nodeDragRef.current = entry;
@@ -1588,7 +1678,7 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
         return;
       }
 
-      // Node dragging / reparenting
+      // Node dragging (free positioning + reparenting + sibling reorder)
       const nd = nodeDragRef.current;
       if (nd && nd.pointerId === e.pointerId) {
         const moveDist = Math.hypot(e.clientX - nd.startX, e.clientY - nd.startY);
@@ -1608,8 +1698,9 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
               markInteracting(true);
             }
             return;
-          } else if (nd.nodeId !== docRef.current.rootId && moveDist > 6) {
+          } else if (moveDist > 5) {
             nd.active = true;
+            userInteractedForMapRef.current = true;
             markInteracting(true);
           } else {
             return;
@@ -1617,7 +1708,14 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
         }
 
         const w = screenToWorld(e.clientX, e.clientY);
-        const st = computeDropHit(nd.nodeId, w.x, w.y);
+        const st = computeDropHit(
+          nd.nodeId,
+          w.x,
+          w.y,
+          nd.grabOffsetX,
+          nd.grabOffsetY,
+          !e.altKey,
+        );
         nd.latestState = st;
         setDragState(st);
         return;
@@ -1670,11 +1768,23 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
 
         if (wasActive && latest) {
           markInteracting(false);
-          if (latest.dropTargetId) {
+          if (e.type === 'pointercancel') {
+            // The system took over the gesture: the node stays where it was
+          } else if (latest.dropTargetId) {
             onMoveNode(nodeId, latest.dropTargetId, undefined, latest.targetSide);
             onSelectNode(nodeId);
           } else if (latest.insertParentId !== null && latest.insertIndex !== null) {
             onMoveNode(nodeId, latest.insertParentId, latest.insertIndex);
+            onSelectNode(nodeId);
+          } else if (Math.hypot(latest.dx, latest.dy) > 1) {
+            onSetNodePosition(
+              nodeId,
+              {
+                x: Math.round(latest.targetX),
+                y: Math.round(latest.targetY),
+              },
+              latest.moveSubtree,
+            );
             onSelectNode(nodeId);
           }
         } else {
@@ -1752,7 +1862,21 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
       if (!connectFromId) setConnectCursor(null);
     }, [connectFromId]);
 
-    // Edges list (parent -> child cubic Bezier per DESIGN.md §4.3)
+    // Live display positions (applying active drag delta to dragged node & subtree)
+    const displayPosOf = useCallback(
+      (node: MindmapNode): Point => {
+        if (dragState && dragState.movingIds.has(node.id)) {
+          return {
+            x: node.position.x + dragState.dx,
+            y: node.position.y + dragState.dy,
+          };
+        }
+        return node.position;
+      },
+      [dragState],
+    );
+
+    // Edges list (parent -> child cubic Bezier per DESIGN.md §4.3, adaptive for free positions)
     const edges = useMemo(() => {
       const result: Array<{
         id: string;
@@ -1768,17 +1892,41 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
         const parent = doc.nodes[node.parentId];
         if (!parent) continue;
 
+        const parentPos = displayPosOf(parent);
+        const nodePos = displayPosOf(node);
+
         const depth = nodeDepths.get(id) ?? 1;
-        const isLeft = node.side === 'left' || node.position.x < parent.position.x;
-        const p0x =
-          parent.position.x + (isLeft ? -parent.size.width / 2 : parent.size.width / 2);
-        const p0y = parent.position.y;
-        const p3x =
-          node.position.x + (isLeft ? node.size.width / 2 : -node.size.width / 2);
-        const p3y = node.position.y;
-        const dx = p3x - p0x;
-        const p1x = p0x + 0.5 * dx;
-        const p2x = p3x - 0.5 * dx;
+        const relX = nodePos.x - parentPos.x;
+        const relY = nodePos.y - parentPos.y;
+        const horizOverlap =
+          Math.abs(relX) < (parent.size.width + node.size.width) * 0.42;
+        const vertSeparated =
+          Math.abs(relY) > (parent.size.height + node.size.height) * 0.55;
+
+        let d: string;
+        if (horizOverlap && vertSeparated) {
+          const isAbove = relY < 0;
+          const p0x = parentPos.x;
+          const p0y =
+            parentPos.y + (isAbove ? -parent.size.height / 2 : parent.size.height / 2);
+          const p3x = nodePos.x;
+          const p3y =
+            nodePos.y + (isAbove ? node.size.height / 2 : -node.size.height / 2);
+          const vdy = p3y - p0y;
+          d = `M ${p0x} ${p0y} C ${p0x} ${p0y + 0.5 * vdy} ${p3x} ${p3y - 0.5 * vdy} ${p3x} ${p3y}`;
+        } else {
+          const isLeft = Math.abs(relX) > 1 ? relX < 0 : node.side === 'left';
+          const p0x =
+            parentPos.x + (isLeft ? -parent.size.width / 2 : parent.size.width / 2);
+          const p0y = parentPos.y;
+          const p3x =
+            nodePos.x + (isLeft ? node.size.width / 2 : -node.size.width / 2);
+          const p3y = nodePos.y;
+          const dx = p3x - p0x;
+          const p1x = p0x + 0.5 * dx;
+          const p2x = p3x - 0.5 * dx;
+          d = `M ${p0x} ${p0y} C ${p1x} ${p0y} ${p2x} ${p3y} ${p3x} ${p3y}`;
+        }
 
         const strokeWidth = depth === 1 ? 3 : depth === 2 ? 2 : 1.5;
         const effColor = effectiveColors.get(id) ?? null;
@@ -1789,29 +1937,40 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
 
         result.push({
           id: `${parent.id}__${node.id}`,
-          d: `M ${p0x} ${p0y} C ${p1x} ${p0y} ${p2x} ${p3y} ${p3x} ${p3y}`,
+          d,
           strokeWidth,
           colorClass: getBranchColorClass(effColor),
           done: nodeDone,
         });
       }
       return result;
-    }, [doc.nodes, effectiveColors, nodeDepths, taskProgressMap, visibleIds, visibleSet]);
+    }, [
+      displayPosOf,
+      doc.nodes,
+      effectiveColors,
+      nodeDepths,
+      taskProgressMap,
+      visibleIds,
+      visibleSet,
+    ]);
 
     // Visible cross-links
     const visibleCrossLinks = useMemo(() => {
-      const rootNode = doc.nodes[doc.rootId] ?? null;
+      const rawRoot = doc.nodes[doc.rootId] ?? null;
+      const rootNode = rawRoot ? { ...rawRoot, position: displayPosOf(rawRoot) } : null;
       return doc.crossLinks
         .filter((l) => visibleSet.has(l.fromId) && visibleSet.has(l.toId))
         .map((link) => {
-          const from = doc.nodes[link.fromId]!;
-          const to = doc.nodes[link.toId]!;
+          const rawFrom = doc.nodes[link.fromId]!;
+          const rawTo = doc.nodes[link.toId]!;
+          const from = { ...rawFrom, position: displayPosOf(rawFrom) };
+          const to = { ...rawTo, position: displayPosOf(rawTo) };
           return {
             link,
             geom: getCrossLinkGeometry(from, to, rootNode),
           };
         });
-    }, [doc.crossLinks, doc.nodes, doc.rootId, visibleSet]);
+    }, [displayPosOf, doc.crossLinks, doc.nodes, doc.rootId, visibleSet]);
 
     // Dot grid opacity (fades from 0.5 -> 0.35 to 0, DESIGN.md §4.1)
     const dotOpacity =
@@ -1826,7 +1985,7 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
 
     const nonScaling = camera.zoom < 0.5;
     const connectSourceNode = connectFromId ? doc.nodes[connectFromId] ?? null : null;
-    const draggedNode = dragState ? doc.nodes[dragState.nodeId] ?? null : null;
+    const isReparentingDrag = Boolean(dragState?.dropTargetId || dragState?.insertLine);
 
     return (
       <div
@@ -1992,6 +2151,11 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
               : 0;
             const ariaLabel = formatNodeAccessibleLabel(doc, id, { progress, hiddenCount });
             const { posInSet, setSize } = getNodeSiblingPosition(doc, id);
+            const displayPos = displayPosOf(node);
+            const isDraggedRoot = dragState?.nodeId === id;
+            const isSubtreeDragged = Boolean(
+              dragState && !isDraggedRoot && dragState.movingIds.has(id),
+            );
 
             return (
               <NodeCard
@@ -1999,6 +2163,8 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
                 mapId={doc.id}
                 node={node}
                 uploads={uploads.get(id)}
+                displayX={displayPos.x}
+                displayY={displayPos.y}
                 depth={depth}
                 effectiveColor={effectiveColor}
                 progress={progress}
@@ -2010,7 +2176,9 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
                 isEditing={editingNodeId === id}
                 editingInitialText={editingNodeId === id ? editingInitialText : null}
                 isDropTarget={dragState?.dropTargetId === id}
-                isDragging={dragState?.nodeId === id}
+                isDragging={isDraggedRoot}
+                isSubtreeDragging={isSubtreeDragged}
+                isReparenting={isDraggedRoot && isReparentingDrag}
                 isSearchMatch={searchMatchIds.has(id)}
                 isActiveSearchMatch={activeSearchMatchId === id}
                 isMobile={isMobile}
@@ -2030,25 +2198,6 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
               />
             );
           })}
-
-          {/* Reparent Drag Ghost */}
-          {dragState && draggedNode && (
-            <div
-              className={`mm-node mm-node--ghost ${
-                (nodeDepths.get(draggedNode.id) ?? 2) === 1
-                  ? 'mm-node--branch'
-                  : 'mm-node--sub'
-              } ${getBranchColorClass(effectiveColors.get(draggedNode.id) ?? null)}`}
-              style={{
-                transform: `translate3d(${dragState.ghostX}px, ${dragState.ghostY}px, 0) translate(-50%, -50%)`,
-              }}
-              aria-hidden="true"
-            >
-              <div className="mm-node-inner">
-                <RichNodeText text={draggedNode.text} placeholder="Knoten" />
-              </div>
-            </div>
-          )}
         </div>
       </div>
     );

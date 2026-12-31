@@ -11,8 +11,12 @@ import {
   moveNode,
   removeCrossLink,
   renameNode,
+  reorderSibling,
+  resetLayout,
+  resetNodePosition,
   setNodeColor,
   setNodeNote,
+  setNodePosition,
   setNodeSize,
   toggleCollapse,
   toggleNodeTask,
@@ -21,6 +25,7 @@ import {
   type MindmapDocument,
   type NodeColorId,
   type PaperlessLink,
+  type Point,
   type Size,
   type TextLine,
 } from '@mindmap/core';
@@ -695,6 +700,49 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     [commitChange],
   );
 
+  const setNodePositionAt = useCallback(
+    (nodeId: string, position: Point, moveSubtree = true) => {
+      commitChange((current) => {
+        try {
+          return setNodePosition(current, nodeId, position, { moveSubtree });
+        } catch {
+          return current;
+        }
+      });
+    },
+    [commitChange],
+  );
+
+  const resetNodePositionById = useCallback(
+    (nodeId: string, includeSubtree = false) => {
+      commitChange((current) => {
+        try {
+          return resetNodePosition(current, nodeId, { includeSubtree });
+        } catch {
+          return current;
+        }
+      });
+    },
+    [commitChange],
+  );
+
+  const resetAllLayout = useCallback(() => {
+    commitChange((current) => resetLayout(current));
+  }, [commitChange]);
+
+  const reorderSiblingNode = useCallback(
+    (nodeId: string, direction: 'up' | 'down') => {
+      commitChange((current) => {
+        try {
+          return reorderSibling(current, nodeId, direction);
+        } catch {
+          return current;
+        }
+      });
+    },
+    [commitChange],
+  );
+
   const toggleCollapseNode = useCallback(
     (nodeId: string, collapsed?: boolean) => {
       commitChange((current) => {
@@ -1049,6 +1097,10 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     deleteNodeById,
     duplicateNodeById,
     moveNodeTo,
+    setNodePositionAt,
+    resetNodePositionById,
+    resetAllLayout,
+    reorderSiblingNode,
     toggleCollapseNode,
     setNodeColorValue,
     toggleNodeTaskFlag,

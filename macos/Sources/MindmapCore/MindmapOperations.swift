@@ -428,7 +428,11 @@ public enum MindmapOperations {
         newParent.updatedAt = now
         updated.nodes[newParentId] = newParent
 
+        let reparented = (oldParentId != newParentId)
+        let oldPosition = node.position
+
         node.parentId = newParentId
+        node.manualPosition = nil
         if let explicitSide = side {
             node.side = explicitSide
         } else if newParentId == doc.rootId {
@@ -439,9 +443,20 @@ public enum MindmapOperations {
         node.updatedAt = now
         updated.nodes[nodeId] = node
 
+        let subtreeDescendants = descendantIds(in: updated, of: nodeId)
+        if reparented {
+            for descId in subtreeDescendants {
+                if var desc = updated.nodes[descId], desc.manualPosition == true {
+                    desc.manualPosition = nil
+                    desc.updatedAt = now
+                    updated.nodes[descId] = desc
+                }
+            }
+        }
+
         // Propagate new side down the moved subtree.
         if let targetSide = node.side, targetSide != .center {
-            for descId in descendantIds(in: updated, of: nodeId) {
+            for descId in subtreeDescendants {
                 if var desc = updated.nodes[descId] {
                     desc.side = targetSide
                     updated.nodes[descId] = desc
@@ -453,7 +468,181 @@ public enum MindmapOperations {
         updated = refreshAncestorSizes(in: updated, startingFrom: oldParentId)
         updated = refreshAncestorSizes(in: updated, startingFrom: newParentId)
         updated = refreshEstimatedSizes(in: updated, affectedIds: [nodeId])
+        var laidOut = LayoutEngine.computeLayout(updated)
+
+        if !reparented, let movedNode = laidOut.nodes[nodeId] {
+            let dx = movedNode.position.x - oldPosition.x
+            let dy = movedNode.position.y - oldPosition.y
+            if abs(dx) > 0.01 || abs(dy) > 0.01 {
+                var shiftedAny = false
+                for descId in subtreeDescendants {
+                    if var desc = laidOut.nodes[descId], desc.manualPosition == true {
+                        desc.position = CanvasPoint(x: desc.position.x + dx, y: desc.position.y + dy)
+                        desc.updatedAt = now
+                        laidOut.nodes[descId] = desc
+                        shiftedAny = true
+                    }
+                }
+                if shiftedAny {
+                    laidOut = LayoutEngine.computeLayout(laidOut)
+                }
+            }
+        }
+
+        return laidOut
+    }
+
+    /// Places a node freely on the canvas and marks `manualPosition = true`.
+    /// When `moveSubtree` is true, manually positioned descendants shift by the same delta while
+    /// auto-positioned descendants follow via `LayoutEngine.computeLayout`.
+    /// When `moveSubtree` is false, direct visible children are pinned at their current positions.
+    public static func setNodePosition(
+        in doc: MindmapDocument,
+        nodeId: String,
+        position: CanvasPoint,
+        moveSubtree: Bool = true,
+        now: String = MindmapIdentifiers.isoTimestamp()
+    ) -> MindmapDocument {
+        guard var node = doc.nodes[nodeId],
+              position.x.isFinite,
+              position.y.isFinite else {
+            return doc
+        }
+
+        let dx = position.x - node.position.x
+        let dy = position.y - node.position.y
+        var updated = doc
+
+        var nextSide = node.side
+        if node.parentId == doc.rootId,
+           doc.layout.direction == .balanced,
+           let rootNode = doc.nodes[doc.rootId] {
+            if abs(position.x - rootNode.position.x) > 1.0 {
+                nextSide = (position.x < rootNode.position.x) ? .left : .right
+            }
+        }
+
+        let descendants = descendantIds(in: doc, of: nodeId)
+        if moveSubtree {
+            for descId in descendants {
+                if var desc = updated.nodes[descId], desc.manualPosition == true {
+                    desc.position = CanvasPoint(x: desc.position.x + dx, y: desc.position.y + dy)
+                    desc.updatedAt = now
+                    updated.nodes[descId] = desc
+                }
+            }
+        } else if !node.collapsed {
+            for childId in node.childIds {
+                if var child = updated.nodes[childId], child.manualPosition != true {
+                    child.manualPosition = true
+                    child.updatedAt = now
+                    updated.nodes[childId] = child
+                }
+            }
+        }
+
+        let sideChanged = (node.parentId == doc.rootId && nextSide != node.side)
+        node.position = position
+        node.manualPosition = true
+        node.side = nextSide
+        node.updatedAt = now
+        updated.nodes[nodeId] = node
+
+        if sideChanged, let targetSide = nextSide, targetSide != .center {
+            for descId in descendants {
+                if var desc = updated.nodes[descId] {
+                    desc.side = targetSide
+                    updated.nodes[descId] = desc
+                }
+            }
+        }
+
+        updated.updatedAt = now
         return LayoutEngine.computeLayout(updated)
+    }
+
+    public static func resetNodePosition(
+        in doc: MindmapDocument,
+        nodeId: String,
+        includeSubtree: Bool = false,
+        now: String = MindmapIdentifiers.isoTimestamp()
+    ) -> MindmapDocument {
+        guard doc.nodes[nodeId] != nil else { return doc }
+        var targetIds: Set<String> = [nodeId]
+        if includeSubtree {
+            targetIds.formUnion(descendantIds(in: doc, of: nodeId))
+        }
+        var updated = doc
+        var changed = false
+        for id in targetIds {
+            if var existing = updated.nodes[id], existing.manualPosition == true {
+                existing.manualPosition = nil
+                existing.updatedAt = now
+                updated.nodes[id] = existing
+                changed = true
+            }
+        }
+        guard changed else { return doc }
+        updated.updatedAt = now
+        return LayoutEngine.computeLayout(updated)
+    }
+
+    public static func resetLayout(
+        in doc: MindmapDocument,
+        now: String = MindmapIdentifiers.isoTimestamp()
+    ) -> MindmapDocument {
+        var updated = doc
+        var changed = false
+        for (id, var existing) in updated.nodes {
+            if existing.manualPosition == true {
+                existing.manualPosition = nil
+                existing.updatedAt = now
+                updated.nodes[id] = existing
+                changed = true
+            }
+        }
+        if changed {
+            updated.updatedAt = now
+        }
+        return LayoutEngine.computeLayout(updated)
+    }
+
+    public static func hasManualPositions(in doc: MindmapDocument) -> Bool {
+        return doc.nodes.values.contains { $0.manualPosition == true }
+    }
+
+    public static func reorderSibling(
+        in doc: MindmapDocument,
+        nodeId: String,
+        moveUp: Bool,
+        now: String = MindmapIdentifiers.isoTimestamp()
+    ) -> MindmapDocument {
+        guard nodeId != doc.rootId,
+              let node = doc.nodes[nodeId],
+              let parentId = node.parentId,
+              let parent = doc.nodes[parentId] else {
+            return doc
+        }
+        let sameSideIds = parent.childIds.filter { cid in
+            guard let sib = doc.nodes[cid] else { return false }
+            if parentId == doc.rootId && doc.layout.direction == .balanced {
+                return sib.side == node.side
+            }
+            return true
+        }
+        guard let sidePos = sameSideIds.firstIndex(of: nodeId) else { return doc }
+        let targetSidePos = moveUp ? (sidePos - 1) : (sidePos + 1)
+        guard targetSidePos >= 0 && targetSidePos < sameSideIds.count else { return doc }
+        let swapId = sameSideIds[targetSidePos]
+        guard let rawIdx = parent.childIds.firstIndex(of: swapId) else { return doc }
+        return moveNode(
+            in: doc,
+            nodeId: nodeId,
+            toParentId: parentId,
+            index: rawIdx,
+            side: node.side,
+            now: now
+        ) ?? doc
     }
 
     public static func toggleCollapse(

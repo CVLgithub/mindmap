@@ -9,6 +9,7 @@ import {
   NODE_COLOR_IDS,
   findNextNodeByDirection,
   getVisibleNodeIds,
+  hasManualPositions,
   parseTextLines,
   type CrossLink,
   type MindmapDocument,
@@ -980,6 +981,10 @@ export function App(): React.ReactElement {
   const isRootSelected = Boolean(
     activeDoc && selectedNode && selectedNode.id === activeDoc.rootId,
   );
+  const docHasManualPositions = useMemo(
+    () => (activeDoc ? hasManualPositions(activeDoc) : false),
+    [activeDoc],
+  );
 
   const handleStartEditing = useCallback(
     (nodeId: string, replaceWithChar?: string) => {
@@ -1094,6 +1099,13 @@ export function App(): React.ReactElement {
     },
     [activeDoc, endEdit, selectedNodeId, session, showUndoToast],
   );
+
+  const handleResetLayout = useCallback(() => {
+    if (!activeDoc || !hasManualPositions(activeDoc)) return;
+    commitActiveEditIfAny();
+    session.resetAllLayout();
+    showUndoToast('Automatisch angeordnet');
+  }, [activeDoc, commitActiveEditIfAny, session, showUndoToast]);
 
   const handleDuplicateNode = useCallback(
     (nodeId?: string) => {
@@ -1494,6 +1506,12 @@ export function App(): React.ReactElement {
         return;
       }
 
+      if (!inOutline && mod && e.shiftKey && e.key.toLowerCase() === 'l') {
+        e.preventDefault();
+        handleResetLayout();
+        return;
+      }
+
       // Node shortcuts apply only when focus is on the map/outline itself (S7-02)
       if (!onMap) return;
 
@@ -1572,9 +1590,19 @@ export function App(): React.ReactElement {
         return;
       }
 
-      if (!inOutline && mod && e.key.toLowerCase() === 'l') {
+      if (!inOutline && mod && !e.shiftKey && e.key.toLowerCase() === 'l') {
         e.preventDefault();
         handleStartConnect(selectedNodeId);
+        return;
+      }
+
+      // Alt+ArrowUp / Alt+ArrowDown reorders siblings
+      if (e.altKey && !mod && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+        e.preventDefault();
+        session.reorderSiblingNode(
+          selectedNodeId,
+          e.key === 'ArrowUp' ? 'up' : 'down',
+        );
         return;
       }
 
@@ -1660,6 +1688,7 @@ export function App(): React.ReactElement {
     handleDeleteNode,
     handleQuickNote,
     handleRedo,
+    handleResetLayout,
     handleSetColor,
     handleStartConnect,
     handleStartEditing,
@@ -1711,6 +1740,15 @@ export function App(): React.ReactElement {
       ? () => session.moveNodeTo(selectedNode.id, target.parentId, target.index)
       : undefined;
   };
+
+  /** For the outline on the iPhone: one place up or down among the siblings. */
+  const moveSelectedBy = (step: -1 | 1) =>
+    moveSelectedTo((doc, nodeId) => {
+      const parentId = doc.nodes[nodeId]?.parentId;
+      const siblings = parentId ? doc.nodes[parentId]?.childIds ?? [] : [];
+      const index = siblings.indexOf(nodeId) + step;
+      return parentId && index >= 0 && index < siblings.length ? { parentId, index } : null;
+    });
 
   // Another map is loading, the previous one stays on screen without taking input
   const openingTitle =
@@ -1894,6 +1932,9 @@ export function App(): React.ReactElement {
                   onMoveNode={(nodeId, newParentId, idx, side) =>
                     session.moveNodeTo(nodeId, newParentId, idx, side)
                   }
+                  onSetNodePosition={(nodeId, position, moveSubtree) =>
+                    session.setNodePositionAt(nodeId, position, moveSubtree)
+                  }
                   onCompleteConnect={handleCompleteConnect}
                   onSelectLink={(link) => setEditingCrossLink(link)}
                   uploads={uploads}
@@ -1984,6 +2025,7 @@ export function App(): React.ReactElement {
                 lastSavedAt={session.lastSavedAt}
                 canUndo={session.canUndo}
                 canRedo={session.canRedo}
+                hasManualPositions={docHasManualPositions}
                 zoom={zoom}
                 sidebarOpen={!isMobile && sidebarOpen}
                 inspectorOpen={!isMobile && inspectorOpen}
@@ -2008,6 +2050,7 @@ export function App(): React.ReactElement {
                 onZoomOut={() => canvasRef.current?.zoomOut()}
                 onSetZoom={(z) => canvasRef.current?.setZoom(z)}
                 onFitView={() => canvasRef.current?.fitView(true)}
+                onResetLayout={handleResetLayout}
                 onSetTheme={setTheme}
                 onOpenShortcuts={() => setShortcutsOpen(true)}
                 onOpenSearch={() => setSearchOpen(true)}
@@ -2117,6 +2160,7 @@ export function App(): React.ReactElement {
                   above={contextMenu.above ?? false}
                   node={contextMenuNode}
                   isRoot={contextMenuNode.id === activeDoc.rootId}
+                  hasManualPositions={docHasManualPositions}
                   onClose={() => setContextMenu(null)}
                   onEdit={() => handleStartEditing(contextMenuNode.id)}
                   onAddChild={() => handleAddChild(contextMenuNode.id)}
@@ -2132,6 +2176,10 @@ export function App(): React.ReactElement {
                     session.toggleCollapseNode(contextMenuNode.id)
                   }
                   onStartConnect={() => handleStartConnect(contextMenuNode.id)}
+                  onResetNodePosition={() =>
+                    session.resetNodePositionById(contextMenuNode.id)
+                  }
+                  onResetLayout={handleResetLayout}
                   onAttachImage={() => triggerImagePicker(contextMenuNode.id, false)}
                   onDrawSketch={() => openSketch(contextMenuNode.id)}
                   onLinkPaperless={() => setPaperlessNodeId(contextMenuNode.id)}
@@ -2218,11 +2266,18 @@ export function App(): React.ReactElement {
                       ? () => handleStartConnect(selectedNode.id)
                       : undefined
                   }
+                  onMoveUp={moveSelectedBy(-1)}
+                  onMoveDown={moveSelectedBy(1)}
                   onOutdent={moveSelectedTo(outdentTarget)}
                   onIndent={moveSelectedTo(indentTarget)}
                   onOpenNote={() => {
                     if (selectedNode) openNote(selectedNode.id);
                   }}
+                  onResetNodePosition={
+                    selectedNode && viewMode === 'mindmap'
+                      ? () => session.resetNodePositionById(selectedNode.id)
+                      : undefined
+                  }
                   onPickImage={() => {
                     if (selectedNode) triggerImagePicker(selectedNode.id, false);
                   }}

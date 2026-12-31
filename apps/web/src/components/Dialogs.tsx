@@ -103,6 +103,9 @@ export function ShortcutsDialog({
     { label: 'Ansicht verschieben', keys: ['Leertaste', 'Ziehen'] },
     { label: 'Navigieren', keys: ['←', '→', '↑', '↓'] },
     { label: 'Einrücken / Ausrücken (Gliederung)', keys: ['Tab', `${shift}+Tab`] },
+    { label: 'Reihenfolge ändern', keys: [alt, '↑ / ↓'] },
+    { label: 'Frei verschieben', keys: ['Ziehen'] },
+    { label: 'Ohne Unterknoten verschieben', keys: [alt, 'Ziehen'] },
     { label: 'Erledigt umschalten', keys: [mod, enter] },
     { label: 'Einklappen / Ausklappen', keys: [mod, '← / →'] },
     { label: 'Bereich wechseln', keys: ['F6', `${shift}+F6`] },
@@ -111,6 +114,7 @@ export function ShortcutsDialog({
   const rightCol: Array<{ label: string; keys: string[] }> = [
     { label: 'Farbe setzen / keine Farbe', keys: ['1 – 8', '0'] },
     { label: 'Querverbindung anlegen', keys: [mod, 'L'] },
+    { label: 'Automatisch anordnen', keys: mac ? ['⇧', '⌘', 'L'] : ['Strg', 'Umschalt', 'L'] },
     { label: 'Knoten löschen', keys: [mac ? '⌫ / Entf' : 'Entf / Rück'] },
     { label: 'Rückgängig', keys: [mod, 'Z'] },
     { label: 'Wiederholen', keys: mac ? ['⇧', '⌘', 'Z'] : ['Strg', 'Y'] },

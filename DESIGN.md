@@ -618,7 +618,7 @@ Sheet „Knoten“ (aus „Mehr“): oben die 8 Farbtupfer plus „Keine“ in 9
 
 Ohne Auswahl: `[↶][↷] │ [+ Ast] [Einpassen] [Suchen]` – „+ Ast“ hängt einen Hauptast an den Zentralknoten und öffnet den Editor.
 
-Gesten auf dem Canvas: Tippen = wählen, Doppeltippen auf Knoten = bearbeiten, Doppeltippen auf leere Fläche = an dieser Stelle auf 100 % zoomen (keine freien Knoten). Langes Drücken auf Knoten (350 ms) = Ziehen beginnt (haptisch über `navigator.vibrate(8)` wo verfügbar).
+Gesten auf dem Canvas: Tippen = wählen, Doppeltippen auf Knoten = bearbeiten, Doppeltippen auf leere Fläche = an dieser Stelle auf 100 % zoomen (legt keine Knoten an). Langes Drücken auf Knoten (300 ms) = Ziehen beginnt (haptisch über `navigator.vibrate(8)` wo verfügbar). Was das Ziehen bewirkt, steht in 6.3 unter „Verschieben“; „Position zurücksetzen“ (nur bei frei verschobenen Knoten) steht unter „Mehr“, „Automatisch anordnen“ im „⋯“-Menü oben.
 
 ### 5.3 Bildschirmtastatur (`visualViewport`)
 
@@ -676,7 +676,7 @@ Beim Bearbeiten (Tastatur offen, `keyboardInset() > 80`):
 Zwei Glas-Kapseln `bar`, Höhe 40, Radius Pill, oben 12 px, Knöpfe 32 × 32, Radius Pill, Abstand 2 px, Innenabstand 4 px.
 
 - **Links** (beginnt 12 px rechts der Seitenleiste bzw. 12 px vom Rand): Seitenleisten-Knopf ▤ · Titel 15/600 (Klick = umbenennen, exakte Breite ohne Springen, max. 360 px) · Speicherstatus (feste Breite, Punkt 8 px + Text 12/500 `--mm-text-on-glass-secondary`) · Ansicht-Umschalter. Unter 1100 px (mit offener Seitenleiste unter 1280 px) wechselt die Topbar in den Kompaktmodus (nur Status-Punkt mit Tooltip, Umschalter als Symbole, Theme und Hilfe im „⋯“-Menü); unter 1100 px öffnet die Seitenleiste unterhalb der Topbar über dem Canvas (kein Glas auf Glas) und schließt nach Auswahl.
-- **Rechts** (12 px vom Rand): Rückgängig, Wiederholen │ Verkleinern, Zoom-Wert („100 %“, 52 px breit, tabular-nums, Klick = Menü mit Stufen), Vergrößern, Einpassen │ Theme (Menü System/Hell/Dunkel) · Tastenkürzel „?“ · Details (⌥⌘I, blendet den Inspektor ein).
+- **Rechts** (12 px vom Rand): Rückgängig, Wiederholen │ Verkleinern, Zoom-Wert („100 %“, 52 px breit, tabular-nums, Klick = Menü mit Stufen), Vergrößern, Einpassen, Automatisch anordnen (ausgegraut, solange nichts frei verschoben ist) │ Theme (Menü System/Hell/Dunkel) · Tastenkürzel „?“ · Details (⌥⌘I, blendet den Inspektor ein).
 
 ### 6.3 Kontextaktionen
 
@@ -685,6 +685,7 @@ Zwei Glas-Kapseln `bar`, Höhe 40, Radius Pill, oben 12 px, Knöpfe 32 × 32, Ra
   - **Beim Bearbeiten** nehmen Klicks in der Leiste dem Editor den Fokus nicht. „Kind“ und „Daneben“ übernehmen zuerst den Text; solange ein neuer Knoten leer ist, sind sie ausgegraut. „fx“ öffnet die Formel-Bausteine; Bausteine und Live-Vorschau erscheinen als deckende Fläche 8 px über der Leiste. Verdecken sie den bearbeiteten Knoten, rückt die Karte.
   - **Lage:** Fenstermitte. Sie weicht nur so weit aus, dass sie Seitenleiste und Inspektor nicht berührt. Ist das Fenster dafür zu schmal, endet der Inspektor über der Leiste.
   - „Einpassen“ und Sprünge zu Knoten rechnen die Leiste als belegte Fläche ein.
+- **Verschieben:** Knoten ziehen (Maus ab 5 px, iPhone nach langem Drücken). Loslassen auf einem Knoten hängt ihn dort ein, zwischen Geschwistern sortiert ihn um, auf freier Fläche bleibt er genau dort liegen (`manualPosition`). Unterknoten kommen mit, mit ⌥ beim Ziehen bleiben sie stehen. Esc bricht das Ziehen ab, die Auswahl bleibt. Frei verschobene Knoten behalten ihren Platz, bis „Position zurücksetzen“ (Kontextmenü) oder „Automatisch anordnen“ (⇧⌘L, alle Knoten) sie zurückholt. Jeder Schritt ist ein Undo-Schritt.
 - **Rechtsklick** auf Knoten: Kontextmenü (deckend, Radius 12, Zeilen 28 px, 13 px, Kürzel rechts in `--mm-text-on-glass-secondary`) mit allen Aktionen, gruppiert: Bearbeiten / Struktur / Darstellung / Löschen.
 - **Details** (optional, ⌥⌘I): Glas `panel`, rechts schwebend, 320 px, Radius 22, 12 px Rand. Reihenfolge in Web und macOS gleich (alles mit wechselnder Höhe steht unten): Name/Text, Notiz (deckendes Textfeld), Farbe und Aufgabe (Checkbox, Erledigt, Einklappen), Formel (Mac), Bilder & Skizzen, Paperless, Querverbindungen, Erstellt/Geändert.
 
@@ -705,6 +706,9 @@ Glaszahl Desktop: Seitenleiste + Topbar (beide Kapseln = 1 Gruppe) + Kontextleis
 | Einklappen / Ausklappen | ⌘← / ⌘→ |
 | Farbe setzen | 1 – 8, 0 = keine |
 | Verbindung | ⌘L |
+| Reihenfolge unter Geschwistern ändern | ⌥↑ / ⌥↓ |
+| Automatisch anordnen | ⇧⌘L |
+| Knoten frei verschieben / ohne Unterknoten | Ziehen / ⌥ + Ziehen |
 | In den Papierkorb / löschen | ⌫ oder Entf |
 | Rückgängig / Wiederholen | ⌘Z / ⇧⌘Z |
 | Vergrößern / Verkleinern / 100 % | ⌘+ / ⌘− / ⌘0 |
@@ -723,9 +727,9 @@ Glaszahl Desktop: Seitenleiste + Topbar (beide Kapseln = 1 Gruppe) + Kontextleis
 - Ein gerade angelegter Knoten, der leer bleibt, verschwindet beim Beenden spurlos (kein Undo-Schritt), die vorige Auswahl kommt zurück. Er bleibt, wenn er schon Kinder, eine Notiz, einen Anhang oder eine Verbindung hat. Bestehende Knoten, die jemand leert, bleiben immer.
 - Anlegen und erster Text sind ein Undo-Schritt.
 - Tab, „Kind“ und „Daneben“ tun nichts, solange der neue Knoten noch leer ist: Der Editor bleibt offen.
-- Gliederung ohne offenen Editor: Alle Kürzel gelten auch hier, außer Zoom, Einpassen und Verbindung. ↑ / ↓ gehen die sichtbaren Zeilen entlang. ← klappt ein und geht dann zum Elternknoten, → klappt aus und geht dann zum ersten Kind. Tab / ⇧Tab rückt die gewählte Zeile ein / aus, bei einem ersten Kind legt Tab ein Kind an. Die gewählte Zeile bleibt sichtbar.
+- Gliederung ohne offenen Editor: Alle Kürzel gelten auch hier, außer Zoom, Einpassen, Verbindung und Automatisch anordnen. ↑ / ↓ gehen die sichtbaren Zeilen entlang. ← klappt ein und geht dann zum Elternknoten, → klappt aus und geht dann zum ersten Kind. Tab / ⇧Tab rückt die gewählte Zeile ein / aus, bei einem ersten Kind legt Tab ein Kind an. Die gewählte Zeile bleibt sichtbar.
 - Gliederung im Editor: ↵ übernimmt und legt die nächste Zeile an. Tab / ⇧Tab rückt ein / aus, der Editor bleibt dabei offen; beim ersten Kind legt Tab ein Kind an.
-- Gliederung auf dem iPhone: dieselben Leisten unten wie in der Mindmap, ohne „Einpassen“ und „Verbindung“; „Mehr“ enthält zusätzlich „Ausrücken“ und „Einrücken“. Auswählen und Bearbeiten verschieben weder Zeilen noch Text. Die bearbeitete Zeile bleibt 12 px über Leisten, Formelvorschau und Tastatur.
+- Gliederung auf dem iPhone: dieselben Leisten unten wie in der Mindmap, ohne „Einpassen“ und „Verbindung“; „Mehr“ enthält zusätzlich „Nach oben“, „Nach unten“, „Ausrücken“ und „Einrücken“, aber nicht „Position zurücksetzen“. Auswählen und Bearbeiten verschieben weder Zeilen noch Text. Die bearbeitete Zeile bleibt 12 px über Leisten, Formelvorschau und Tastatur.
 
 **Suche und Sprünge:** ⌘F durchsucht alle Knoten in Baumreihenfolge, auch in eingeklappten Ästen. Beim Anspringen (⌘F, ⌘K, Öffnen mit Ziel) klappen die Äste darüber auf; das ist kein Undo-Schritt. Der Knoten wird gewählt und ins Bild geholt. Ein Zoom unter 75 % steigt dabei auf 75 %, sonst bleibt er. Beim Tippen in der Suche springt die Karte erst nach 250 ms Pause.
 
@@ -783,7 +787,7 @@ Lichtkante, Lichtsaum, Haarlinie und zweiteilige Schatten exakt nach GLASS-DESIG
 
 Die Demo-Prüfung `checkGlass` (übernehmen) zählt mit. **Keine Kontextleiste am Knoten** auf dem Mac – sie wäre die sechste Fläche. Statt dessen:
 
-- Die **Werkzeugleiste** unten hat immer dieselben Knöpfe in derselben Reihenfolge und Breite: `[−] [100 %] [+] [Einpassen] │ [Kind] [Daneben] [Bearbeiten] [Erledigt] [Farbe ▾] [Einklappen] [Verbindung] [Löschen]`. Inhalt wechselt nicht mit der Auswahl, nicht verfügbare Knöpfe werden ausgegraut. Ausnahme: „Kind“ bleibt ohne Auswahl aktiv und legt einen Hauptast an (Tooltip „Hauptast anlegen“). Knöpfe 30 × 30 pt, Radius Kapsel, Tooltip mit Kürzel. Die Mitte liegt bei `max(Fensterbreite / 2, 478)`, unabhängig vom Zustand der Seitenleiste; der Inspektor endet immer 64 pt über dem Fensterrand.
+- Die **Werkzeugleiste** unten hat immer dieselben Knöpfe in derselben Reihenfolge und Breite: `[−] [100 %] [+] [Einpassen] [Automatisch anordnen] │ [Kind] [Daneben] [Bearbeiten] [Erledigt] [Farbe ▾] [Einklappen] [Verbindung] [Löschen]`. Inhalt wechselt nicht mit der Auswahl, nicht verfügbare Knöpfe werden ausgegraut. Ausnahme: „Kind“ bleibt ohne Auswahl aktiv und legt einen Hauptast an (Tooltip „Hauptast anlegen“). Knöpfe 30 × 30 pt, Radius Kapsel, Tooltip mit Kürzel. Die Mitte liegt bei `max(Fensterbreite / 2, 495)`, unabhängig vom Zustand der Seitenleiste; der Inspektor endet immer 64 pt über dem Fensterrand.
 - **Rechtsklick** → `NSMenu` (Systemmaterial, eigenes Fenster, zählt nicht).
 - **Hauptmenü** mit allen Kürzeln aus 6.4 (`keyEquivalent`), dort gilt ⌘N = Neue Mindmap, ⇧⌘N = Schnellnotiz.
 

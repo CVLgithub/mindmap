@@ -188,4 +188,32 @@ describe('createMindmap & validateDocument', () => {
     };
     expect(validateDocument(badAtt).valid).toBe(false);
   });
+
+  it('validates optional manualPosition boolean field', () => {
+    const doc = createMindmap({ id: 'manual-pos-val', title: 'Manuell' });
+    const withManual: MindmapDocument = {
+      ...doc,
+      nodes: {
+        ...doc.nodes,
+        [doc.rootId]: {
+          ...doc.nodes[doc.rootId]!,
+          position: { x: 42, y: -18 },
+          manualPosition: true,
+        },
+      },
+    };
+    expect(validateDocument(withManual).valid).toBe(true);
+
+    const invalidManual = {
+      ...doc,
+      nodes: {
+        ...doc.nodes,
+        [doc.rootId]: {
+          ...doc.nodes[doc.rootId]!,
+          manualPosition: 'yes',
+        },
+      },
+    };
+    expect(validateDocument(invalidManual).valid).toBe(false);
+  });
 });

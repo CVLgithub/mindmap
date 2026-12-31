@@ -16,6 +16,7 @@ protocol OutlineViewDelegate: AnyObject {
     func outlineDidAddSibling(siblingId: String, before: Bool) -> String?
     func outlineDidIndentNode(_ nodeId: String) -> Bool
     func outlineDidOutdentNode(_ nodeId: String) -> Bool
+    func outlineDidReorderSibling(_ nodeId: String, moveUp: Bool)
     func outlineDidDeleteNode(_ nodeId: String)
     func outlineDidRequestShortcutsHelp()
     func outlineDidRequestCopy()
@@ -139,6 +140,12 @@ final class OutlineView: NSView {
                 return
             }
             super.keyDown(with: event)
+            return
+        }
+
+        if flags == .option && (event.keyCode == 126 || event.keyCode == 125) { // ⌥↑ / ⌥↓ -> reorder siblings
+            delegate?.outlineDidReorderSibling(selId, moveUp: event.keyCode == 126)
+            scrollToSelectedRow()
             return
         }
 

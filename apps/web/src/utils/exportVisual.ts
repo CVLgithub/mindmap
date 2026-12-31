@@ -191,13 +191,35 @@ async function renderMindmapToCanvas(
     const parent = node.parentId ? doc.nodes[node.parentId] : undefined;
     if (!parent) continue;
     const depth = depths.get(id) ?? 1;
-    const sign = node.position.x < parent.position.x ? -1 : 1;
-    const startX = parent.position.x + (sign * parent.size.width) / 2;
-    const endX = node.position.x - (sign * node.size.width) / 2;
-    const middleX = (startX + endX) / 2;
+    const relX = node.position.x - parent.position.x;
+    const relY = node.position.y - parent.position.y;
+    const horizOverlap =
+      Math.abs(relX) < (parent.size.width + node.size.width) * 0.42;
+    const vertSeparated =
+      Math.abs(relY) > (parent.size.height + node.size.height) * 0.55;
+
     ctx.beginPath();
-    ctx.moveTo(startX, parent.position.y);
-    ctx.bezierCurveTo(middleX, parent.position.y, middleX, node.position.y, endX, node.position.y);
+    if (horizOverlap && vertSeparated) {
+      const isAbove = relY < 0;
+      const p0x = parent.position.x;
+      const p0y =
+        parent.position.y + (isAbove ? -parent.size.height / 2 : parent.size.height / 2);
+      const p3x = node.position.x;
+      const p3y =
+        node.position.y + (isAbove ? node.size.height / 2 : -node.size.height / 2);
+      const vdy = p3y - p0y;
+      ctx.moveTo(p0x, p0y);
+      ctx.bezierCurveTo(p0x, p0y + 0.5 * vdy, p3x, p3y - 0.5 * vdy, p3x, p3y);
+    } else {
+      const isLeft = Math.abs(relX) > 1 ? relX < 0 : node.side === 'left';
+      const p0x = parent.position.x + (isLeft ? -parent.size.width / 2 : parent.size.width / 2);
+      const p0y = parent.position.y;
+      const p3x = node.position.x + (isLeft ? node.size.width / 2 : -node.size.width / 2);
+      const p3y = node.position.y;
+      const dx = p3x - p0x;
+      ctx.moveTo(p0x, p0y);
+      ctx.bezierCurveTo(p0x + 0.5 * dx, p0y, p3x - 0.5 * dx, p3y, p3x, p3y);
+    }
     ctx.strokeStyle = branchOf(id).line;
     ctx.lineWidth = depth === 1 ? 3 : depth === 2 ? 2 : 1.5;
     ctx.stroke();

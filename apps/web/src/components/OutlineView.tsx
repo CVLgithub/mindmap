@@ -34,6 +34,8 @@ import { FormulaLivePreview, RichNodeText } from './RichNodeText';
 import { FormulaToolbar } from './FormulaToolbar';
 import {
   IconAddChild,
+  IconArrowDown,
+  IconArrowUp,
   IconCheck,
   IconCheckCircle,
   IconChevronDown,
@@ -353,6 +355,12 @@ export const OutlineView = forwardRef<OutlineViewHandle, OutlineViewProps>(funct
           const noteLinks = isNoteExpanded ? extractNoteLinks(node.note) : [];
           const ariaLabel = formatNodeAccessibleLabel(doc, node.id, { progress });
           const { posInSet, setSize } = getNodeSiblingPosition(doc, node.id);
+          const parent = node.parentId ? doc.nodes[node.parentId] : null;
+          const siblingIndex = parent ? parent.childIds.indexOf(node.id) : -1;
+          const canMoveUp = siblingIndex > 0;
+          const canMoveDown = Boolean(
+            parent && siblingIndex !== -1 && siblingIndex < parent.childIds.length - 1,
+          );
 
           return (
             <div
@@ -663,6 +671,28 @@ export const OutlineView = forwardRef<OutlineViewHandle, OutlineViewProps>(funct
                   >
                     <IconCheckCircle size={16} />
                   </button>
+                  {!isRoot && canMoveUp && parent && (
+                    <button
+                      type="button"
+                      className="mm-outline-act-btn"
+                      onClick={() => onMoveNode(node.id, parent.id, siblingIndex - 1)}
+                      aria-label="Nach oben verschieben"
+                      title="Nach oben"
+                    >
+                      <IconArrowUp size={15} />
+                    </button>
+                  )}
+                  {!isRoot && canMoveDown && parent && (
+                    <button
+                      type="button"
+                      className="mm-outline-act-btn"
+                      onClick={() => onMoveNode(node.id, parent.id, siblingIndex + 1)}
+                      aria-label="Nach unten verschieben"
+                      title="Nach unten"
+                    >
+                      <IconArrowDown size={15} />
+                    </button>
+                  )}
                   {!isRoot && canOutdent && (
                     <button
                       type="button"

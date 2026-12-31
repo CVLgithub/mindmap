@@ -8,6 +8,7 @@ import { Menu, MenuItem } from './Menu';
 import { formatZoomPercent, kuerzel } from '../utils/format';
 import { MAX_ZOOM, MIN_ZOOM } from '../utils/camera';
 import {
+  IconAutoLayout,
   IconChevronLeft,
   IconDownload,
   IconFit,
@@ -36,6 +37,7 @@ export interface TopbarProps {
   lastSavedAt: string | null;
   canUndo: boolean;
   canRedo: boolean;
+  hasManualPositions: boolean;
   zoom: number;
   sidebarOpen: boolean;
   inspectorOpen: boolean;
@@ -54,6 +56,7 @@ export interface TopbarProps {
   onZoomOut: () => void;
   onSetZoom: (z: number) => void;
   onFitView: () => void;
+  onResetLayout: () => void;
   onSetTheme: (t: ThemePreference) => void;
   onOpenShortcuts: () => void;
   onOpenSearch: () => void;
@@ -108,6 +111,7 @@ export function Topbar({
   lastSavedAt,
   canUndo,
   canRedo,
+  hasManualPositions,
   zoom,
   sidebarOpen,
   inspectorOpen,
@@ -126,6 +130,7 @@ export function Topbar({
   onZoomOut,
   onSetZoom,
   onFitView,
+  onResetLayout,
   onSetTheme,
   onOpenShortcuts,
   onOpenSearch,
@@ -334,6 +339,19 @@ export function Topbar({
                 >
                   <IconFit size={20} />
                   <span>Einpassen</span>
+                </button>
+              )}
+              {viewMode === 'mindmap' && hasManualPositions && (
+                <button
+                  type="button"
+                  className="mm-sheet-row"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onResetLayout();
+                  }}
+                >
+                  <IconAutoLayout size={20} />
+                  <span>Automatisch anordnen</span>
                 </button>
               )}
               <button
@@ -597,6 +615,19 @@ export function Topbar({
           title="Einpassen (⇧1)"
         >
           <IconFit size={16} />
+        </button>
+        <button
+          type="button"
+          className="mm-glass-btn mm-glass-btn--circle"
+          {...softDisabled(!hasManualPositions, onResetLayout)}
+          aria-label="Automatisch anordnen"
+          title={
+            hasManualPositions
+              ? `Automatisch anordnen (${kuerzel('mod+shift+L')})`
+              : 'Bereits automatisch angeordnet'
+          }
+        >
+          <IconAutoLayout size={16} />
         </button>
 
         <span className="mm-topbar-divider" aria-hidden="true" />

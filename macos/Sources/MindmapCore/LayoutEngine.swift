@@ -148,7 +148,8 @@ public enum LayoutEngine {
         }
 
         root = nodes[doc.rootId] ?? root
-        root.position = .zero
+        let rootPos: CanvasPoint = (root.manualPosition == true) ? root.position : .zero
+        root.position = rootPos
         root.side = .center
         nodes[doc.rootId] = root
 
@@ -232,10 +233,13 @@ public enum LayoutEngine {
             visited.insert(nodeId)
 
             let slotHeight = subtreeHeights[nodeId] ?? node.size.height
-            let centerY = topY + slotHeight / 2.0
-            let centerX: Double = (side == .left)
+            let autoCenterY = topY + slotHeight / 2.0
+            let autoCenterX: Double = (side == .left)
                 ? (edgeX - node.size.width / 2.0)
                 : (edgeX + node.size.width / 2.0)
+
+            let centerX = (node.manualPosition == true) ? node.position.x : autoCenterX
+            let centerY = (node.manualPosition == true) ? node.position.y : autoCenterY
 
             node.position = CanvasPoint(x: centerX, y: centerY)
             node.side = side
@@ -244,14 +248,16 @@ public enum LayoutEngine {
             let validChildren = node.childIds.filter { nodes[$0] != nil && !visited.contains($0) }
             guard !validChildren.isEmpty else { return }
 
-            // Even if collapsed, keep children positioned cleanly right next to parent so expanding animates naturally.
+            // Even if collapsed, keep auto-positioned children cleanly next to parent while preserving manual positions.
             if node.collapsed {
                 func collapsePositions(_ parentId: String, anchor: CanvasPoint, side: NodeSide, seen: inout Set<String>) {
                     guard let p = nodes[parentId] else { return }
                     for cid in p.childIds where !seen.contains(cid) {
                         seen.insert(cid)
                         if var child = nodes[cid] {
-                            child.position = anchor
+                            if child.manualPosition != true {
+                                child.position = anchor
+                            }
                             child.side = side
                             nodes[cid] = child
                             collapsePositions(cid, anchor: anchor, side: side, seen: &seen)
@@ -289,10 +295,10 @@ public enum LayoutEngine {
                 if idx > 0 { totalHeight += verticalGap }
             }
 
-            var cursorY = -totalHeight / 2.0
+            var cursorY = rootPos.y - totalHeight / 2.0
             let startEdgeX: Double = (side == .left)
-                ? (-root.size.width / 2.0 - horizontalGap)
-                : (root.size.width / 2.0 + horizontalGap)
+                ? (rootPos.x - root.size.width / 2.0 - horizontalGap)
+                : (rootPos.x + root.size.width / 2.0 + horizontalGap)
 
             var visited: Set<String> = [root.id]
             for id in branchIds {

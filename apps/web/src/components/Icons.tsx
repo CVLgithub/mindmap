@@ -453,3 +453,31 @@ export function IconPin({ size = 20, className }: IconProps): React.ReactElement
     </svg>
   );
 }
+
+export function IconAutoLayout({ size = 18, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)}>
+      <rect x="3" y="9.5" width="5" height="5" rx="1.4" />
+      <rect x="15" y="4" width="6" height="4" rx="1.3" />
+      <rect x="15" y="10" width="6" height="4" rx="1.3" />
+      <rect x="15" y="16" width="6" height="4" rx="1.3" />
+      <path d="M8 12h3.5M11.5 6v12M11.5 6H15M11.5 12H15M11.5 18H15" />
+    </svg>
+  );
+}
+
+export function IconArrowUp({ size = 16, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M12 18V6M7 11l5-5 5 5" />
+    </svg>
+  );
+}
+
+export function IconArrowDown({ size = 16, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M12 6v12M7 13l5 5 5-5" />
+    </svg>
+  );
+}

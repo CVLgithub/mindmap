@@ -180,6 +180,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         addItem(to: nodeMenu, title: "Als erledigt markieren", action: #selector(menuToggleDone), key: "\r", modifiers: [.command])
         addItem(to: nodeMenu, title: "Einklappen / Ausklappen", action: #selector(menuToggleCollapse), key: "")
         addItem(to: nodeMenu, title: "Querverbindung anlegen", action: #selector(menuStartCrossLink), key: "l")
+        addItem(to: nodeMenu, title: "Position zurücksetzen", action: #selector(menuResetNodePosition), key: "")
         nodeMenu.addItem(.separator())
         addItem(to: nodeMenu, title: "Bild hinzufügen…", action: #selector(menuAttachImage), key: "")
         addItem(to: nodeMenu, title: "Skizze zeichnen…", action: #selector(menuDrawSketch), key: "")
@@ -201,6 +202,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         addItem(to: viewMenu, title: "Verkleinern", action: #selector(menuZoomOut), key: "-")
         addItem(to: viewMenu, title: "Originalgröße (100 %)", action: #selector(menuZoomReset), key: "0")
         addItem(to: viewMenu, title: "Einpassen (⇧1)", action: #selector(menuFit), key: "0", modifiers: [.command, .option])
+        addItem(to: viewMenu, title: "Automatisch anordnen", action: #selector(menuResetLayout), key: "L", modifiers: [.command, .shift])
         viewMenu.addItem(.separator())
         let fullScreenItem = NSMenuItem(title: "Vollbild ein-/ausschalten", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
         fullScreenItem.keyEquivalentModifierMask = [.command, .control]
@@ -252,7 +254,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         #selector(AppDelegate.menuEditNode), #selector(AppDelegate.menuToggleDone),
         #selector(AppDelegate.menuToggleCollapse), #selector(AppDelegate.menuStartCrossLink),
         #selector(AppDelegate.menuAttachImage), #selector(AppDelegate.menuDrawSketch),
-        #selector(AppDelegate.menuLinkPaperless), #selector(AppDelegate.menuDeleteNode)
+        #selector(AppDelegate.menuLinkPaperless), #selector(AppDelegate.menuDeleteNode),
+        #selector(AppDelegate.menuResetNodePosition), #selector(AppDelegate.menuResetLayout)
     ]
 
     private static let requiresMapActions: Set<Selector> = [
@@ -266,14 +269,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         #selector(AppDelegate.menuToggleDone), #selector(AppDelegate.menuToggleCollapse), #selector(AppDelegate.menuStartCrossLink),
         #selector(AppDelegate.menuAttachImage), #selector(AppDelegate.menuDrawSketch), #selector(AppDelegate.menuLinkPaperless),
         #selector(AppDelegate.menuDeleteNode), #selector(AppDelegate.menuToggleDisplayMode), #selector(AppDelegate.menuToggleInspector),
-        #selector(AppDelegate.menuZoomIn), #selector(AppDelegate.menuZoomOut), #selector(AppDelegate.menuZoomReset), #selector(AppDelegate.menuFit)
+        #selector(AppDelegate.menuZoomIn), #selector(AppDelegate.menuZoomOut), #selector(AppDelegate.menuZoomReset), #selector(AppDelegate.menuFit),
+        #selector(AppDelegate.menuResetNodePosition), #selector(AppDelegate.menuResetLayout)
     ]
 
     private static let requiresSelectionActions: Set<Selector> = [
         #selector(AppDelegate.menuAddChild), #selector(AppDelegate.menuAddSibling), #selector(AppDelegate.menuEditNode),
         #selector(AppDelegate.menuToggleDone), #selector(AppDelegate.menuToggleCollapse), #selector(AppDelegate.menuStartCrossLink),
         #selector(AppDelegate.menuAttachImage), #selector(AppDelegate.menuDrawSketch), #selector(AppDelegate.menuLinkPaperless),
-        #selector(AppDelegate.menuDeleteNode), #selector(AppDelegate.menuDuplicateNode)
+        #selector(AppDelegate.menuDeleteNode), #selector(AppDelegate.menuDuplicateNode),
+        #selector(AppDelegate.menuResetNodePosition)
     ]
 
     private static let forbiddenOnRootActions: Set<Selector> = [
@@ -330,7 +335,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             let isRoot = (selId == state.currentDocument.rootId)
             if isRoot && Self.forbiddenOnRootActions.contains(action) { return false }
             if action == #selector(AppDelegate.menuToggleCollapse) && selNode.childIds.isEmpty { return false }
+            if action == #selector(AppDelegate.menuResetNodePosition) && selNode.manualPosition != true { return false }
         }
+        if action == #selector(AppDelegate.menuResetLayout) { return state.hasManualPositions }
         return true
     }
 
@@ -362,6 +369,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc private func menuToggleDone() { mainWindowController?.toggleSelectedTaskChecked() }
     @objc private func menuToggleCollapse() { mainWindowController?.toggleSelectedCollapse() }
     @objc private func menuStartCrossLink() { mainWindowController?.startCrossLinkFromSelected() }
+    @objc private func menuResetNodePosition() { mainWindowController?.resetSelectedNodePosition() }
     @objc private func menuAttachImage() { mainWindowController?.attachImageToSelected() }
     @objc private func menuDrawSketch() { mainWindowController?.drawSketchForSelected() }
     @objc private func menuLinkPaperless() { mainWindowController?.openPaperlessSearchForSelected() }
@@ -374,5 +382,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc private func menuZoomOut() { mainWindowController?.zoomOutCanvas() }
     @objc private func menuZoomReset() { mainWindowController?.resetZoomCanvas() }
     @objc private func menuFit() { mainWindowController?.fitCanvasToVisibleArea() }
+    @objc private func menuResetLayout() { mainWindowController?.resetLayoutToAuto() }
     @objc private func menuShowShortcuts() { mainWindowController?.showShortcutsHelp() }
 }

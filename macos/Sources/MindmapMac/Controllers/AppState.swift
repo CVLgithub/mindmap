@@ -1215,9 +1215,24 @@ final class AppState {
         }
     }
 
-    func moveNode(_ nodeId: String, toParentId newParentId: String) -> Bool {
+    var hasManualPositions: Bool {
+        MindmapOperations.hasManualPositions(in: currentDocument)
+    }
+
+    func moveNode(
+        _ nodeId: String,
+        toParentId newParentId: String,
+        index: Int? = nil,
+        side: NodeSide? = nil
+    ) -> Bool {
         freshlyCreatedNodeId = nil
-        guard let next = MindmapOperations.moveNode(in: currentDocument, nodeId: nodeId, toParentId: newParentId) else {
+        guard let next = MindmapOperations.moveNode(
+            in: currentDocument,
+            nodeId: nodeId,
+            toParentId: newParentId,
+            index: index,
+            side: side
+        ) else {
             return false
         }
         applyDocumentEdit(next, select: nodeId, actionName: "Verschieben")
@@ -1238,6 +1253,45 @@ final class AppState {
         guard let next = MindmapOperations.outdentNode(in: currentDocument, nodeId: nodeId) else { return false }
         applyDocumentEdit(next, select: nodeId, actionName: "Ausrücken")
         return true
+    }
+
+    func setNodePosition(_ nodeId: String, position: CanvasPoint, moveSubtree: Bool = true) {
+        freshlyCreatedNodeId = nil
+        let next = MindmapOperations.setNodePosition(
+            in: currentDocument,
+            nodeId: nodeId,
+            position: position,
+            moveSubtree: moveSubtree
+        )
+        applyDocumentEdit(next, select: nodeId, actionName: "Verschieben")
+    }
+
+    func resetNodePosition(_ nodeId: String, includeSubtree: Bool = false) {
+        freshlyCreatedNodeId = nil
+        let next = MindmapOperations.resetNodePosition(
+            in: currentDocument,
+            nodeId: nodeId,
+            includeSubtree: includeSubtree
+        )
+        applyDocumentEdit(next, select: nodeId, actionName: "Position zurücksetzen")
+    }
+
+    func resetLayout() {
+        guard hasManualPositions else { return }
+        freshlyCreatedNodeId = nil
+        let next = MindmapOperations.resetLayout(in: currentDocument)
+        applyDocumentEdit(next, actionName: "Automatisch anordnen")
+        postUndoToast(message: "Automatisch angeordnet")
+    }
+
+    func reorderSibling(_ nodeId: String, moveUp: Bool) {
+        freshlyCreatedNodeId = nil
+        let next = MindmapOperations.reorderSibling(
+            in: currentDocument,
+            nodeId: nodeId,
+            moveUp: moveUp
+        )
+        applyDocumentEdit(next, select: nodeId, actionName: "Reihenfolge ändern")
     }
 
     func toggleCollapse(_ nodeId: String) {

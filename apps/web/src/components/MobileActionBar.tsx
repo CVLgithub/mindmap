@@ -5,6 +5,9 @@ import { softDisabled } from '../utils/softDisabled';
 import {
   IconAddChild,
   IconAddSibling,
+  IconArrowDown,
+  IconArrowUp,
+  IconAutoLayout,
   IconBrush,
   IconCamera,
   IconCheckCircle,
@@ -49,6 +52,8 @@ interface MobileActionBarProps {
   /** Not in the outline, where there is nothing to connect to. */
   onStartConnect?: () => void;
   onOpenNote: () => void;
+  /** Not in the outline, which has no positions. */
+  onResetNodePosition?: () => void;
   onPickImage: () => void;
   onPickCamera: () => void;
   onDrawSketch: () => void;
@@ -58,6 +63,8 @@ interface MobileActionBarProps {
   /** Not in the outline. */
   onFitView?: () => void;
   /** Only in the outline, undefined where it is not possible. */
+  onMoveUp?: () => void;
+  onMoveDown?: () => void;
   onOutdent?: () => void;
   onIndent?: () => void;
   onOpenSearch: () => void;
@@ -82,6 +89,7 @@ export function MobileActionBar({
   onToggleCollapse,
   onStartConnect,
   onOpenNote,
+  onResetNodePosition,
   onPickImage,
   onPickCamera,
   onDrawSketch,
@@ -89,6 +97,8 @@ export function MobileActionBar({
   onDuplicate,
   onDelete,
   onFitView,
+  onMoveUp,
+  onMoveDown,
   onOutdent,
   onIndent,
   onOpenSearch,
@@ -309,6 +319,32 @@ export function MobileActionBar({
               </button>
             )}
 
+            {onMoveUp && (
+              <button
+                type="button"
+                className="mm-sheet-row"
+                onClick={() => {
+                  onMoveUp();
+                  setSheetOpen(false);
+                }}
+              >
+                <IconArrowUp size={20} />
+                <span>Nach oben</span>
+              </button>
+            )}
+            {onMoveDown && (
+              <button
+                type="button"
+                className="mm-sheet-row"
+                onClick={() => {
+                  onMoveDown();
+                  setSheetOpen(false);
+                }}
+              >
+                <IconArrowDown size={20} />
+                <span>Nach unten</span>
+              </button>
+            )}
             {onOutdent && (
               <button
                 type="button"
@@ -347,6 +383,20 @@ export function MobileActionBar({
               >
                 <IconLink size={20} />
                 <span>Verbindung</span>
+              </button>
+            )}
+
+            {onResetNodePosition && selectedNode.manualPosition && (
+              <button
+                type="button"
+                className="mm-sheet-row"
+                onClick={() => {
+                  onResetNodePosition();
+                  setSheetOpen(false);
+                }}
+              >
+                <IconAutoLayout size={20} />
+                <span>Position zurücksetzen</span>
               </button>
             )}
 

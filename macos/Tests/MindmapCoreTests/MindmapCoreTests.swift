@@ -540,4 +540,51 @@ final class MindmapCoreTests: XCTestCase {
         XCTAssertEqual(doc.nodes.count, 6)
         XCTAssertEqual(doc.nodes.values.first { $0.text == "Masse" }?.parentId, doc.nodes.values.first { $0.text == "Kraft" }?.id)
     }
+
+    func testFreePositioningSubtreeMoveAndResetLayout() throws {
+        var doc = MindmapOperations.createMindmap(id: "free-pos-mac", title: "Root")
+        let a = try XCTUnwrap(MindmapOperations.addChild(in: doc, parentId: doc.rootId, text: "A"))
+        doc = a.document
+        let a1 = try XCTUnwrap(MindmapOperations.addChild(in: doc, parentId: a.newNodeId, text: "A1"))
+        doc = a1.document
+        let a2 = try XCTUnwrap(MindmapOperations.addChild(in: doc, parentId: a.newNodeId, text: "A2"))
+        doc = a2.document
+
+        XCTAssertFalse(MindmapOperations.hasManualPositions(in: doc))
+
+        let origA = try XCTUnwrap(doc.nodes[a.newNodeId]?.position)
+        let origA1 = try XCTUnwrap(doc.nodes[a1.newNodeId]?.position)
+        let origA2 = try XCTUnwrap(doc.nodes[a2.newNodeId]?.position)
+
+        // Move a1 freely
+        doc = MindmapOperations.setNodePosition(
+            in: doc,
+            nodeId: a1.newNodeId,
+            position: CanvasPoint(x: origA1.x + 60, y: origA1.y - 40)
+        )
+        XCTAssertTrue(MindmapOperations.hasManualPositions(in: doc))
+        XCTAssertEqual(doc.nodes[a1.newNodeId]?.manualPosition, true)
+        XCTAssertEqual(doc.nodes[a1.newNodeId]?.position, CanvasPoint(x: origA1.x + 60, y: origA1.y - 40))
+
+        // Move parent a with subtree -> both manual a1 and auto a2 shift by (+90, +30)
+        doc = MindmapOperations.setNodePosition(
+            in: doc,
+            nodeId: a.newNodeId,
+            position: CanvasPoint(x: origA.x + 90, y: origA.y + 30),
+            moveSubtree: true
+        )
+        XCTAssertEqual(doc.nodes[a1.newNodeId]?.position, CanvasPoint(x: origA1.x + 150, y: origA1.y - 10))
+        XCTAssertEqual(doc.nodes[a2.newNodeId]?.position, CanvasPoint(x: origA2.x + 90, y: origA2.y + 30))
+
+        // Codable roundtrip preserves manualPosition
+        let encoded = try JSONEncoder().encode(doc)
+        let decoded = try JSONDecoder().decode(MindmapDocument.self, from: encoded)
+        XCTAssertEqual(decoded.nodes[a.newNodeId]?.manualPosition, true)
+        XCTAssertNil(decoded.nodes[doc.rootId]?.manualPosition)
+
+        // Reset layout restores all nodes and clears manualPosition
+        doc = MindmapOperations.resetLayout(in: doc)
+        XCTAssertFalse(MindmapOperations.hasManualPositions(in: doc))
+        XCTAssertEqual(doc.nodes[doc.rootId]?.position, .zero)
+    }
 }

@@ -7,6 +7,7 @@ import { softDisabled } from '../utils/softDisabled';
 import {
   IconAddChild,
   IconAddSibling,
+  IconAutoLayout,
   IconBrush,
   IconCheckCircle,
   IconCheckSquare,
@@ -232,6 +233,7 @@ export interface NodeContextMenuProps {
   above: boolean;
   node: MindmapNode;
   isRoot: boolean;
+  hasManualPositions: boolean;
   onClose: () => void;
   onEdit: () => void;
   onAddChild: () => void;
@@ -240,6 +242,8 @@ export interface NodeContextMenuProps {
   onToggleChecked: () => void;
   onToggleCollapse: () => void;
   onStartConnect: () => void;
+  onResetNodePosition: () => void;
+  onResetLayout: () => void;
   onAttachImage: () => void;
   onDrawSketch: () => void;
   onLinkPaperless: () => void;
@@ -254,6 +258,7 @@ export function NodeContextMenu({
   above,
   node,
   isRoot,
+  hasManualPositions,
   onClose,
   onEdit,
   onAddChild,
@@ -262,6 +267,8 @@ export function NodeContextMenu({
   onToggleChecked,
   onToggleCollapse,
   onStartConnect,
+  onResetNodePosition,
+  onResetLayout,
   onAttachImage,
   onDrawSketch,
   onLinkPaperless,
@@ -313,6 +320,27 @@ export function NodeContextMenu({
         shortcut={kuerzel('mod+L')}
         onSelect={onStartConnect}
       />
+
+      {(node.manualPosition || hasManualPositions) && (
+        <>
+          <div className="mm-menu-divider" />
+          {node.manualPosition && (
+            <MenuItem
+              icon={<IconAutoLayout size={15} />}
+              label="Position zurücksetzen"
+              onSelect={onResetNodePosition}
+            />
+          )}
+          {hasManualPositions && (
+            <MenuItem
+              icon={<IconAutoLayout size={15} />}
+              label="Alle automatisch anordnen"
+              shortcut={kuerzel('mod+shift+L')}
+              onSelect={onResetLayout}
+            />
+          )}
+        </>
+      )}
 
       <div className="mm-menu-divider" />
 
