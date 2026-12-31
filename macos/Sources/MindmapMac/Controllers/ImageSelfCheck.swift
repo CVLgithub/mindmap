@@ -179,6 +179,7 @@ final class ImageSelfCheck {
         expect(shown?.size == NSSize(width: 40, height: 80), "server JPEG: size \(String(describing: shown?.size))")
         expect(shown.map(quarters) == turned, "server JPEG shows \(shown.map(quarters) ?? [])")
         expect(shown?.representations.allSatisfy { !($0 is NSBitmapImageRep) || $0.pixelsWide > 0 } == true, "no pixels")
+        wait { changes > 0 }
         expect(changes == 1, "\(changes) changes for one image")
 
         let drawing = attachment("sketch.svg", .sketch, "image/svg+xml")
