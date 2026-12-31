@@ -107,7 +107,7 @@ final class CustomButton: NSView {
     private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
     private var hasIcon = false
-    private var shownIcon: VectorIcon?
+    private(set) var shownIcon: VectorIcon?
     private var titleText = ""
     private var iconSize: CGFloat = 15
     private var isHovered = false

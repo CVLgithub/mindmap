@@ -26,27 +26,61 @@ protocol OutlineViewDelegate: AnyObject {
 
 /// Indented tree Outline View ("Gliederung") with full keyboard navigation, inline creation/editing,
 /// Tab/Shift+Tab indent/outdent, branch dots, checkboxes, progress pills, and scroll/focus preservation (S5-10).
+///
+/// Only the rows on the screen (and a few around it) have views. A row that scrolls away is used again for
+/// another node. The one text box for editing does not belong to a row, so typing survives scrolling.
 final class OutlineView: NSView {
     weak var delegate: OutlineViewDelegate?
 
+    static let rowHeight: CGFloat = 40
+    static let rowDistance: CGFloat = 44
+    /// Rows that are ready above and below the visible part.
+    private static let spareRows = 6
+
     private let scrollView = OverlayScrollView()
-    private let docView = FlippedDocumentView()
-    private var rowViews: [OutlineRowView] = []
+    private let docView = OutlineDocumentView()
+    private let editBox = PaddedTextFieldBox(placeholder: "Neuer Knoten", showSearchIcon: false, isOnGlass: false)
 
     private var document: MindmapDocument = MindmapOperations.createMindmap(title: "Mindmap")
+    private var model = OutlineModel()
     private var selectedNodeId: String?
     private var contentInsets = NSEdgeInsets(top: 62, left: 264, bottom: 72, right: 28)
+
+    /// Views of the rows on and near the screen.
+    private var rowViews: [String: OutlineRowView] = [:]
+    /// Hidden views that wait for the next node.
+    private var freeRows: [OutlineRowView] = []
+    private var shownRange = 0..<0
+    private var rowX: CGFloat = 0
+    private var rowWidth: CGFloat = 0
+    private var isLayingOut = false
+
+    /// The node whose text is being edited, and its text at the start.
+    private var edit: (nodeId: String, original: String)?
+
+    /// What VoiceOver gets: one element for every row, also for those without a view.
+    private var spokenRows: [OutlineRowElement]?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
 
+        docView.owner = self
         docView.autoresizingMask = [.width]
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = false
         scrollView.documentView = docView
         scrollView.onResize = { [weak self] in self?.layoutRows() }
         scrollView.translatesAutoresizingMaskIntoConstraints = false
+
+        editBox.isHidden = true
+        editBox.onReturn = { [weak self] in self?.finishEditing(endsFieldEditing: true, followUp: .addSibling) }
+        editBox.onEscape = { [weak self] in self?.finishEditing(endsFieldEditing: true, followUp: .none) }
+        editBox.onTab = { [weak self] isShift in
+            self?.finishEditing(endsFieldEditing: true, followUp: isShift ? .outdent : .indent)
+        }
+        editBox.onCommit = { [weak self] _ in self?.finishEditing(endsFieldEditing: false, followUp: .none) }
+        docView.addSubview(editBox)
 
         addSubview(scrollView)
         NSLayoutConstraint.activate([
@@ -55,6 +89,10 @@ final class OutlineView: NSView {
             scrollView.topAnchor.constraint(equalTo: topAnchor),
             scrollView.bottomAnchor.constraint(equalTo: bottomAnchor)
         ])
+        scrollView.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(didScroll), name: NSView.boundsDidChangeNotification, object: scrollView.contentView
+        )
         applyColors()
     }
 
@@ -64,39 +102,133 @@ final class OutlineView: NSView {
     override var acceptsFirstResponder: Bool { true }
 
     func update(document: MindmapDocument, selectedNodeId: String?, insets: NSEdgeInsets) {
-        let sameContent = hasRows
-            && self.document.id == document.id
-            && self.document.rootId == document.rootId
-            && self.document.nodes == document.nodes
-            && self.selectedNodeId == selectedNodeId
+        let isSameMap = self.document.id == document.id && self.document.rootId == document.rootId
+        let isSameContent = isSameMap && !model.rows.isEmpty && self.document.nodes == document.nodes
+        let isSameSelection = self.selectedNodeId == selectedNodeId
         self.document = document
         self.selectedNodeId = selectedNodeId
         self.contentInsets = insets
-        if sameContent {
-            layoutRows()
-        } else {
-            rebuildRows()
+        if !isSameContent {
+            model = OutlineModel(document: document)
+            spokenRows = nil
+            // Node ids like "root" are the same in every map
+            if !isSameMap { freeAllRows() }
+            if let edited = edit?.nodeId, !isSameMap || model.index(of: edited) == nil { discardEditing() }
+        }
+        layoutRows()
+        if !isSameContent {
+            NSAccessibility.post(element: docView, notification: .layoutChanged)
+        } else if !isSameSelection {
+            NSAccessibility.post(element: docView, notification: .selectedChildrenChanged)
         }
     }
 
-    private var hasRows: Bool { !rowViews.isEmpty }
+    // MARK: - Editing
 
-    func commitActiveEdit() {
-        rowViews.first { $0.isEditing }?.finishEditing(commit: true, endsFieldEditing: true)
+    enum EditFollowUp {
+        case none
+        case addSibling
+        case indent
+        case outdent
     }
 
-    /// Every row action first saves a running edit; afterwards the rows may be new objects.
-    private func act(_ action: (OutlineViewDelegate) -> Void) {
+    private func commitActiveEdit() {
+        finishEditing(endsFieldEditing: true, followUp: .none)
+    }
+
+    /// Every row action first saves a running edit; afterwards the rows may show other nodes.
+    fileprivate func act(_ action: (OutlineViewDelegate) -> Void) {
         commitActiveEdit()
         if let delegate = delegate { action(delegate) }
     }
 
     func beginEditing(nodeId: String, replaceWithEvent initialEvent: NSEvent? = nil) {
-        if selectedNodeId != nodeId {
-            act { $0.outlineDidSelectNode(nodeId) }
-        }
+        if edit?.nodeId != nodeId { commitActiveEdit() }
+        if selectedNodeId != nodeId { delegate?.outlineDidSelectNode(nodeId) }
         scrollToRow(nodeId: nodeId)
-        rowViews.first { $0.nodeId == nodeId }?.beginEditing(replaceWithEvent: initialEvent)
+        guard edit == nil, model.index(of: nodeId) != nil, let node = document.nodes[nodeId] else { return }
+
+        edit = (nodeId, node.text)
+        editBox.stringValue = initialEvent != nil ? "" : node.text
+        editBox.isHidden = false
+        placeEditBox()
+        rowViews[nodeId]?.isEditing = true
+        window?.makeFirstResponder(editBox.textField)
+        if let event = initialEvent, let editor = editBox.textField.currentEditor() as? NSTextView {
+            editor.keyDown(with: event)
+        }
+    }
+
+    /// Takes over the text. `endsFieldEditing` is false when the text field itself just reported the end of its edit.
+    private func finishEditing(endsFieldEditing: Bool, followUp: EditFollowUp) {
+        guard let edit = edit else { return }
+        #if DEBUG
+        if !endsFieldEditing, Self.checkIsTracing { fputs(Thread.callStackSymbols.joined(separator: "\n") + "\n", stderr) }
+        #endif
+        self.edit = nil
+        let text = editBox.stringValue
+        if endsFieldEditing { window?.makeFirstResponder(nil) }
+        editBox.isHidden = true
+        rowViews[edit.nodeId]?.isEditing = false
+        takeOver(text, for: edit.nodeId, original: edit.original, followUp: followUp)
+    }
+
+    /// The edited node has disappeared underneath the text.
+    private func discardEditing() {
+        guard let edit = edit else { return }
+        self.edit = nil
+        let hadKeyboard = editBox.textField.currentEditor() != nil
+        editBox.cancelEditing()
+        editBox.isHidden = true
+        rowViews[edit.nodeId]?.isEditing = false
+        if hadKeyboard { window?.makeFirstResponder(self) }
+    }
+
+    private func takeOver(_ text: String, for nodeId: String, original: String, followUp: EditFollowUp) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if trimmed.isEmpty {
+            if delegate?.outlineIsFreshEmptyNode(nodeId) == true {
+                // Enter or Esc on an empty freshly created row discards it and ends editing (S5-10 / DESIGN.md §6.4).
+                if followUp == .indent || followUp == .outdent {
+                    // Tab while new row is still empty keeps editor open.
+                    beginEditing(nodeId: nodeId)
+                    return
+                }
+                delegate?.outlineDidDiscardEmptyFreshNode(nodeId)
+            } else {
+                delegate?.outlineDidRejectEmptyRename()
+            }
+            window?.makeFirstResponder(self)
+            return
+        }
+
+        // An untouched text must not undo a change that arrived from another device in the meantime.
+        if text != original, document.nodes[nodeId]?.text != trimmed {
+            delegate?.outlineDidRenameNode(nodeId, text: trimmed)
+        }
+
+        switch followUp {
+        case .none:
+            window?.makeFirstResponder(self)
+        case .addSibling:
+            if let newId = delegate?.outlineDidAddSibling(siblingId: nodeId, before: false) {
+                beginEditing(nodeId: newId)
+            } else {
+                window?.makeFirstResponder(self)
+            }
+        case .indent:
+            if delegate?.outlineDidIndentNode(nodeId) == true {
+                beginEditing(nodeId: nodeId)
+            } else if let newId = delegate?.outlineDidAddChild(parentId: nodeId) {
+                beginEditing(nodeId: newId)
+            } else {
+                beginEditing(nodeId: nodeId)
+            }
+        case .outdent:
+            _ = delegate?.outlineDidOutdentNode(nodeId)
+            beginEditing(nodeId: nodeId)
+        }
     }
 
     func scrollToSelectedRow() {
@@ -108,10 +240,25 @@ final class OutlineView: NSView {
     @objc func cut(_ sender: Any?) { delegate?.outlineDidRequestCut() }
     @objc func paste(_ sender: Any?) { delegate?.outlineDidRequestPaste() }
 
-    private func scrollToRow(nodeId: String) {
-        guard let row = rowViews.first(where: { $0.nodeId == nodeId }) else { return }
-        let target = row.frame.insetBy(dx: 0, dy: -12)
-        docView.scrollToVisible(target)
+    fileprivate func scrollToRow(nodeId: String) {
+        guard let index = model.index(of: nodeId) else { return }
+        docView.scrollToVisible(rowFrame(at: index).insetBy(dx: 0, dy: -12))
+    }
+
+    // MARK: - Row Actions
+
+    fileprivate func selectRow(_ nodeId: String) {
+        act { $0.outlineDidSelectNode(nodeId) }
+        window?.makeFirstResponder(self)
+    }
+
+    fileprivate func toggleTask(_ nodeId: String) { act { $0.outlineDidToggleTaskChecked(nodeId) } }
+    fileprivate func toggleCollapse(_ nodeId: String) { act { $0.outlineDidToggleCollapse(nodeId) } }
+    fileprivate func deleteRow(_ nodeId: String) { act { $0.outlineDidDeleteNode(nodeId) } }
+
+    fileprivate func addChild(to nodeId: String) {
+        commitActiveEdit()
+        if let newId = delegate?.outlineDidAddChild(parentId: nodeId) { beginEditing(nodeId: newId) }
     }
 
     // MARK: - Keyboard Navigation & Editing (S5-10 / DESIGN.md §6.4)
@@ -149,20 +296,18 @@ final class OutlineView: NSView {
             return
         }
 
-        let visibleOrder = MindmapOperations.visibleOutlineOrder(in: document)
-
         switch event.keyCode {
         case 126: // Up arrow -> previous visible row
-            if let idx = visibleOrder.firstIndex(of: selId), idx > 0 {
-                let prev = visibleOrder[idx - 1]
+            if let idx = model.index(of: selId), idx > 0 {
+                let prev = model.rows[idx - 1].id
                 delegate?.outlineDidSelectNode(prev)
                 scrollToRow(nodeId: prev)
             }
             return
 
         case 125: // Down arrow -> next visible row
-            if let idx = visibleOrder.firstIndex(of: selId), idx + 1 < visibleOrder.count {
-                let next = visibleOrder[idx + 1]
+            if let idx = model.index(of: selId), idx + 1 < model.rows.count {
+                let next = model.rows[idx + 1].id
                 delegate?.outlineDidSelectNode(next)
                 scrollToRow(nodeId: next)
             }
@@ -268,7 +413,6 @@ final class OutlineView: NSView {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyColors()
-        rebuildRows()
     }
 
     private func applyColors() {
@@ -276,224 +420,309 @@ final class OutlineView: NSView {
         layer?.backgroundColor = palette.canvas.cgColor
     }
 
-    private func rebuildRows() {
-        // Preserve scroll position and focus across rebuilds (S5-10 point 5).
-        let savedScrollOrigin = scrollView.contentView.bounds.origin
-        let hadFocus: Bool = {
-            guard let fr = window?.firstResponder as? NSView else { return false }
-            return fr === self || fr.isDescendant(of: self)
-        }()
+    // MARK: - Rows
 
-        let oldRows = rowViews
-        for r in oldRows {
-            r.discardEditing()
-            r.removeFromSuperview()
-        }
-        rowViews.removeAll(keepingCapacity: true)
-        // A row usually triggers this from its own mouse or text event: keep it alive until that is done.
-        DispatchQueue.main.async { withExtendedLifetime(oldRows) {} }
-
-        var flatEntries: [(node: MindmapNode, depth: Int)] = []
-        var visited: Set<String> = []
-
-        func visit(_ nodeId: String, depth: Int) {
-            guard !visited.contains(nodeId), let node = document.nodes[nodeId] else { return }
-            visited.insert(nodeId)
-            flatEntries.append((node, depth))
-            if !node.collapsed {
-                for cid in node.childIds {
-                    visit(cid, depth: depth + 1)
-                }
-            }
-        }
-        visit(document.rootId, depth: 0)
-
-        for entry in flatEntries {
-            let node = entry.node
-            let color = MindmapOperations.effectiveColor(in: document, for: node.id) ?? .slate
-            let progress = MindmapOperations.taskProgress(in: document, for: node.id)
-            let hiddenCount = MindmapOperations.hiddenDescendantCount(in: document, for: node.id)
-            let row = OutlineRowView(
-                node: node,
-                depth: entry.depth,
-                isRoot: node.id == document.rootId,
-                isSelected: node.id == selectedNodeId,
-                branchColor: MindmapTheme.branchTokens(for: color, appearance: effectiveAppearance).line,
-                progress: progress,
-                hiddenCount: hiddenCount,
-                accessibleLabel: MindmapOperations.accessibleNodeLabel(in: document, nodeId: node.id),
-                onSelect: { [weak self] in
-                    self?.act { $0.outlineDidSelectNode(node.id) }
-                    if let self = self { self.window?.makeFirstResponder(self) }
-                },
-                onBeginEdit: { [weak self] in self?.beginEditing(nodeId: node.id) },
-                onCommitText: { [weak self] text, followUp in
-                    self?.handleRowCommit(nodeId: node.id, text: text, followUp: followUp)
-                },
-                onToggleDone: { [weak self] in self?.act { $0.outlineDidToggleTaskChecked(node.id) } },
-                onToggleCollapse: { [weak self] in self?.act { $0.outlineDidToggleCollapse(node.id) } },
-                onAddChild: { [weak self] in
-                    guard let self = self else { return }
-                    self.commitActiveEdit()
-                    if let newId = self.delegate?.outlineDidAddChild(parentId: node.id) {
-                        self.beginEditing(nodeId: newId)
-                    }
-                },
-                onDelete: { [weak self] in self?.act { $0.outlineDidDeleteNode(node.id) } }
-            )
-            docView.addSubview(row)
-            rowViews.append(row)
-        }
-        layoutRows()
-
-        let maxScrollY = max(0, docView.frame.height - scrollView.contentView.bounds.height)
-        let clampedY = max(0, min(savedScrollOrigin.y, maxScrollY))
-        scrollView.contentView.scroll(to: NSPoint(x: 0, y: clampedY))
-        scrollView.reflectScrolledClipView(scrollView.contentView)
-        if hadFocus && !isHidden {
-            window?.makeFirstResponder(self)
-        }
-    }
-
-    enum EditFollowUp {
-        case none
-        case addSibling
-        case indent
-        case outdent
-    }
-
-    private func handleRowCommit(nodeId: String, text: String, followUp: EditFollowUp) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let isFresh = delegate?.outlineIsFreshEmptyNode(nodeId) == true
-
-        if trimmed.isEmpty {
-            if isFresh {
-                // Enter or Esc on an empty freshly created row discards it and ends editing (S5-10 / DESIGN.md §6.4).
-                if followUp == .indent || followUp == .outdent {
-                    // Tab while new row is still empty keeps editor open.
-                    beginEditing(nodeId: nodeId)
-                    return
-                }
-                delegate?.outlineDidDiscardEmptyFreshNode(nodeId)
-                window?.makeFirstResponder(self)
-                return
-            } else {
-                delegate?.outlineDidRejectEmptyRename()
-                window?.makeFirstResponder(self)
-                return
-            }
-        }
-
-        if document.nodes[nodeId]?.text != trimmed {
-            delegate?.outlineDidRenameNode(nodeId, text: trimmed)
-        }
-
-        switch followUp {
-        case .none:
-            window?.makeFirstResponder(self)
-        case .addSibling:
-            if let newId = delegate?.outlineDidAddSibling(siblingId: nodeId, before: false) {
-                beginEditing(nodeId: newId)
-            } else {
-                window?.makeFirstResponder(self)
-            }
-        case .indent:
-            if delegate?.outlineDidIndentNode(nodeId) == true {
-                beginEditing(nodeId: nodeId)
-            } else if let newId = delegate?.outlineDidAddChild(parentId: nodeId) {
-                beginEditing(nodeId: newId)
-            } else {
-                beginEditing(nodeId: nodeId)
-            }
-        case .outdent:
-            _ = delegate?.outlineDidOutdentNode(nodeId)
-            beginEditing(nodeId: nodeId)
-        }
+    private func rowFrame(at index: Int) -> NSRect {
+        NSRect(x: rowX, y: contentInsets.top + CGFloat(index) * Self.rowDistance, width: rowWidth, height: Self.rowHeight)
     }
 
     private func layoutRows() {
-        let totalW = max(320, scrollView.contentView.bounds.width)
-        let leftPad = contentInsets.left
-        let rightPad = contentInsets.right
-        let cardWidth = min(760, max(280, totalW - leftPad - rightPad))
-        let startX = leftPad + max(0, floor((totalW - leftPad - rightPad - cardWidth) / 2))
+        // Changing the height can scroll, which would come back here half way through.
+        isLayingOut = true
+        let clipView = scrollView.contentView
+        let width = max(320, clipView.bounds.width)
+        let room = width - contentInsets.left - contentInsets.right
+        rowWidth = min(760, max(280, room))
+        rowX = contentInsets.left + max(0, floor((room - rowWidth) / 2))
+        let end = contentInsets.top + CGFloat(model.rows.count) * Self.rowDistance + contentInsets.bottom
+        let frame = NSRect(x: 0, y: 0, width: width, height: max(clipView.bounds.height, end))
+        if docView.frame != frame { docView.frame = frame }
 
-        var y: CGFloat = contentInsets.top
-        for row in rowViews {
-            row.frame = NSRect(x: startX, y: y, width: cardWidth, height: 40)
-            y += 44
+        let origin = NSPoint(x: 0, y: max(0, min(clipView.bounds.minY, frame.height - clipView.bounds.height)))
+        if clipView.bounds.origin != origin {
+            clipView.scroll(to: origin)
+            scrollView.reflectScrolledClipView(clipView)
         }
-        let minH = scrollView.contentView.bounds.height
-        docView.frame = NSRect(x: 0, y: 0, width: totalW, height: max(minH, y + contentInsets.bottom))
+        isLayingOut = false
+
+        showRows()
+        placeEditBox()
+    }
+
+    @objc private func didScroll() {
+        guard !isLayingOut, neededRange() != shownRange else { return }
+        showRows()
+    }
+
+    private func neededRange() -> Range<Int> {
+        let shown = scrollView.contentView.bounds
+        let count = model.rows.count
+        let first = Int(((shown.minY - contentInsets.top) / Self.rowDistance).rounded(.down)) - Self.spareRows
+        let end = Int(((shown.maxY - contentInsets.top) / Self.rowDistance).rounded(.up)) + Self.spareRows
+        let start = max(0, min(count, first))
+        return start..<max(start, min(count, end))
+    }
+
+    /// Gives every row near the visible part a view that shows the current state of its node.
+    private func showRows() {
+        shownRange = neededRange()
+        for (nodeId, row) in rowViews where !(model.index(of: nodeId).map(shownRange.contains) ?? false) {
+            free(row, of: nodeId)
+        }
+        for index in shownRange {
+            let row = model.rows[index]
+            guard let node = document.nodes[row.id] else { continue }
+            let known = rowViews[row.id]
+            let view = known ?? freeRows.popLast() ?? OutlineRowView(owner: self)
+            view.show(
+                node, row: row, isRoot: row.id == document.rootId, isSelected: row.id == selectedNodeId, isEditing: row.id == edit?.nodeId
+            )
+            let frame = rowFrame(at: index)
+            if view.frame != frame { view.frame = frame }
+            guard known == nil else { continue }
+            rowViews[row.id] = view
+            if view.superview == nil { docView.addSubview(view, positioned: .below, relativeTo: editBox) }
+            view.isHidden = false
+            view.updateHover()
+        }
+    }
+
+    private func free(_ row: OutlineRowView, of nodeId: String) {
+        rowViews[nodeId] = nil
+        // With full keyboard control one of its buttons can have the keyboard
+        if let focused = window?.firstResponder as? NSView, focused.isDescendant(of: row) { window?.makeFirstResponder(self) }
+        row.prepareForReuse()
+        freeRows.append(row)
+    }
+
+    private func freeAllRows() {
+        for (nodeId, row) in rowViews { free(row, of: nodeId) }
+        shownRange = 0..<0
+    }
+
+    /// The part of the document that has rows, for scrolling ahead with the trackpad.
+    fileprivate var preparedArea: NSRect {
+        let top = shownRange.lowerBound == 0 ? 0 : rowFrame(at: shownRange.lowerBound).minY
+        let bottom = shownRange.upperBound == model.rows.count ? docView.bounds.maxY : rowFrame(at: shownRange.upperBound).minY
+        return NSRect(x: 0, y: top, width: docView.bounds.width, height: max(0, bottom - top))
+    }
+
+    private func placeEditBox() {
+        guard let nodeId = edit?.nodeId, let index = model.index(of: nodeId), let node = document.nodes[nodeId] else { return }
+        let row = rowFrame(at: index)
+        let parts = OutlineRowLayout(node: node, row: model.rows[index], isRoot: nodeId == document.rootId, width: row.width)
+        let frame = parts.editBox.offsetBy(dx: row.minX, dy: row.minY)
+        if editBox.frame != frame { editBox.frame = frame }
+    }
+
+    // MARK: - Accessibility
+
+    fileprivate var allSpokenRows: [OutlineRowElement] {
+        if let known = spokenRows { return known }
+        let rows = model.rows.map { OutlineRowElement(nodeId: $0.id, owner: self, parent: docView) }
+        spokenRows = rows
+        return rows
+    }
+
+    fileprivate var accessibleChildren: [Any] {
+        var children: [Any] = allSpokenRows
+        if let nodeId = edit?.nodeId, let index = model.index(of: nodeId) {
+            children.insert(NSAccessibility.unignoredDescendant(of: editBox.textField) ?? editBox.textField, at: index + 1)
+        }
+        return children
+    }
+
+    fileprivate var selectedSpokenRow: OutlineRowElement? {
+        selectedNodeId.flatMap { model.index(of: $0) }.map { allSpokenRows[$0] }
+    }
+
+    fileprivate func spokenElement(at point: NSPoint) -> Any? {
+        if !editBox.isHidden, editBox.frame.contains(point) {
+            return NSAccessibility.unignoredDescendant(of: editBox.textField)
+        }
+        let index = Int(((point.y - contentInsets.top) / Self.rowDistance).rounded(.down))
+        guard model.rows.indices.contains(index), rowFrame(at: index).contains(point) else { return nil }
+        return allSpokenRows[index]
+    }
+
+    fileprivate func spokenLabel(of nodeId: String) -> String? {
+        guard let index = model.index(of: nodeId), let node = document.nodes[nodeId] else { return nil }
+        let row = model.rows[index]
+        return MindmapOperations.accessibleNodeLabel(of: node, progress: row.progress, hiddenCount: row.hiddenCount)
+    }
+
+    fileprivate func isSelected(_ nodeId: String) -> Bool { nodeId == selectedNodeId }
+
+    fileprivate func screenFrame(of nodeId: String) -> NSRect {
+        guard let window = window, let index = model.index(of: nodeId) else { return .zero }
+        return window.convertToScreen(docView.convert(rowFrame(at: index), to: nil))
+    }
+
+    fileprivate func spokenActions(for nodeId: String) -> [NSAccessibilityCustomAction] {
+        guard let node = document.nodes[nodeId] else { return [] }
+        let isRoot = nodeId == document.rootId
+        func action(_ name: String, _ run: @escaping (OutlineView) -> Void) -> NSAccessibilityCustomAction {
+            NSAccessibilityCustomAction(name: name) { [weak self] in
+                guard let self = self, self.model.index(of: nodeId) != nil else { return false }
+                run(self)
+                return true
+            }
+        }
+        var actions = [action("Kind anlegen") { $0.addChild(to: nodeId) }]
+        if !isRoot { actions.append(action("Knoten löschen") { $0.deleteRow(nodeId) }) }
+        if OutlineRowLayout.canCollapse(node, isRoot: isRoot) {
+            actions.append(action(node.collapsed ? "Ausklappen" : "Einklappen") { $0.toggleCollapse(nodeId) })
+        }
+        return actions
     }
 }
 
+/// The long view inside the scroll view. Speaks for the rows, because most of them have no view.
+private final class OutlineDocumentView: NSView {
+    weak var owner: OutlineView?
+
+    override var isFlipped: Bool { true }
+
+    override func prepareContent(in rect: NSRect) {
+        // Further ahead there are no rows yet
+        super.prepareContent(in: owner.map { rect.intersection($0.preparedArea.union(visibleRect)) } ?? rect)
+    }
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .list }
+    override func accessibilityLabel() -> String? { "Gliederung" }
+    override func accessibilityChildren() -> [Any]? { owner?.accessibleChildren }
+    override func accessibilitySelectedChildren() -> [Any]? { owner?.selectedSpokenRow.map { [$0] } ?? [] }
+
+    override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+        guard let window = window else { return self }
+        return owner?.spokenElement(at: convert(window.convertPoint(fromScreen: point), from: nil)) ?? self
+    }
+}
+
+/// One row for VoiceOver. Asks the outline for everything, so it is right even after the node has changed.
+private final class OutlineRowElement: NSAccessibilityElement {
+    let nodeId: String
+    private weak var owner: OutlineView?
+
+    init(nodeId: String, owner: OutlineView, parent: NSView) {
+        self.nodeId = nodeId
+        self.owner = owner
+        super.init()
+        setAccessibilityRole(.button)
+        setAccessibilityParent(parent)
+    }
+
+    override func accessibilityLabel() -> String? { owner?.spokenLabel(of: nodeId) }
+    override func isAccessibilitySelected() -> Bool { owner?.isSelected(nodeId) == true }
+    override func accessibilityFrame() -> NSRect { owner?.screenFrame(of: nodeId) ?? .zero }
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? { owner?.spokenActions(for: nodeId) }
+
+    override func setAccessibilityFocused(_ accessibilityFocused: Bool) {
+        if accessibilityFocused { owner?.scrollToRow(nodeId: nodeId) }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard let owner = owner else { return false }
+        owner.scrollToRow(nodeId: nodeId)
+        owner.selectRow(nodeId)
+        return true
+    }
+}
+
+/// Where the parts of a row are. The text box for editing needs this for rows without a view as well.
+private struct OutlineRowLayout: Equatable {
+    var collapseButton = NSRect.zero
+    var dot = NSRect.zero
+    var checkbox = NSRect.zero
+    var title = NSRect.zero
+    var editBox = NSRect.zero
+    var badge = NSRect.zero
+    var addButton = NSRect.zero
+    var deleteButton = NSRect.zero
+
+    init() {}
+
+    init(node: MindmapNode, row: OutlineModel.Row, isRoot: Bool, width w: CGFloat) {
+        let h = OutlineView.rowHeight
+        var x: CGFloat = 10 + CGFloat(min(row.depth, 8)) * 22
+        func centered(_ x: CGFloat, _ width: CGFloat, _ height: CGFloat) -> NSRect {
+            NSRect(x: x, y: floor((h - height) / 2), width: width, height: height)
+        }
+
+        collapseButton = centered(x, 20, 20)
+        x += 22
+        dot = centered(x, 8, 8)
+        x += 16
+        if node.task != nil {
+            checkbox = centered(x, 18, 18)
+            x += 24
+        }
+
+        // Reserve fixed space on the right for hover buttons so the badge never shifts on hover (AR-10)
+        let buttonsWidth: CGFloat = isRoot ? 34 : 62
+        let badgeWidth: CGFloat = Self.badgeText(for: node, row: row).isEmpty ? 0 : 120
+        deleteButton = centered(w - 30, 24, 24)
+        addButton = centered(w - (isRoot ? 30 : 58), 24, 24)
+        badge = centered(w - buttonsWidth - badgeWidth - 10, badgeWidth, 15)
+
+        let textWidth = max(40, w - x - buttonsWidth - badgeWidth - 18)
+        title = centered(x, textWidth, 19)
+        editBox = centered(x - 4, textWidth + 8, 28)
+    }
+
+    static func badgeText(for node: MindmapNode, row: OutlineModel.Row) -> String {
+        var parts: [String] = []
+        if row.progress.total > 0 { parts.append(row.progress.label) }
+        if row.hiddenCount > 0 { parts.append("+\(row.hiddenCount)") }
+        if !node.attachments.isEmpty {
+            let n = node.attachments.count
+            parts.append(n == 1 ? "1 Anhang" : "\(n) Anhänge")
+        }
+        if !node.paperlessLinks.isEmpty { parts.append("\(node.paperlessLinks.count) Dok.") }
+        return parts.joined(separator: " · ")
+    }
+
+    static func canCollapse(_ node: MindmapNode, isRoot: Bool) -> Bool {
+        !((isRoot && !node.collapsed) || node.childIds.isEmpty)
+    }
+}
+
+/// Shows one node at a time. `show` has to set everything a node can change, because the view is used again.
 private final class OutlineRowView: NSView {
-    private let node: MindmapNode
-    private let depth: Int
-    private let isRoot: Bool
-    private let isSelected: Bool
-    private let branchColor: RGBAColor
-    private let progress: TaskProgress
-    private let hiddenCount: Int
+    private struct Content: Equatable {
+        let node: MindmapNode
+        let row: OutlineModel.Row
+        let isRoot: Bool
+        var isSelected: Bool
+    }
 
-    private let onSelect: () -> Void
-    private let onBeginEdit: () -> Void
-    private let onCommitText: (String, OutlineView.EditFollowUp) -> Void
-    private let onToggleDone: () -> Void
-    private let onToggleCollapse: () -> Void
-    private let onAddChild: () -> Void
-    private let onDelete: () -> Void
+    private weak var owner: OutlineView?
+    private var content: Content?
+    private var parts = OutlineRowLayout()
 
-    private let collapseBtn: CustomButton
+    private let collapseButton = CustomButton(
+        icon: .collapse, iconSize: 11, tooltip: "Ein-/Ausklappen", style: .glassSubtle, cornerRadius: 7
+    )
     private let dotView = NSView()
     private let checkboxView = OutlineCheckboxView()
     private let titleLabel = NSTextField(labelWithString: "")
-    private let editBox = PaddedTextFieldBox(placeholder: "Neuer Knoten", showSearchIcon: false, isOnGlass: false)
     private let badgeLabel = NSTextField(labelWithString: "")
-    private let addChildBtn: CustomButton
-    private let deleteBtn: CustomButton
+    /// Only made for rows that were below the pointer.
+    private var hoverButtons: (add: CustomButton, delete: CustomButton)?
 
-    private(set) var isEditing = false
-    var nodeId: String { node.id }
     private var isHovered = false
     private var trackingArea: NSTrackingArea?
+    /// The node below the pointer when the mouse button went down. The row can get another one before it goes up.
+    private var pressedNodeId: String?
 
-    init(
-        node: MindmapNode,
-        depth: Int,
-        isRoot: Bool,
-        isSelected: Bool,
-        branchColor: RGBAColor,
-        progress: TaskProgress,
-        hiddenCount: Int,
-        accessibleLabel: String,
-        onSelect: @escaping () -> Void,
-        onBeginEdit: @escaping () -> Void,
-        onCommitText: @escaping (String, OutlineView.EditFollowUp) -> Void,
-        onToggleDone: @escaping () -> Void,
-        onToggleCollapse: @escaping () -> Void,
-        onAddChild: @escaping () -> Void,
-        onDelete: @escaping () -> Void
-    ) {
-        self.node = node
-        self.depth = depth
-        self.isRoot = isRoot
-        self.isSelected = isSelected
-        self.branchColor = branchColor
-        self.progress = progress
-        self.hiddenCount = hiddenCount
-        self.onSelect = onSelect
-        self.onBeginEdit = onBeginEdit
-        self.onCommitText = onCommitText
-        self.onToggleDone = onToggleDone
-        self.onToggleCollapse = onToggleCollapse
-        self.onAddChild = onAddChild
-        self.onDelete = onDelete
+    /// The text box of the outline lies over the title meanwhile.
+    var isEditing = false {
+        didSet { titleLabel.isHidden = isEditing }
+    }
 
-        collapseBtn = CustomButton(icon: node.collapsed ? .expand : .collapse, iconSize: 11, tooltip: "Ein-/Ausklappen", style: .glassSubtle, cornerRadius: 7)
-        addChildBtn = CustomButton(icon: .plus, iconSize: 12, tooltip: "Kind anlegen", style: .glassSubtle, cornerRadius: 8)
-        deleteBtn = CustomButton(icon: .trash, iconSize: 12, tooltip: "Knoten löschen", style: .glassSubtle, cornerRadius: 8)
+    init(owner: OutlineView) {
+        self.owner = owner
         super.init(frame: .zero)
 
         wantsLayer = true
@@ -501,87 +730,66 @@ private final class OutlineRowView: NSView {
         layer?.cornerCurve = .continuous
         layer?.borderWidth = 1
 
-        collapseBtn.isHidden = (isRoot && !node.collapsed) || node.childIds.isEmpty
-        collapseBtn.onClick = onToggleCollapse
-
+        collapseButton.onClick = { [weak self] in self?.withNode { $0.toggleCollapse($1) } }
         dotView.wantsLayer = true
         dotView.layer?.cornerRadius = 4
-
-        checkboxView.isHidden = (node.task == nil)
-        checkboxView.isChecked = (node.task?.checked == true)
-        checkboxView.onToggle = onToggleDone
-
-        let display = node.text.isEmpty ? "Neuer Knoten" : MathSupport.displayText(for: node.text)
-        titleLabel.stringValue = display
-        titleLabel.font = NSFont.systemFont(
-            ofSize: isRoot ? 15.5 : (depth == 1 ? 14 : 13.5),
-            weight: isRoot ? .bold : (depth == 1 ? .semibold : .regular)
-        )
+        checkboxView.onToggle = { [weak self] in
+            guard let self = self, self.pressedNodeId == self.content?.node.id else { return }
+            self.withNode { $0.toggleTask($1) }
+        }
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.isSelectable = false
-
-        setAccessibilityElement(true)
-        setAccessibilityRole(.button)
-        setAccessibilityLabel(accessibleLabel)
-        setAccessibilitySelected(isSelected)
-
-        editBox.stringValue = node.text
-        editBox.isHidden = true
-        editBox.onReturn = { [weak self] in self?.finishEditing(commit: true, endsFieldEditing: true, followUp: .addSibling) }
-        editBox.onEscape = { [weak self] in self?.finishEditing(commit: true, endsFieldEditing: true, followUp: .none) }
-        editBox.onTab = { [weak self] isShift in
-            self?.finishEditing(commit: true, endsFieldEditing: true, followUp: isShift ? .outdent : .indent)
-        }
-        editBox.onCommit = { [weak self] _ in self?.finishEditing(commit: true, endsFieldEditing: false, followUp: .none) }
-
-        var badgeParts: [String] = []
-        if progress.total > 0 { badgeParts.append(progress.label) }
-        if hiddenCount > 0 { badgeParts.append("+\(hiddenCount)") }
-        if !node.attachments.isEmpty {
-            let n = node.attachments.count
-            badgeParts.append(n == 1 ? "1 Anhang" : "\(n) Anhänge")
-        }
-        if !node.paperlessLinks.isEmpty { badgeParts.append("\(node.paperlessLinks.count) Dok.") }
-        badgeLabel.stringValue = badgeParts.joined(separator: " · ")
         badgeLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
         badgeLabel.alignment = .right
         badgeLabel.isSelectable = false
 
-        addChildBtn.isHidden = true
-        addChildBtn.onClick = onAddChild
-
-        deleteBtn.isHidden = true
-        deleteBtn.onClick = onDelete
-
-        for v in [collapseBtn, dotView, checkboxView, titleLabel, editBox, badgeLabel, addChildBtn, deleteBtn] {
-            addSubview(v)
-        }
-        applyColors()
+        for view in [collapseButton, dotView, checkboxView, titleLabel, badgeLabel] { addSubview(view) }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
 
     override var isFlipped: Bool { true }
 
-    override func accessibilityPerformPress() -> Bool {
-        onSelect()
-        return true
+    private func withNode(_ action: (OutlineView, String) -> Void) {
+        if let owner = owner, let nodeId = content?.node.id { action(owner, nodeId) }
     }
 
-    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
-        var actions: [NSAccessibilityCustomAction] = [
-            NSAccessibilityCustomAction(name: "Kind anlegen") { [weak self] in
-                self?.onAddChild()
-                return true
-            }
-        ]
-        if !isRoot {
-            actions.append(NSAccessibilityCustomAction(name: "Knoten löschen") { [weak self] in
-                self?.onDelete()
-                return true
-            })
-        }
-        return actions
+    func show(_ node: MindmapNode, row: OutlineModel.Row, isRoot: Bool, isSelected: Bool, isEditing: Bool) {
+        if isEditing != self.isEditing { self.isEditing = isEditing }
+        let new = Content(node: node, row: row, isRoot: isRoot, isSelected: isSelected)
+        guard new != content else { return }
+        content = new
+
+        collapseButton.isHidden = !OutlineRowLayout.canCollapse(node, isRoot: isRoot)
+        collapseButton.setIcon(node.collapsed ? .expand : .collapse)
+        checkboxView.isHidden = node.task == nil
+        checkboxView.isChecked = node.task?.checked == true
+
+        let title = node.text.isEmpty ? "Neuer Knoten" : MathSupport.displayText(for: node.text)
+        if titleLabel.stringValue != title { titleLabel.stringValue = title }
+        let font = Self.titleFonts[min(row.depth, 2)]
+        if titleLabel.font != font { titleLabel.font = font }
+        let badge = OutlineRowLayout.badgeText(for: node, row: row)
+        if badgeLabel.stringValue != badge { badgeLabel.stringValue = badge }
+
+        updateHoverButtons()
+        applyColors()
+        needsLayout = true
+    }
+
+    private static let titleFonts = [
+        NSFont.systemFont(ofSize: 15.5, weight: .bold),
+        NSFont.systemFont(ofSize: 14, weight: .semibold),
+        NSFont.systemFont(ofSize: 13.5, weight: .regular)
+    ]
+
+    /// Hiding also takes the look below the pointer away from the buttons, see `CustomButton.viewDidHide`.
+    func prepareForReuse() {
+        setHovered(false)
+        pressedNodeId = nil
+        isEditing = false
+        isHidden = true
+        content = nil
     }
 
     override func setFrameSize(_ newSize: NSSize) {
@@ -591,34 +799,21 @@ private final class OutlineRowView: NSView {
 
     override func layout() {
         super.layout()
-        let w = bounds.width
-        let h = bounds.height
-        let indent = CGFloat(min(depth, 8)) * 22
-        var x: CGFloat = 10 + indent
-
-        collapseBtn.frame = NSRect(x: x, y: floor((h - 20) / 2), width: 20, height: 20)
-        x += 22
-
-        dotView.frame = NSRect(x: x, y: floor((h - 8) / 2), width: 8, height: 8)
-        x += 16
-
-        if !checkboxView.isHidden {
-            checkboxView.frame = NSRect(x: x, y: floor((h - 18) / 2), width: 18, height: 18)
-            x += 24
+        guard let content = content else { return }
+        let new = OutlineRowLayout(node: content.node, row: content.row, isRoot: content.isRoot, width: bounds.width)
+        if new != parts {
+            parts = new
+            collapseButton.frame = parts.collapseButton
+            dotView.frame = parts.dot
+            checkboxView.frame = parts.checkbox
+            titleLabel.frame = parts.title
+            badgeLabel.frame = parts.badge
         }
-
-        // Reserve fixed space on the right for hover buttons so badgeLabel never shifts on hover (AR-10)
-        let rightControlsW: CGFloat = isRoot ? 34 : 62
-        let badgeW: CGFloat = badgeLabel.stringValue.isEmpty ? 0 : 120
-
-        deleteBtn.frame = NSRect(x: w - 30, y: floor((h - 24) / 2), width: 24, height: 24)
-        addChildBtn.frame = NSRect(x: w - (isRoot ? 30 : 58), y: floor((h - 24) / 2), width: 24, height: 24)
-        badgeLabel.frame = NSRect(x: w - rightControlsW - badgeW - 10, y: floor((h - 15) / 2), width: badgeW, height: 15)
-
-        let textW = max(40, w - x - rightControlsW - badgeW - 18)
-        titleLabel.frame = NSRect(x: x, y: floor((h - 19) / 2), width: textW, height: 19)
-        editBox.frame = NSRect(x: x - 4, y: floor((h - 28) / 2), width: textW + 8, height: 28)
+        hoverButtons?.add.frame = parts.addButton
+        hoverButtons?.delete.frame = parts.deleteButton
     }
+
+    // MARK: - Pointer
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -633,69 +828,65 @@ private final class OutlineRowView: NSView {
     }
 
     private var isPointerInside: Bool {
-        guard let window = window, window.isKeyWindow else { return false }
+        guard !isHidden, let window = window, window.isKeyWindow else { return false }
         let pointer = convert(window.mouseLocationOutsideOfEventStream, from: nil)
         return bounds.contains(pointer) && visibleRect.contains(pointer)
     }
 
-    override func mouseEntered(with event: NSEvent) { setHovered(true) }
+    func updateHover() { setHovered(isPointerInside) }
+
+    override func mouseEntered(with event: NSEvent) { setHovered(!isHidden) }
     override func mouseExited(with event: NSEvent) { setHovered(false) }
 
     private func setHovered(_ hovered: Bool) {
         guard hovered != isHovered else { return }
         isHovered = hovered
-        addChildBtn.isHidden = !hovered
-        deleteBtn.isHidden = !hovered || isRoot
+        updateHoverButtons()
         applyColors()
-        needsLayout = true
+    }
+
+    private func updateHoverButtons() {
+        if isHovered && hoverButtons == nil {
+            let add = CustomButton(icon: .plus, iconSize: 12, tooltip: "Kind anlegen", style: .glassSubtle, cornerRadius: 8)
+            add.onClick = { [weak self] in self?.withNode { $0.addChild(to: $1) } }
+            let delete = CustomButton(icon: .trash, iconSize: 12, tooltip: "Knoten löschen", style: .glassSubtle, cornerRadius: 8)
+            delete.onClick = { [weak self] in self?.withNode { $0.deleteRow($1) } }
+            addSubview(add)
+            addSubview(delete)
+            hoverButtons = (add, delete)
+            needsLayout = true
+        }
+        hoverButtons?.add.isHidden = !isHovered
+        hoverButtons?.delete.isHidden = !isHovered || content?.isRoot == true
+    }
+
+    /// The texts are only for looking at; a click on them belongs to the row.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        return hit === titleLabel || hit === badgeLabel ? self : hit
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        pressedNodeId = content?.node.id
+        super.mouseDown(with: event)
     }
 
     override func mouseUp(with event: NSEvent) {
+        defer { pressedNodeId = nil }
+        guard let nodeId = content?.node.id, nodeId == pressedNodeId, !isEditing else { return }
         let pt = convert(event.locationInWindow, from: nil)
-        if !collapseBtn.isHidden && collapseBtn.frame.contains(pt) { return }
+        if !collapseButton.isHidden && collapseButton.frame.contains(pt) { return }
         if !checkboxView.isHidden && checkboxView.frame.contains(pt) { return }
-        if !addChildBtn.isHidden && addChildBtn.frame.contains(pt) { return }
-        if !deleteBtn.isHidden && deleteBtn.frame.contains(pt) { return }
-        if isEditing { return }
+        if isHovered, parts.addButton.contains(pt) || (content?.isRoot == false && parts.deleteButton.contains(pt)) { return }
 
         if event.clickCount == 2 {
-            onBeginEdit()
+            owner?.beginEditing(nodeId: nodeId)
         } else {
-            onSelect()
+            owner?.selectRow(nodeId)
         }
     }
 
-    func beginEditing(replaceWithEvent initialEvent: NSEvent? = nil) {
-        guard !isEditing else { return }
-        isEditing = true
-        titleLabel.isHidden = true
-        editBox.stringValue = initialEvent != nil ? "" : node.text
-        editBox.isHidden = false
-        window?.makeFirstResponder(editBox.textField)
-        if let evt = initialEvent, let editor = editBox.textField.currentEditor() as? NSTextView {
-            editor.keyDown(with: evt)
-        }
-    }
-
-    /// `endsFieldEditing` is false when the text field itself just reported the end of its edit.
-    func finishEditing(commit: Bool, endsFieldEditing: Bool, followUp: OutlineView.EditFollowUp = .none) {
-        guard isEditing else { return }
-        isEditing = false
-        let updated = editBox.stringValue
-        if endsFieldEditing { window?.makeFirstResponder(nil) }
-        editBox.isHidden = true
-        titleLabel.isHidden = false
-        if commit {
-            onCommitText(updated, followUp)
-        }
-    }
-
-    /// The row is about to disappear because the document changed underneath it.
-    func discardEditing() {
-        guard isEditing else { return }
-        isEditing = false
-        editBox.cancelEditing()
-    }
+    // MARK: - Colors
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
@@ -703,12 +894,16 @@ private final class OutlineRowView: NSView {
     }
 
     private func applyColors() {
+        guard let content = content else { return }
         let palette = MindmapTheme.palette(for: effectiveAppearance)
-        dotView.layer?.backgroundColor = (isRoot ? palette.nodeRootBg : branchColor).cgColor
-        titleLabel.textColor = (node.text.isEmpty ? palette.textTertiary : (node.task?.checked == true ? palette.nodeTextDone : palette.text)).nsColor
+        let branch = MindmapTheme.branchTokens(for: content.row.color ?? .slate, appearance: effectiveAppearance).line
+        dotView.layer?.backgroundColor = (content.isRoot ? palette.nodeRootBg : branch).cgColor
+        titleLabel.textColor = (content.node.text.isEmpty
+            ? palette.textTertiary
+            : (content.node.task?.checked == true ? palette.nodeTextDone : palette.text)).nsColor
         badgeLabel.textColor = palette.textSecondary.nsColor
 
-        if isSelected {
+        if content.isSelected {
             layer?.backgroundColor = palette.nodeSelectedBg.cgColor
             layer?.borderColor = palette.nodeSelectedRing.cgColor
         } else if isHovered {
@@ -725,14 +920,14 @@ private final class OutlineRowView: NSView {
 extension OutlineRowView {
     var check: OutlineSelfCheck.Row {
         OutlineSelfCheck.Row(
-            id: node.id, title: titleLabel.stringValue, fontSize: titleLabel.font?.pointSize ?? 0, badge: badgeLabel.stringValue,
-            isCheckboxShown: !checkboxView.isHidden, isChecked: checkboxView.isChecked, isCollapseShown: !collapseBtn.isHidden,
-            isExpandIcon: node.collapsed, indent: collapseBtn.frame.minX, dot: dotView.layer?.backgroundColor,
+            id: content?.node.id ?? "", title: titleLabel.stringValue, fontSize: titleLabel.font?.pointSize ?? 0,
+            badge: badgeLabel.stringValue, isCheckboxShown: !checkboxView.isHidden, isChecked: checkboxView.isChecked,
+            isCollapseShown: !collapseButton.isHidden, isExpandIcon: collapseButton.shownIcon == .expand,
+            indent: collapseButton.frame.minX, dot: dotView.layer?.backgroundColor,
             background: layer?.backgroundColor, isHovered: isHovered
         )
     }
     func checkHover(_ isHovered: Bool) { setHovered(isHovered) }
-    func checkClick() { onSelect() }
 }
 #endif
 
@@ -777,17 +972,24 @@ private final class OutlineCheckboxView: NSView {
 #if DEBUG
 /// For `OutlineSelfCheck`.
 extension OutlineView {
-    static func checkRowY(_ index: Int) -> CGFloat { 64 + CGFloat(index) * 44 }
+    static var checkIsTracing = false
+    static func checkRowY(_ index: Int) -> CGFloat { 64 + CGFloat(index) * rowDistance }
     var checkScrollView: NSScrollView { scrollView }
     var checkInsets: NSEdgeInsets { contentInsets }
-    var checkViewCount: Int { rowViews.count }
-    var checkRows: [OutlineSelfCheck.Row] { rowViews.map { $0.check } }
-    func checkRowFrame(_ id: String) -> NSRect? { rowViews.first { $0.nodeId == id }?.frame }
-    func checkHover(_ id: String?) { for row in rowViews { row.checkHover(row.nodeId == id) } }
-    func checkClick(_ id: String) { rowViews.first { $0.nodeId == id }?.checkClick() }
-    func checkPress(_ id: String) { _ = rowViews.first { $0.nodeId == id }?.accessibilityPerformPress() }
+    var checkViewCount: Int { rowViews.count + freeRows.count }
+    var checkRows: [OutlineSelfCheck.Row] { rowViews.values.map { $0.check } }
+    func checkRowFrame(_ id: String) -> NSRect? { rowViews[id]?.frame }
+    func checkHover(_ id: String?) { for (nodeId, row) in rowViews { row.checkHover(nodeId == id) } }
+    func checkClick(_ id: String) { selectRow(id) }
+    func checkPress(_ id: String) { _ = allSpokenRows.first { $0.nodeId == id }?.accessibilityPerformPress() }
+    /// The row VoiceOver finds in the middle of a row on the screen.
+    func checkSpokenId(at id: String) -> String? {
+        let frame = screenFrame(of: id)
+        return (docView.accessibilityHitTest(NSPoint(x: frame.midX, y: frame.midY)) as? OutlineRowElement)?.nodeId
+    }
     var checkSpokenRows: [OutlineSelfCheck.SpokenRow] {
-        rowViews.map { OutlineSelfCheck.SpokenRow(label: $0.accessibilityLabel() ?? "", isSelected: $0.isAccessibilitySelected()) }
+        (docView.accessibilityChildren() ?? []).compactMap { $0 as? OutlineRowElement }
+            .map { OutlineSelfCheck.SpokenRow(label: $0.accessibilityLabel() ?? "", isSelected: $0.isAccessibilitySelected()) }
     }
 }
 #endif

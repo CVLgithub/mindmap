@@ -44,6 +44,7 @@ final class OutlineSelfCheck {
         guard let check = OutlineSelfCheck(directory: directory) else { return false }
         defer { check.controller.benchmarkTeardown() }
         check.run(nodeCount: 30, randomSteps: 150)
+        check.run(nodeCount: 1000, randomSteps: 60)
         fputs("[outline-check] \(check.steps) steps, \(check.failures) failures\n", stderr)
         return check.failures == 0
     }
@@ -151,7 +152,9 @@ final class OutlineSelfCheck {
         select(first)
         key(49)
         expect(isEditing, "space did not start editing")
+        OutlineView.checkIsTracing = nodeIsSmall
         type("Größe à la carte")
+        OutlineView.checkIsTracing = false
         step("typed")
         command(#selector(NSResponder.insertNewline(_:)))
         step("enter", picture: false)
@@ -244,6 +247,10 @@ final class OutlineSelfCheck {
         }
         let spoken = outline.checkSpokenRows
         expect(spoken == expected, "VoiceOver gets \(spoken.count) rows instead of \(expected.count), or the wrong ones")
+        let shown = outline.checkScrollView.documentVisibleRect
+        for (index, id) in visibleOrder.enumerated() where shown.contains(NSPoint(x: shown.midX, y: OutlineView.checkRowY(index) + 20)) {
+            expect(outline.checkSpokenId(at: id) == id, "VoiceOver finds another row below the pointer")
+        }
         guard let last = visibleOrder.last else { return }
         outline.checkPress(last)
         step("pressed with VoiceOver")
@@ -310,6 +317,7 @@ final class OutlineSelfCheck {
         return editor
     }
     private var isEditing: Bool { editor != nil }
+    private var nodeIsSmall: Bool { state.currentDocument.nodes.count < 100 }
 
     private func key(_ code: UInt16, _ characters: String = "\u{F700}", _ flags: NSEvent.ModifierFlags = []) {
         guard let event = NSEvent.keyEvent(
@@ -364,6 +372,7 @@ final class OutlineSelfCheck {
         let doc = state.currentDocument
         let shown = outline.checkScrollView.documentVisibleRect
         let palette = MindmapTheme.palette(for: outline.effectiveAppearance)
+        if outline.checkViewCount > 45 { fail("\(outline.checkViewCount) row views") }
         var rows: [String: Row] = [:]
         for row in outline.checkRows {
             if rows[row.id] != nil { fail("two rows for one node") }

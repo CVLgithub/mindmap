@@ -149,7 +149,7 @@ final class ImageSelfCheck {
     }
 
     private var sketch: Data {
-        let line = SketchStroke(id: "s", colorHex: "#ff0000", width: 40, points: [CGPoint(x: 100, y: 100), CGPoint(x: 700, y: 420)])
+        let line = SketchStroke(id: "s", colorHex: "#ff0000", width: 40, points: [CGPoint(x: 120, y: 78), CGPoint(x: 680, y: 442)])
         return Data(SketchSVGCodec.encodeSVG(strokes: [line]).utf8)
     }
 
