@@ -630,22 +630,23 @@ struct CanvasPainter {
         let tile = caches.dotTile(
             step: step, zoom: zoom, scale: hypot(transform.a, transform.b), theme: theme, colorSpace: ctx.colorSpace
         )
-        guard let image = tile.image else { return }
 
         ctx.saveGState()
         ctx.clip(to: dirtyRect)
         ctx.setAlpha(zoom >= 0.5 ? 1.0 : max(0, (zoom - 0.35) / 0.15))
         ctx.interpolationQuality = .none
-        func positions(from low: CGFloat, to high: CGFloat, origin: CGFloat) -> ClosedRange<Int> {
-            let first = Int(floor((low - origin - tile.margin) / tile.period))
-            return first...max(first, Int(floor((high - origin + tile.margin) / tile.period)))
+        func positions(from low: CGFloat, to high: CGFloat, origin: CGFloat, period: CGFloat) -> ClosedRange<Int> {
+            let first = Int(floor((low - origin - tile.margin) / period))
+            return first...max(first, Int(floor((high - origin + tile.margin) / period)))
         }
-        for row in positions(from: dirtyRect.minY, to: dirtyRect.maxY, origin: origin.y) {
-            for column in positions(from: dirtyRect.minX, to: dirtyRect.maxX, origin: origin.x) {
-                // On whole pixels, so that the image is copied and not resampled
-                let x = ((origin.x + CGFloat(column) * tile.period - tile.margin) * tile.scale).rounded() / tile.scale
-                let y = ((origin.y + CGFloat(row) * tile.period - tile.margin) * tile.scale).rounded() / tile.scale
-                ctx.draw(image, in: CGRect(x: x, y: y, width: tile.size, height: tile.size))
+        // On whole pixels, so that the images are copied and not resampled
+        func aligned(_ value: CGFloat) -> CGFloat { (value * tile.scale).rounded() / tile.scale }
+        for row in positions(from: dirtyRect.minY, to: dirtyRect.maxY, origin: origin.y, period: step) {
+            guard let image = tile.image(row: row) else { continue }
+            let y = aligned(origin.y + CGFloat(row) * step - tile.margin)
+            for column in positions(from: dirtyRect.minX, to: dirtyRect.maxX, origin: origin.x, period: tile.period) {
+                let x = aligned(origin.x + CGFloat(column) * tile.period - tile.margin)
+                ctx.draw(image, in: CGRect(origin: CGPoint(x: x, y: y), size: tile.size))
             }
         }
         ctx.restoreGState()

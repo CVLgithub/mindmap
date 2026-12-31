@@ -321,16 +321,20 @@ final class ShadowImage {
     }
 }
 
-/// 10 × 10 dots of the grid. Every fifth one is larger, so the image repeats without a visible seam.
+/// Rows of 20 dots. Images of rows instead of whole areas, because nearly everything between the dots is empty
+/// and blending it over a large window takes longer than drawing all nodes.
 final class DotTile {
+    private static let columns = 20
+
     let step: CGFloat
     let scale: CGFloat
-    /// Space around the outer dots.
+    /// Space around the dots, a whole number of pixels.
     let margin: CGFloat
     let period: CGFloat
-    /// Side of the whole image in points.
-    let size: CGFloat
-    private(set) var image: CGImage?
+    let size: CGSize
+    private let row: CGImage?
+    /// Every fifth row, in which every fifth dot is larger.
+    private let majorRow: CGImage?
     private let isDark: Bool
     private let colorSpace: CGColorSpace?
 
@@ -339,33 +343,37 @@ final class DotTile {
         self.scale = scale
         self.isDark = theme.isDark
         self.colorSpace = colorSpace
+        let scale = max(0.01, scale)
         let radius = max(0.85, 0.90 * zoom)
-        let majorRadius = max(1.15, 1.25 * zoom)
-        let hasMajor = zoom >= 0.70
-        margin = ceil(majorRadius) + 1
-        period = step * 10
-        let pixels = max(1, ceil((step * 9 + margin * 2) * scale))
-        size = pixels / scale
+        let majorRadius = zoom >= 0.70 ? max(1.15, 1.25 * zoom) : radius
+        let margin = ceil(majorRadius * scale + 1) / scale
+        self.margin = margin
+        period = step * CGFloat(Self.columns)
+        let width = ceil((step * CGFloat(Self.columns - 1) + margin * 2) * scale)
+        let height = (margin * 2 * scale).rounded()
+        size = CGSize(width: width / scale, height: height / scale)
 
         // Same color space as the target, so that drawing the image is a plain copy
         let space = colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)
-        guard scale > 0, let target = space, let ctx = CGContext(
-            data: nil, width: Int(pixels), height: Int(pixels), bitsPerComponent: 8, bytesPerRow: 0, space: target,
-            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-        ) else { return }
-        ctx.scaleBy(x: scale, y: scale)
-        for row in 0..<10 {
-            for column in 0..<10 {
-                let isMajor = hasMajor && row % 5 == 0 && column % 5 == 0
+        func makeRow(hasMajorDots: Bool) -> CGImage? {
+            guard let target = space, let ctx = CGContext(
+                data: nil, width: Int(width), height: Int(height), bitsPerComponent: 8, bytesPerRow: 0, space: target,
+                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+            ) else { return nil }
+            ctx.scaleBy(x: scale, y: scale)
+            for column in 0..<Self.columns {
+                let isMajor = hasMajorDots && column % 5 == 0
                 let r = isMajor ? majorRadius : radius
                 ctx.setFillColor((isMajor ? theme.dotMajor : theme.dot).cg)
-                ctx.fillEllipse(in: CGRect(
-                    x: margin + CGFloat(column) * step - r, y: margin + CGFloat(row) * step - r, width: r * 2, height: r * 2
-                ))
+                ctx.fillEllipse(in: CGRect(x: margin + CGFloat(column) * step - r, y: margin - r, width: r * 2, height: r * 2))
             }
+            return ctx.makeImage()
         }
-        image = ctx.makeImage()
+        row = makeRow(hasMajorDots: false)
+        majorRow = zoom >= 0.70 ? makeRow(hasMajorDots: true) : row
     }
+
+    func image(row index: Int) -> CGImage? { index % 5 == 0 ? majorRow : row }
 
     func matches(step: CGFloat, scale: CGFloat, isDark: Bool, colorSpace: CGColorSpace?) -> Bool {
         self.step == step && self.scale == scale && self.isDark == isDark && self.colorSpace == colorSpace
