@@ -7,6 +7,9 @@ public final class EncodedMap {
 
     private let lock = NSLock()
     private var known: Data?
+    /// Its own lock: the main queue must not wait for the JSON of a large map.
+    private let fingerprintLock = NSLock()
+    private var knownFingerprint: String?
 
     /// `json` only if it is exactly this map.
     public init(_ document: MindmapDocument, json: Data? = nil) {
@@ -22,6 +25,16 @@ public final class EncodedMap {
         let data = try JSONEncoder().encode(document)
         known = data
         return data
+    }
+
+    /// See `MapFingerprint`. Calculated when it is needed for the first time.
+    public var fingerprint: String {
+        fingerprintLock.lock()
+        defer { fingerprintLock.unlock() }
+        if let known = knownFingerprint { return known }
+        let fingerprint = MapFingerprint.of(document)
+        knownFingerprint = fingerprint
+        return fingerprint
     }
 
     /// `{"map":{…},…}` with everything that `rest` has. The map itself is not encoded again for it.

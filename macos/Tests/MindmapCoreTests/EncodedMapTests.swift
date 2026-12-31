@@ -124,4 +124,14 @@ final class EncodedMapTests: XCTestCase {
         XCTAssertEqual(found.count, 1)
         XCTAssertEqual(try JSONDecoder().decode(MindmapDocument.self, from: map.json()), map.document)
     }
+
+    func testFingerprintIsTheOneOfTheDocument() {
+        var document = map()
+        for title in ["Eins", "Zwei"] {
+            document.title = title
+            let map = EncodedMap(document)
+            XCTAssertEqual(map.fingerprint, MapFingerprint.of(document))
+            XCTAssertEqual(map.fingerprint, MapFingerprint.of(document))
+        }
+    }
 }

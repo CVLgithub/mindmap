@@ -535,7 +535,7 @@ public final class MapSaver {
         entry.cancelSend?()
         entry.cancelSend = nil
         let version = entry.version
-        let fingerprint = MapFingerprint.of(map.document)
+        let fingerprint = map.fingerprint
         if !entry.sent.contains(fingerprint) {
             setSent(entry, Array((entry.sent + [fingerprint]).suffix(Self.maxSentFingerprints)))
         }
