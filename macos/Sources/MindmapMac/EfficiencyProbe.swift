@@ -139,6 +139,7 @@ final class EfficiencyProbe {
         case "outline": measureOutline()
         case "dialogs": measureDialogs()
         case "export-1000": measureExport()
+        case "export-parts": measureExportParts()
         case "edit-and-switch": measureEditingAndSwitching()
         case "photo-times", "photo-times-again": measurePhotoTimes()
         case "drag": measureDrag()
@@ -327,6 +328,8 @@ final class EfficiencyProbe {
             var alive = 0
             autoreleasepool { alive = sheets.allObjects.count }
             sample("round\(round)", ["dialogsOpened": Double(round * dialogs.count), "dialogsStillInMemory": Double(alive)])
+            // To see which objects there are more of
+            if usesTools, round != 5 { runTool("heap", ["-s"], "round\(round)") }
         }
     }
 
@@ -342,6 +345,50 @@ final class EfficiencyProbe {
             act { controller.exportPNG(of: state.currentDocument, to: file) }
             waitForFile(file, seconds: 180)
         }
+    }
+
+    /// Where the memory of an export goes: drawing the picture, and different ways to write it.
+    private func measureExportParts() {
+        openFirstMap("bench-map-1000")
+        sample("open")
+        let file = temporaryFile("png")
+        for (name, scale) in [("full", 2), ("small", 0.86)] as [(String, CGFloat)] {
+            var bitmap: NSBitmapImageRep?
+            measure("\(name)Drawn") {
+                act { bitmap = canvas.renderExportBitmap(of: state.currentDocument, scale: scale, images: [:]) }
+                notesOfStep = [
+                    "pixelsWide": Double(bitmap?.pixelsWide ?? 0), "pixelsHigh": Double(bitmap?.pixelsHigh ?? 0),
+                    "bitmapBytes": Double((bitmap?.bytesPerRow ?? 0) * (bitmap?.pixelsHigh ?? 0))
+                ]
+            }
+            guard let drawn = bitmap, let bytes = drawn.bitmapData else { return problem("there is no picture") }
+            func write(_ image: CGImage?) {
+                guard let image = image,
+                      let target = CGImageDestinationCreateWithURL(file as CFURL, "public.png" as CFString, 1, nil) else {
+                    return problem("the picture cannot be written")
+                }
+                CGImageDestinationAddImage(target, image, nil)
+                if !CGImageDestinationFinalize(target) { problem("the picture was not written") }
+            }
+            func withoutCopy(_ info: CGImageAlphaInfo) -> CGImage? {
+                guard let space = CGColorSpace(name: CGColorSpace.sRGB), let provider = CGDataProvider(
+                    dataInfo: nil, data: bytes, size: drawn.bytesPerRow * drawn.pixelsHigh, releaseData: { _, _, _ in }
+                ) else { return nil }
+                return CGImage(
+                    width: drawn.pixelsWide, height: drawn.pixelsHigh, bitsPerComponent: 8, bitsPerPixel: 32,
+                    bytesPerRow: drawn.bytesPerRow, space: space, bitmapInfo: CGBitmapInfo(rawValue: info.rawValue),
+                    provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
+                )
+            }
+            measure("\(name)Representation", ["exportedBytes": file]) {
+                act { try? drawn.representation(using: .png, properties: [:])?.write(to: file) }
+            }
+            measure("\(name)ImageOfBitmap", ["exportedBytes": file]) { act { write(drawn.cgImage) } }
+            measure("\(name)WithoutCopy", ["exportedBytes": file]) { act { write(withoutCopy(.premultipliedLast)) } }
+            measure("\(name)WithoutAlpha", ["exportedBytes": file]) { act { write(withoutCopy(.noneSkipLast)) } }
+            withExtendedLifetime(drawn) {}
+        }
+        sample("released")
     }
 
     /// Every map is changed once and saved before the next one opens. The first round is without changes.

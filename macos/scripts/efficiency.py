@@ -6,6 +6,8 @@ maps and photos, and a small server on 127.0.0.1 hands them out. Nothing else is
 
     efficiency.py --app dist/MindmapMac.app --zip dist/….zip --out folder --group memory|cpu|idle [--repeat 3] [--only 'note-*,edits']
 
+With --only, the tools vmmap, heap and leaks look only at the scenarios named with +tools, for example dialogs+tools.
+
 The measured app is a copy with another bundle id, so its settings do not mix with those of an installed app.
 """
 import argparse
@@ -42,6 +44,7 @@ MEMORY = [
     ("outline", ["bench-map-5000"], 180),
     ("dialogs", ["bench-map-5000"], 240),
     ("export-1000", ["bench-map-1000"], 180),
+    ("export-parts", ["bench-map-1000"], 600),
     ("edit-and-switch", ["bench-map-1000"] + MEDIUM, 240),
     ("photo-times", ["bench-map-100", "bench-photos"], 180),
     ("drag", ["bench-map-5000"], 180),
@@ -409,15 +412,22 @@ def main():
 
     groups = {"memory": MEMORY, "cpu": CPU, "idle": IDLE}
     patterns = [pattern.strip() for pattern in options.only.split(",") if pattern.strip()]
+    with_tools = [pattern[:-len("+tools")] for pattern in patterns if pattern.endswith("+tools")] if patterns else WITH_TOOLS
+    if not set(with_tools) <= set(WITH_TOOLS):
+        parser.error("the tools only look at " + ", ".join(WITH_TOOLS))
+    only_tools = bool(patterns) and len(with_tools) == len(patterns)
+    patterns = [pattern for pattern in patterns if not pattern.endswith("+tools")]
     for pattern in patterns:
         if not any(fnmatch.fnmatchcase(item[0], pattern) for group in groups.values() for item in group):
             parser.error(f"no scenario is called {pattern}")
     scenarios = [
-        item for item in groups[options.group] if not patterns or any(fnmatch.fnmatchcase(item[0], pattern) for pattern in patterns)
+        item for item in groups[options.group]
+        if not only_tools and (not patterns or any(fnmatch.fnmatchcase(item[0], pattern) for pattern in patterns))
     ]
+    tool_scenarios = [item for item in MEMORY if item[0] in with_tools] if options.group == "memory" else []
 
     out = options.out.resolve()
-    if not scenarios:
+    if not scenarios and not tool_scenarios:
         out.mkdir(parents=True, exist_ok=True)
         empty = {"schemaVersion": 1, "group": options.group, "gitSha": os.environ.get("GITHUB_SHA"), "summary": [], "reports": []}
         (out / f"efficiency-{options.group}.json").write_text(json.dumps(empty, indent=1) + "\n", encoding="utf-8")
@@ -454,10 +464,9 @@ def main():
             write()
     failed = [report for report in reports if report.get("problems")]
 
-    if options.group == "memory" and not patterns:
-        for scenario, map_ids, seconds in MEMORY:
-            if scenario in WITH_TOOLS:
-                run(binary, scenario, map_ids, seconds, files, raw, "tools", tools=True)
+    if tool_scenarios:
+        for scenario, map_ids, seconds in tool_scenarios:
+            run(binary, scenario, map_ids, seconds, files, raw, "tools", tools=True)
         for path in raw.glob("*.txt"):
             shutil.copy(path, out / path.name.replace(".json", ""))
     text = write()
