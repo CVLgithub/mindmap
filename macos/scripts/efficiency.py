@@ -172,7 +172,8 @@ class Server:
 
     def result(self, method, path, body):
         def answer(value, status=200):
-            return status, "application/json", json.dumps(value, ensure_ascii=False).encode()
+            # Without spaces, as the real server
+            return status, "application/json", json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
 
         parts = path.strip("/").split("/")
         if path == "/api/maps":
