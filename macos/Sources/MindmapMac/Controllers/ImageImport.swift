@@ -16,6 +16,7 @@ enum ImageImport {
     }
 
     static func read(_ url: URL) -> Prepared? {
+        assert(!Thread.isMainThread)
         return autoreleasepool {
             guard let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
             let name = url.lastPathComponent
@@ -50,6 +51,7 @@ enum ImageImport {
     }
 
     static func read(_ clipboard: Clipboard) -> Prepared? {
+        assert(!Thread.isMainThread)
         return autoreleasepool {
             let png: Data?
             switch clipboard {

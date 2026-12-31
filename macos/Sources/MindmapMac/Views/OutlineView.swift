@@ -721,6 +721,21 @@ private final class OutlineRowView: NSView {
     }
 }
 
+#if DEBUG
+extension OutlineRowView {
+    var check: OutlineSelfCheck.Row {
+        OutlineSelfCheck.Row(
+            id: node.id, title: titleLabel.stringValue, fontSize: titleLabel.font?.pointSize ?? 0, badge: badgeLabel.stringValue,
+            isCheckboxShown: !checkboxView.isHidden, isChecked: checkboxView.isChecked, isCollapseShown: !collapseBtn.isHidden,
+            isExpandIcon: node.collapsed, indent: collapseBtn.frame.minX, dot: dotView.layer?.backgroundColor,
+            background: layer?.backgroundColor, isHovered: isHovered
+        )
+    }
+    func checkHover(_ isHovered: Bool) { setHovered(isHovered) }
+    func checkClick() { onSelect() }
+}
+#endif
+
 private final class OutlineCheckboxView: NSView {
     var isChecked: Bool = false {
         didSet { needsDisplay = true }
@@ -758,3 +773,21 @@ private final class OutlineCheckboxView: NSView {
         if bounds.contains(pt) { onToggle?() }
     }
 }
+
+#if DEBUG
+/// For `OutlineSelfCheck`.
+extension OutlineView {
+    static func checkRowY(_ index: Int) -> CGFloat { 64 + CGFloat(index) * 44 }
+    var checkScrollView: NSScrollView { scrollView }
+    var checkInsets: NSEdgeInsets { contentInsets }
+    var checkViewCount: Int { rowViews.count }
+    var checkRows: [OutlineSelfCheck.Row] { rowViews.map { $0.check } }
+    func checkRowFrame(_ id: String) -> NSRect? { rowViews.first { $0.nodeId == id }?.frame }
+    func checkHover(_ id: String?) { for row in rowViews { row.checkHover(row.nodeId == id) } }
+    func checkClick(_ id: String) { rowViews.first { $0.nodeId == id }?.checkClick() }
+    func checkPress(_ id: String) { _ = rowViews.first { $0.nodeId == id }?.accessibilityPerformPress() }
+    var checkSpokenRows: [OutlineSelfCheck.SpokenRow] {
+        rowViews.map { OutlineSelfCheck.SpokenRow(label: $0.accessibilityLabel() ?? "", isSelected: $0.isAccessibilitySelected()) }
+    }
+}
+#endif

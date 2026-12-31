@@ -1,0 +1,388 @@
+#if DEBUG
+import AppKit
+import ImageIO
+import MindmapCore
+
+/// Takes generated images and maps through every way in and out of the app in the CI screenshot run: reading,
+/// converting, attaching, showing on the canvas, loading from a server that only exists here, importing and
+/// exporting. Only part of debug builds.
+final class ImageSelfCheck {
+    private let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("image-check-\(UUID().uuidString)", isDirectory: true)
+    private var checks = 0
+    private var failures = 0
+
+    static func run() -> Bool {
+        let check = ImageSelfCheck()
+        try? FileManager.default.createDirectory(at: check.folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: check.folder) }
+        check.checkReading()
+        check.checkServerImages()
+        check.checkAttaching()
+        check.checkFiles()
+        fputs("[image-check] \(check.checks) checks, \(check.failures) failures\n", stderr)
+        return check.failures == 0
+    }
+
+    // MARK: - Generated images
+
+    /// 80 x 40 upright: red, green, blue and, at the bottom right, nothing at all or white.
+    private func picture(isTransparent: Bool) -> CGImage {
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB), let ctx = CGContext(
+            data: nil, width: 80, height: 40, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { fatalError("no bitmap") }
+        let colors: [(CGFloat, CGFloat, CGFloat, CGFloat, CGRect)] = [
+            (1, 0, 0, 1, CGRect(x: 0, y: 20, width: 40, height: 20)), (0, 1, 0, 1, CGRect(x: 40, y: 20, width: 40, height: 20)),
+            (0, 0, 1, 1, CGRect(x: 0, y: 0, width: 40, height: 20)),
+            (1, 1, 1, isTransparent ? 0 : 1, CGRect(x: 40, y: 0, width: 40, height: 20))
+        ]
+        for (red, green, blue, alpha, rect) in colors {
+            ctx.setFillColor(CGColor(srgbRed: red, green: green, blue: blue, alpha: alpha))
+            ctx.fill(rect)
+        }
+        guard let image = ctx.makeImage() else { fatalError("no image") }
+        return image
+    }
+
+    private func encoded(_ image: CGImage, _ type: String, orientation: Int? = nil) -> Data? {
+        let data = NSMutableData()
+        guard let target = CGImageDestinationCreateWithData(data, type as CFString, 1, nil) else { return nil }
+        var info: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 1]
+        if let orientation = orientation {
+            info[kCGImagePropertyOrientation] = orientation
+            info[kCGImagePropertyGPSDictionary] = [kCGImagePropertyGPSLatitude: 1.5, kCGImagePropertyGPSLatitudeRef: "N"] as [CFString: Any]
+        }
+        CGImageDestinationAddImage(target, image, info as CFDictionary)
+        return CGImageDestinationFinalize(target) ? data as Data : nil
+    }
+
+    /// Colors in the middle of the four quarters, from the top left to the bottom right.
+    private func quarters(of image: NSImage) -> [String] {
+        let width = 80, height = 80
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+            isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ), let ctx = NSGraphicsContext(bitmapImageRep: rep) else { return [] }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = ctx
+        image.draw(in: NSRect(x: 0, y: 0, width: width, height: height), from: .zero, operation: .copy, fraction: 1)
+        ctx.flushGraphics()
+        NSGraphicsContext.restoreGraphicsState()
+        return [(20, 20), (60, 20), (20, 60), (60, 60)].map { x, y in
+            guard let color = rep.colorAt(x: x, y: y) else { return "?" }
+            if color.alphaComponent < 0.1 { return "clear" }
+            let parts = [color.redComponent, color.greenComponent, color.blueComponent].map { $0 > 0.5 }
+            switch parts {
+            case [true, false, false]: return "red"
+            case [false, true, false]: return "green"
+            case [false, false, true]: return "blue"
+            case [true, true, true]: return "white"
+            default: return "\(color)"
+            }
+        }
+    }
+
+    // MARK: - Checks
+
+    private let upright = ["red", "green", "blue", "white"]
+    /// Orientation 6 means: turn right to see it upright.
+    private let turned = ["blue", "red", "white", "green"]
+
+    private func inBackground<T>(_ work: @escaping () -> T) -> T? {
+        var result: T?
+        ImageImport.queue.async {
+            let value = work()
+            DispatchQueue.main.async { result = value }
+        }
+        wait { result != nil }
+        return result
+    }
+
+    private func checkReading() {
+        let opaque = picture(isTransparent: false), transparent = picture(isTransparent: true)
+
+        func read(_ name: String, _ data: Data?) -> ImageImport.Prepared? {
+            let url = folder.appendingPathComponent(name)
+            try? data?.write(to: url)
+            return inBackground { ImageImport.read(url) } ?? nil
+        }
+        func expect(_ image: ImageImport.Prepared?, _ what: String, name: String, type: String, size: NSSize, colors: [String]) {
+            guard let image = image, let shown = NSImage(data: image.data) else { return fail("\(what): not read") }
+            self.expect(image.filename == name && image.mimeType == type, "\(what): \(image.filename), \(image.mimeType)")
+            self.expect(image.size == size, "\(what): size \(String(describing: image.size)) instead of \(size)")
+            let found = quarters(of: shown)
+            self.expect(found == colors, "\(what): shows \(found) instead of \(colors)")
+        }
+        let wide = NSSize(width: 80, height: 40), high = NSSize(width: 40, height: 80)
+
+        let png = encoded(transparent, "public.png")
+        expect(read("bild.png", png), "PNG", name: "bild.png", type: "image/png", size: wide, colors: ["red", "green", "blue", "clear"])
+        let jpeg = encoded(opaque, "public.jpeg", orientation: 6)
+        expect(read("foto.jpg", jpeg), "turned JPEG", name: "foto.jpg", type: "image/jpeg", size: high, colors: turned)
+
+        if let heic = encoded(opaque, "public.heic", orientation: 6) {
+            let image = read("foto.heic", heic)
+            expect(image, "turned HEIC", name: "foto.jpg", type: "image/jpeg", size: high, colors: turned)
+            let source = image.flatMap { CGImageSourceCreateWithData($0.data as CFData, nil) }
+            let info = source.flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] }
+            self.expect(info?[kCGImagePropertyGPSDictionary] == nil, "HEIC: the place is still in the file")
+        } else {
+            fputs("[image-check] this Mac cannot write HEIC, skipped\n", stderr)
+        }
+
+        if let tiff = encoded(transparent, "public.tiff") {
+            let board = NSPasteboard(name: NSPasteboard.Name("image-check"))
+            board.clearContents()
+            board.setData(tiff, forType: .tiff)
+            let clipboard = ImageImport.Clipboard(board)
+            board.releaseGlobally()
+            let image = clipboard.flatMap { clipboard in inBackground { ImageImport.read(clipboard) } ?? nil }
+            expect(image, "TIFF", name: "zwischenablage.png", type: "image/png", size: wide, colors: ["red", "green", "blue", "clear"])
+        } else {
+            fail("no TIFF")
+        }
+
+        self.expect(read("kaputt.png", png?.prefix(20)) == nil, "a damaged PNG was taken")
+        self.expect(read("kaputt.heic", Data("kein Bild".utf8)) == nil, "a damaged HEIC was taken")
+        self.expect(read("fehlt.png", nil) == nil, "a missing file was taken")
+    }
+
+    private var sketch: Data {
+        let line = SketchStroke(id: "s", colorHex: "#ff0000", width: 40, points: [CGPoint(x: 100, y: 100), CGPoint(x: 700, y: 420)])
+        return Data(SketchSVGCodec.encodeSVG(strokes: [line]).utf8)
+    }
+
+    private func attachment(_ filename: String, _ type: AttachmentType = .image, _ mimeType: String = "image/png") -> NodeAttachment {
+        NodeAttachment(id: filename, type: type, filename: filename, mimeType: mimeType, createdAt: "2026-12-01T10:00:00.000Z")
+    }
+
+    /// Loading from the server, decoding, the copy on the disk, and files that are no images.
+    private func checkServerImages() {
+        FakeAssetServer.files = [
+            "turned.jpg": encoded(picture(isTransparent: false), "public.jpeg", orientation: 6) ?? Data(),
+            "sketch.svg": sketch, "broken.png": Data("kaputt".utf8), "page.svg": Data("<html><svg></svg></html>".utf8)
+        ]
+        let address = "https://mindmap.invalid"
+        guard let client = FakeAssetServer.client(address) else { return fail("no client") }
+        func makeImages() -> AttachmentImages {
+            AttachmentImages(client: client, disk: AssetCache(directoryURL: folder.appendingPathComponent("cache"), server: address))
+        }
+        let images = makeImages()
+        var changes = 0
+        images.onChange = { changes += 1 }
+
+        let photo = attachment("turned.jpg", .image, "image/jpeg")
+        expect(images.image(mapId: "m", attachment: photo) == nil, "an image was there at once")
+        wait { images.image(mapId: "m", attachment: photo) != nil }
+        let shown = images.image(mapId: "m", attachment: photo)
+        expect(shown?.size == NSSize(width: 40, height: 80), "server JPEG: size \(String(describing: shown?.size))")
+        expect(shown.map(quarters) == turned, "server JPEG shows \(shown.map(quarters) ?? [])")
+        expect(shown?.representations.allSatisfy { !($0 is NSBitmapImageRep) || $0.pixelsWide > 0 } == true, "no pixels")
+        expect(changes == 1, "\(changes) changes for one image")
+
+        let drawing = attachment("sketch.svg", .sketch, "image/svg+xml")
+        wait { images.image(mapId: "m", attachment: drawing) != nil }
+        if let image = images.image(mapId: "m", attachment: drawing) {
+            // From the top left to the bottom right
+            let found = quarters(of: image)
+            expect(found.count == 4 && found[1] == "white" && found[2] == "white" && found[0] == "red" && found[3] == "red", "sketch shows \(found)")
+        } else {
+            fail("no sketch")
+        }
+        for name in ["broken.png", "page.svg"] {
+            let file = attachment(name, name == "page.svg" ? .sketch : .image)
+            for _ in 0..<3 {
+                expect(images.image(mapId: "m", attachment: file) == nil, "\(name) is shown")
+                wait(0.15) { false }
+            }
+            expect(FakeAssetServer.requests[name] == 1, "\(name) was loaded \(FakeAssetServer.requests[name] ?? 0) times")
+        }
+
+        // The next start reads from the disk
+        let requests = FakeAssetServer.requests["turned.jpg"]
+        let again = makeImages()
+        wait { again.image(mapId: "m", attachment: photo) != nil }
+        expect(again.image(mapId: "m", attachment: photo).map(quarters) == turned, "the copy on the disk is wrong")
+        expect(FakeAssetServer.requests["turned.jpg"] == requests, "loaded again in spite of the copy")
+
+        // Everything for an export, with one file missing
+        var map = MindmapOperations.createMindmap(id: "m", title: "Bilder")
+        for file in [photo, drawing, attachment("fehlt.png")] {
+            map = MindmapOperations.addAttachment(in: map, nodeId: map.rootId, attachment: file)
+        }
+        var result: (count: Int, missing: Int)?
+        makeImages().loadAll(of: map) { result = ($0.count, $1) }
+        wait { result != nil }
+        expect(result?.count == 2 && result?.missing == 1, "export gets \(String(describing: result))")
+    }
+
+    /// The way from "Bild anhängen" to the small picture on the canvas.
+    private func checkAttaching() {
+        let state = AppState()
+        state.activateDemoModeForScreenshots()
+        let controller = MainWindowController(state: state)
+        defer { controller.benchmarkTeardown() }
+        controller.window?.appearance = NSAppearance(named: .aqua)
+        controller.window?.setContentSize(NSSize(width: 1000, height: 700))
+        controller.window?.orderFrontRegardless()
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        let node = state.currentDocument.rootId
+        let photo = folder.appendingPathComponent("foto.jpg"), broken = folder.appendingPathComponent("kaputt.png")
+        controller.attachImages([photo, broken], to: node)
+        expect(state.uploadingNodeCounts[node] == 1, "nothing says that an image is on its way")
+        wait { state.uploadingNodeCounts[node] == nil }
+        guard let attached = state.currentDocument.nodes[node]?.attachments, attached.count == 1 else { return fail("not attached once") }
+        expect(attached[0].width == 40 && attached[0].height == 80, "attached with \(attached[0].width ?? 0) x \(attached[0].height ?? 0)")
+
+        let canvas = controller.benchmarkCanvasView
+        canvas.reveal(nodeId: node, insets: NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0), minZoom: 1, animated: false)
+        func colors() -> Set<String> {
+            guard let rep = canvas.bitmapImageRepForCachingDisplay(in: canvas.bounds) else { return [] }
+            canvas.cacheDisplay(in: canvas.bounds, to: rep)
+            var found: Set<String> = []
+            for y in stride(from: 0, to: rep.pixelsHigh, by: 3) {
+                for x in stride(from: 0, to: rep.pixelsWide, by: 3) {
+                    guard let color = rep.colorAt(x: x, y: y) else { continue }
+                    let (red, green, blue) = (color.redComponent, color.greenComponent, color.blueComponent)
+                    if red > 0.85, green < 0.3, blue < 0.3 { found.insert("red") }
+                    if green > 0.85, red < 0.55, blue < 0.45 { found.insert("green") }
+                    if blue > 0.85, red < 0.3, green < 0.3 { found.insert("blue") }
+                }
+            }
+            return found
+        }
+        _ = colors()
+        wait { state.images.image(mapId: state.currentDocument.id, attachment: attached[0]) != nil }
+        wait(0.1) { false }
+        let found = colors()
+        expect(found == ["red", "green", "blue"], "the canvas shows \(found.sorted())")
+
+        // Closed in the meantime
+        let before = state.currentDocument.nodes[node]?.attachments.count
+        controller.attachImages([photo], to: node)
+        state.importDocument(MindmapOperations.createMindmap(title: "Andere"))
+        wait(0.4) { false }
+        expect(state.currentDocument.nodes.values.allSatisfy { $0.attachments.isEmpty }, "the image went into another map")
+        expect(before == 1, "attached twice")
+    }
+
+    /// Import and export through the background, there and back.
+    private func checkFiles() {
+        let state = AppState()
+        state.activateDemoModeForScreenshots()
+        let controller = MainWindowController(state: state)
+        defer { controller.benchmarkTeardown() }
+        let original = state.currentDocument
+        func texts(_ map: MindmapDocument) -> [String] {
+            var result: [String] = []
+            func visit(_ id: String, _ depth: Int) {
+                guard let node = map.nodes[id] else { return }
+                result.append("\(depth) \(node.text)")
+                node.childIds.forEach { visit($0, depth + 1) }
+            }
+            visit(map.rootId, 0)
+            return result
+        }
+        for (ending, write, read) in [
+            ("md", controller.exportMarkdown(_:to:), controller.importMarkdown(from:)),
+            ("mm", controller.exportFreeplane(_:to:), controller.importFreeplane(from:))
+        ] as [(String, (MindmapDocument, URL) -> Void, (URL) -> Void)] {
+            let url = folder.appendingPathComponent("karte.\(ending)")
+            write(original, url)
+            wait { FileManager.default.fileExists(atPath: url.path) }
+            let before = state.currentDocument.id
+            read(url)
+            wait { state.currentDocument.id != before }
+            let expected = texts(original).sorted(), found = texts(state.currentDocument).sorted()
+            expect(found == expected, ".\(ending): \(found.count) nodes instead of \(expected.count), first difference "
+                + "\(zip(found, expected).first { $0 != $1 }.map { "\($0)" } ?? "at the end")")
+        }
+
+        // A file that cannot be read changes nothing
+        let open = state.currentDocument.id
+        controller.importFreeplane(from: folder.appendingPathComponent("kaputt.png"))
+        wait(0.3) { false }
+        expect(state.currentDocument.id == open, "a damaged file replaced the map")
+
+        for (ending, write) in [("png", controller.exportPNG(of:to:)), ("pdf", controller.exportPDF(of:to:))] as [(String, (MindmapDocument, URL) -> Void)] {
+            let url = folder.appendingPathComponent("karte.\(ending)")
+            write(original, url)
+            wait { FileManager.default.fileExists(atPath: url.path) }
+            expect(NSImage(contentsOf: url).map { $0.size.width > 300 } == true, ".\(ending) shows nothing")
+        }
+
+        // The backup comes from the server
+        let address = "https://mindmap.invalid"
+        let zip = Data([0x50, 0x4B, 5, 6] + [UInt8](repeating: 0, count: 18))
+        FakeAssetServer.files["zip"] = zip
+        guard let client = FakeAssetServer.client(address) else { return fail("no client") }
+        let saver = MapSaver(transport: SilentTransport(), store: DraftCache(directoryURL: folder.appendingPathComponent("drafts"), server: address))
+        let session = ServerSession(
+            address: address, client: client, saver: saver, cache: MapCache(directoryURL: folder.appendingPathComponent("maps"), server: address)
+        )
+        let online = AppState(benchmarkDocument: original, session: session)
+        let other = MainWindowController(state: online)
+        defer { other.benchmarkTeardown(); online.teardownForBenchmark() }
+        let url = folder.appendingPathComponent("sicherung.zip")
+        other.exportZip(to: url)
+        wait { FileManager.default.fileExists(atPath: url.path) }
+        expect((try? Data(contentsOf: url)) == zip, "the backup is not what the server sent")
+    }
+
+    // MARK: - Steps
+
+    /// Lets the app go on until something has happened, but not for ever.
+    private func wait(_ limit: TimeInterval = 10, until isDone: () -> Bool) {
+        let end = Date(timeIntervalSinceNow: limit)
+        while !isDone(), Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+    }
+
+    private func expect(_ isTrue: Bool, _ message: String) {
+        checks += 1
+        if !isTrue { fail(message) }
+    }
+
+    private func fail(_ message: String) {
+        failures += 1
+        fputs("ERROR: [image-check] \(message)\n", stderr)
+    }
+}
+
+/// Answers requests inside the app, nothing goes to the network.
+private final class FakeAssetServer: URLProtocol {
+    static var files: [String: Data] = [:]
+    static var requests: [String: Int] = [:]
+
+    static func client(_ address: String) -> MindmapAPIClient? {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FakeAssetServer.self]
+        return MindmapAPIClient(baseURLString: address, session: URLSession(configuration: configuration))
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        guard let url = request.url else { return }
+        DispatchQueue.main.async {
+            let name = url.lastPathComponent
+            Self.requests[name, default: 0] += 1
+            let data = Self.files[name]
+            guard let response = HTTPURLResponse(
+                url: url, statusCode: data == nil ? 404 : 200, httpVersion: nil, headerFields: nil
+            ) else { return }
+            self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            self.client?.urlProtocol(self, didLoad: data ?? Data("{}".utf8))
+            self.client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+}
+
+private final class SilentTransport: MapTransport {
+    func save(_ document: MindmapDocument, expectedRevision: Int, completion: @escaping Completion) {}
+    func create(_ document: MindmapDocument, completion: @escaping Completion) {}
+    func load(mapId: String, completion: @escaping Completion) {}
+}
+#endif

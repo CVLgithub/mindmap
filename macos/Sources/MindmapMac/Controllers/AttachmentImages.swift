@@ -179,6 +179,7 @@ final class AttachmentImages {
     // MARK: - Decoding (in the background)
 
     private static func decode(_ data: Data, _ attachment: NodeAttachment, maxPixels: Int) -> NSImage? {
+        assert(!Thread.isMainThread)
         return autoreleasepool {
             if attachment.type == .sketch { return sketchSource(data).flatMap { SketchSVGCodec.renderImage(svg: $0) } }
             guard let image = NSImage(data: data) else { return nil }

@@ -1304,12 +1304,15 @@ final class MainWindowController: NSWindowController,
         panel.allowedFileTypes = ["png", "jpg", "jpeg", "webp", "gif", "heic", "heif", "svg"]
         panel.beginSheetModal(for: win) { [weak self] response in
             guard let self = self, response == .OK else { return }
-            let urls = panel.urls
-            self.attachImages(to: nodeId, count: urls.count) { ImageImport.read(urls[$0]) }
+            self.attachImages(panel.urls, to: nodeId)
         }
     }
 
-    private func attachImage(_ clipboard: ImageImport.Clipboard, to nodeId: String) {
+    func attachImages(_ urls: [URL], to nodeId: String) {
+        attachImages(to: nodeId, count: urls.count) { ImageImport.read(urls[$0]) }
+    }
+
+    func attachImage(_ clipboard: ImageImport.Clipboard, to nodeId: String) {
         attachImages(to: nodeId, count: 1) { _ in ImageImport.read(clipboard) }
     }
 
@@ -1483,8 +1486,12 @@ final class MainWindowController: NSWindowController,
         panel.allowedFileTypes = ["md", "markdown", "txt"]
         panel.beginSheetModal(for: win) { [weak self] response in
             guard let self = self, response == .OK, let url = panel.url else { return }
-            self.importFile(url) { (ImportExport.parseMarkdownToMindmap($0, title: $1), 0) }
+            self.importMarkdown(from: url)
         }
+    }
+
+    func importMarkdown(from url: URL) {
+        importFile(url) { (ImportExport.parseMarkdownToMindmap($0, title: $1), 0) }
     }
 
     @objc func importFreeplaneFile() {
@@ -1495,10 +1502,14 @@ final class MainWindowController: NSWindowController,
         panel.allowedFileTypes = ["mm", "xml"]
         panel.beginSheetModal(for: win) { [weak self] response in
             guard let self = self, response == .OK, let url = panel.url else { return }
-            self.importFile(url) {
-                let result = try ImportExport.importFromFreeplaneXmlWithReport($0, title: $1)
-                return (result.document, result.skippedLinks)
-            }
+            self.importFreeplane(from: url)
+        }
+    }
+
+    func importFreeplane(from url: URL) {
+        importFile(url) {
+            let result = try ImportExport.importFromFreeplaneXmlWithReport($0, title: $1)
+            return (result.document, result.skippedLinks)
         }
     }
 
@@ -1617,10 +1628,13 @@ final class MainWindowController: NSWindowController,
         panel.nameFieldStringValue = ImportExport.fileName(for: state.currentDocument.title, extension: "md")
         panel.beginSheetModal(for: win) { [weak self] response in
             guard let self = self, response == .OK, let url = panel.url else { return }
-            let doc = self.state.currentDocument
-            self.export("Markdown exportiert", to: url) {
-                try MindmapOperations.generateMarkdown(doc).write(to: $0, atomically: true, encoding: .utf8)
-            }
+            self.exportMarkdown(self.state.currentDocument, to: url)
+        }
+    }
+
+    func exportMarkdown(_ doc: MindmapDocument, to url: URL) {
+        export("Markdown exportiert", to: url) {
+            try MindmapOperations.generateMarkdown(doc).write(to: $0, atomically: true, encoding: .utf8)
         }
     }
 
@@ -1633,10 +1647,13 @@ final class MainWindowController: NSWindowController,
         panel.nameFieldStringValue = ImportExport.fileName(for: state.currentDocument.title, extension: "mm")
         panel.beginSheetModal(for: win) { [weak self] response in
             guard let self = self, response == .OK, let url = panel.url else { return }
-            let doc = self.state.currentDocument
-            self.export("Freeplane-Datei exportiert", to: url) {
-                try ImportExport.exportToFreeplaneXml(doc).write(to: $0, atomically: true, encoding: .utf8)
-            }
+            self.exportFreeplane(self.state.currentDocument, to: url)
+        }
+    }
+
+    func exportFreeplane(_ doc: MindmapDocument, to url: URL) {
+        export("Freeplane-Datei exportiert", to: url) {
+            try ImportExport.exportToFreeplaneXml(doc).write(to: $0, atomically: true, encoding: .utf8)
         }
     }
 
@@ -1650,18 +1667,22 @@ final class MainWindowController: NSWindowController,
         panel.nameFieldStringValue = ImportExport.fileName(for: doc.title, extension: "png")
         panel.beginSheetModal(for: win) { [weak self] response in
             guard let self = self, response == .OK, let url = panel.url else { return }
-            self.state.images.loadAll(of: doc) { [weak self] images, missing in
-                guard let self = self else { return }
-                guard let bitmap = self.canvasView.renderExportBitmap(of: doc, scale: 2.0, images: images) else {
-                    self.toastView.show(message: "PNG-Export fehlgeschlagen")
-                    return
+            self.exportPNG(of: doc, to: url)
+        }
+    }
+
+    func exportPNG(of doc: MindmapDocument, to url: URL) {
+        state.images.loadAll(of: doc) { [weak self] images, missing in
+            guard let self = self else { return }
+            guard let bitmap = self.canvasView.renderExportBitmap(of: doc, scale: 2.0, images: images) else {
+                self.toastView.show(message: "PNG-Export fehlgeschlagen")
+                return
+            }
+            self.export("PNG-Bild exportiert", to: url, missingImages: missing) {
+                guard let png = bitmap.representation(using: .png, properties: [:]) else {
+                    throw CocoaError(.fileWriteUnknown)
                 }
-                self.export("PNG-Bild exportiert", to: url, missingImages: missing) {
-                    guard let png = bitmap.representation(using: .png, properties: [:]) else {
-                        throw CocoaError(.fileWriteUnknown)
-                    }
-                    try png.write(to: $0, options: .atomic)
-                }
+                try png.write(to: $0, options: .atomic)
             }
         }
     }
@@ -1676,11 +1697,15 @@ final class MainWindowController: NSWindowController,
         panel.nameFieldStringValue = ImportExport.fileName(for: doc.title, extension: "pdf")
         panel.beginSheetModal(for: win) { [weak self] response in
             guard let self = self, response == .OK, let url = panel.url else { return }
-            self.state.images.loadAll(of: doc) { [weak self] images, missing in
-                guard let self = self else { return }
-                let pdf = self.canvasView.renderExportPDFData(of: doc, images: images)
-                self.export("PDF exportiert", to: url, missingImages: missing) { try pdf.write(to: $0, options: .atomic) }
-            }
+            self.exportPDF(of: doc, to: url)
+        }
+    }
+
+    func exportPDF(of doc: MindmapDocument, to url: URL) {
+        state.images.loadAll(of: doc) { [weak self] images, missing in
+            guard let self = self else { return }
+            let pdf = self.canvasView.renderExportPDFData(of: doc, images: images)
+            self.export("PDF exportiert", to: url, missingImages: missing) { try pdf.write(to: $0, options: .atomic) }
         }
     }
 
@@ -1697,13 +1722,17 @@ final class MainWindowController: NSWindowController,
         panel.nameFieldStringValue = ImportExport.backupZipFileName()
         panel.beginSheetModal(for: win) { [weak self] response in
             guard let self = self, response == .OK, let url = panel.url else { return }
-            self.state.downloadAllMapsZip { result in
-                switch result {
-                case .success(let data):
-                    self.export("Sicherung gespeichert", to: url) { try data.write(to: $0, options: .atomic) }
-                case .failure(let err):
-                    self.toastView.show(message: err.userText("Sicherung hat nicht geklappt."))
-                }
+            self.exportZip(to: url)
+        }
+    }
+
+    func exportZip(to url: URL) {
+        state.downloadAllMapsZip { [weak self] result in
+            switch result {
+            case .success(let data):
+                self?.export("Sicherung gespeichert", to: url) { try data.write(to: $0, options: .atomic) }
+            case .failure(let err):
+                self?.toastView.show(message: err.userText("Sicherung hat nicht geklappt."))
             }
         }
     }
@@ -2097,12 +2126,7 @@ final class MainWindowController: NSWindowController,
                 panel.message = isMarkdown ? "Als Markdown exportieren" : "Als Freeplane (.mm) exportieren"
                 panel.beginSheetModal(for: win) { response in
                     guard response == .OK, let url = panel.url else { return }
-                    self.export(isMarkdown ? "Markdown exportiert" : "Freeplane-Datei exportiert", to: url) {
-                        let content = isMarkdown
-                            ? MindmapOperations.generateMarkdown(doc)
-                            : ImportExport.exportToFreeplaneXml(doc)
-                        try content.write(to: $0, atomically: true, encoding: .utf8)
-                    }
+                    if isMarkdown { self.exportMarkdown(doc, to: url) } else { self.exportFreeplane(doc, to: url) }
                 }
             }
         }
@@ -2279,12 +2303,13 @@ final class MainWindowController: NSWindowController,
             appearance: NSAppearance.Name,
             showInspector: Bool,
             selectedNodeId: String?,
+            mode: DisplayMode = .mindmap,
             next: @escaping () -> Void
         ) {
             NSApp.appearance = NSAppearance(named: appearance)
             win.appearance = NSAppearance(named: appearance)
 
-            displayMode = .mindmap
+            displayMode = mode
             state.isSidebarVisible = true
             sidebarView.isHidden = false
             isInspectorVisible = showInspector
@@ -2373,18 +2398,35 @@ final class MainWindowController: NSWindowController,
             }
         }
 
+        func finish() {
+            #if DEBUG
+            // Not from a block of the main queue: the checks wait for other blocks of it.
+            Timer.scheduledTimer(withTimeInterval: 0.01, repeats: false) { _ in
+                allOk = OutlineSelfCheck.leavingNoTraces {
+                    let isImageOk = ImageSelfCheck.run()
+                    return OutlineSelfCheck.run(savingTo: outputDirectory) && isImageOk
+                } && allOk
+                completion(allOk)
+            }
+            #else
+            completion(allOk)
+            #endif
+        }
+
         renderShot(name: "macos-light-main.png", appearance: .aqua, showInspector: false, selectedNodeId: nil) {
             renderShot(name: "macos-dark-main.png", appearance: .darkAqua, showInspector: false, selectedNodeId: nil) {
                 renderShot(name: "macos-light-inspector.png", appearance: .aqua, showInspector: true, selectedNodeId: "d_n2") {
-                    let settings = ServerSettingsSheetController(state: self.state, onSave: { _, _ in }, onDismiss: {})
-                    renderDialogShot(name: "macos-dialog-settings.png", controller: settings) {
-                        let search = GlobalSearchSheetController(state: self.state) { _ in }
-                        renderDialogShot(name: "macos-dialog-search.png", controller: search) {
-                            let history = HistorySheetController(state: self.state) {}
-                            renderDialogShot(name: "macos-dialog-history.png", controller: history) {
-                                let shortcuts = ShortcutsHelpSheetController {}
-                                renderDialogShot(name: "macos-dialog-shortcuts.png", controller: shortcuts) {
-                                    completion(allOk)
+                    renderShot(name: "macos-light-outline.png", appearance: .aqua, showInspector: false, selectedNodeId: "d_n2", mode: .outline) {
+                        let settings = ServerSettingsSheetController(state: self.state, onSave: { _, _ in }, onDismiss: {})
+                        renderDialogShot(name: "macos-dialog-settings.png", controller: settings) {
+                            let search = GlobalSearchSheetController(state: self.state) { _ in }
+                            renderDialogShot(name: "macos-dialog-search.png", controller: search) {
+                                let history = HistorySheetController(state: self.state) {}
+                                renderDialogShot(name: "macos-dialog-history.png", controller: history) {
+                                    let shortcuts = ShortcutsHelpSheetController {}
+                                    renderDialogShot(name: "macos-dialog-shortcuts.png", controller: shortcuts) {
+                                        finish()
+                                    }
                                 }
                             }
                         }
