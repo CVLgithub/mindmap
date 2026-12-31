@@ -457,17 +457,18 @@ enum PerformanceBenchmarkRunner {
             drainMainQueue()
         }
 
-        // 4a. Synchronous AppState edit (Layout + UndoHistory + DraftCache fsync + Notifications + syncAllViews)
+        // 4a. What the main queue does for an edit. The draft is only handed over here, see 4b.
         var editCounter = 0
         record(PerformanceBenchmarks.measure(
             category: "appkit",
             name: "appState.nodeEditMainThread",
             nodeCount: n,
-            detail: "rename + Layout + DraftCache fsync + syncAllViews",
+            detail: "rename + Layout + syncAllViews, draft only queued",
             warmup: 1,
             iterations: iters,
             maxTotalSeconds: budget,
             afterEach: {
+                state.waitUntilStored()
                 controller.benchmarkCanvasView.needsDisplay = false
                 drainMainQueue()
             }
@@ -478,7 +479,28 @@ enum PerformanceBenchmarkRunner {
             }
         }, into: &out)
 
-        // 4b. Full main-thread edit + resulting 2x Canvas redraw
+        // 4b. The same until the draft is on the disk
+        record(PerformanceBenchmarks.measure(
+            category: "appkit",
+            name: "appState.nodeEditUntilStored",
+            nodeCount: n,
+            detail: "nodeEditMainThread + background encoding + fsync",
+            warmup: 0,
+            iterations: iters,
+            maxTotalSeconds: budget,
+            afterEach: {
+                controller.benchmarkCanvasView.needsDisplay = false
+                drainMainQueue()
+            }
+        ) {
+            autoreleasepool {
+                editCounter += 1
+                state.renameNode(bundle.visibleLeafId, text: "Bearbeiteter Knoten bis zur Platte \(editCounter)")
+                state.waitUntilStored()
+            }
+        }, into: &out)
+
+        // 4c. Full main-thread edit + resulting 2x Canvas redraw
         record(PerformanceBenchmarks.measure(
             category: "appkit",
             name: "appState.nodeEditWithCanvasDraw",
@@ -488,6 +510,7 @@ enum PerformanceBenchmarkRunner {
             iterations: isHeavy ? 3 : 5,
             maxTotalSeconds: budget,
             afterEach: {
+                state.waitUntilStored()
                 controller.benchmarkCanvasView.needsDisplay = false
                 drainMainQueue()
             }
