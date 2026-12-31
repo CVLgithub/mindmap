@@ -228,6 +228,26 @@ enum PerformanceBenchmarkRunner {
             }
         }, into: &out)
 
+        // The same frame in two parts, to see where the time goes
+        for (name, part) in [("canvas.nodesOnly2x", CanvasPart.restingNodes), ("canvas.backgroundAndLines2x", CanvasPart.base)] {
+            record(PerformanceBenchmarks.measure(
+                category: "appkit",
+                name: name,
+                nodeCount: n,
+                detail: "1440x900 @2x, part of fullDraw2x",
+                warmup: 1,
+                iterations: drawIters,
+                maxTotalSeconds: heavyBudget,
+                afterEach: { drainMainQueue() }
+            ) {
+                autoreleasepool {
+                    drawCanvas(canvas, into: ctx2x, scale: 2.0) {
+                        canvas.draw(part, dirtyRect: canvas.bounds, offset: .zero, in: ctx2x)
+                    }
+                }
+            }, into: &out)
+        }
+
         // Hit-Test (200 deterministic viewport points right after fullDraw2x at initial view)
         var testPoints: [CGPoint] = []
         testPoints.reserveCapacity(200)
@@ -682,7 +702,7 @@ enum PerformanceBenchmarkRunner {
         )
     }
 
-    private static func drawCanvas(_ canvas: MindmapCanvasView, into ctx: CGContext, scale: CGFloat) {
+    private static func drawCanvas(_ canvas: MindmapCanvasView, into ctx: CGContext, scale: CGFloat, _ body: (() -> Void)? = nil) {
         let bounds = canvas.bounds
         let prevAppearance = NSAppearance.current
         NSAppearance.current = canvas.appearance ?? NSAppearance(named: .aqua)
@@ -692,7 +712,7 @@ enum PerformanceBenchmarkRunner {
         ctx.translateBy(x: 0, y: bounds.height)
         ctx.scaleBy(x: 1, y: -1)
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-        canvas.draw(bounds)
+        if let body = body { body() } else { canvas.draw(bounds) }
         ctx.restoreGState()
         NSGraphicsContext.restoreGraphicsState()
         NSAppearance.current = prevAppearance
