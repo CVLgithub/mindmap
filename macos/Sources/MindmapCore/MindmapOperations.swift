@@ -141,6 +141,86 @@ public enum MindmapOperations {
         return TaskProgress(done: done, total: total)
     }
 
+    /// Depth and task progress of one node.
+    public struct NodeMetrics: Equatable {
+        public var depth: Int
+        public var progress: TaskProgress
+    }
+
+    /// Depth and task progress of every node in one walk over the tree. Same values as `nodeDepth` and
+    /// `taskProgress` for each node, but without walking every branch again for each of its ancestors.
+    public static func computeTreeMetrics(for doc: MindmapDocument) -> [String: NodeMetrics] {
+        var result: [String: NodeMetrics] = [:]
+        result.reserveCapacity(doc.nodes.count)
+
+        // Parents come before their children in this list
+        var order: [(id: String, parent: Int, task: NodeTask?, depth: Int, done: Int, total: Int)] = []
+        order.reserveCapacity(doc.nodes.count)
+        var visited: Set<String> = []
+        visited.reserveCapacity(doc.nodes.count)
+        if let root = doc.nodes[doc.rootId] {
+            visited.insert(doc.rootId)
+            order.append((doc.rootId, -1, root.task, 0, 0, 0))
+        }
+        var current = 0
+        while current < order.count {
+            let depth = order[current].depth + 1
+            for childId in doc.nodes[order[current].id]?.childIds ?? [] {
+                guard let child = doc.nodes[childId], visited.insert(childId).inserted else { continue }
+                order.append((childId, current, child.task, depth, 0, 0))
+            }
+            current += 1
+        }
+        for i in order.indices.reversed() {
+            let entry = order[i]
+            result[entry.id] = NodeMetrics(depth: entry.depth, progress: TaskProgress(done: entry.done, total: entry.total))
+            guard entry.parent >= 0 else { continue }
+            order[entry.parent].done += entry.done + (entry.task?.checked == true ? 1 : 0)
+            order[entry.parent].total += entry.total + (entry.task != nil ? 1 : 0)
+        }
+
+        // Nodes that are not connected to the root
+        if result.count < doc.nodes.count {
+            for id in doc.nodes.keys where result[id] == nil {
+                result[id] = NodeMetrics(depth: nodeDepth(in: doc, nodeId: id), progress: taskProgress(in: doc, for: id))
+            }
+        }
+        return result
+    }
+
+    /// Same as `taskProgress(in:for:).total > 0`, but stops at the first task.
+    public static func hasTaskDescendant(in doc: MindmapDocument, for nodeId: String) -> Bool {
+        guard let start = doc.nodes[nodeId], !start.childIds.isEmpty else { return false }
+        var stack = start.childIds
+        var visited: Set<String> = [nodeId]
+        while let id = stack.popLast() {
+            guard let node = doc.nodes[id], visited.insert(id).inserted else { continue }
+            if node.task != nil { return true }
+            stack.append(contentsOf: node.childIds)
+        }
+        return false
+    }
+
+    /// Estimates the size of every node again, for example after an import.
+    static func recalculateAllSizes(in doc: inout MindmapDocument) {
+        let metrics = computeTreeMetrics(for: doc)
+        for id in metrics.keys {
+            guard let node = doc.nodes[id], let m = metrics[id] else { continue }
+            doc.nodes[id]?.size = estimatedSize(of: node, depth: m.depth, hasProgressPill: m.progress.total > 0)
+        }
+    }
+
+    private static func estimatedSize(of node: MindmapNode, depth: Int, hasProgressPill: Bool) -> CanvasSize {
+        LayoutEngine.estimateNodeSize(
+            text: node.text,
+            depth: depth,
+            hasTask: node.task != nil,
+            hasProgressPill: hasProgressPill,
+            attachmentCount: node.attachments.count,
+            paperlessLinkCount: node.paperlessLinks.count
+        )
+    }
+
     /// Total number of hidden descendants if `nodeId` is collapsed (0 if expanded or leaf).
     public static func hiddenDescendantCount(in doc: MindmapDocument, for nodeId: String) -> Int {
         guard let node = doc.nodes[nodeId], node.collapsed, !node.childIds.isEmpty else {
@@ -162,6 +242,7 @@ public enum MindmapOperations {
     public static func visibleNodeIds(in doc: MindmapDocument) -> Set<String> {
         guard doc.nodes[doc.rootId] != nil else { return [] }
         var result: Set<String> = []
+        result.reserveCapacity(doc.nodes.count)
         var stack: [String] = [doc.rootId]
         while let id = stack.popLast() {
             guard !result.contains(id), let node = doc.nodes[id] else { continue }
@@ -252,8 +333,9 @@ public enum MindmapOperations {
         updated.nodes[parentId] = parent
         updated.nodes[newId] = newNode
         updated.updatedAt = now
-        updated = refreshEstimatedSizes(in: updated, affectedIds: [parentId, newId])
-        return (LayoutEngine.computeLayout(updated), newId)
+        // The new node has no task, so no other node changes its size
+        LayoutEngine.computeLayout(in: &updated)
+        return (updated, newId)
     }
 
     public static func addSibling(
@@ -307,8 +389,9 @@ public enum MindmapOperations {
         updated.nodes[parentId] = parent
         updated.nodes[newId] = newNode
         updated.updatedAt = now
-        updated = refreshEstimatedSizes(in: updated, affectedIds: [parentId, newId])
-        return (LayoutEngine.computeLayout(updated), newId)
+        // The new node has no task, so no other node changes its size
+        LayoutEngine.computeLayout(in: &updated)
+        return (updated, newId)
     }
 
     public static func renameNode(
@@ -323,15 +406,8 @@ public enum MindmapOperations {
         node.text = text
         node.updatedAt = now
         let depth = nodeDepth(in: doc, nodeId: nodeId)
-        let progress = taskProgress(in: doc, for: nodeId)
-        node.size = LayoutEngine.estimateNodeSize(
-            text: text,
-            depth: depth,
-            hasTask: node.task != nil,
-            hasProgressPill: progress.total > 0,
-            attachmentCount: node.attachments.count,
-            paperlessLinkCount: node.paperlessLinks.count
-        )
+        let oldSize = node.size
+        node.size = estimatedSize(of: node, depth: depth, hasProgressPill: hasTaskDescendant(in: doc, for: nodeId))
         updated.nodes[nodeId] = node
         if nodeId == doc.rootId && (doc.title == oldSingle || doc.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
             let single = text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -340,7 +416,8 @@ public enum MindmapOperations {
             }
         }
         updated.updatedAt = now
-        return LayoutEngine.computeLayout(updated)
+        if node.size != oldSize { LayoutEngine.computeLayout(in: &updated) }
+        return updated
     }
 
     public static func renameMap(
@@ -386,13 +463,15 @@ public enum MindmapOperations {
 
         var updated = doc
         updated.nodes[parentId] = parent
-        for id in toRemove {
-            updated.nodes.removeValue(forKey: id)
+        var removedTask = false
+        for id in toRemove where updated.nodes.removeValue(forKey: id)?.task != nil {
+            removedTask = true
         }
         updated.crossLinks.removeAll { toRemove.contains($0.fromId) || toRemove.contains($0.toId) }
         updated.updatedAt = now
-        updated = refreshAncestorSizes(in: updated, startingFrom: parentId)
-        return (LayoutEngine.computeLayout(updated), toRemove.count, nextSelection)
+        if removedTask { refreshAncestorSizes(in: &updated, startingFrom: parentId) }
+        LayoutEngine.computeLayout(in: &updated)
+        return (updated, toRemove.count, nextSelection)
     }
 
     public static func moveNode(
@@ -465,31 +544,34 @@ public enum MindmapOperations {
         }
 
         updated.updatedAt = now
-        updated = refreshAncestorSizes(in: updated, startingFrom: oldParentId)
-        updated = refreshAncestorSizes(in: updated, startingFrom: newParentId)
-        updated = refreshEstimatedSizes(in: updated, affectedIds: [nodeId])
-        var laidOut = LayoutEngine.computeLayout(updated)
+        // Only a task that moves to another branch changes the progress pills above it
+        if reparented && (node.task != nil || subtreeDescendants.contains { updated.nodes[$0]?.task != nil }) {
+            refreshAncestorSizes(in: &updated, startingFrom: oldParentId)
+            refreshAncestorSizes(in: &updated, startingFrom: newParentId)
+        }
+        refreshEstimatedSize(in: &updated, nodeId: nodeId)
+        LayoutEngine.computeLayout(in: &updated)
 
-        if !reparented, let movedNode = laidOut.nodes[nodeId] {
+        if !reparented, let movedNode = updated.nodes[nodeId] {
             let dx = movedNode.position.x - oldPosition.x
             let dy = movedNode.position.y - oldPosition.y
             if abs(dx) > 0.01 || abs(dy) > 0.01 {
                 var shiftedAny = false
                 for descId in subtreeDescendants {
-                    if var desc = laidOut.nodes[descId], desc.manualPosition == true {
+                    if var desc = updated.nodes[descId], desc.manualPosition == true {
                         desc.position = CanvasPoint(x: desc.position.x + dx, y: desc.position.y + dy)
                         desc.updatedAt = now
-                        laidOut.nodes[descId] = desc
+                        updated.nodes[descId] = desc
                         shiftedAny = true
                     }
                 }
                 if shiftedAny {
-                    laidOut = LayoutEngine.computeLayout(laidOut)
+                    LayoutEngine.computeLayout(in: &updated)
                 }
             }
         }
 
-        return laidOut
+        return updated
     }
 
     /// Places a node freely on the canvas and marks `manualPosition = true`.
@@ -558,7 +640,8 @@ public enum MindmapOperations {
         }
 
         updated.updatedAt = now
-        return LayoutEngine.computeLayout(updated)
+        LayoutEngine.computeLayout(in: &updated)
+        return updated
     }
 
     public static func resetNodePosition(
@@ -584,7 +667,8 @@ public enum MindmapOperations {
         }
         guard changed else { return doc }
         updated.updatedAt = now
-        return LayoutEngine.computeLayout(updated)
+        LayoutEngine.computeLayout(in: &updated)
+        return updated
     }
 
     public static func resetLayout(
@@ -604,7 +688,8 @@ public enum MindmapOperations {
         if changed {
             updated.updatedAt = now
         }
-        return LayoutEngine.computeLayout(updated)
+        LayoutEngine.computeLayout(in: &updated)
+        return updated
     }
 
     public static func hasManualPositions(in doc: MindmapDocument) -> Bool {
@@ -671,7 +756,8 @@ public enum MindmapOperations {
         node.updatedAt = now
         updated.nodes[nodeId] = node
         updated.updatedAt = now
-        return LayoutEngine.computeLayout(updated)
+        LayoutEngine.computeLayout(in: &updated)
+        return updated
     }
 
     public static func setNodeColor(
@@ -717,8 +803,9 @@ public enum MindmapOperations {
         node.updatedAt = now
         updated.nodes[nodeId] = node
         updated.updatedAt = now
-        updated = refreshAncestorSizes(in: updated, startingFrom: nodeId)
-        return LayoutEngine.computeLayout(updated)
+        refreshAncestorSizes(in: &updated, startingFrom: nodeId)
+        LayoutEngine.computeLayout(in: &updated)
+        return updated
     }
 
     /// Toggles the checked state of a node's checkbox (enabling a checked task if none existed yet).
@@ -729,6 +816,7 @@ public enum MindmapOperations {
     ) -> MindmapDocument {
         guard var node = doc.nodes[nodeId] else { return doc }
         var updated = doc
+        let hadTask = node.task != nil
         if var task = node.task {
             task.checked.toggle()
             node.task = task
@@ -738,8 +826,11 @@ public enum MindmapOperations {
         node.updatedAt = now
         updated.nodes[nodeId] = node
         updated.updatedAt = now
-        updated = refreshAncestorSizes(in: updated, startingFrom: nodeId)
-        return LayoutEngine.computeLayout(updated)
+        // Checking an existing box changes neither a size nor a position
+        guard !hadTask else { return updated }
+        refreshAncestorSizes(in: &updated, startingFrom: nodeId)
+        LayoutEngine.computeLayout(in: &updated)
+        return updated
     }
 
     // MARK: - Cross Links
@@ -812,8 +903,9 @@ public enum MindmapOperations {
         node.updatedAt = now
         updated.nodes[nodeId] = node
         updated.updatedAt = now
-        updated = refreshEstimatedSizes(in: updated, affectedIds: [nodeId])
-        return LayoutEngine.computeLayout(updated)
+        refreshEstimatedSize(in: &updated, nodeId: nodeId)
+        LayoutEngine.computeLayout(in: &updated)
+        return updated
     }
 
     /// Puts `attachment` in the place of an older one, or at the end if that is gone.
@@ -848,8 +940,9 @@ public enum MindmapOperations {
         node.updatedAt = now
         updated.nodes[nodeId] = node
         updated.updatedAt = now
-        updated = refreshEstimatedSizes(in: updated, affectedIds: [nodeId])
-        return LayoutEngine.computeLayout(updated)
+        refreshEstimatedSize(in: &updated, nodeId: nodeId)
+        LayoutEngine.computeLayout(in: &updated)
+        return updated
     }
 
     public static func addPaperlessLink(
@@ -867,8 +960,9 @@ public enum MindmapOperations {
         node.updatedAt = now
         updated.nodes[nodeId] = node
         updated.updatedAt = now
-        updated = refreshEstimatedSizes(in: updated, affectedIds: [nodeId])
-        return LayoutEngine.computeLayout(updated)
+        refreshEstimatedSize(in: &updated, nodeId: nodeId)
+        LayoutEngine.computeLayout(in: &updated)
+        return updated
     }
 
     public static func removePaperlessLink(
@@ -885,8 +979,9 @@ public enum MindmapOperations {
         node.updatedAt = now
         updated.nodes[nodeId] = node
         updated.updatedAt = now
-        updated = refreshEstimatedSizes(in: updated, affectedIds: [nodeId])
-        return LayoutEngine.computeLayout(updated)
+        refreshEstimatedSize(in: &updated, nodeId: nodeId)
+        LayoutEngine.computeLayout(in: &updated)
+        return updated
     }
 
     // MARK: - Keyboard Navigation
@@ -897,10 +992,15 @@ public enum MindmapOperations {
         direction: NavigationDirection
     ) -> String? {
         guard let current = doc.nodes[nodeId] else { return nil }
-        let visible = visibleNodeIds(in: doc)
+        // Children are visible if their parent is visible and not collapsed, so only the way up to the
+        // root counts, not the whole map.
+        func shownChildren(of parent: MindmapNode) -> [String] {
+            guard !parent.collapsed, isVisible(parent.id, in: doc) else { return [] }
+            return parent.childIds.filter { $0 != doc.rootId && doc.nodes[$0] != nil }
+        }
 
         if nodeId == doc.rootId {
-            let visibleChildren = current.childIds.filter { visible.contains($0) }
+            let visibleChildren = shownChildren(of: current)
             switch direction {
             case .right:
                 let rightChildren = visibleChildren.filter { doc.nodes[$0]?.side != .left }
@@ -919,8 +1019,7 @@ public enum MindmapOperations {
         switch direction {
         case .up, .down:
             guard let parentId = current.parentId, let parent = doc.nodes[parentId] else { return nil }
-            let siblings = parent.childIds.filter { id in
-                guard visible.contains(id) else { return false }
+            let siblings = shownChildren(of: parent).filter { id in
                 if parentId == doc.rootId {
                     return (doc.nodes[id]?.side == .left) == isLeft
                 }
@@ -938,19 +1037,31 @@ public enum MindmapOperations {
                 return current.parentId
             } else {
                 guard !current.collapsed else { return nil }
-                let visibleChildren = current.childIds.filter { visible.contains($0) }
-                return middleElement(of: visibleChildren)
+                return middleElement(of: shownChildren(of: current))
             }
 
         case .left:
             if isLeft {
                 guard !current.collapsed else { return nil }
-                let visibleChildren = current.childIds.filter { visible.contains($0) }
-                return middleElement(of: visibleChildren)
+                return middleElement(of: shownChildren(of: current))
             } else {
                 return current.parentId
             }
         }
+    }
+
+    /// True if no ancestor hides the node and it is connected to the root.
+    static func isVisible(_ nodeId: String, in doc: MindmapDocument) -> Bool {
+        var current = nodeId
+        var seen: Set<String> = []
+        while current != doc.rootId {
+            guard seen.insert(current).inserted,
+                  let parentId = doc.nodes[current]?.parentId,
+                  let parent = doc.nodes[parentId],
+                  !parent.collapsed else { return false }
+            current = parentId
+        }
+        return doc.nodes[doc.rootId] != nil
     }
 
     private static func middleElement(of array: [String]) -> String? {
@@ -1090,35 +1201,31 @@ public enum MindmapOperations {
 
     // MARK: - Internal size recalculation
 
-    private static func refreshEstimatedSizes(in doc: MindmapDocument, affectedIds: [String]) -> MindmapDocument {
-        var updated = doc
-        for id in affectedIds {
-            guard var node = updated.nodes[id] else { continue }
-            let depth = nodeDepth(in: updated, nodeId: id)
-            let progress = taskProgress(in: updated, for: id)
-            node.size = LayoutEngine.estimateNodeSize(
-                text: node.text,
-                depth: depth,
-                hasTask: node.task != nil,
-                hasProgressPill: progress.total > 0,
-                attachmentCount: node.attachments.count,
-                paperlessLinkCount: node.paperlessLinks.count
-            )
-            updated.nodes[id] = node
-        }
-        return updated
+    private static func refreshEstimatedSize(in doc: inout MindmapDocument, nodeId: String) {
+        guard let node = doc.nodes[nodeId] else { return }
+        let size = estimatedSize(
+            of: node,
+            depth: nodeDepth(in: doc, nodeId: nodeId),
+            hasProgressPill: hasTaskDescendant(in: doc, for: nodeId)
+        )
+        if size != node.size { doc.nodes[nodeId]?.size = size }
     }
 
-    private static func refreshAncestorSizes(in doc: MindmapDocument, startingFrom nodeId: String) -> MindmapDocument {
-        var ids: [String] = []
+    /// Estimates the sizes of `nodeId` and of all nodes above it.
+    private static func refreshAncestorSizes(in doc: inout MindmapDocument, startingFrom nodeId: String) {
+        var depth = nodeDepth(in: doc, nodeId: nodeId)
         var current: String? = nodeId
         var seen: Set<String> = []
-        while let id = current, !seen.contains(id) {
-            seen.insert(id)
-            ids.append(id)
-            current = doc.nodes[id]?.parentId
+        // Once a branch contains a task, so does every branch around it
+        var hasTaskBelow = false
+        while let id = current, seen.insert(id).inserted, let node = doc.nodes[id] {
+            hasTaskBelow = hasTaskBelow || hasTaskDescendant(in: doc, for: id)
+            let size = estimatedSize(of: node, depth: depth, hasProgressPill: hasTaskBelow)
+            if size != node.size { doc.nodes[id]?.size = size }
+            hasTaskBelow = hasTaskBelow || node.task != nil
+            depth -= 1
+            current = node.parentId
         }
-        return refreshEstimatedSizes(in: doc, affectedIds: ids)
     }
 
     // MARK: - In-Map Search & Expand Ancestors (S5-09)
@@ -1169,7 +1276,8 @@ public enum MindmapOperations {
         }
         guard didExpand else { return (doc, false) }
         updated.updatedAt = now
-        return (LayoutEngine.computeLayout(updated), true)
+        LayoutEngine.computeLayout(in: &updated)
+        return (updated, true)
     }
 
     // MARK: - Outline Navigation, Indent & Outdent (S5-10)
@@ -1347,11 +1455,21 @@ public enum MindmapOperations {
             topBranchColor = clipboard.root.color
         }
 
-        func insert(_ entry: SubtreeClipboard.Entry, under pid: String, isTop: Bool) -> String {
+        let parentDepth = nodeDepth(in: doc, nodeId: parentId)
+
+        func insert(_ entry: SubtreeClipboard.Entry, under pid: String, depth: Int) -> (id: String, hasTask: Bool) {
+            let isTop = depth == parentDepth + 1
             let newId = idGenerator()
             idMap[entry.originalId] = newId
-            let childIds = entry.children.map { insert($0, under: newId, isTop: false) }
-            let node = MindmapNode(
+            var childIds: [String] = []
+            childIds.reserveCapacity(entry.children.count)
+            var hasTaskBelow = false
+            for child in entry.children {
+                let inserted = insert(child, under: newId, depth: depth + 1)
+                childIds.append(inserted.id)
+                hasTaskBelow = hasTaskBelow || inserted.hasTask
+            }
+            var node = MindmapNode(
                 id: newId,
                 parentId: pid,
                 childIds: childIds,
@@ -1368,11 +1486,12 @@ public enum MindmapOperations {
                 createdAt: now,
                 updatedAt: now
             )
+            node.size = estimatedSize(of: node, depth: depth, hasProgressPill: hasTaskBelow)
             updated.nodes[newId] = node
-            return newId
+            return (newId, hasTaskBelow || node.task != nil)
         }
 
-        let newRootId = insert(clipboard.root, under: parentId, isTop: true)
+        let (newRootId, insertedTask) = insert(clipboard.root, under: parentId, depth: parentDepth + 1)
         if let siblingId = afterSiblingId, let idx = parent.childIds.firstIndex(of: siblingId) {
             parent.childIds.insert(newRootId, at: idx + 1)
         } else {
@@ -1395,10 +1514,9 @@ public enum MindmapOperations {
         }
 
         updated.updatedAt = now
-        let allNewIds = Array(idMap.values)
-        updated = refreshEstimatedSizes(in: updated, affectedIds: allNewIds)
-        updated = refreshAncestorSizes(in: updated, startingFrom: parentId)
-        return (LayoutEngine.computeLayout(updated), newRootId)
+        if insertedTask { refreshAncestorSizes(in: &updated, startingFrom: parentId) }
+        LayoutEngine.computeLayout(in: &updated)
+        return (updated, newRootId)
     }
 
     /// Duplicates `nodeId` (and its whole subtree) as a sibling directly below `nodeId`.
@@ -1436,20 +1554,33 @@ public enum MindmapOperations {
         var updated = doc
         var path: [String] = [parentId]
         var insertedIds: [String] = []
+        insertedIds.reserveCapacity(parsed.count)
+        var depths = [parentId: nodeDepth(in: doc, nodeId: parentId)]
+
+        // Colors and sides on the root, counted once and then kept up to date
+        var usedColors: [NodeColorId] = []
+        var rightCount = 0
+        var leftCount = 0
+        if parentId == doc.rootId, let root = doc.nodes[doc.rootId] {
+            usedColors = root.childIds.compactMap { doc.nodes[$0]?.color }
+            rightCount = root.childIds.filter { doc.nodes[$0]?.side != .left }.count
+            leftCount = root.childIds.count - rightCount
+        }
 
         for entry in parsed {
             let pid = path[min(entry.depth, path.count - 1)]
-            guard var parent = updated.nodes[pid] else { continue }
+            guard let parent = updated.nodes[pid] else { continue }
             let newId = idGenerator()
 
             var branchColor: NodeColorId? = nil
             var side: NodeSide? = (parent.side == .center) ? nil : parent.side
             if pid == updated.rootId {
-                let used = parent.childIds.compactMap { updated.nodes[$0]?.color }
-                branchColor = NodeColorId.nextBranchColor(usedColors: used)
-                let rightCount = parent.childIds.filter { updated.nodes[$0]?.side != .left }.count
-                let leftCount = parent.childIds.count - rightCount
-                side = (updated.layout.direction == .right || rightCount <= leftCount) ? .right : .left
+                let color = NodeColorId.nextBranchColor(usedColors: usedColors)
+                branchColor = color
+                usedColors.append(color)
+                let toTheRight = updated.layout.direction == .right || rightCount <= leftCount
+                side = toTheRight ? .right : .left
+                if toTheRight { rightCount += 1 } else { leftCount += 1 }
             }
 
             let node = MindmapNode(
@@ -1469,10 +1600,11 @@ public enum MindmapOperations {
                 createdAt: now,
                 updatedAt: now
             )
-            parent.childIds.append(newId)
-            parent.collapsed = false
-            parent.updatedAt = now
-            updated.nodes[pid] = parent
+            depths[newId] = (depths[pid] ?? 0) + 1
+            // In place: a copy of the parent would copy its whole list of children for every line
+            updated.nodes[pid]?.childIds.append(newId)
+            updated.nodes[pid]?.collapsed = false
+            updated.nodes[pid]?.updatedAt = now
             updated.nodes[newId] = node
             insertedIds.append(newId)
 
@@ -1483,9 +1615,17 @@ public enum MindmapOperations {
         }
 
         updated.updatedAt = now
-        updated = refreshEstimatedSizes(in: updated, affectedIds: insertedIds)
-        updated = refreshAncestorSizes(in: updated, startingFrom: parentId)
-        return (LayoutEngine.computeLayout(updated), insertedIds.count, insertedIds.first)
+        // From the last line up, so that every node knows whether there is a task below it
+        var withTaskBelow: Set<String> = []
+        for id in insertedIds.reversed() {
+            guard let node = updated.nodes[id] else { continue }
+            let hasTaskBelow = withTaskBelow.contains(id)
+            if hasTaskBelow || node.task != nil, let pid = node.parentId { withTaskBelow.insert(pid) }
+            updated.nodes[id]?.size = estimatedSize(of: node, depth: depths[id] ?? 0, hasProgressPill: hasTaskBelow)
+        }
+        if withTaskBelow.contains(parentId) { refreshAncestorSizes(in: &updated, startingFrom: parentId) }
+        LayoutEngine.computeLayout(in: &updated)
+        return (updated, insertedIds.count, insertedIds.first)
     }
 
     // MARK: - Accessibility Labels & Tooltips (S7-03 / S7-04)

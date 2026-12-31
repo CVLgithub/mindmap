@@ -576,19 +576,7 @@ public final class DemoStore {
 
     private func recomputeAllSizes(_ doc: MindmapDocument) -> MindmapDocument {
         var updated = doc
-        for (id, var node) in updated.nodes {
-            let depth = MindmapOperations.nodeDepth(in: updated, nodeId: id)
-            let progress = MindmapOperations.taskProgress(in: updated, for: id)
-            node.size = LayoutEngine.estimateNodeSize(
-                text: node.text,
-                depth: depth,
-                hasTask: node.task != nil,
-                hasProgressPill: progress.total > 0,
-                attachmentCount: node.attachments.count,
-                paperlessLinkCount: node.paperlessLinks.count
-            )
-            updated.nodes[id] = node
-        }
+        MindmapOperations.recalculateAllSizes(in: &updated)
         return updated
     }
 }
