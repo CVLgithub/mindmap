@@ -1,7 +1,7 @@
 name: Build & Package macOS 10.15 MindmapMac
 
-# Sparsam mit privaten GitHub-Actions-Minuten:
-# Läuft NUR manuell über workflow_dispatch oder bei Release-Tags (v*).
+# Läuft nur von Hand (workflow_dispatch) und bei Release-Tags (v*), nicht bei jedem Push: Ein Lauf dauert mehrere
+# Minuten. Das Repo ist öffentlich, auch Protokolle und Artefakte kann jeder sehen.
 on:
   workflow_dispatch:
     inputs:
@@ -58,8 +58,19 @@ jobs:
           chmod +x scripts/package_app.sh
           ./scripts/package_app.sh .build/x86_64-apple-macosx/release/MindmapMac
 
+      # Vor den Prüfungen: Schlägt eine fehl, wird der Lauf rot, das fertige Paket ist aber trotzdem da.
+      # Bei einem roten Lauf erst den Grund ansehen, dann veröffentlichen.
+      - name: Upload macOS 10.15 App ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MindmapMac-macos10.15-x86_64
+          path: macos/dist/MindmapMac-macos10.15-x86_64.zip
+          retention-days: 14
+          if-no-files-found: error
+
       - name: Render Demo UI screenshots (optional or on release tags)
         if: ${{ github.event_name == 'push' || inputs.render_screenshots == true }}
+        timeout-minutes: 10
         run: |
           mkdir -p demo-screenshots
           swift build -c debug --product MindmapMac
@@ -161,14 +172,6 @@ jobs:
               print(f"| {r['category']} | {r['name']} | {r['nodeCount']} | {r['iterations']} | {r['minMs']:.3f} | {r['medianMs']:.3f} | {r['p95Ms']:.3f} | {r['maxMs']:.3f} | {r.get('detail', '')} |")
           PYEOF
           ls -lh benchmarks/macos-benchmarks.json
-
-      - name: Upload macOS 10.15 App ZIP artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: MindmapMac-macos10.15-x86_64
-          path: macos/dist/MindmapMac-macos10.15-x86_64.zip
-          retention-days: 14
-          if-no-files-found: error
 
       - name: Upload Demo UI screenshots (optional or on release tags)
         if: ${{ (github.event_name == 'push' || inputs.render_screenshots == true) && !cancelled() }}
