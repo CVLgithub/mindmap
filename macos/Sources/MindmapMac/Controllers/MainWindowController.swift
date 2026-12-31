@@ -43,6 +43,8 @@ final class MainWindowController: NSWindowController,
     private var inMapSearchMatches: [String] = []
     private var inMapSearchIndex: Int = 0
     private var inMapSearchDebounce: DispatchWorkItem?
+    /// The matches still belong to an earlier text.
+    private var isInMapSearchOutdated = false
 
     // Leading topbar controls
     private let sidebarToggleButton: CustomButton
@@ -1142,18 +1144,36 @@ final class MainWindowController: NSWindowController,
     }
 
     private func handleInMapSearchQueryChanged(_ query: String) {
-        inMapSearchDebounce?.cancel()
-        updateInMapSearchResults(jump: false)
-        guard !inMapSearchMatches.isEmpty else { return }
-        let work = DispatchWorkItem { [weak self] in
+        // Large maps wait for a short pause in typing. An empty field clears the result at once.
+        let isEmpty = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard !isEmpty, state.currentDocument.nodes.count > 300 else {
+            updateInMapSearchResults(jump: false)
+            jumpToMatchSoon(after: 0.25)
+            return
+        }
+        isInMapSearchOutdated = true
+        planInMapSearch(after: 0.1) { [weak self] in
+            self?.updateInMapSearchResults(jump: false)
+            self?.jumpToMatchSoon(after: 0.15)
+        }
+    }
+
+    private func jumpToMatchSoon(after delay: TimeInterval) {
+        planInMapSearch(after: delay) { [weak self] in
             guard let self = self, !self.inMapSearchMatches.isEmpty else { return }
             self.jumpToNode(self.inMapSearchMatches[self.inMapSearchIndex])
         }
+    }
+
+    private func planInMapSearch(after delay: TimeInterval, _ step: @escaping () -> Void) {
+        inMapSearchDebounce?.cancel()
+        let work = DispatchWorkItem(block: step)
         inMapSearchDebounce = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     private func updateInMapSearchResults(jump: Bool) {
+        isInMapSearchOutdated = false
         let q = inMapSearchBar.searchBox.stringValue
         let trimmed = q.trimmingCharacters(in: .whitespacesAndNewlines)
         inMapSearchMatches = MindmapOperations.searchNodes(in: state.currentDocument, query: trimmed)
@@ -1167,6 +1187,7 @@ final class MainWindowController: NSWindowController,
     @objc func findNextInMap() {
         inMapSearchDebounce?.cancel()
         if inMapSearchBar.isHidden { openInMapSearch(); return }
+        if isInMapSearchOutdated { updateInMapSearchResults(jump: false) }
         guard !inMapSearchMatches.isEmpty else { return }
         inMapSearchIndex = (inMapSearchIndex + 1) % inMapSearchMatches.count
         inMapSearchBar.updateCount(currentIndex: inMapSearchIndex, total: inMapSearchMatches.count, hasQuery: true)
@@ -1176,6 +1197,7 @@ final class MainWindowController: NSWindowController,
     @objc func findPreviousInMap() {
         inMapSearchDebounce?.cancel()
         if inMapSearchBar.isHidden { openInMapSearch(); return }
+        if isInMapSearchOutdated { updateInMapSearchResults(jump: false) }
         guard !inMapSearchMatches.isEmpty else { return }
         inMapSearchIndex = (inMapSearchIndex - 1 + inMapSearchMatches.count) % inMapSearchMatches.count
         inMapSearchBar.updateCount(currentIndex: inMapSearchIndex, total: inMapSearchMatches.count, hasQuery: true)
