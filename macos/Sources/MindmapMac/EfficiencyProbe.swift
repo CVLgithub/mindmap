@@ -924,15 +924,21 @@ enum EfficiencyMaps {
         ), let data = context.data else { return nil }
         let pixels = data.bindMemory(to: UInt32.self, capacity: width * height)
         var random = UInt32(index + 1) &* 2_654_435_761
+        let baseBlue = UInt32((index * 13) % 160)
         for y in 0..<height {
+            let rowPattern: Int = (y / 96) * 17 + index * 7
+            let rowGreen = UInt32(y * 160 / height)
             for x in 0..<width {
                 random = random &* 1_664_525 &+ 1_013_904_223
-                let coarse = UInt32((x / 96 &* 31 &+ y / 96 &* 17 &+ index &* 7) & 63)
-                let noise = coarse &+ (random >> 28)
-                let red = UInt32(x * 160 / width) &+ noise
-                let green = UInt32(y * 160 / height) &+ noise
-                let blue = UInt32((index * 13) % 160) &+ noise
-                pixels[y * width + x] = red << 16 | green << 8 | blue
+                // Written in small typed steps, the compiler gives up on the long expressions.
+                let column: Int = (x / 96) * 31
+                let coarse: Int = (column + rowPattern) & 63
+                let noise: UInt32 = UInt32(coarse) + (random >> 28)
+                let red: UInt32 = UInt32(x * 160 / width) + noise
+                let green: UInt32 = rowGreen + noise
+                let blue: UInt32 = baseBlue + noise
+                let upper: UInt32 = (red << 16) | (green << 8)
+                pixels[y * width + x] = upper | blue
             }
         }
         let result = NSMutableData()
