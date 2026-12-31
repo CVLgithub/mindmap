@@ -91,6 +91,33 @@ final class InspectorView: NSView, NSTextViewDelegate {
     private var currentMapId: String?
     private var isUpdatingUI = false
 
+    /// What each section was built from. While that stays the same, its rows stay too, together with the
+    /// label of a connection that is just being typed.
+    private var shownAttachments: AttachmentsContent?
+    private var shownPaperless: PaperlessContent?
+    private var shownLinks: LinksContent?
+    private var shownFormula: String?
+    private var shownDates: [String]?
+    private var needsSectionLayout = true
+
+    private struct AttachmentsContent: Equatable {
+        let nodeId: String?
+        var attachments: [NodeAttachment] = []
+        var isUploading = false
+    }
+
+    private struct PaperlessContent: Equatable {
+        let nodeId: String?
+        var links: [PaperlessLink] = []
+    }
+
+    private struct LinksContent: Equatable {
+        let nodeId: String?
+        var links: [CrossLink] = []
+        /// Texts of the nodes at the other ends.
+        var texts: [String] = []
+    }
+
     override init(frame frameRect: NSRect) {
         closeButton = CustomButton(icon: .close, iconSize: 13, tooltip: "Details schließen (⌥⌘I)", style: .glassSubtle, cornerRadius: 12)
         greekToggleButton = CustomButton(title: "αβγ", tooltip: "Griechische Buchstaben anzeigen", style: .glassSubtle, cornerRadius: 7)
@@ -171,6 +198,8 @@ final class InspectorView: NSView, NSTextViewDelegate {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyColors()
+        let muted = MindmapTheme.palette(for: effectiveAppearance).textOnGlassSecondary.nsColor
+        for case let label as NSTextField in attachmentRowViews + paperlessRowViews + linkRowViews { label.textColor = muted }
     }
 
     func update(document: MindmapDocument, selectedNodeId: String?, isUploadingImage: Bool = false) {
@@ -201,11 +230,12 @@ final class InspectorView: NSView, NSTextViewDelegate {
             addPaperlessButton.isEnabled = false
             addLinkButton.isEnabled = false
             metaLabel.stringValue = "Kein Knoten ausgewählt"
+            shownDates = nil
             updateSwatchSelection(selected: nil, enabled: false)
             rebuildAttachments(node: nil, isUploading: false)
             rebuildPaperlessLinks(node: nil)
             rebuildLinks(document: document, nodeId: nil)
-            layoutScrollContent()
+            if needsSectionLayout { layoutScrollContent() }
             return
         }
 
@@ -242,10 +272,13 @@ final class InspectorView: NSView, NSTextViewDelegate {
         rebuildPaperlessLinks(node: node)
         rebuildLinks(document: document, nodeId: nodeId)
 
-        let created = MindmapIdentifiers.formatGermanDateTime(node.createdAt)
-        let updated = MindmapIdentifiers.formatGermanDateTime(node.updatedAt)
-        metaLabel.stringValue = "Erstellt: \(created)\nGeändert: \(updated)"
-        layoutScrollContent()
+        if shownDates != [node.createdAt, node.updatedAt] {
+            shownDates = [node.createdAt, node.updatedAt]
+            let created = MindmapIdentifiers.formatGermanDateTime(node.createdAt)
+            let updated = MindmapIdentifiers.formatGermanDateTime(node.updatedAt)
+            metaLabel.stringValue = "Erstellt: \(created)\nGeändert: \(updated)"
+        }
+        if needsSectionLayout { layoutScrollContent() }
     }
 
     // MARK: - Build UI
@@ -407,7 +440,9 @@ final class InspectorView: NSView, NSTextViewDelegate {
 
     // MARK: - Formula Preview & Snippet Insertion
 
-    private func updateFormulaPreview(for text: String) {
+    private func updateFormulaPreview(for text: String, always: Bool = false) {
+        guard always || text != shownFormula else { return }
+        shownFormula = text
         let palette = MindmapTheme.palette(for: effectiveAppearance)
         guard text.contains("$") else {
             formulaPreviewBox.layer?.backgroundColor = palette.surface.cgColor
@@ -472,6 +507,10 @@ final class InspectorView: NSView, NSTextViewDelegate {
     }
 
     private func rebuildAttachments(node: MindmapNode?, isUploading: Bool) {
+        let content = AttachmentsContent(nodeId: node?.id, attachments: node?.attachments ?? [], isUploading: isUploading)
+        guard content != shownAttachments else { return }
+        shownAttachments = content
+        needsSectionLayout = true
         for v in attachmentRowViews { v.removeFromSuperview() }
         attachmentRowViews.removeAll(keepingCapacity: true)
 
@@ -504,6 +543,10 @@ final class InspectorView: NSView, NSTextViewDelegate {
     }
 
     private func rebuildPaperlessLinks(node: MindmapNode?) {
+        let content = PaperlessContent(nodeId: node?.id, links: node?.paperlessLinks ?? [])
+        guard content != shownPaperless else { return }
+        shownPaperless = content
+        needsSectionLayout = true
         for v in paperlessRowViews { v.removeFromSuperview() }
         paperlessRowViews.removeAll(keepingCapacity: true)
 
@@ -530,13 +573,20 @@ final class InspectorView: NSView, NSTextViewDelegate {
     }
 
     private func rebuildLinks(document: MindmapDocument, nodeId: String?) {
+        let relevant = nodeId == nil ? [] : document.crossLinks.filter { $0.fromId == nodeId || $0.toId == nodeId }
+        let content = LinksContent(nodeId: nodeId, links: relevant, texts: relevant.map {
+            let otherId = $0.fromId == nodeId ? $0.toId : $0.fromId
+            return document.nodes[otherId]?.text ?? otherId
+        })
+        guard content != shownLinks else { return }
+        shownLinks = content
+        needsSectionLayout = true
         for view in linkRowViews { view.removeFromSuperview() }
         linkRowViews.removeAll(keepingCapacity: true)
 
         let palette = MindmapTheme.palette(for: effectiveAppearance)
         guard let nodeId = nodeId else { return }
 
-        let relevant = document.crossLinks.filter { $0.fromId == nodeId || $0.toId == nodeId }
         if relevant.isEmpty {
             let none = makeMutedLabel("Keine Querverbindungen", palette: palette)
             docView.addSubview(none)
@@ -544,10 +594,9 @@ final class InspectorView: NSView, NSTextViewDelegate {
             return
         }
 
-        for link in relevant {
+        for (link, otherText) in zip(relevant, content.texts) {
             let isOutgoing = (link.fromId == nodeId)
             let otherId = isOutgoing ? link.toId : link.fromId
-            let otherText = document.nodes[otherId]?.text ?? otherId
             let arrow = isOutgoing ? "→ " : "← "
             let displayOther = MathSupport.displayText(for: otherText).replacingOccurrences(of: "\n", with: " ")
             let row = InspectorCrossLinkRow(
@@ -576,6 +625,7 @@ final class InspectorView: NSView, NSTextViewDelegate {
     // MARK: - Classic Frame Layout inside FlippedDocumentView (S6-08)
 
     private func layoutScrollContent() {
+        needsSectionLayout = false
         let width = max(200, scrollView.contentView.bounds.width)
         let visibleH = max(300, scrollView.contentView.bounds.height)
         let pad: CGFloat = 14
@@ -714,7 +764,7 @@ final class InspectorView: NSView, NSTextViewDelegate {
         textContainer.layer?.borderColor = palette.borderSubtle.cgColor
         textView.textColor = palette.text.nsColor
         textView.insertionPointColor = palette.accentText.nsColor
-        updateFormulaPreview(for: textView.string)
+        updateFormulaPreview(for: textView.string, always: true)
         noteContainer.layer?.backgroundColor = palette.surface.cgColor
         noteContainer.layer?.borderColor = palette.borderSubtle.cgColor
         noteTextView.textColor = palette.text.nsColor
@@ -724,13 +774,20 @@ final class InspectorView: NSView, NSTextViewDelegate {
 
     private func setNodeText(_ text: String) {
         textView.breakUndoCoalescing()
-        textView.string = text
+        if textView.string != text {
+            textView.string = text
+            needsSectionLayout = true
+        }
         textUndoManager.removeAllActions()
     }
 
     private func setNoteText(_ text: String) {
         noteTextView.breakUndoCoalescing()
-        noteTextView.string = text
+        if noteTextView.string != text {
+            noteTextView.string = text
+            // The scroll bar needs the new length
+            needsSectionLayout = true
+        }
         noteUndoManager.removeAllActions()
     }
 
