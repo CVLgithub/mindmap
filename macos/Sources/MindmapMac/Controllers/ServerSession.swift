@@ -51,8 +51,8 @@ private final class ClientTransport: MapTransport {
         client.saveMap(map, basedOn: base, completion: onMain(completion))
     }
 
-    func create(_ map: EncodedMap, completion: @escaping Completion) {
-        client.createMap(title: map.document.title, id: map.document.id, map: map, completion: onMain(completion))
+    func create(_ map: EncodedMap, copiedFrom sourceMapId: String?, completion: @escaping Completion) {
+        client.createMap(title: map.document.title, id: map.document.id, map: map, copiedFrom: sourceMapId, completion: onMain(completion))
     }
 
     func load(mapId: String, completion: @escaping Completion) {

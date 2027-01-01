@@ -30,6 +30,7 @@ final class TestClock: SaverClock {
 final class FakeServer: MapTransport {
     var maps: [String: MindmapDocument] = [:]
     var received: [String] = []
+    var createdSources: [String: String?] = [:]
     var isOffline = false
     var losesNextAnswer = false
     /// While set, every save fails with it.
@@ -77,10 +78,11 @@ final class FakeServer: MapTransport {
         if holds { held.append(answer) } else { answer() }
     }
 
-    func create(_ map: EncodedMap, completion: @escaping Completion) {
+    func create(_ map: EncodedMap, copiedFrom sourceMapId: String?, completion: @escaping Completion) {
         let document = check(map)
         if isOffline { return completion(.failure(.network("offline"))) }
         received.append("neu: \(text(document))")
+        createdSources[document.id] = sourceMapId
         if maps[document.id] != nil { return completion(.failure(.alreadyExists(""))) }
         var created = document
         created.revision = 1
@@ -809,6 +811,28 @@ final class MapSaverTests: XCTestCase {
         XCTAssertEqual(stored(), "Lokal")
     }
 
+    func testDuplicateKeepsSourceMapIdAcrossOfflineEditsAndRestart() {
+        server.isOffline = true
+        var copy = base!
+        copy.id = "map-copy"
+        copy.title = "Start (Kopie)"
+        copy.revision = 1
+        saver.create(copy, copiedFrom: base.id)
+        XCTAssertEqual(store.drafts["map-copy"]?.sourceMapId, base.id)
+
+        // Further edits while offline keep the source id
+        saver.change(write(copy, "Bearbeitet"))
+        XCTAssertEqual(store.drafts["map-copy"]?.sourceMapId, base.id)
+
+        // Restart before sending still keeps the source id and sends it when online
+        saver = start()
+        server.isOffline = false
+        saver.resume()
+        XCTAssertEqual(server.createdSources["map-copy"] ?? nil, base.id)
+        XCTAssertEqual(status("map-copy"), .saved)
+        XCTAssertNil(store.drafts["map-copy"])
+    }
+
     func testDoesNotRepeatARejectedVersion() {
         for code in [400, 413, 422] {
             server.received = []
@@ -1336,6 +1360,24 @@ final class MapListTests: XCTestCase {
         XCTAssertEqual(store.changedMaps.count, 1)
         store.forgetChanges()
         XCTAssertTrue(store.changedMaps.isEmpty)
+    }
+
+    func testDemoStoreDuplicateCopiesAssets() {
+        let store = DemoStore()
+        var doc = store.createMap(title: "Original")
+        let att = NodeAttachment(
+            id: "att_1", type: .image, filename: "foto.png", mimeType: "image/png",
+            width: 80, height: 40, alt: "foto.png", createdAt: MindmapIdentifiers.isoTimestamp()
+        )
+        doc = MindmapOperations.addAttachment(in: doc, nodeId: doc.rootId, attachment: att)
+        doc = store.saveMap(doc)
+        let bytes = Data([1, 2, 3, 4])
+        store.saveAssetData(mapId: doc.id, filename: "foto.png", data: bytes)
+
+        let copy = store.duplicateMap(id: doc.id)
+        XCTAssertNotNil(copy)
+        XCTAssertNotEqual(copy?.id, doc.id)
+        XCTAssertEqual(copy.flatMap { store.loadAssetData(mapId: $0.id, filename: "foto.png") }, bytes)
     }
 
     func testFileNamesAreSafeAndNeverOverwrite() {

@@ -174,6 +174,41 @@ final class MindmapAPIClientTests: XCTestCase {
             .failure(.conflict(ConflictDetails(serverMap: saved, serverRevision: 5, expectedRevision: 4)))
         )
     }
+
+    func testCreateMapWithSourceMapIdSendsSourceIdInsideMapPayload() throws {
+        let configuration = MindmapAPIClient.makeConfiguration()
+        configuration.protocolClasses = [SlowServer.self]
+        let client = MindmapAPIClient(
+            baseURL: try XCTUnwrap(URL(string: "https://mindmap.example")), session: URLSession(configuration: configuration)
+        )
+        defer { SlowServer.onStart = nil; SlowServer.waiting = nil }
+
+        let copy = MindmapOperations.createMindmap(id: "map-new", title: "Kopie")
+        let started = expectation(description: "started"), answered = expectation(description: "answered")
+        SlowServer.onStart = { started.fulfill() }
+        var result: Result<EncodedMap, MindmapAPIError>?
+        client.createMap(title: copy.title, id: copy.id, map: EncodedMap(copy), copiedFrom: "map-origin") {
+            result = $0
+            answered.fulfill()
+        }
+        wait(for: [started], timeout: 10)
+        let req = try XCTUnwrap(SlowServer.waiting?.request)
+        XCTAssertEqual(req.httpMethod, "POST")
+        let bodyData = try XCTUnwrap(req.httpBody ?? req.httpBodyStream.map { stream -> Data in
+            stream.open(); defer { stream.close() }
+            var d = Data(); var buf = [UInt8](repeating: 0, count: 4096)
+            while stream.hasBytesAvailable { let n = stream.read(&buf, maxLength: buf.count); if n > 0 { d.append(buf, count: n) } else { break } }
+            return d
+        })
+        let obj = try XCTUnwrap(try JSONSerialization.jsonObject(with: bodyData) as? [String: Any])
+        XCTAssertEqual(obj["id"] as? String, "map-new")
+        XCTAssertEqual((obj["map"] as? [String: Any])?["id"] as? String, "map-origin")
+
+        let whole = String(decoding: try JSONEncoder().encode(copy), as: UTF8.self)
+        SlowServer.waiting?.answer(#"{"map":\#(whole)}"#)
+        wait(for: [answered], timeout: 10)
+        XCTAssertEqual(try result?.get().document.id, "map-new")
+    }
 }
 
 private final class EndWatcher: NSObject, URLSessionDelegate {

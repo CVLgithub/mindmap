@@ -1039,7 +1039,7 @@ final class AppState {
             copy.createdAt = now
             copy.updatedAt = now
             copy.revision = 1
-            session.saver.create(copy)
+            session.saver.create(copy, copiedFrom: source.id)
             savedAt = nil
             setCurrentDocument(copy, resetHistory: true)
             updateMapList()
@@ -2172,6 +2172,10 @@ final class AppState {
                 savedAt = Date()
                 currentDocument.revision = saved.revision
                 history.replaceCurrent(currentDocument)
+                if saved.revision == 1 && saved.nodes.values.contains(where: { !$0.attachments.isEmpty }) {
+                    images.forgetUnreadable()
+                    notifyChange()
+                }
             }
             serverMaps = MapList.updating(serverMaps, with: saved)
             session?.cache.save(answer)

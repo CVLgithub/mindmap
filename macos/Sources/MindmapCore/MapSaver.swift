@@ -95,8 +95,8 @@ public protocol MapTransport: AnyObject {
 
     /// The server refuses it with a conflict if it has another version than `base`.
     func save(_ map: EncodedMap, basedOn base: SavedVersion, completion: @escaping Completion)
-    /// Puts a map on the server that was created on this Mac.
-    func create(_ map: EncodedMap, completion: @escaping Completion)
+    /// Puts a map on the server that was created on this Mac. If `sourceMapId` is set, the server copies its images.
+    func create(_ map: EncodedMap, copiedFrom sourceMapId: String?, completion: @escaping Completion)
     func load(mapId: String, completion: @escaping Completion)
 }
 
@@ -173,6 +173,8 @@ public final class MapSaver {
         /// What the local version is based on.
         var base: SavedVersion
         var isNew = false
+        /// Where the server should copy images from when creating a duplicate.
+        var sourceMapId: String?
         /// Counts local changes; the map is dirty while it is ahead of `syncedVersion`.
         var version = 0
         var syncedVersion = 0
@@ -248,9 +250,10 @@ public final class MapSaver {
 
     /// Takes over a map that was just created on this Mac and sends it right away. Its id has to be
     /// random, so that no other device ever uses the same one.
-    public func create(_ document: MindmapDocument) {
+    public func create(_ document: MindmapDocument, copiedFrom sourceMapId: String? = nil) {
         let entry = Entry(mapId: document.id, base: SavedVersion(document))
         entry.isNew = true
+        entry.sourceMapId = sourceMapId
         entries[document.id] = entry
         change(document)
         send(entry)
@@ -466,6 +469,7 @@ public final class MapSaver {
         entry.map = stored.encoded
         entry.version = 1
         entry.isNew = stored.isNewMap
+        entry.sourceMapId = stored.sourceMapId
         entry.stamp = stored.stamp
         entry.sent = store.loadSent(mapId: mapId)
         entry.isSlow = true
@@ -499,7 +503,8 @@ public final class MapSaver {
         entry.stamp = stamp
         entry.isWriting = true
         let draft = PendingDraft(
-            map: map, expectedRevision: entry.base.revision, expectedCreatedAt: entry.base.createdAt, isNewMap: entry.isNew, stamp: stamp
+            map: map, expectedRevision: entry.base.revision, expectedCreatedAt: entry.base.createdAt,
+            isNewMap: entry.isNew, sourceMapId: entry.isNew ? entry.sourceMapId : nil, stamp: stamp
         )
         store.saveLater(draft) { [weak self, weak entry] isWritten in
             // A newer version is on its way, or the server has this one by now.
@@ -592,7 +597,7 @@ public final class MapSaver {
             }
         }
         if isNew {
-            transport.create(map, completion: handle)
+            transport.create(map, copiedFrom: entry.sourceMapId, completion: handle)
         } else {
             transport.save(map, basedOn: entry.base, completion: handle)
         }
@@ -636,6 +641,7 @@ public final class MapSaver {
             case .success(let answer):
                 let existing = answer.document
                 entry.isNew = false
+                entry.sourceMapId = nil
                 let expected = entry.base.revision
                 entry.base = SavedVersion(existing)
                 self.persist(entry)
@@ -654,6 +660,7 @@ public final class MapSaver {
 
     private func confirm(_ entry: Entry, version: Int, saved: EncodedMap) {
         entry.isNew = false
+        entry.sourceMapId = nil
         entry.base = SavedVersion(saved.document)
         entry.syncedVersion = version
         entry.problem = nil

@@ -10,6 +10,8 @@ public struct PendingDraft: Decodable, Equatable {
     public let savedAt: String
     /// The server does not have this map yet.
     public let isNewMap: Bool
+    /// When duplicating a map, the server copies its images from this id when creating the new map.
+    public let sourceMapId: String?
     /// Tells two writers apart, so nobody removes a draft that somebody else wrote. Missing in old drafts.
     public let stamp: String?
 
@@ -19,6 +21,7 @@ public struct PendingDraft: Decodable, Equatable {
         expectedCreatedAt: String? = nil,
         savedAt: String = MindmapIdentifiers.isoTimestamp(),
         isNewMap: Bool = false,
+        sourceMapId: String? = nil,
         stamp: String? = nil
     ) {
         encoded = map
@@ -26,6 +29,7 @@ public struct PendingDraft: Decodable, Equatable {
         self.expectedCreatedAt = expectedCreatedAt
         self.savedAt = savedAt
         self.isNewMap = isNewMap
+        self.sourceMapId = sourceMapId
         self.stamp = stamp
     }
 
@@ -35,11 +39,15 @@ public struct PendingDraft: Decodable, Equatable {
         let expectedCreatedAt: String?
         let savedAt: String
         let isNewMap: Bool
+        let sourceMapId: String?
         let stamp: String?
     }
 
     private var rest: Rest {
-        Rest(expectedRevision: expectedRevision, expectedCreatedAt: expectedCreatedAt, savedAt: savedAt, isNewMap: isNewMap, stamp: stamp)
+        Rest(
+            expectedRevision: expectedRevision, expectedCreatedAt: expectedCreatedAt,
+            savedAt: savedAt, isNewMap: isNewMap, sourceMapId: sourceMapId, stamp: stamp
+        )
     }
 
     private enum CodingKeys: String, CodingKey { case map }
@@ -49,7 +57,7 @@ public struct PendingDraft: Decodable, Equatable {
         let rest = try Rest(from: decoder)
         self.init(
             map: EncodedMap(map), expectedRevision: rest.expectedRevision, expectedCreatedAt: rest.expectedCreatedAt,
-            savedAt: rest.savedAt, isNewMap: rest.isNewMap, stamp: rest.stamp
+            savedAt: rest.savedAt, isNewMap: rest.isNewMap, sourceMapId: rest.sourceMapId, stamp: rest.stamp
         )
     }
 

@@ -187,14 +187,24 @@ public final class MindmapAPIClient {
         title: String,
         id: String,
         map: EncodedMap,
+        copiedFrom sourceMapId: String? = nil,
         completion: @escaping (Result<EncodedMap, MindmapAPIError>) -> Void
     ) {
         struct Rest: Encodable {
             let id: String
             let title: String
         }
+        // The server takes the source map for images from `map.id`, while `id` sets the id of the new map.
+        let payload: EncodedMap
+        if let sourceMapId = sourceMapId, sourceMapId != map.document.id {
+            var doc = map.document
+            doc.id = sourceMapId
+            payload = EncodedMap(doc)
+        } else {
+            payload = map
+        }
         performRequest(
-            method: "POST", path: "/api/maps", body: { try map.json(with: Rest(id: id, title: title)) },
+            method: "POST", path: "/api/maps", body: { try payload.json(with: Rest(id: id, title: title)) },
             decode: EncodedMap.init(answer:), completion: completion
         )
     }
