@@ -531,6 +531,7 @@ export interface MoveNodeOptions {
   now?: string;
 }
 
+/** Returns the same document if the node is already exactly there. */
 export function moveNode(
   doc: MindmapDocument,
   nodeId: string,
@@ -593,6 +594,14 @@ export function moveNode(
   }
 
   const reparented = oldParentId !== newParentId;
+  const isSamePlace =
+    !reparented &&
+    !node.manualPosition &&
+    !newParent.collapsed &&
+    newParent.childIds.every((id, i) => id === targetChildIds[i]) &&
+    getSubtreeIds(doc, nodeId).every((id) => doc.nodes[id]?.side === targetSide);
+  if (isSamePlace) return doc;
+
   const oldPosition = { x: node.position.x, y: node.position.y };
 
   const movedNode: MindmapNode = {
@@ -995,6 +1004,7 @@ export function setNodeNote(
   now?: string,
 ): MindmapDocument {
   const node = getNodeOrThrow(doc, nodeId);
+  if ((note ?? '') === (node.note ?? '')) return doc;
   const timestamp = nowIso(now);
   const nextNode: MindmapNode = {
     ...node,

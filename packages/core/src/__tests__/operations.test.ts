@@ -20,6 +20,7 @@ import {
   resetNodePosition,
   setMapTitle,
   setNodeColor,
+  setNodeNote,
   setNodePosition,
   setNodeSize,
   setNodeTask,
@@ -134,6 +135,32 @@ describe('Tree operations', () => {
     doc = moveNode(doc, 'c', doc.rootId, 0);
     expect(doc.nodes[doc.rootId]!.childIds).toEqual(['c', 'a', 'b']);
     expect(validateDocument(doc).valid).toBe(true);
+  });
+
+  it('returns the same document if nothing is moved and no note is changed', () => {
+    let doc = createMindmap({ id: 'same', title: 'Root' });
+    for (const id of ['a', 'b', 'c']) doc = addChild(doc, doc.rootId, id, { id }).doc;
+    for (const id of ['a1', 'a2']) doc = addChild(doc, 'a', id, { id }).doc;
+    doc = addChild(doc, 'a1', 'deep', { id: 'deep' }).doc;
+
+    expect(moveNode(doc, 'b', doc.rootId, 1)).toBe(doc);
+    expect(moveNode(doc, 'c', doc.rootId)).toBe(doc);
+    expect(moveNode(doc, 'a1', 'a', 0)).toBe(doc);
+    expect(moveNode(doc, 'b', doc.rootId, 1, { side: doc.nodes.b!.side as 'left' | 'right' })).toBe(doc);
+
+    // Each of these does change something
+    expect(moveNode(doc, 'a1', 'a', 1).nodes.a!.childIds).toEqual(['a2', 'a1']);
+    expect(moveNode(doc, 'b', doc.rootId, 1, { side: 'right' }).nodes.b!.side).toBe('right');
+    expect(moveNode(toggleCollapse(doc, 'a', true), 'a1', 'a', 0).nodes.a!.collapsed).toBe(false);
+    const placed = setNodePosition(doc, 'a1', { x: 900, y: 900 });
+    expect(moveNode(placed, 'a1', 'a', 0).nodes.a1!.manualPosition).toBeUndefined();
+
+    expect(setNodeNote(doc, 'a', '')).toBe(doc);
+    expect(setNodeNote(doc, 'a', undefined)).toBe(doc);
+    const noted = setNodeNote(doc, 'a', 'Notiz');
+    expect(noted.nodes.a!.note).toBe('Notiz');
+    expect(setNodeNote(noted, 'a', 'Notiz')).toBe(noted);
+    expect(setNodeNote(noted, 'a', '').nodes.a!.note).toBeUndefined();
   });
 
   it('tracks collapse visibility and hidden descendant counts (+4 badge)', () => {
