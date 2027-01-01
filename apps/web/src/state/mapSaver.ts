@@ -143,10 +143,7 @@ export class MapSaver {
     this.entries.set(doc.id, entry);
     if (!isDirty(entry)) {
       entry.dirtySince = Date.now();
-      entry.slowTimer = setTimeout(() => {
-        entry.slow = true;
-        this.notify(entry);
-      }, SLOW_AFTER_MS);
+      this.noticeIfSlow(entry);
     }
     entry.doc = doc;
     entry.version += 1;
@@ -156,6 +153,14 @@ export class MapSaver {
       this.sendLater(entry, Math.max(0, Math.min(SEND_DELAY_MS, MAX_SEND_DELAY_MS - waited)));
     }
     this.notify(entry);
+  }
+
+  private noticeIfSlow(entry: Entry): void {
+    if (entry.slowTimer !== null) clearTimeout(entry.slowTimer);
+    entry.slowTimer = setTimeout(() => {
+      entry.slow = true;
+      this.notify(entry);
+    }, SLOW_AFTER_MS);
   }
 
   /** Sends now and waits. Returns true if everything is on the server. */
@@ -433,6 +438,8 @@ export class MapSaver {
     entry.attempts = 0;
     if (isDirty(entry)) {
       entry.dirtySince = Date.now();
+      // What is left is newer than the change the clock was started for
+      if (!entry.slow) this.noticeIfSlow(entry);
       this.persist(entry);
     } else {
       this.stopTimers(entry);

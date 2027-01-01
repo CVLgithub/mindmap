@@ -11,6 +11,8 @@ class FakeServer {
   /** Of these, the ones that were sent so that they outlive the page. */
   readonly keptAlive: string[] = [];
   offline = false;
+  /** How long an answer takes. */
+  answerMs = 0;
   loseNextAnswer = false;
   /** The save works, but the answer is of no use. */
   garbleNextAnswer = false;
@@ -48,6 +50,7 @@ class FakeServer {
     const gate = this.gate;
     const answer = this.apply(id, doc, expected);
     if (gate) await gate.promise;
+    if (this.answerMs > 0) await new Promise((resolve) => setTimeout(resolve, this.answerMs));
     if (this.loseNextAnswer) {
       this.loseNextAnswer = false;
       throw new ApiNetworkError();
@@ -179,6 +182,35 @@ describe('MapSaver: normal saving', () => {
     expect(saver.state('m').status).toBe('saving');
     server.release();
     await settle();
+    expect(saver.state('m').status).toBe('saved');
+  });
+});
+
+describe('MapSaver: "saving" does not flicker (G4)', () => {
+  it('stays quiet while every change arrives in time', async () => {
+    server.answerMs = 300;
+    for (let i = 0; i < 12; i++) {
+      saver.change(write(base, `A${i}`));
+      await settle(600);
+    }
+    await settle(1000);
+    expect(new Set(statuses)).toEqual(new Set(['saved']));
+    expect(server.text()).toBe('A11');
+  });
+
+  it('still says so when one change waits for long, until everything has arrived', async () => {
+    server.answerMs = 300;
+    saver.change(write(base, 'A'));
+    await settle(600); // A is on its way
+    saver.change(write(base, 'B'));
+    server.answerMs = 5000;
+    await settle(1100);
+    expect(saver.state('m').status).toBe('saving');
+    saver.change(write(base, 'C'));
+    await settle(4500); // B has arrived, C is on its way
+    expect(server.received).toEqual(['A', 'B', 'C']);
+    expect(saver.state('m').status).toBe('saving');
+    await settle(6000);
     expect(saver.state('m').status).toBe('saved');
   });
 });
