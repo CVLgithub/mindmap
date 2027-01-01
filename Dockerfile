@@ -70,4 +70,6 @@ VOLUME ["/data"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD wget -qO- http://127.0.0.1:8109/api/health || exit 1
 
-CMD ["node", "apps/server/dist/index.js"]
+# Ohne Grenze plant Node mit 259 MB Heap, mehr als der Container insgesamt hat (mem_limit 256m). Dann beendet ihn
+# der Kernel, bevor Node gründlich aufräumt. Mit größerem mem_limit darf auch dieser Wert steigen
+CMD ["node", "--max-old-space-size=160", "apps/server/dist/index.js"]

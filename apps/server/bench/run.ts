@@ -3,11 +3,11 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { parseArgs } from 'node:util';
-import { MAP_100, MAP_1000, MAP_5000, addMoreImages, describeStock, writeStock, type StockInfo, type StockName } from './data.js';
+import { LARGEST_IMAGE, MAP_100, MAP_1000, MAP_5000, addMoreImages, describeStock, writeStock, type StockInfo, type StockName } from './data.js';
 import { json, request } from './http.js';
 import { topFunctions, type Profile } from './profile.js';
 import { comparisonTable, failed, table, type Meta, type Report } from './report.js';
-import { GROUP_NAMES, Typist, runAll, type RunOptions } from './scenarios.js';
+import { GROUP_NAMES, Typist, imageForm, runAll, type RunOptions } from './scenarios.js';
 import { Server, copyStock, fileSystem, freePort, openBuild, settle, type Build } from './server.js';
 import { MIN_ROUNDS, compare, median, type Comparison, type Result } from './stats.js';
 import { measureTyping } from './typing.js';
@@ -19,7 +19,7 @@ const USAGE = `Aufruf: npm run bench -w @mindmap/server -- <Befehl> [Optionen]
   io <Build>               fsync und geschriebene Bytes je Speichern (strace)
   profile <Build>          CPU-Profile: die teuersten Funktionen
   typing <Build>           wie oft die Web-App beim Tippen speichert
-  container <Image>        großer Bestand mit 256 MB RAM in Docker
+  container <Image>        großer Bestand und 200 MB Bilder mit 256 MB RAM in Docker
   table <json> [<json>]    Ergebnisse von run als Markdown-Tabelle
 <Build> ist ein Checkout, in dem npm run build gelaufen ist.
   --work <Ordner>   für Testdaten, nicht auf tmpfs (Standard ~/.cache/mindmap-bench/work)
@@ -28,6 +28,7 @@ const USAGE = `Aufruf: npm run bench -w @mindmap/server -- <Befehl> [Optionen]
   --budget <ms>     Messzeit je Szenario (run 2000, compare 800). Ein voller Lauf dauert rund 5 Minuten,
                     ein voller Vergleich rund 30: für compare am besten --only benutzen
   --rounds <n>      Runden von compare (Standard ${MIN_ROUNDS})
+  --heap <Werte>    für container: Grenzen in MB, „ohne“ oder „image“, mit Kommas getrennt (Standard image)
   --node <Datei>    Node für den Server, im Betrieb läuft Version 22`;
 
 const { positionals, values } = parseArgs({
@@ -38,6 +39,7 @@ const { positionals, values } = parseArgs({
     only: { type: 'string', default: '' },
     budget: { type: 'string' },
     rounds: { type: 'string', default: String(MIN_ROUNDS) },
+    heap: { type: 'string', default: 'image' },
     node: { type: 'string', default: process.execPath },
   },
 });
@@ -341,25 +343,27 @@ async function container(image: string): Promise<void> {
   const docker = (...options: string[]) => execFileSync('docker', options, { encoding: 'utf8' }).trim();
   const { dir } = prepareStocks(['gross']);
   const copy = path.join(work, 'kopie');
+  copyStock(path.join(dir, 'gross'), copy);
+  fs.chmodSync(copy, 0o777);
   const steps: Array<Record<string, unknown>> = [];
   const state = () => JSON.parse(docker('inspect', CONTAINER, '--format', '{{json .State}}')) as Record<string, unknown>;
-  const memory = () => {
+  /** Of the server alone: the numbers of the container contain files the system could drop at any time. */
+  const memory = (): Record<string, number> | null => {
     try {
-      const read = (name: string) => Math.round(Number(docker('exec', CONTAINER, 'cat', `/sys/fs/cgroup/${name}`)) / 1e5) / 10;
-      return { mb: read('memory.current'), peakMb: read('memory.peak'), swapMb: read('memory.swap.current') };
+      const status = docker('exec', CONTAINER, 'sh', '-c', 'cat /proc/$(pidof node)/status');
+      const mb = (name: string) => Math.round(Number(new RegExp(`${name}:\\s+(\\d+)`).exec(status)![1]) / 1000);
+      return { peak: mb('VmHWM'), now: mb('VmRSS'), ownNow: mb('RssAnon'), swap: mb('VmSwap') };
     } catch {
       return null;
     }
   };
-  /** A server that runs out of memory ends, then the next step needs a new one. */
-  const step = async (name: string, prepare: () => void, once: (port: number) => Promise<number>) => {
-    copyStock(path.join(dir, 'gross'), copy);
-    fs.chmodSync(copy, 0o777);
-    prepare();
-    settle(copy);
+
+  /** Everything twice in a new container. A server that runs out of memory ends, then the next step has its own. */
+  const step = async (heap: string, name: string, once: (port: number) => Promise<unknown>) => {
     const port = await freePort();
     docker(
-      'run', '-d', '--init', '--name', CONTAINER, '--cpus=2', '--memory=256m',
+      'run', '-d', '--init', '--name', CONTAINER, '--cpus=2', '--memory=256m', '--memory-swap=256m',
+      ...(heap === 'image' ? [] : ['-e', `NODE_OPTIONS=${heap === 'ohne' ? '' : `--max-old-space-size=${heap}`}`]),
       '-p', `127.0.0.1:${port}:8109`, '-v', `${copy}:/data`, image,
     );
     try {
@@ -370,32 +374,65 @@ async function container(image: string): Promise<void> {
         if (!healthy) await new Promise((resolve) => setTimeout(resolve, 25));
       }
       const startMs = Math.round(performance.now() - begin);
-      const afterStart = memory();
-      const requested = performance.now();
-      const bytes = healthy ? await once(port).catch((error: Error) => error.message) : 'nicht gestartet';
-      const ms = Math.round(performance.now() - requested);
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      const ms: number[] = [];
+      let error = healthy ? undefined : 'nicht gestartet';
+      for (let i = 0; i < 2 && !error; i++) {
+        const requested = performance.now();
+        await once(port).catch((reason: Error) => (error = reason.message));
+        ms.push(Math.round(performance.now() - requested));
+      }
+      const used = memory();
       const { Running, OOMKilled, ExitCode } = state();
-      const logs = spawnSync('docker', ['logs', '--tail', '40', CONTAINER], { encoding: 'utf8' });
-      const error = /FATAL ERROR.*|.*out of memory.*/i.exec(logs.stderr + logs.stdout)?.[0];
-      steps.push({ name, healthy, startMs, afterStart, ms, bytes, memory: memory(), Running, OOMKilled, ExitCode, error });
+      const logs = spawnSync('docker', ['logs', '--tail', '60', CONTAINER], { encoding: 'utf8' });
+      error ??= /FATAL ERROR.*|.*out of memory.*/i.exec(logs.stderr + logs.stdout)?.[0];
+      steps.push({ heap, name, startMs, ms, memory: used, Running, OOMKilled, ExitCode, error });
       log(JSON.stringify(steps.at(-1)));
     } finally {
       docker('rm', '-f', CONTAINER);
-      fs.rmSync(copy, { recursive: true, force: true });
     }
   };
+
   const get = (url: string) => async (port: number) => {
-    const { status, bytes } = await request(port, 'GET', url);
+    const { status } = await request(port, 'GET', url);
     if (status !== 200) throw new Error(`Status ${status}`);
-    return bytes;
   };
-  await step('Start und Liste', () => {}, get('/api/maps'));
-  await step('Voller Verlauf zu 5.000 Knoten', () => {}, get(`/api/maps/${MAP_5000}/history`));
-  await step('ZIP mit 50 MB Bildern', () => {}, get('/api/export/zip'));
-  await step('ZIP mit 200 MB Bildern', () => addMoreImages(copy, 150), get('/api/export/zip'));
+  const save5000 = async (port: number) => {
+    const { map } = await json<{ map: MindmapDocument }>(port, 'GET', `/api/maps/${MAP_5000}`);
+    const { status } = await new Typist(port, MAP_5000, map).save();
+    if (status !== 200) throw new Error(`Status ${status}`);
+  };
+  const form = { ...imageForm(Buffer.alloc(LARGEST_IMAGE, 7)), keep: true };
+  const upload = async (port: number) => {
+    const answers = await Promise.all(
+      Array.from({ length: 10 }, () => request(port, 'POST', `/api/maps/${MAP_1000}/assets`, form)),
+    );
+    for (const { status, body } of answers) {
+      if (status !== 201) throw new Error(`Status ${status}`);
+      const { attachment } = JSON.parse(body.toString()) as { attachment: { filename: string } };
+      fs.rmSync(path.join(copy, MAP_1000, 'assets', attachment.filename));
+    }
+  };
+  const actions: Record<string, (port: number) => Promise<unknown>> = {
+    liste: get('/api/maps'),
+    suche: get('/api/search?q=energie'),
+    verlauf: get(`/api/maps/${MAP_5000}/history`),
+    speichern: save5000,
+    hochladen: upload,
+    zip: get('/api/export/zip'),
+  };
+  actions.zugleich = (port) => Promise.all(Object.values(actions).slice(0, 6).map((action) => action(port)));
+  const only = values.only.split(',').filter(Boolean);
+  const names = Object.keys(actions).filter((name) => only.length === 0 || only.includes(name));
+
+  addMoreImages(copy, 150);
+  settle(copy);
+  try {
+    for (const heap of values.heap.split(',')) for (const name of names) await step(heap, name, actions[name]!);
+  } finally {
+    fs.rmSync(copy, { recursive: true, force: true });
+  }
   save(steps);
-  console.log(JSON.stringify(steps, null, 2));
+  console.table(steps.map(({ memory: used, ...rest }) => ({ ...rest, ...(used as object) })));
 }
 
 async function main(): Promise<void> {

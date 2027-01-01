@@ -166,6 +166,17 @@ export class Typist {
   };
 }
 
+/** An image the way the Mac app sends it. */
+export function imageForm(image: Buffer): { body: Buffer; headers: Record<string, string> } {
+  const boundary = 'mindmap-bench-boundary';
+  const body = Buffer.concat([
+    Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="type"\r\n\r\nimage\r\n--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="foto.jpg"\r\nContent-Type: image/jpeg\r\n\r\n`),
+    image,
+    Buffer.from(`\r\n--${boundary}--\r\n`),
+  ]);
+  return { body, headers: { 'content-type': `multipart/form-data; boundary=${boundary}` } };
+}
+
 const historyOf = (dataDir: string, id: string) =>
   fs.readdirSync(path.join(dataDir, id, '.history')).filter((name) => name.endsWith('.json')).length;
 
@@ -338,18 +349,9 @@ async function images(bench: Bench): Promise<void> {
   const uploaded: string[] = [];
   const upload = (size: number) => {
     const image = makeImage(random, size);
-    const boundary = 'mindmap-bench-boundary';
-    const body = Buffer.concat([
-      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="type"\r\n\r\nimage\r\n--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="foto.jpg"\r\nContent-Type: image/jpeg\r\n\r\n`),
-      image,
-      Buffer.from(`\r\n--${boundary}--\r\n`),
-    ]);
+    const options = { ...imageForm(image), keep: true };
     return async () => {
-      const answer = await request(bench.port, 'POST', `/api/maps/${MAP_1000}/assets`, {
-        body,
-        headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
-        keep: true,
-      });
+      const answer = await request(bench.port, 'POST', `/api/maps/${MAP_1000}/assets`, options);
       if (answer.status === 201) {
         uploaded.push((JSON.parse(answer.body.toString()) as { attachment: { filename: string } }).attachment.filename);
       }
