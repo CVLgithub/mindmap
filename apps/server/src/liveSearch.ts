@@ -132,9 +132,7 @@ export class LiveSearch {
     const leave = await this.source.enterToRead?.(id);
     try {
       const { doc, key } = await this.source.loadMap(id);
-      // A copied folder that still has the id of the original cannot be opened under it
-      if (doc.id === id) this.index.upsertMap(doc);
-      else this.index.removeMap(id);
+      this.index.upsertMap(doc);
       this.indexed.set(id, key);
     } catch (error) {
       if (error instanceof NotFoundError || error instanceof ValidationError) return this.remove(id);

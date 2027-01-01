@@ -31,7 +31,7 @@ import { zipStream } from './zip.js';
 /** For large mindmaps and SVG sketches. */
 export const MAX_BODY_BYTES = 16 * 1024 * 1024;
 /** Part of every ETag of a map. Count it up if the answer ever looks different for the same file. */
-const MAP_ANSWER = 'map1';
+const MAP_ANSWER = 'map2';
 const BODY_TOO_LARGE_MESSAGE = 'Das ist zu groß. Der Server nimmt höchstens 16 MB an.';
 
 export interface BuildAppOptions {

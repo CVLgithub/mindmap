@@ -60,7 +60,7 @@ entsprechen. Dadurch sind versteckte Namen (`.trash`, `.history`), Pfadtrenner (
 | Feld | Typ | Beschreibung |
 | --- | --- | --- |
 | `formatVersion` | `1` | Feste Formatversion (`FORMAT_VERSION = 1`). |
-| `id` | `string` | Eindeutige ID der Mindmap (entspricht dem Ordnernamen). |
+| `id` | `string` | Eindeutige ID der Mindmap (entspricht dem Ordnernamen). Weicht sie ab, etwa nach dem Kopieren oder Umbenennen eines Ordners, gilt überall der Ordnername; das nächste Speichern gleicht `id` an. |
 | `title` | `string` | Anzeigename der Mindmap in der Übersicht. |
 | `createdAt` | `string` | Erstellungszeitpunkt als ISO-8601-Zeitstempel (UTC). |
 | `updatedAt` | `string` | Zeitpunkt der letzten Änderung als ISO-8601-Zeitstempel (UTC). |

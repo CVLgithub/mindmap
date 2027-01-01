@@ -250,6 +250,12 @@ function parseMap(raw: Buffer, filePath: string): MindmapDocument {
   return parsed as MindmapDocument;
 }
 
+/**
+ * A map has the name of its folder (FORMAT.md § 1). A folder somebody has copied or renamed still says
+ * something else inside, until the next save.
+ */
+const named = (doc: MindmapDocument, id: string): MindmapDocument => (doc.id === id ? doc : { ...doc, id });
+
 /** In the order in which they have to be replaced: the second one only shows what is in the first. */
 const mapFiles = (mapDir: string, doc: MindmapDocument): Array<[string, string]> => [
   [path.join(mapDir, MAP_JSON_FILE), formatJson(doc)],
@@ -413,7 +419,6 @@ export class FileSystemStorage {
     return parseMap(raw, filePath);
   }
 
-  /** The key says whether the file is still the same later on, null if that cannot be told. */
   /** What it takes to read this map. Zero if it is small or not there. */
   async heapNeededForMap(id: string): Promise<number> {
     return this.heapNeededIn(path.join(this.dataDir, id));
@@ -433,6 +438,7 @@ export class FileSystemStorage {
     return this.room.enter(await this.heapNeededForMap(id));
   }
 
+  /** The key says whether the file is still the same later on, null if that cannot be told. */
   async loadMap(id: string): Promise<LoadedMap> {
     return (await this.loadMapUnless(id, () => false))!;
   }
@@ -444,7 +450,7 @@ export class FileSystemStorage {
     try {
       const { raw, key } = await readWithKey(filePath, { isKnown }).catch(mapNotFound);
       if (raw === null) return null;
-      const doc = parseMap(raw, filePath);
+      const doc = named(parseMap(raw, filePath), id);
       reading.store(key, summarizeDocument(doc));
       return { doc, key };
     } finally {
@@ -552,7 +558,7 @@ export class FileSystemStorage {
     for (let attempt = 1; attempt <= REPLACE_ATTEMPTS; attempt++) {
       // Synced because it may have been written from outside, and its history entry has to last
       const before = await readWithKey(path.join(mapDir, MAP_JSON_FILE), { sync: true }).catch(mapNotFound);
-      const current = parseMap(before.raw, MAP_JSON_FILE);
+      const current = named(parseMap(before.raw, MAP_JSON_FILE), id);
       const doc = await next(current);
       if (await this.tryReplaceMap(mapDir, before, current, doc)) return doc;
     }
@@ -788,7 +794,7 @@ export class FileSystemStorage {
 
   async getMap(id: string): Promise<MindmapDocument> {
     const mapDir = this.resolveMapDir(id);
-    return this.readMapJson(path.join(mapDir, MAP_JSON_FILE));
+    return named(await this.readMapJson(path.join(mapDir, MAP_JSON_FILE)), id);
   }
 
   async saveMap(
@@ -1028,7 +1034,7 @@ export class FileSystemStorage {
     const mapDir = this.resolveMapDir(id);
     await this.requireMap(mapDir);
     const snapshotPath = this.resolveHistoryFile(mapDir, versionId);
-    return this.readMapJson(snapshotPath);
+    return named(await this.readMapJson(snapshotPath), id);
   }
 
   async restoreHistoryVersion(id: string, versionId: string): Promise<MindmapDocument> {
