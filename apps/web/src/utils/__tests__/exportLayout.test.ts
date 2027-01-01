@@ -67,6 +67,25 @@ describe('linkArch', () => {
     const { start, end, middle } = linkArch(linked, a, b);
     expect(middle.y).toBeLessThan(Math.min(start.y, end.y));
   });
+
+  it('knows its highest or lowest point, also if one end is much further away', () => {
+    const { doc, a, b } = sample();
+    const at = (ya: number, yb: number) => {
+      const nodes = { ...doc.nodes };
+      nodes[a] = { ...nodes[a]!, position: { x: 500, y: ya } };
+      nodes[b] = { ...nodes[b]!, position: { x: 700, y: yb } };
+      const { start, end, controlY, apexY } = linkArch({ ...doc, nodes }, a, b);
+      const curve = Array.from({ length: 2001 }, (_, i) => {
+        const t = i / 2000;
+        return (1 - t) ** 3 * start.y + 3 * t * (1 - t) * controlY + t ** 3 * end.y;
+      });
+      return [apexY, ya > 0 ? Math.max(...curve) : Math.min(...curve)] as const;
+    };
+    for (const [ya, yb] of [[-300, -1500], [-1500, -300], [-200, -200], [300, 1500], [1500, 300]] as const) {
+      const [apex, sampled] = at(ya, yb);
+      expect(Math.abs(apex - sampled)).toBeLessThan(0.01);
+    }
+  });
 });
 
 describe('exportScale', () => {

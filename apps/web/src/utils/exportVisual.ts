@@ -164,10 +164,10 @@ async function renderMindmapToCanvas(
     xs.push(position.x - size.width / 2 - badge, position.x + size.width / 2 + badge);
     ys.push(position.y - size.height / 2, position.y + size.height / 2);
   }
-  for (const { middle, label } of links) {
+  for (const { middle, apexY, label } of links) {
     const half = label ? measure(label, LABEL_FONT) / 2 + 8 : 0;
     xs.push(middle.x - half, middle.x + half);
-    ys.push(middle.y - 11, middle.y + 11);
+    ys.push(middle.y - 11, middle.y + 11, apexY);
   }
   const smallest = (values: number[]) => values.reduce((a, b) => Math.min(a, b));
   const largest = (values: number[]) => values.reduce((a, b) => Math.max(a, b));

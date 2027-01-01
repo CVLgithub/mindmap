@@ -199,7 +199,10 @@ export function linkArch(doc: MindmapDocument, fromId: string, toId: string) {
   if (crossesRoot) edges.push(root.position.y + (sign * root.size.height) / 2);
   const controlY = (isBelow ? Math.max(...edges) : Math.min(...edges)) + sign * arch;
   const middle = { x: (start.x + end.x) / 2, y: 0.125 * (start.y + end.y) + 0.75 * controlY };
-  return { start, end, controlY, middle };
+  // The curve turns closer to the end that is nearer to the control points, beyond the middle
+  const t = 1 / (1 + Math.sqrt((controlY - end.y) / (controlY - start.y)));
+  const apexY = (1 - t) ** 3 * start.y + t ** 3 * end.y + 3 * t * (1 - t) * controlY;
+  return { start, end, controlY, middle, apexY };
 }
 
 /**
