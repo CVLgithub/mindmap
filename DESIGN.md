@@ -923,6 +923,7 @@ Alle Dialoge und Sheets nutzen `DialogShell`, alle Menüs `Menu`. Keine eigenen 
 - Formeln stehen in Bild und PDF als Quelltext. Enthält die Mindmap welche, sagt der Dialog das.
 - Alle Dateien entstehen auf dem Gerät aus der offenen Mindmap, auch ohne Verbindung und mit Ungesendetem. Sie heißen wie die Mindmap.
 - Unter „Sicherung aller Mindmaps“ steht, was fehlt: Verlauf und Papierkorb.
+- **Import von Text:** UTF-8, UTF-16 oder Windows-1252. Andere Dateien lehnt der Dialog ab: „Das ist keine Textdatei.“
 
 ### 8.9 Speichern und Zustände auf dem Mac
 

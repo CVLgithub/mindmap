@@ -7,6 +7,7 @@ import {
   importMarkdown,
 } from '../api/client';
 import { exportMindmapAsPdf, exportMindmapAsPng } from '../utils/exportVisual';
+import { decodeText } from '../utils/decodeText';
 import { errorText } from '../utils/errorText';
 import { hasMathSegments } from '../utils/math';
 import { DialogShell } from './DialogShell';
@@ -279,7 +280,11 @@ export function ImportExportModal({
                   const file = e.target.files?.[0];
                   e.target.value = '';
                   if (!file) return;
-                  const text = await file.text();
+                  const text = decodeText(new Uint8Array(await file.arrayBuffer()));
+                  if (text === null) {
+                    setError('Das ist keine Textdatei.');
+                    return;
+                  }
                   const baseName = file.name.replace(/\.(md|markdown|txt)$/i, '');
                   await handleImportMarkdownSubmit(text, baseName);
                 }}
