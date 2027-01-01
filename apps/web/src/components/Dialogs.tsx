@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { MAX_CROSS_LINK_LABEL, crossLinkLabelAfterEdit } from '@mindmap/core';
 import { DialogShell } from './DialogShell';
 import { IconClose, IconSearch, IconTrash } from './Icons';
 import { isComposing } from '../utils/isComposing';
@@ -215,7 +216,7 @@ export function CrossLinkDialog({
   if (!open) return null;
 
   const commitIfChanged = () => {
-    const next = label.trim().slice(0, 40);
+    const next = crossLinkLabelAfterEdit(label, initialLabel);
     if (next !== initialLabel) onSave(next);
     else onClose();
   };
@@ -243,7 +244,7 @@ export function CrossLinkDialog({
           ref={inputRef}
           type="text"
           className="mm-input"
-          maxLength={40}
+          maxLength={Math.max(MAX_CROSS_LINK_LABEL, initialLabel.length)}
           value={label}
           onChange={(e) => setLabel(e.target.value)}
           onKeyDown={(e) => {
@@ -253,7 +254,7 @@ export function CrossLinkDialog({
               commitIfChanged();
             }
           }}
-          placeholder="Beschriftung (optional, max. 40 Zeichen)"
+          placeholder={`Beschriftung (optional, max. ${MAX_CROSS_LINK_LABEL} Zeichen)`}
           aria-label="Beschriftung der Querverbindung"
         />
         <div className="mm-dialog-actions mm-dialog-actions--split">

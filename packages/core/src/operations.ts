@@ -1,4 +1,5 @@
 import { generateId, isValidId, slugifyTitle } from './ids.js';
+import { visibleCharacters } from './wholeCharacters.js';
 import { computeLayout, estimateNodeSize } from './layout.js';
 import {
   DEFAULT_LAYOUT,
@@ -1085,6 +1086,19 @@ export function addCrossLink(
     },
     linkId,
   };
+}
+
+export const MAX_CROSS_LINK_LABEL = 40;
+
+/**
+ * The label to store when somebody has been in the field for it. Only what is typed has a limit: older and
+ * imported labels can be longer, and looking at one must not cut it.
+ */
+export function crossLinkLabelAfterEdit(typed: string, before: string): string {
+  const label = typed.trim();
+  if (typed === before || label === before.trim()) return before;
+  const limit = Math.max(MAX_CROSS_LINK_LABEL, visibleCharacters(before).length);
+  return visibleCharacters(label).slice(0, limit).join('').trim();
 }
 
 export interface UpdateCrossLinkPatch {

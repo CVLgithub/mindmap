@@ -39,10 +39,12 @@ export {
 } from './layout.js';
 
 export {
+  MAX_CROSS_LINK_LABEL,
   addChild,
   addCrossLink,
   addSibling,
   createMindmap,
+  crossLinkLabelAfterEdit,
   deleteNode,
   duplicateSubtree,
   findNextNodeByDirection,

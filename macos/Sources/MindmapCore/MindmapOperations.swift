@@ -860,6 +860,16 @@ public enum MindmapOperations {
         return (updated, linkId)
     }
 
+    public static let maxCrossLinkLabel = 40
+
+    /// The label to store when somebody has been in the field for it. Only what is typed has a limit: older and imported
+    /// labels can be longer, and looking at one must not cut it.
+    public static func crossLinkLabel(typed: String, before: String) -> String {
+        let label = TextLines.trimmed(typed)
+        if typed == before || label == TextLines.trimmed(before) { return before }
+        return TextLines.trimmed(String(label.prefix(max(maxCrossLinkLabel, before.count))))
+    }
+
     public static func updateCrossLink(
         in doc: MindmapDocument,
         linkId: String,

@@ -1,0 +1,68 @@
+[
+  {
+    "name": "untouched long label stays",
+    "before": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "typed": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "expected": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+    "name": "untouched spaces at the edge stay",
+    "before": "  folgt aus ",
+    "typed": "  folgt aus ",
+    "expected": "  folgt aus "
+  },
+  {
+    "name": "new text is trimmed",
+    "before": "",
+    "typed": "  folgt aus ",
+    "expected": "folgt aus"
+  },
+  {
+    "name": "only spaces added is no change",
+    "before": "folgt aus",
+    "typed": "folgt aus  ",
+    "expected": "folgt aus"
+  },
+  {
+    "name": "a new label ends after 40 characters",
+    "before": "alt",
+    "typed": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+    "expected": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+  },
+  {
+    "name": "an emoji is one character and stays whole",
+    "before": "",
+    "typed": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz👩‍👩‍👧ende",
+    "expected": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz👩‍👩‍👧"
+  },
+  {
+    "name": "40 emojis fit",
+    "before": "",
+    "typed": "🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀",
+    "expected": "🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀"
+  },
+  {
+    "name": "a long label can be shortened",
+    "before": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "typed": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "expected": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+    "name": "a long label can be corrected, but not get longer",
+    "before": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "typed": "yxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "expected": "yxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+    "name": "no space where it was cut",
+    "before": "",
+    "typed": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bcd",
+    "expected": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+    "name": "can be removed",
+    "before": "folgt aus",
+    "typed": "   ",
+    "expected": ""
+  }
+]

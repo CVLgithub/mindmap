@@ -1,9 +1,11 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   addChild,
   addCrossLink,
   addSibling,
   createMindmap,
+  crossLinkLabelAfterEdit,
   deleteNode,
   duplicateSubtree,
   findNextNodeByDirection,
@@ -412,5 +414,13 @@ describe('duplicateSubtree', () => {
     duplicateSubtree(before, 'kraft');
     expect(before).toEqual(snapshot);
     expect(() => duplicateSubtree(before, before.rootId)).toThrow();
+  });
+});
+
+describe('label of a cross-link', () => {
+  const url = new URL('../../test-fixtures/cross-link-label-cases.json', import.meta.url);
+  const cases = JSON.parse(readFileSync(url, 'utf8')) as Array<Record<'name' | 'before' | 'typed' | 'expected', string>>;
+  it.each(cases)('$name', ({ before, typed, expected }) => {
+    expect(crossLinkLabelAfterEdit(typed, before)).toBe(expected);
   });
 });

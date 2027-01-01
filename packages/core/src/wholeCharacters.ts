@@ -32,3 +32,12 @@ export function withWholeCharactersInside<T>(value: T): T {
   const entries = Object.entries(value as Record<string, unknown>);
   return Object.fromEntries(entries.map(([key, item]) => [withWholeCharacters(key), withWholeCharactersInside(item)])) as T;
 }
+
+const graphemes =
+  typeof Intl !== 'undefined' && 'Segmenter' in Intl ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+
+/** What somebody sees as characters. An emoji can be made of several that stand for one each on their own. */
+export function visibleCharacters(text: string): string[] {
+  // Firefox only has this since 2024
+  return graphemes ? Array.from(graphemes.segment(text), ({ segment }) => segment) : Array.from(text);
+}

@@ -153,4 +153,13 @@ final class ImportSharedFixturesTests: XCTestCase {
         let date = Calendar(identifier: .gregorian).date(from: comps)!
         XCTAssertEqual(ImportExport.backupZipFileName(date: date), "Mindmap-Sicherung 2026-12-29.zip")
     }
+
+    func testSharedCrossLinkLabelFixturesMatchWeb() throws {
+        let cases = try XCTUnwrap(try sharedFixture("cross-link-label-cases") as? [[String: String]])
+        XCTAssertGreaterThanOrEqual(cases.count, 10)
+        for entry in cases {
+            let before = try XCTUnwrap(entry["before"]), typed = try XCTUnwrap(entry["typed"])
+            XCTAssertEqual(MindmapOperations.crossLinkLabel(typed: typed, before: before), entry["expected"], entry["name"] ?? "")
+        }
+    }
 }

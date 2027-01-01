@@ -1014,7 +1014,7 @@ private final class InspectorCrossLinkRow: NSView {
     private func commitLabel(endFocus: Bool) {
         guard isEditingLabel else { return }
         isEditingLabel = false
-        let updated = editBox.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let updated = MindmapOperations.crossLinkLabel(typed: editBox.stringValue, before: initialLabel)
         editBox.isHidden = true
         titleLabel.isHidden = false
         editButton.isHidden = false
