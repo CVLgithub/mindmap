@@ -86,8 +86,10 @@ interface Entry {
   syncedVersion: number;
   /** Fingerprints of versions the server may have although no answer came back. */
   sent: string[];
-  /** Marks our own local copy, see PendingSaveEntry.stamp. */
+  /** Marks our own local copy, see PendingSaveEntry.stamp. Belongs to `storedVersion`. */
   stamp: string | null;
+  /** The version in the local copy, which is an older one if the newest did not fit. */
+  storedVersion: number;
   sending: boolean;
   /** Everything up to this version goes out at once, without waiting for a pause in typing. */
   urgentVersion: number;
@@ -307,6 +309,7 @@ export class MapSaver {
       syncedVersion: 0,
       sent: [],
       stamp: null,
+      storedVersion: 0,
       sending: false,
       urgentVersion: 0,
       waiters: [],
@@ -337,6 +340,7 @@ export class MapSaver {
     entry.version = 1;
     entry.isNew = stored.isNew ?? false;
     entry.stamp = stored.stamp ?? null;
+    entry.storedVersion = 1;
     entry.sent = stored.sent ?? [];
     entry.slow = true;
     this.entries.set(mapId, entry);
@@ -366,9 +370,10 @@ export class MapSaver {
     this.options.onChange?.(this.state(entry.mapId), saved);
   }
 
+  /** If there is no room, the last copy that did fit stays: an older version is better than nothing. */
   private persist(entry: Entry): void {
     if (!entry.doc) return;
-    entry.stamp = Math.random().toString(36).slice(2);
+    const stamp = Math.random().toString(36).slice(2);
     entry.stored = this.options.store.save({
       mapId: entry.mapId,
       doc: entry.doc,
@@ -376,9 +381,19 @@ export class MapSaver {
       ...(entry.createdAt ? { expectedCreatedAt: entry.createdAt } : {}),
       ...(entry.isNew ? { isNew: true } : {}),
       savedLocallyAt: new Date().toISOString(),
-      stamp: entry.stamp,
+      stamp,
       sent: entry.sent,
     });
+    if (!entry.stored) return;
+    entry.stamp = stamp;
+    entry.storedVersion = entry.version;
+  }
+
+  /** Removes the local copy, unless it is no longer ours. */
+  private clearStored(entry: Entry): void {
+    // Older versions of the app stored no stamp
+    const stamp = this.options.store.load(entry.mapId)?.stamp ?? null;
+    if (stamp === entry.stamp) this.options.store.clear(entry.mapId);
   }
 
   private sendLater(entry: Entry, delay: number): void {
@@ -434,7 +449,8 @@ export class MapSaver {
       const hash = contentHash(doc);
       if (!entry.sent.includes(hash)) {
         entry.sent = [...entry.sent, hash].slice(-MAX_SENT_HASHES);
-        this.options.store.saveSent(entry.mapId, entry.sent);
+        // An older copy must never be taken for the successor of this version
+        if (entry.storedVersion === version) this.options.store.saveSent(entry.mapId, entry.sent);
       }
       try {
         const saved = entry.isNew
@@ -503,12 +519,15 @@ export class MapSaver {
       // What is left is newer than the change the clock was started for
       if (!entry.slow) this.noticeIfSlow(entry);
       this.persist(entry);
+      if (!entry.stored && entry.storedVersion <= version) {
+        // The server has something newer than this copy, so it only takes up room
+        this.clearStored(entry);
+        this.persist(entry);
+      }
     } else {
       this.stopTimers(entry);
       entry.slow = false;
-      if (this.options.store.load(entry.mapId)?.stamp === entry.stamp) {
-        this.options.store.clear(entry.mapId);
-      }
+      this.clearStored(entry);
     }
     this.notify(entry, saved);
   }

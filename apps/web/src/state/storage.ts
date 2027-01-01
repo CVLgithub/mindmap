@@ -120,7 +120,8 @@ function setMakingRoom(key: string, value: string): boolean {
 export function savePending(entry: PendingSaveEntry): boolean {
   const { sent, ...rest } = entry;
   const stored = setMakingRoom(`${PENDING_PREFIX}${entry.mapId}`, JSON.stringify(rest));
-  saveSentHashes(entry.mapId, sent ?? []);
+  // They belong to the version that is stored: an older one must not pass for the successor of a newer one
+  if (stored) saveSentHashes(entry.mapId, sent ?? []);
   return stored;
 }
 

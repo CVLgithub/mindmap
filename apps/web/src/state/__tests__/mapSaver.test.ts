@@ -107,6 +107,13 @@ class FakeServer {
 class MemoryStore implements PendingStore {
   readonly entries = new Map<string, string>();
   full = false;
+  /** There is room as soon as something is removed. */
+  fullUntilCleared = false;
+  copy(): MemoryStore {
+    const copy = new MemoryStore();
+    for (const [mapId, raw] of this.entries) copy.entries.set(mapId, raw);
+    return copy;
+  }
   save(entry: PendingSaveEntry): boolean {
     if (!this.full) this.entries.set(entry.mapId, JSON.stringify(entry));
     return !this.full;
@@ -116,11 +123,13 @@ class MemoryStore implements PendingStore {
     return raw ? (JSON.parse(raw) as PendingSaveEntry) : null;
   }
   saveSent(mapId: string, sent: string[]): void {
+    // Small enough to fit when a map does not
     const entry = this.load(mapId);
-    if (entry) this.save({ ...entry, sent });
+    if (entry) this.entries.set(mapId, JSON.stringify({ ...entry, sent }));
   }
   clear(mapId: string): void {
     this.entries.delete(mapId);
+    if (this.fullUntilCleared) this.full = false;
   }
   list(): PendingSaveEntry[] {
     return [...this.entries.keys()].map((id) => this.load(id)!);
@@ -520,6 +529,57 @@ describe('MapSaver: changes that cannot arrive (S4-06)', () => {
     server.offline = false;
     await settle(5000);
     expect(server.text()).toBe('A');
+  });
+
+  it.each(['after the answer', 'before the answer'])('an old local copy never replaces newer changes, closed %s (F1-02)', async (when) => {
+    server.offline = true;
+    saver.change(write(base, 'A')); // fits
+    await settle(500);
+    store.full = true;
+    saver.change(write(base, 'B')); // does not, and is only in memory
+    server.offline = false;
+    server.hold();
+    saver.resume();
+    await settle(500);
+    expect(server.text()).toBe('B');
+    if (when === 'before the answer') store = store.copy(); // what it does from now on is not seen any more
+    server.release();
+    await settle(500);
+
+    store.full = false;
+    const before = server.maps.get('m')!;
+    saver = start();
+    saver.resume();
+    await settle(5000);
+    expect(server.maps.get('m')).toEqual(before);
+    if (when === 'after the answer') expect(store.entries.size).toBe(0);
+    else expect(saver.state('m').status).toBe('conflict');
+  });
+
+  it('a copy of an older version of the app, without a stamp, is removed once it is saved', async () => {
+    store.entries.set('m', JSON.stringify({ mapId: 'm', doc: write(base, 'A'), expectedRevision: 1, savedLocallyAt: '' }));
+    saver = start();
+    saver.resume();
+    await settle(500);
+    expect(server.text()).toBe('A');
+    expect(store.entries.size).toBe(0);
+  });
+
+  it('an outdated local copy makes room for the changes after it', async () => {
+    store.full = true;
+    store.entries.set('m', JSON.stringify({ mapId: 'm', doc: write(base, 'A'), expectedRevision: 1, savedLocallyAt: '' }));
+    saver = start();
+    saver.change(write(base, 'B'));
+    server.hold();
+    await settle(500);
+    saver.change(write(base, 'C'));
+    store.fullUntilCleared = true;
+    server.release();
+    await settle();
+    expect(text(store.load('m')!.doc)).toBe('C');
+    await settle(1000);
+    expect(server.text()).toBe('C');
+    expect(store.entries.size).toBe(0);
   });
 
   it('a full storage does not matter while the server takes the changes', async () => {
