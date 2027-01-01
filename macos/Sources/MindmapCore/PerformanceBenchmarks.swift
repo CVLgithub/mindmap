@@ -821,7 +821,8 @@ public enum PerformanceBenchmarks {
                 warmup: warm,
                 iterations: iters
             ) {
-                if let data = try? encoder.encode(doc) {
+                // As the app does it. A new one each time, because a map is only encoded once.
+                if let data = try? EncodedMap(doc).json() {
                     sinkCount &+= data.count
                 }
             })

@@ -22,7 +22,7 @@ public final class EncodedMap {
         lock.lock()
         defer { lock.unlock() }
         if let known = known { return known }
-        let data = try JSONEncoder().encode(document)
+        let data = try MapJSON.data(of: document)
         known = data
         return data
     }
