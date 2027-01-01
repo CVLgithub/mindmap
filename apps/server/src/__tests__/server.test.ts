@@ -439,6 +439,23 @@ describe('@mindmap/server API & FileSystemStorage', () => {
     }
   });
 
+  it('logs requests, but neither search terms nor the health check', async () => {
+    const lines: string[] = [];
+    const app = await buildApp({ dataDir: tmpDir, logger: { stream: { write: (line) => void lines.push(line) } } });
+    try {
+      for (const url of ['/api/search?q=geheim', '/api/paperless/search?q=geheim', '/weg?q=geheim', '/api/%?q=geheim', '/api/health']) {
+        await app.inject({ method: 'GET', url });
+      }
+    } finally {
+      await app.close();
+    }
+    const log = lines.join('');
+    expect(log).toContain('"req":{"method":"GET","url":"/api/search","host":');
+    expect(log).toContain('"statusCode":200');
+    expect(log).not.toContain('geheim');
+    expect(log).not.toContain('health');
+  });
+
   it('answers a save briefly if the app asks for that, and only then', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mindmap-kurz-test-'));
     const app = await buildApp({ dataDir: dir });

@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import cors from '@fastify/cors';
 import multipart, { type Multipart, type MultipartValue } from '@fastify/multipart';
 import fastifyStatic from '@fastify/static';
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import {
   FORMAT_VERSION,
   exportToFreeplaneXml,
@@ -35,8 +35,14 @@ const BODY_TOO_LARGE_MESSAGE = 'Das ist zu groß. Der Server nimmt höchstens 16
 export interface BuildAppOptions {
   dataDir: string;
   staticDir?: string;
-  logger?: boolean;
+  /** A stream takes the log instead of the output of the process. */
+  logger?: boolean | { stream: { write: (line: string) => void } };
   paperless?: PaperlessConfig;
+}
+
+/** Like Fastify does it, but without what somebody searched for. */
+function loggedRequest({ method, url, host, ip, socket }: FastifyRequest) {
+  return { method, url: url.split('?', 1)[0], host, remoteAddress: ip, remotePort: socket?.remotePort };
 }
 
 function readMultipartField(
@@ -84,7 +90,9 @@ function parseOptionalPositiveNumber(value: string | number | undefined): number
 
 export async function buildApp(options: BuildAppOptions): Promise<FastifyInstance> {
   const app = Fastify({
-    logger: options.logger ?? false,
+    logger: options.logger
+      ? { ...(options.logger === true ? {} : options.logger), serializers: { req: loggedRequest } }
+      : false,
     bodyLimit: MAX_BODY_BYTES,
   });
 
@@ -201,7 +209,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   });
 
   // Health
-  app.get('/api/health', async () => {
+  // Docker asks twice a minute
+  app.get('/api/health', { logLevel: 'warn' }, async () => {
     return {
       status: 'ok',
       formatVersion: FORMAT_VERSION,

@@ -7,13 +7,17 @@ FROM node:22-alpine AS builder
 
 WORKDIR /app
 
-# Monorepo-Konfiguration und Pakete kopieren
+# Nur was die Abhängigkeiten bestimmt, damit eine Änderung am Code sie nicht neu installiert
 COPY package*.json tsconfig.base.json ./
-COPY packages ./packages
-COPY apps ./apps
+COPY packages/core/package.json ./packages/core/package.json
+COPY apps/server/package.json ./apps/server/package.json
+COPY apps/web/package.json ./apps/web/package.json
 
 # Abhängigkeiten installieren (bevorzugt reproduzierbar via package-lock.json)
 RUN npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+
+COPY packages ./packages
+COPY apps ./apps
 
 # Alle Workspaces in der richtigen Reihenfolge bauen
 RUN npm run build --workspace=packages/core \
@@ -54,9 +58,9 @@ COPY --from=builder /app/packages/core/dist ./packages/core/dist
 COPY --from=builder /app/apps/server/dist ./apps/server/dist
 COPY --from=builder /app/apps/web/dist ./apps/web/dist
 
-# Daten- und Zertifikatsverzeichnisse anlegen und Rechte für Non-Root-User setzen
+# Daten- und Zertifikatsverzeichnisse für den Non-Root-User. /app liest er nur
 RUN mkdir -p /data /certs \
-    && chown -R node:node /data /certs /app
+    && chown node:node /data /certs
 
 USER node
 

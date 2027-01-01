@@ -6,6 +6,12 @@ services:
     restart: unless-stopped
     init: true
     mem_limit: 256m
+    # Ohne Grenze wächst das Protokoll, solange der Container besteht
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
     ports:
       - "${MINDMAP_BIND_IP:-0.0.0.0}:${PORT:-8109}:8109"
     volumes:
