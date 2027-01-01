@@ -340,10 +340,11 @@ export class FileSystemStorage {
     if (!(await pathExists(path.join(mapDir, MAP_JSON_FILE)))) throw new NotFoundError('Map not found.');
   }
 
-  /** For a map that is not replaced but new in this place. */
+  /** For a map that is not replaced but new in this place. The caller has to sync `dataDir` afterwards. */
   private async writeMapFiles(mapDir: string, doc: MindmapDocument): Promise<void> {
-    await makeFolder(path.join(mapDir, ASSETS_DIR_NAME));
-    await makeFolder(path.join(mapDir, HISTORY_DIR_NAME));
+    // Writing the files syncs the folder they are all in
+    await fs.mkdir(path.join(mapDir, ASSETS_DIR_NAME), { recursive: true });
+    await fs.mkdir(path.join(mapDir, HISTORY_DIR_NAME), { recursive: true });
     this.summaries.drop(path.basename(mapDir));
     await writeFilesAtomic(mapFiles(mapDir, doc));
   }
@@ -630,7 +631,7 @@ export class FileSystemStorage {
       this.resolveMapDir(sourceId),
       ...trashed.map((item) => this.resolveTrashDir(item.id)),
     ];
-    await makeFolder(path.join(targetDir, ASSETS_DIR_NAME));
+    await fs.mkdir(path.join(targetDir, ASSETS_DIR_NAME), { recursive: true });
     for (const filename of filenames) {
       for (const sourceDir of sourceDirs) {
         try {

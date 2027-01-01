@@ -302,7 +302,9 @@ describe('everything that is confirmed is on disk', () => {
     await storage.createMap({ id: 'neu', title: 'Neu' });
     let done = steps();
     check(done);
-    expect(done.at(-1)).toEqual({ name: 'sync', file: dir });
+    // Its folder after everything was put in there, then the one it is in, and nothing twice
+    expect(done.filter((step) => step.name === 'sync').slice(-2).map((step) => step.file)).toEqual([path.join(dir, 'neu'), dir]);
+    expect(done.filter((step) => step.name === 'sync')).toHaveLength(4);
 
     const { attachment } = await storage.saveAsset('m', { mimeType: 'image/svg+xml', buffer: Buffer.from(svg), type: 'sketch' });
     check(steps());
