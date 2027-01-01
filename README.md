@@ -14,7 +14,7 @@ mindmap/
 └── macos/           # Native macOS-App für 10.15 Catalina (AppKit + CoreGraphics, x86_64, eigene Controls ohne Aqua/SwiftUI/Concurrency)
 ```
 
-**Warum Node.js + TypeScript/Fastify als Backend?** Node.js mit TypeScript und Fastify teilt das browserfreie Kernpaket `@mindmap/core` direkt zwischen Server, Web-App und einer späteren Expo-App bei etwa 35–50 MB RAM-Bedarf und minimalem Wartungsaufwand.
+**Warum Node.js + TypeScript/Fastify als Backend?** Node.js mit TypeScript und Fastify teilt das browserfreie Kernpaket `@mindmap/core` direkt zwischen Server, Web-App und einer späteren Expo-App bei rund 100 MB RAM (Grenze im Container 256 MB) und minimalem Wartungsaufwand.
 
 ## Installation & Betrieb (Docker Compose)
 
