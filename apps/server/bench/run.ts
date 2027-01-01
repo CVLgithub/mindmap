@@ -163,6 +163,47 @@ async function compareBuilds(before: Build, after: Build): Promise<void> {
   if (wrong > 0) process.exitCode = 1;
 }
 
+/** What strace saw of one request: every file operation with the full path. */
+interface TracedStep {
+  name: 'sync' | 'rename' | 'link' | 'answer';
+  file: string;
+  ms: number;
+}
+
+function parseTrace(text: string): TracedStep[] {
+  const unfinished = new Map<string, string>();
+  const steps: TracedStep[] = [];
+  for (const line of text.split('\n')) {
+    const [, thread, rest] = /^(\d+) +(.*)$/.exec(line) ?? [];
+    if (!thread || !rest) continue;
+    if (rest.includes('<unfinished ...>')) {
+      unfinished.set(thread, rest.replace(/ *<unfinished \.\.\.>/, ''));
+      continue;
+    }
+    // The call counts from when it has returned
+    const call = rest.replace(/^<\.\.\. \w+ resumed>/, () => unfinished.get(thread) ?? '');
+    const ms = Number(/<([\d.]+)>$/.exec(call)?.[1] ?? 0) * 1000;
+    const sync = /^f(?:data)?sync\(\d+<(.+?)>\)/.exec(call);
+    const name = /^(rename|link)\w*\(.*"([^"]+)"/.exec(call);
+    if (sync) steps.push({ name: 'sync', file: sync[1]!, ms });
+    else if (name) steps.push({ name: name[1] as 'rename' | 'link', file: name[2]!, ms });
+    else if (/^writev?\(\d+<TCP:/.test(call)) steps.push({ name: 'answer', file: '', ms });
+  }
+  return steps;
+}
+
+/** New names whose folder was not synced before the answer. */
+function unsafeNames(steps: TracedStep[]): string[] {
+  const answer = steps.findIndex((step) => step.name === 'answer');
+  const before = answer === -1 ? steps : steps.slice(0, answer);
+  return before.flatMap((step, i) =>
+    (step.name === 'rename' || step.name === 'link') &&
+    !before.slice(i + 1).some((later) => later.name === 'sync' && later.file === path.dirname(step.file))
+      ? [`${step.name} ${path.basename(path.dirname(step.file))}/${path.basename(step.file)}`]
+      : [],
+  );
+}
+
 /** Counts fsync in a run of its own, because strace makes everything slower. */
 async function measureIo(build: Build): Promise<void> {
   const saves = 20;
@@ -170,41 +211,67 @@ async function measureIo(build: Build): Promise<void> {
   const copy = path.join(work, 'kopie');
   copyStock(path.join(dir, 'gross'), copy);
   const trace = path.join(work, 'strace.txt');
-  const wrapper = ['strace', '-f', '-T', '--seccomp-bpf', '-e', 'trace=fsync,fdatasync,rename,renameat,renameat2', '-o', trace];
+  const calls = 'trace=fsync,fdatasync,rename,renameat,renameat2,link,linkat,write,writev';
+  const wrapper = ['strace', '-f', '-T', '-yy', '-s', '0', '--seccomp-bpf', '-e', calls, '-o', trace];
   const server = await Server.start(build, copy, { node: values.node, wrapper });
-  const result: Record<string, object> = {};
+  /** strace writes with a delay. */
+  const traced = async (run: () => Promise<unknown>): Promise<TracedStep[]> => {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const start = fs.statSync(trace).size;
+    await run();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    return parseTrace(fs.readFileSync(trace).subarray(start).toString());
+  };
+  const saving: Record<string, object> = {};
+  const unsafe: Record<string, string[]> = {};
   try {
     for (const [id, count] of [[MAP_100, 100], [MAP_1000, 1000], [MAP_5000, 5000]] as const) {
       const { map } = await json<{ map: MindmapDocument }>(server.port, 'GET', `/api/maps/${id}`);
       const typist = new Typist(server.port, id, map);
       await typist.save();
       const before = server.written();
-      const start = fs.statSync(trace).size;
+      const steps: TracedStep[] = [];
       for (let i = 0; i < saves; i++) {
-        const { status } = await typist.save();
-        if (status !== 200) throw new Error(`PUT ${id}: ${status}`);
+        const own = await traced(async () => {
+          const { status } = await typist.save();
+          if (status !== 200) throw new Error(`PUT ${id}: ${status}`);
+        });
+        steps.push(...own);
+        (unsafe[`PUT ${count}`] ??= []).push(...unsafeNames(own));
       }
       const after = server.written();
-      // strace writes with a delay
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      const lines = fs.readFileSync(trace).subarray(start).toString().split('\n');
-      const syncs = lines.filter((line) => /(fsync|fdatasync)\b.*<[\d.]+>$/.test(line));
-      const times = syncs.map((line) => Number(/<([\d.]+)>$/.exec(line)![1]) * 1000);
-      result[count] = {
-        fsyncPerSave: syncs.length / saves,
+      const times = steps.filter((step) => step.name === 'sync').map((step) => step.ms);
+      saving[count] = {
+        fsyncPerSave: times.length / saves,
         fsyncMsMedian: median(times),
         fsyncMsMax: Math.max(...times),
+        // Some of them run at the same time, so the sum is more than what a save waits
         fsyncMsPerSave: Math.round((times.reduce((sum, ms) => sum + ms, 0) / saves) * 100) / 100,
-        renamesPerSave: lines.filter((line) => /rename\w*\b.*<[\d.]+>$/.test(line)).length / saves,
+        renamesPerSave: steps.filter((step) => step.name === 'rename').length / saves,
+        linksPerSave: steps.filter((step) => step.name === 'link').length / saves,
         // Includes the answer, which also goes through write
         writtenKbPerSave: Math.round((after.all - before.all) / saves / 1000),
         diskKbPerSave: Math.round((after.disk - before.disk) / saves / 1000),
       };
+      unsafe[`PUT ${count}`] = [...new Set(unsafe[`PUT ${count}`])];
+    }
+    const svg = '<svg></svg>';
+    const other: Array<[string, string, string, object?]> = [
+      ['anlegen', 'POST', '/api/maps', { id: 'neu', title: 'Neu' }],
+      ['anpinnen', 'PUT', '/api/maps/neu/pin', { pinned: true }],
+      ['hochladen', 'POST', '/api/maps/neu/assets', { svg, filename: 'a.svg' }],
+      ['skizze-aendern', 'PUT', '/api/maps/neu/assets/a.svg', { svg }],
+      ['papierkorb-hinein', 'DELETE', '/api/maps/neu'],
+      ['papierkorb-zurueck', 'POST', '/api/trash/neu/restore'],
+    ];
+    for (const [name, method, url, body] of other) {
+      unsafe[name] = unsafeNames(await traced(() => json(server.port, method, url, body)));
     }
   } finally {
     await server.stop();
     fs.rmSync(copy, { recursive: true, force: true });
   }
+  const result = { saving, newNamesWithoutSyncedFolder: unsafe };
   save(result);
   console.log(JSON.stringify(result, null, 2));
 }

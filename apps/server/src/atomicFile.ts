@@ -1,0 +1,105 @@
+import { randomBytes } from 'node:crypto';
+import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
+
+const codeOf = (error: unknown): string => (error as NodeJS.ErrnoException).code ?? '';
+
+/** File systems that cannot sync a folder say one of these. Everything else is a real error. */
+const CANNOT_SYNC_FOLDERS = new Set(['EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS']);
+
+/**
+ * A new, renamed or moved file is only safe from a power failure once its folder is on disk as well. Call
+ * before telling anybody that something is saved.
+ */
+export async function syncFolder(dir: string): Promise<void> {
+  const handle = await fs.open(dir, 'r');
+  try {
+    await handle.sync();
+  } catch (error) {
+    if (!CANNOT_SYNC_FOLDERS.has(codeOf(error))) throw error;
+  } finally {
+    await handle.close();
+  }
+}
+
+/** Creates a folder whose parent exists already or is created with it. */
+export async function makeFolder(dir: string): Promise<void> {
+  const firstNew = await fs.mkdir(dir, { recursive: true });
+  if (firstNew !== undefined) await syncFolder(path.dirname(firstNew));
+}
+
+/** Writes the content next to `filePath` and waits until it is on disk. */
+async function writeTemporary(filePath: string, content: string | Uint8Array): Promise<string> {
+  const suffix = `${process.pid}.${randomBytes(6).toString('hex')}`;
+  const tmpPath = path.join(path.dirname(filePath), `.${path.basename(filePath)}.tmp.${suffix}`);
+  const handle = await fs.open(tmpPath, 'wx', 0o644);
+  try {
+    try {
+      await handle.writeFile(content);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    return tmpPath;
+  } catch (error) {
+    await fs.unlink(tmpPath).catch(() => {});
+    throw error;
+  }
+}
+
+/**
+ * Replaces files of one folder, each of them atomically and in the given order: temporary file -> fsync ->
+ * rename -> fsync of the folder. At any moment every file is completely the old or completely the new one.
+ * `mayReplace` is asked right before the first rename, when everything slow is done. Returns its answer.
+ */
+export async function writeFilesAtomic(
+  files: Array<[filePath: string, content: string | Uint8Array]>,
+  mayReplace: () => Promise<boolean> = async () => true,
+): Promise<boolean> {
+  const written = await Promise.allSettled(files.map(([filePath, content]) => writeTemporary(filePath, content)));
+  const temporary = written.map((result) => (result.status === 'fulfilled' ? result.value : null));
+  try {
+    for (const result of written) if (result.status === 'rejected') throw result.reason;
+    if (!(await mayReplace())) return false;
+    for (const [i, [filePath]] of files.entries()) {
+      await fs.rename(temporary[i]!, filePath);
+      temporary[i] = null;
+    }
+    await syncFolder(path.dirname(files[0]![0]));
+    return true;
+  } finally {
+    for (const tmpPath of temporary) if (tmpPath) await fs.unlink(tmpPath).catch(() => {});
+  }
+}
+
+export async function writeFileAtomic(filePath: string, content: string | Uint8Array): Promise<void> {
+  await writeFilesAtomic([[filePath, content]]);
+}
+
+/** Copies a file so that the copy is safe on disk. The folder is up to the caller. */
+export async function copyFileSynced(from: string, to: string): Promise<void> {
+  await fs.copyFile(from, to);
+  const handle = await fs.open(to, 'r');
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+
+/** Why a second name for the same file may be impossible. The file system or its rules do not allow it. */
+const CANNOT_LINK = new Set(['EPERM', 'EACCES', 'EXDEV', 'EMLINK', 'EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS']);
+
+/** Gives a file a second name. Returns false if that is impossible here, then it has to be copied. */
+export async function linkFile(from: string, to: string): Promise<boolean> {
+  try {
+    await fs.link(from, to);
+  } catch (error) {
+    if (CANNOT_LINK.has(codeOf(error))) return false;
+    throw error;
+  }
+  // The second name of a symbolic link would still point to the file behind it
+  if (!(await fs.lstat(to)).isSymbolicLink()) return true;
+  await fs.unlink(to);
+  return false;
+}

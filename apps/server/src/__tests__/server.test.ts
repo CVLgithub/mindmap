@@ -4,9 +4,10 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { addChild, renameNode, type MindmapDocument } from '@mindmap/core';
 import { buildApp } from '../app.js';
+import { writeFileAtomic } from '../atomicFile.js';
 import { InvalidIdError } from '../errors.js';
 import { HISTORY_ALWAYS_KEPT } from '../history.js';
-import { FileSystemStorage, writeFileAtomic } from '../storage.js';
+import { FileSystemStorage } from '../storage.js';
 
 describe('@mindmap/server API & FileSystemStorage', () => {
   let tmpDir: string;

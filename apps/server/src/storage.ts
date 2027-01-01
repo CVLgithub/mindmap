@@ -22,7 +22,8 @@ import {
   NotFoundError,
   ValidationError,
 } from './errors.js';
-import { FileCache, fileKey, inParallel, readWithKey } from './fileCache.js';
+import { copyFileSynced, linkFile, makeFolder, syncFolder, writeFileAtomic, writeFilesAtomic } from './atomicFile.js';
+import { FileCache, fileKey, inParallel, readWithKey, type FileContent } from './fileCache.js';
 import {
   countChanges,
   parseVersionId,
@@ -38,6 +39,8 @@ export const ASSET_TOO_LARGE_MESSAGE = 'Die Datei ist größer als 15 MB.';
 const ASSET_CHUNK_BYTES = 256 * 1024;
 
 const PARALLEL_STATS = 16;
+/** Somebody would have to change the file again in exactly the moment we save, this many times. */
+const REPLACE_ATTEMPTS = 10;
 
 const TRASH_DIR_NAME = '.trash';
 const TRASH_META_FILE = '.trash-meta.json';
@@ -143,42 +146,6 @@ function referencedAssets(doc: MindmapDocument): Set<string> {
   );
 }
 
-/**
- * Writes a file atomically: temp file in same directory -> fsync -> close -> rename.
- * Cleans up the temporary file if any step fails.
- */
-export async function writeFileAtomic(
-  filePath: string,
-  content: string | Uint8Array,
-): Promise<void> {
-  const dir = path.dirname(filePath);
-  const base = path.basename(filePath);
-  await fs.mkdir(dir, { recursive: true });
-
-  const suffix = `${process.pid}.${randomBytes(6).toString('hex')}`;
-  const tmpPath = path.join(dir, `.${base}.tmp.${suffix}`);
-  let handle: fs.FileHandle | undefined;
-
-  try {
-    handle = await fs.open(tmpPath, 'wx', 0o644);
-    if (typeof content === 'string') {
-      await handle.writeFile(content, 'utf8');
-    } else {
-      await handle.writeFile(content);
-    }
-    await handle.sync();
-    await handle.close();
-    handle = undefined;
-    await fs.rename(tmpPath, filePath);
-  } catch (err) {
-    if (handle) {
-      await handle.close().catch(() => {});
-    }
-    await fs.unlink(tmpPath).catch(() => {});
-    throw err;
-  }
-}
-
 async function pathExists(target: string): Promise<boolean> {
   try {
     await fs.access(target);
@@ -244,6 +211,12 @@ function parseMap(raw: Buffer, filePath: string): MindmapDocument {
   return parsed as MindmapDocument;
 }
 
+/** In the order in which they have to be replaced: the second one only shows what is in the first. */
+const mapFiles = (mapDir: string, doc: MindmapDocument): Array<[string, string]> => [
+  [path.join(mapDir, MAP_JSON_FILE), formatJson(doc)],
+  [path.join(mapDir, MAP_MD_FILE), generateMarkdown(doc)],
+];
+
 function assertValidSvgBuffer(buffer: Uint8Array): void {
   const text = Buffer.from(buffer).toString('utf8').trim();
   if (!text.startsWith('<svg') && !text.startsWith('<?xml')) {
@@ -285,8 +258,8 @@ export class FileSystemStorage {
   }
 
   async init(): Promise<void> {
-    await fs.mkdir(this.dataDir, { recursive: true });
-    await fs.mkdir(this.trashDir, { recursive: true });
+    await makeFolder(this.dataDir);
+    await makeFolder(this.trashDir);
   }
 
   private withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
@@ -376,12 +349,12 @@ export class FileSystemStorage {
     if (!(await pathExists(path.join(mapDir, MAP_JSON_FILE)))) throw new NotFoundError('Map not found.');
   }
 
+  /** For a map that is not replaced but new in this place. */
   private async writeMapFiles(mapDir: string, doc: MindmapDocument): Promise<void> {
-    await fs.mkdir(path.join(mapDir, ASSETS_DIR_NAME), { recursive: true });
-    await fs.mkdir(path.join(mapDir, HISTORY_DIR_NAME), { recursive: true });
+    await makeFolder(path.join(mapDir, ASSETS_DIR_NAME));
+    await makeFolder(path.join(mapDir, HISTORY_DIR_NAME));
     this.summaries.drop(path.basename(mapDir));
-    await writeFileAtomic(path.join(mapDir, MAP_JSON_FILE), formatJson(doc));
-    await writeFileAtomic(path.join(mapDir, MAP_MD_FILE), generateMarkdown(doc));
+    await writeFilesAtomic(mapFiles(mapDir, doc));
   }
 
   private async pickUniqueMapId(baseSlug: string): Promise<string> {
@@ -444,20 +417,77 @@ export class FileSystemStorage {
     return `${prefix}-${stamp}-${rand}${ext}`;
   }
 
-  /** Puts the current version into .history/ before `next` replaces it. */
-  private async saveHistorySnapshot(
+  /**
+   * Replaces a map by what `next` makes of it and keeps the version before in `.history/`. Whenever this is
+   * interrupted, the map is completely the old or completely the new one, and the old one is not lost. Only
+   * call with the lock of the map. `next` may throw, and it is asked again if somebody else changes the file
+   * at the same time.
+   */
+  private async replaceMap(
+    id: string,
+    next: (current: MindmapDocument) => MindmapDocument | Promise<MindmapDocument>,
+  ): Promise<MindmapDocument> {
+    const mapDir = this.resolveMapDir(id);
+    for (let attempt = 1; attempt <= REPLACE_ATTEMPTS; attempt++) {
+      // Synced because it may have been written from outside, and its history entry has to last
+      const before = await readWithKey(path.join(mapDir, MAP_JSON_FILE), { sync: true }).catch(mapNotFound);
+      const current = parseMap(before.raw, MAP_JSON_FILE);
+      const doc = await next(current);
+      if (await this.tryReplaceMap(mapDir, before, current, doc)) return doc;
+    }
+    throw new Error(`Map "${id}" keeps being changed from outside.`);
+  }
+
+  /** Returns false if the file is no longer what was read. Then nothing has changed. */
+  private async tryReplaceMap(
     mapDir: string,
+    before: FileContent,
     current: MindmapDocument,
-    next: MindmapDocument,
-  ): Promise<void> {
+    doc: MindmapDocument,
+  ): Promise<boolean> {
+    const mapFile = path.join(mapDir, MAP_JSON_FILE);
     const historyDir = path.join(mapDir, HISTORY_DIR_NAME);
-    await fs.mkdir(historyDir, { recursive: true });
+    await makeFolder(path.join(mapDir, ASSETS_DIR_NAME));
+    await makeFolder(historyDir);
 
     this.snapshotCounter = (this.snapshotCounter + 1) % 10000;
-    const rand = randomBytes(2).toString('hex');
-    const versionId = versionIdFor(current, next, this.snapshotCounter, rand);
-    await writeFileAtomic(path.join(historyDir, `${versionId}.json`), formatJson(current));
-    await this.pruneHistory(historyDir);
+    const versionId = versionIdFor(current, doc, this.snapshotCounter, randomBytes(2).toString('hex'));
+    const versionFile = path.join(historyDir, `${versionId}.json`);
+    /** Not ctime, a second name for the file changes it. */
+    const isUnchanged = async (file: string): Promise<boolean> => {
+      const stat = await fs.stat(file, { bigint: true }).catch(() => null);
+      return stat !== null && (['dev', 'ino', 'size', 'mtimeNs'] as const).every((key) => stat[key] === before.stat[key]);
+    };
+
+    let isReplaced = false;
+    let mayBeReplaced = false;
+    try {
+      // The old version is already on disk, and the map is never written in place: a second name is enough
+      const isLinked = await linkFile(mapFile, versionFile);
+      if (isLinked && !(await isUnchanged(versionFile))) return false;
+      // Takes its time, like writing the new files, so both at once
+      const versionSaved = isLinked ? syncFolder(historyDir) : writeFileAtomic(versionFile, before.raw);
+      versionSaved.catch(() => {});
+      isReplaced = await writeFilesAtomic(mapFiles(mapDir, doc), async () => {
+        await versionSaved;
+        this.summaries.drop(path.basename(mapDir));
+        mayBeReplaced = await isUnchanged(mapFile);
+        return mayBeReplaced;
+      });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT' && !(await pathExists(mapFile))) return false;
+      // An error after the new map is in its place: the old one is only in the history now
+      isReplaced = mayBeReplaced && !(await isUnchanged(mapFile));
+      throw error;
+    } finally {
+      // Two names for one file must not stay, somebody may edit the map in place
+      if (!isReplaced) await fs.unlink(versionFile).catch(() => {});
+    }
+    if (isReplaced) {
+      // The map is saved. Versions that are too many now can also go next time
+      await this.pruneHistory(historyDir).catch(() => {});
+    }
+    return isReplaced;
   }
 
   private async pruneHistory(historyDir: string): Promise<void> {
@@ -581,6 +611,7 @@ export class FileSystemStorage {
       try {
         if (copiedFrom) await this.copyAssets(copiedFrom, mapDir, doc);
         await this.writeMapFiles(mapDir, doc);
+        await syncFolder(this.dataDir);
       } catch (err) {
         await fs.rm(mapDir, { recursive: true, force: true });
         throw err;
@@ -608,11 +639,11 @@ export class FileSystemStorage {
       this.resolveMapDir(sourceId),
       ...trashed.map((item) => this.resolveTrashDir(item.id)),
     ];
-    await fs.mkdir(path.join(targetDir, ASSETS_DIR_NAME), { recursive: true });
+    await makeFolder(path.join(targetDir, ASSETS_DIR_NAME));
     for (const filename of filenames) {
       for (const sourceDir of sourceDirs) {
         try {
-          await fs.copyFile(
+          await copyFileSynced(
             this.resolveAssetFile(sourceDir, filename),
             this.resolveAssetFile(targetDir, filename),
           );
@@ -622,6 +653,7 @@ export class FileSystemStorage {
         }
       }
     }
+    await syncFolder(path.join(targetDir, ASSETS_DIR_NAME));
   }
 
   async getMap(id: string): Promise<MindmapDocument> {
@@ -656,25 +688,19 @@ export class FileSystemStorage {
       );
     }
 
-    return this.withLock(`map:${id}`, async () => {
-      const mapDir = this.resolveMapDir(id);
-      const current = await this.readMapJson(path.join(mapDir, MAP_JSON_FILE));
-
-      if (expectedRevision !== undefined && expectedRevision !== current.revision) {
-        throw new ConflictError(current, expectedRevision);
-      }
-
-      const nextDoc: MindmapDocument = {
-        ...candidate,
-        id,
-        revision: current.revision + 1,
-        updatedAt: new Date().toISOString(),
-      };
-
-      await this.saveHistorySnapshot(mapDir, current, nextDoc);
-      await this.writeMapFiles(mapDir, nextDoc);
-      return nextDoc;
-    });
+    return this.withLock(`map:${id}`, () =>
+      this.replaceMap(id, (current) => {
+        if (expectedRevision !== undefined && expectedRevision !== current.revision) {
+          throw new ConflictError(current, expectedRevision);
+        }
+        return {
+          ...candidate,
+          id,
+          revision: current.revision + 1,
+          updatedAt: new Date().toISOString(),
+        };
+      }),
+    );
   }
 
   async moveToTrash(id: string): Promise<TrashItem> {
@@ -706,6 +732,8 @@ export class FileSystemStorage {
         path.join(destination, TRASH_META_FILE),
         formatJson(wasPinned ? { ...meta, pinned: true } : meta),
       );
+      await syncFolder(this.trashDir);
+      await syncFolder(this.dataDir);
       return meta;
     });
   }
@@ -817,6 +845,8 @@ export class FileSystemStorage {
       };
 
       await this.writeMapFiles(targetDir, restoredDoc);
+      await syncFolder(this.dataDir);
+      await syncFolder(this.trashDir);
       // The map is back in any case, the pin is not worth an error
       if (wasPinned) await this.setPinned(targetId, true).catch(() => {});
 
@@ -890,23 +920,14 @@ export class FileSystemStorage {
     assertValidEntityId(id, 'map id');
     assertValidEntityId(versionId, 'version id');
 
-    return this.withLock(`map:${id}`, async () => {
-      const mapDir = this.resolveMapDir(id);
-      const current = await this.readMapJson(path.join(mapDir, MAP_JSON_FILE));
-      const snapshotPath = this.resolveHistoryFile(mapDir, versionId);
-      const snapshot = await this.readMapJson(snapshotPath);
-
-      const restored: MindmapDocument = {
-        ...snapshot,
+    return this.withLock(`map:${id}`, () =>
+      this.replaceMap(id, async (current) => ({
+        ...(await this.readMapJson(this.resolveHistoryFile(this.resolveMapDir(id), versionId))),
         id,
         revision: current.revision + 1,
         updatedAt: new Date().toISOString(),
-      };
-
-      await this.saveHistorySnapshot(mapDir, current, restored);
-      await this.writeMapFiles(mapDir, restored);
-      return restored;
-    });
+      })),
+    );
   }
 
   // --- Etappe 3: Assets (Images & SVG Sketches) ---
@@ -953,7 +974,7 @@ export class FileSystemStorage {
       await this.requireMap(mapDir);
 
       const assetsDir = path.join(mapDir, ASSETS_DIR_NAME);
-      await fs.mkdir(assetsDir, { recursive: true });
+      await makeFolder(assetsDir);
 
       const safeFilename = await this.pickUniqueAssetFilename(
         assetsDir,

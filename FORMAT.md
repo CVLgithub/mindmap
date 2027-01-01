@@ -172,12 +172,13 @@ Bei jedem Anlegen, Speichern und Wiederherstellen erzeugt der Server parallel zu
 
 ### Atomares Schreiben (`writeFileAtomic`)
 
-Jeder Schreibvorgang auf `map.json`, `map.md`, `.history/*.json` und `.trash-meta.json` erfolgt strikt atomar:
+Jeder Schreibvorgang auf `map.json`, `map.md`, `pins.json`, `.trash-meta.json` und auf Bilder in `assets/` erfolgt strikt atomar:
 
 1. Eine temporäre Datei im **selben Verzeichnis** anlegen (`<dir>/.<dateiname>.tmp.<pid>.<zufall>`).
 2. Vollständigen Inhalt schreiben und mittels `fsync` (`FileHandle.sync()`) auf den Datenträger flushen.
 3. Datei schließen und per atomarem `rename()` über die Zieldatei schieben.
-4. Im Fehlerfall wird die temporäre Datei sofort entfernt; die bisherige Zieldatei bleibt unbeschädigt.
+4. Den Ordner mit `fsync` sichern, erst danach antwortet der Server. Sonst könnte ein Stromausfall das `rename()` zurücknehmen. Dateisysteme, die das nicht können, werden toleriert.
+5. Im Fehlerfall wird die temporäre Datei sofort entfernt; die bisherige Zieldatei bleibt unbeschädigt.
 
 ### Konflikterkennung (`expectedRevision`)
 
@@ -187,7 +188,8 @@ Bei `PUT /api/maps/:id` übermittelt der Client `{ map, expectedRevision }`. Sti
 
 ## 5. Versionsverlauf (`.history/`)
 
-- Vor jedem Überschreiben von `map.json` (sowie vor dem Wiederherstellen eines älteren Standes) wird der bisherige Inhalt von `map.json` atomar im Ordner `<id>/.history/` gesichert.
+- Vor jedem Überschreiben von `map.json` (sowie vor dem Wiederherstellen eines älteren Standes) wird der bisherige Inhalt von `map.json` im Ordner `<id>/.history/` gesichert, Byte für Byte. Er ist dort dauerhaft gespeichert, bevor `map.json` ersetzt wird.
+  Dafür bekommt die alte Datei einen zweiten Namen (Hardlink); wo das nicht geht, wird sie atomar kopiert. Ändert jemand `map.json` während des Speicherns von außen, liest der Server neu und prüft `expectedRevision` noch einmal.
 - Dateinamen folgen dem chronologisch sortierbaren Schema:
   `rev-<6-stellige-Revision>-<epochMs>-<seq>-<rand>.json`, bei Bedarf mit `-del` vor `.json`
   - `<epochMs>` ist der Zeitpunkt, zu dem dieser Stand gespeichert wurde (`updatedAt`). In älteren Dateien ist es der Zeitpunkt, zu dem er ersetzt wurde.
