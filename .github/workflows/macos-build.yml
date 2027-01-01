@@ -106,6 +106,16 @@ jobs:
           chmod +x scripts/package_app.sh
           ./scripts/package_app.sh .build/x86_64-apple-macosx/release/MindmapMac
 
+      - name: Smoke-test packaged x86_64 Release app
+        timeout-minutes: 5
+        run: |
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then
+            ./dist/MindmapMac.app/Contents/MacOS/MindmapMac --smoke-test
+          else
+            echo "ERROR: Rosetta 2 unavailable; cannot smoke-test packaged x86_64 app" >&2
+            exit 1
+          fi
+
       # Vor den Prüfungen: Schlägt eine fehl, wird der Lauf rot, das fertige Paket ist aber trotzdem da.
       # Bei einem roten Lauf erst den Grund ansehen, dann veröffentlichen.
       - name: Upload macOS 10.15 App ZIP artifact
@@ -152,16 +162,22 @@ jobs:
           # Auch nichts darüber hinaus
           test "$(find . -type f | wc -l)" -eq "$(wc -l < ../sha256sums.txt)"
 
-      - name: Render Demo UI screenshots (optional or on release tags)
-        if: ${{ github.event_name == 'push' || inputs.render_screenshots == true }}
-        timeout-minutes: 10
+      - name: Run AppKit self-checks
+        timeout-minutes: 12
         run: |
-          mkdir -p demo-screenshots
+          mkdir -p self-check-output
           swift build -c debug --product MindmapMac
           minimum="$(vtool -show-build .build/debug/MindmapMac | awk '/minos/ { print $2; exit }')"
           vtool -set-build-version macos "${minimum}" 13.3 -replace -output .build/MindmapMac-old .build/debug/MindmapMac
           mv .build/MindmapMac-old .build/debug/MindmapMac
           codesign --force --sign - .build/debug/MindmapMac
+          .build/debug/MindmapMac --self-check "$(pwd)/self-check-output"
+
+      - name: Render Demo UI screenshots (optional or on release tags)
+        if: ${{ github.event_name == 'push' || inputs.render_screenshots == true }}
+        timeout-minutes: 10
+        run: |
+          mkdir -p demo-screenshots
           .build/debug/MindmapMac --render-demo-screenshots "$(pwd)/demo-screenshots"
           ls -la demo-screenshots
 
@@ -257,6 +273,8 @@ jobs:
           for r in probe_results:
               print(f"| {r['category']} | {r['name']} | {r['nodeCount']} | {r['iterations']} | {r['minMs']:.3f} | {r['medianMs']:.3f} | {r['p95Ms']:.3f} | {r['maxMs']:.3f} | {r.get('detail', '')} |")
           # Abgestürzt: Der übrige Bericht ist gesichert, der Lauf soll trotzdem rot sein
+          if not timed_out and rc != 0:
+              sys.exit(f"ERROR: outline-5000 probe crashed with exit code {rc}")
           if not probe_results:
               sys.exit(f"ERROR: outline-5000 probe has no result, exit code {rc}")
           PYEOF

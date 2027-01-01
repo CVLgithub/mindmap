@@ -509,7 +509,8 @@ def main():
 
     if tool_scenarios:
         for scenario, map_ids, seconds in tool_scenarios:
-            run(binary, scenario, map_ids, seconds, files, raw, "tools", tools=True)
+            tool_reports = run(binary, scenario, map_ids, seconds, files, raw, "tools", tools=True)
+            failed += [report for report in tool_reports if report.get("problems")]
         for path in raw.glob("*.txt"):
             shutil.copy(path, out / path.name.replace(".json", ""))
     text = write()

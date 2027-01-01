@@ -26,6 +26,7 @@ final class ImageSelfCheck {
         check.checkAttaching()
         check.checkLimits()
         check.checkFiles()
+        check.checkVisualAndBehaviorInvariants()
         fputs("[image-check] \(check.checks) checks, \(check.failures) failures\n", stderr)
         return check.failures == 0
     }
@@ -1121,6 +1122,184 @@ final class ImageSelfCheck {
         while !isDone() {
             guard Date() < end else { return fail("nothing happened, line \(line)") }
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+    }
+
+    /// Independent visual & behavioral invariants (F6-13: shadows downward, aspect-fit thumbnails,
+    /// unclipped cross-link arches in export, demo duplicate assets, clipboard HTML/text priority).
+    private func checkVisualAndBehaviorInvariants() {
+        // 1. A-2 #6: Node shadows must fall downward (below box darker than above box) on screen and export.
+        do {
+            var doc = MindmapOperations.createMindmap(id: "shadow-check", title: "Zentrum")
+            guard let child = MindmapOperations.addChild(in: doc, parentId: doc.rootId, text: "Ast") else {
+                return fail("shadow child failed")
+            }
+            doc = child.document
+            guard let sub = MindmapOperations.addChild(in: doc, parentId: child.newNodeId, text: "Schattenknoten") else {
+                return fail("shadow sub failed")
+            }
+            doc = sub.document
+            guard let subNode = doc.nodes[sub.newNodeId] else { return fail("shadow node missing") }
+
+            func sampleExportShadow() -> (above: Double, below: Double)? {
+                let view = MindmapCanvasView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+                    .makeExportCanvasView(of: doc, images: [:])
+                let size = view.bounds.size
+                guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+                view.cacheDisplay(in: view.bounds, to: rep)
+                let scaleX = CGFloat(rep.pixelsWide) / max(1, size.width)
+                let scaleY = CGFloat(rep.pixelsHigh) / max(1, size.height)
+                let r = LayoutEngine.nodeRect(for: subNode)
+                let box = LayoutEngine.boundingBoxIncludingCrossLinks(of: doc)
+                let origin = CGPoint(x: size.width / 2 - CGFloat(box.midX), y: size.height / 2 - CGFloat(box.midY))
+                let cx = Int((origin.x + CGFloat(r.midX)) * scaleX)
+                let aboveY = Int((origin.y + CGFloat(r.top) - 3) * scaleY)
+                let belowY = Int((origin.y + CGFloat(r.bottom) + 3) * scaleY)
+                func avgLum(at y: Int) -> Double {
+                    var sum = 0.0
+                    var count = 0
+                    for dx in -12...12 {
+                        let px = max(0, min(rep.pixelsWide - 1, cx + dx))
+                        let py = max(0, min(rep.pixelsHigh - 1, y))
+                        if let c = rep.colorAt(x: px, y: py)?.usingColorSpace(.sRGB) {
+                            sum += Double(c.redComponent * 0.2126 + c.greenComponent * 0.7152 + c.blueComponent * 0.0722)
+                            count += 1
+                        }
+                    }
+                    return count > 0 ? sum / Double(count) : 1.0
+                }
+                return (avgLum(at: aboveY), avgLum(at: belowY))
+            }
+
+            if let exportLum = sampleExportShadow() {
+                expect(
+                    exportLum.below < exportLum.above - 0.002,
+                    "export shadow did not fall downward (above=\(exportLum.above), below=\(exportLum.below))"
+                )
+            } else {
+                fail("could not sample export shadow")
+            }
+
+            // Screen 9-slice ShadowImage directly onto white bitmap (flipped context matching canvas).
+            let shadow = ShadowImage(theme: .light, radius: 10)
+            let w = 240, h = 160
+            if let rep = NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+            ), let gctx = NSGraphicsContext(bitmapImageRep: rep) {
+                NSGraphicsContext.saveGraphicsState()
+                let cg = gctx.cgContext
+                cg.setFillColor(NSColor.white.cgColor)
+                cg.fill(CGRect(x: 0, y: 0, width: w, height: h))
+                cg.translateBy(x: 0, y: CGFloat(h))
+                cg.scaleBy(x: 1, y: -1)
+                let boxRect = CGRect(x: 40, y: 50, width: 160, height: 60)
+                let drew = shadow.draw(around: boxRect, in: cg, alpha: 1.0)
+                expect(drew, "9-slice shadow did not draw")
+                cg.setFillColor(NSColor.white.cgColor)
+                cg.fill(boxRect)
+                NSGraphicsContext.restoreGraphicsState()
+                // In NSBitmapImageRep.colorAt(x:y:), y=0 is top of image (matches flipped canvas Y!).
+                let aboveC = rep.colorAt(x: 120, y: 47)?.usingColorSpace(.sRGB)
+                let belowC = rep.colorAt(x: 120, y: 113)?.usingColorSpace(.sRGB)
+                if let a = aboveC, let b = belowC {
+                    let aLum = Double(a.redComponent)
+                    let bLum = Double(b.redComponent)
+                    expect(bLum < aLum - 0.003, "screen 9-slice shadow did not fall downward (above=\(aLum), below=\(bLum))")
+                }
+            }
+        }
+
+        // 2. F6-08: Tall solid-red portrait image must keep aspect ratio (letterbox sides stay non-red).
+        do {
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+                  let pctx = CGContext(
+                    data: nil, width: 40, height: 160, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else { return fail("no portrait context") }
+            pctx.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+            pctx.fill(CGRect(x: 0, y: 0, width: 40, height: 160))
+            guard let cgImg = pctx.makeImage() else { return fail("no portrait image") }
+            let portrait = NSImage(cgImage: cgImg, size: NSSize(width: 40, height: 160))
+
+            var doc = MindmapOperations.createMindmap(id: "aspect-check", title: "Hochkant")
+            let att = NodeAttachment(
+                id: "att-p", type: .image, filename: "hochkant.png", mimeType: "image/png",
+                width: 40, height: 160, alt: nil, createdAt: MindmapIdentifiers.isoTimestamp()
+            )
+            doc = MindmapOperations.addAttachment(in: doc, nodeId: doc.rootId, attachment: att)
+            let exportView = MindmapCanvasView(frame: NSRect(x: 0, y: 0, width: 640, height: 420))
+                .makeExportCanvasView(of: doc, images: ["aspect-check/hochkant.png": portrait])
+            if let rep = exportView.bitmapImageRepForCachingDisplay(in: exportView.bounds),
+               let root = doc.nodes[doc.rootId] {
+                exportView.cacheDisplay(in: exportView.bounds, to: rep)
+                let box = LayoutEngine.boundingBoxIncludingCrossLinks(of: doc)
+                let origin = CGPoint(x: exportView.bounds.width / 2 - CGFloat(box.midX), y: exportView.bounds.height / 2 - CGFloat(box.midY))
+                let rootRect = CGRect(LayoutEngine.nodeRect(for: root)).offsetBy(dx: origin.x, dy: origin.y)
+                if let thumb = NodeGeometry(node: root, depth: 0, rect: rootRect).thumbnail {
+                    let sx = CGFloat(rep.pixelsWide) / exportView.bounds.width
+                    let sy = CGFloat(rep.pixelsHigh) / exportView.bounds.height
+                    let midC = rep.colorAt(x: Int(thumb.midX * sx), y: Int(thumb.midY * sy))?.usingColorSpace(.sRGB)
+                    let leftC = rep.colorAt(x: Int((thumb.minX + 8) * sx), y: Int(thumb.midY * sy))?.usingColorSpace(.sRGB)
+                    let rightC = rep.colorAt(x: Int((thumb.maxX - 8) * sx), y: Int(thumb.midY * sy))?.usingColorSpace(.sRGB)
+                    expect((midC?.redComponent ?? 0) > 0.8 && (midC?.greenComponent ?? 1) < 0.2, "portrait image center not red")
+                    expect(abs((leftC?.redComponent ?? 1) - (leftC?.greenComponent ?? 0)) < 0.12, "portrait image stretched into left side")
+                    expect(abs((rightC?.redComponent ?? 1) - (rightC?.greenComponent ?? 0)) < 0.12, "portrait image stretched into right side")
+                }
+            }
+        }
+
+        // 3. F6-11: Cross-link arch with label above nodes is not clipped at top of export.
+        do {
+            var doc = MindmapOperations.createMindmap(id: "arch-check", title: "Mitte")
+            guard let right = MindmapOperations.addChild(in: doc, parentId: doc.rootId, text: "Rechts") else {
+                return fail("arch right failed")
+            }
+            doc = right.document
+            guard let left = MindmapOperations.addChild(in: doc, parentId: doc.rootId, text: "Links") else {
+                return fail("arch left failed")
+            }
+            doc = left.document
+            guard let linked = MindmapOperations.addCrossLink(
+                in: doc, fromId: left.newNodeId, toId: right.newNodeId, label: "Beziehung"
+            ) else {
+                return fail("arch cross-link failed")
+            }
+            doc = linked.document
+            let nodesOnly = LayoutEngine.boundingBox(of: doc)
+            let withLinks = LayoutEngine.boundingBoxIncludingCrossLinks(of: doc)
+            expect(withLinks.top < nodesOnly.top - 40, "cross-link arch bounds did not extend above nodes")
+            let exportView = MindmapCanvasView(frame: NSRect(x: 0, y: 0, width: 640, height: 420))
+                .makeExportCanvasView(of: doc, images: [:])
+            expect(exportView.bounds.height >= CGFloat(withLinks.height) + 120, "export canvas too small for cross-link arch")
+        }
+
+        // 4. F6-01: Demo duplicate copies attached asset bytes to new map id.
+        do {
+            let store = DemoStore()
+            if let first = store.listMaps().first {
+                let bytes = Data([0x89, 0x50, 0x4E, 0x47, 0x01, 0x02])
+                store.saveAssetData(mapId: first.id, filename: "dup-check.png", data: bytes)
+                if let copy = store.duplicateMap(id: first.id) {
+                    expect(store.loadAssetData(mapId: copy.id, filename: "dup-check.png") == bytes, "demo duplicate lost image bytes")
+                } else {
+                    fail("demo duplicate failed")
+                }
+            }
+        }
+
+        // 5. F6-09: Clipboard HTML image-only vs table/text priority.
+        do {
+            let pb = NSPasteboard.withUniqueName()
+            pb.clearContents()
+            pb.setString("https://example.com/bild.png", forType: .string)
+            pb.setString("<html><body><img src=\"https://example.com/bild.png\"></body></html>", forType: .html)
+            expect(ImageImport.prefersImageOverText(pb), "HTML-only img should prefer image over URL text")
+
+            pb.clearContents()
+            pb.setString("logo.png", forType: .string)
+            pb.setString("<table><tr><td>logo.png</td></tr></table>", forType: .html)
+            expect(!ImageImport.prefersImageOverText(pb), "HTML table cell should prefer text over preview image")
         }
     }
 
