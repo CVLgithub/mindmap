@@ -60,7 +60,11 @@ final class AppState {
     /// Node IDs currently uploading an image, for "Lädt hoch…" in the inspector (runde-6 kleine Punkte).
     private(set) var uploadingNodeCounts: [String: Int] = [:]
     /// Every upload holds its image twice while it runs.
-    private let uploads = LimitedQueue(limit: 2)
+    private lazy var uploads = makeUploads()
+    /// Images without connection, reported together once nothing is on its way any more.
+    private var unsentImages = 0
+    /// Counts how often waiting uploads were given up. Whoever still reads images for them can stop, see `attachImages`.
+    private(set) var uploadRound = 0
     /// Of all images that wait for their upload or are on their way.
     private var uploadBytes = 0
     /// Called once when there is room for another image.
@@ -269,6 +273,11 @@ final class AppState {
         session = isDemoMode ? nil : ServerSession(address: serverURLString)
         images.onChange = nil
         images = makeImages()
+        // The new server does not wait for the old one. What is on its way there goes on, the rest ends as soon as the
+        // change is complete.
+        let oldUploads = uploads
+        uploads = makeUploads()
+        DispatchQueue.main.async { oldUploads.giveUpWaiting() }
         serverMaps = []
         trashItems = []
         hasMapList = false
@@ -1599,19 +1608,31 @@ final class AppState {
         let session = self.session
         beginImageUpload(nodeId: nodeId)
         uploadBytes += data.count
-        uploads.add { [weak self] done in
-            guard let self = self else { return done() }
-            let finish = { [weak self] in
-                done()
-                self?.uploadBytes -= data.count
-                self?.finishImageUpload(nodeId: nodeId)
-                self?.continueWithUploadRoom()
-            }
+        // After whatever there is to say, so that the report about missing images comes last.
+        let end = { [weak self] in
+            guard let self = self else { return }
+            self.uploadBytes -= data.count
+            self.finishImageUpload(nodeId: nodeId)
+            self.continueWithUploadRoom()
+        }
+        let sayMapIsGone = { [weak self] in
+            self?.postToast(message: "Nicht angehängt: Die Mindmap wurde gewechselt.", actionTitle: nil, action: nil)
+        }
+        uploads.add(giveUp: { [weak self] in
+            if isStillOpen() { self?.giveUpImages(1) } else { sayMapIsGone() }
+            end()
+        }, { [weak self] done in
+            guard let self = self else { return done(.answered) }
             self.whenOnServer(mapId: mapId, in: session) { [weak self] client, problem in
                 guard let client = client else {
-                    finish()
-                    self?.postToast(message: problem ?? "", actionTitle: nil, action: nil)
-                    return
+                    if case .network? = session?.saver.state(mapId: mapId).error {
+                        self?.giveUpImages(1)
+                        done(.unreachable)
+                    } else {
+                        self?.postToast(message: problem ?? "", actionTitle: nil, action: nil)
+                        done(.answered)
+                    }
+                    return end()
                 }
                 client.uploadImageAsset(
                     mapId: mapId,
@@ -1626,12 +1647,34 @@ final class AppState {
                         if case .success(let uploaded) = result {
                             source.remember(data, mapId: mapId, filename: uploaded.attachment.filename)
                         }
-                        finish()
                         self?.handleUploadedImage(result, nodeId: nodeId, isStillOpen: isStillOpen())
+                        done(LimitedQueue.End(result))
+                        end()
                     }
                 }
             }
-        }
+        })
+    }
+
+    private func makeUploads() -> LimitedQueue {
+        let queue = LimitedQueue(limit: 2)
+        queue.onGiveUp = { [weak self] in self?.uploadRound += 1 }
+        return queue
+    }
+
+    /// Images that will not arrive because there is no connection. Several of them are reported in one message.
+    func giveUpImages(_ count: Int) {
+        unsentImages += count
+    }
+
+    private func reportUnsentImages() {
+        guard unsentImages > 0, uploadingNodeCounts.isEmpty else { return }
+        let count = unsentImages
+        unsentImages = 0
+        let reason = MindmapAPIError.network("").userText("")
+        postToast(
+            message: count == 1 ? reason : "\(count) Bilder wurden nicht hochgeladen. \(reason)", actionTitle: nil, action: nil
+        )
     }
 
     /// Runs `next` as soon as another image fits into memory, usually at once.
@@ -1654,6 +1697,7 @@ final class AppState {
         if let count = uploadingNodeCounts[nodeId] {
             if count <= 1 { uploadingNodeCounts.removeValue(forKey: nodeId) } else { uploadingNodeCounts[nodeId] = count - 1 }
         }
+        reportUnsentImages()
         notifyChange()
     }
 
@@ -1671,6 +1715,8 @@ final class AppState {
             }
             applyDocumentEdit(MindmapOperations.addAttachment(in: currentDocument, nodeId: nodeId, attachment: uploaded.attachment))
             postToast(message: "Bild hinzugefügt", actionTitle: nil, action: nil)
+        case .failure(.network):
+            giveUpImages(1)
         case .failure(let err):
             postToast(message: err.userText("Das Bild konnte nicht hochgeladen werden."), actionTitle: nil, action: nil)
         }

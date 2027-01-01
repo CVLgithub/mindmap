@@ -261,15 +261,16 @@ final class AttachmentImages {
         }
         reads.add(key, priority: round) { done in
             self.read(mapId: mapId, attachment: attachment, size: size) { picture, isUnreadable in
-                done()
+                done(.answered)
                 // A damaged copy counts as none.
                 guard picture == nil, let client = self.client else { return finish(picture, isUnreadable) }
-                self.downloads.add(key, priority: self.round) { done in
-                    self.download(client, mapId: mapId, attachment: attachment, size: size) { picture, isUnreadable in
-                        done()
+                // Without connection, the others end at once. An export then says how many are missing.
+                self.downloads.add(key, priority: self.round, giveUp: { finish(nil, false) }, { done in
+                    self.download(client, mapId: mapId, attachment: attachment, size: size) { picture, isUnreadable, end in
+                        done(end)
                         finish(picture, isUnreadable)
                     }
-                }
+                })
             }
         }
     }
@@ -292,7 +293,7 @@ final class AttachmentImages {
 
     private func download(
         _ client: MindmapAPIClient, mapId: String, attachment: NodeAttachment, size: Size,
-        completion: @escaping (Picture?, _ isUnreadable: Bool) -> Void
+        completion: @escaping (Picture?, _ isUnreadable: Bool, LimitedQueue.End) -> Void
     ) {
         let disk = self.disk
         client.fetchAssetData(mapId: mapId, filename: attachment.filename) { result in
@@ -300,7 +301,8 @@ final class AttachmentImages {
                 let data = try? result.get()
                 let picture = data.flatMap { Self.decode($0, attachment, size: size) }
                 if let data = data, picture != nil { disk?.save(data, mapId: mapId, filename: attachment.filename) }
-                DispatchQueue.main.async { completion(picture, data != nil && picture == nil) }
+                let end = LimitedQueue.End(result)
+                DispatchQueue.main.async { completion(picture, data != nil && picture == nil, end) }
             }
         }
     }

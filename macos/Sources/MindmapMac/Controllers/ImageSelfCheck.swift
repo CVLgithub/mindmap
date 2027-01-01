@@ -623,6 +623,7 @@ final class ImageSelfCheck {
             controller.benchmarkTeardown()
             state.teardownForBenchmark()
             FakeAssetServer.delay = 0
+            FakeAssetServer.isAway = false
             FakeAssetServer.counted = ""
         }
         let uploaded = AssetUploadResult(attachment: attachment("oben.png"), url: "oben.png")
@@ -644,11 +645,40 @@ final class ImageSelfCheck {
         expect(FakeAssetServer.requests["assets"] == 5, "\(FakeAssetServer.requests["assets"] ?? 0) uploads for 5 images")
         expect(FakeAssetServer.mostAtOnce == 2, "\(FakeAssetServer.mostAtOnce) uploads at once")
 
-        // Without connection, each one says so and the hint goes away
+        // With an error, the hint goes away
         FakeAssetServer.files["assets"] = nil
         controller.attachImages(Array(urls.prefix(3)), to: root)
         wait { state.uploadingNodeCounts[root] == nil }
         expect(state.currentDocument.nodes[root]?.attachments.count == 5, "a failed upload was attached")
+
+        // Without connection, two wait for their time limit and the others end with them
+        func uploads() -> Int { FakeAssetServer.requests["assets"] ?? 0 }
+        var toasts: [String] = []
+        let observer = NotificationCenter.default.addObserver(forName: AppState.toastNotification, object: state, queue: nil) {
+            toasts.append($0.userInfo?["message"] as? String ?? "")
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        var before = uploads()
+        FakeAssetServer.isAway = true
+        controller.attachImages(urls, to: root)
+        wait { state.uploadingNodeCounts[root] == nil }
+        expect(uploads() == before + 2, "\(uploads() - before) of 5 uploads have waited for a server that is away")
+        expect(toasts == ["5 Bilder wurden nicht hochgeladen. Der Server ist nicht erreichbar. Bitte prüfe die Verbindung."], "away: \(toasts)")
+        toasts = []
+        controller.attachImages(Array(urls.prefix(1)), to: root)
+        wait { state.uploadingNodeCounts[root] == nil }
+        expect(toasts == ["Der Server ist nicht erreichbar. Bitte prüfe die Verbindung."], "one image: \(toasts)")
+
+        // Trying again works as usual
+        FakeAssetServer.isAway = false
+        FakeAssetServer.files["assets"] = try? JSONEncoder().encode(uploaded)
+        FakeAssetServer.mostAtOnce = 0
+        toasts = []
+        controller.attachImages(urls, to: root)
+        wait { state.uploadingNodeCounts[root] == nil }
+        expect(state.currentDocument.nodes[root]?.attachments.count == 10, "the second attempt has not attached everything")
+        expect(FakeAssetServer.mostAtOnce == 2, "\(FakeAssetServer.mostAtOnce) uploads at once after a failure")
+        expect(toasts == Array(repeating: "Bild hinzugefügt", count: 5), "second attempt: \(toasts)")
 
         let names = (0..<6).map { "netz-\($0).png" }
         for name in names { FakeAssetServer.files[name] = png }
@@ -665,6 +695,34 @@ final class ImageSelfCheck {
         expect(names.allSatisfy { images.image(mapId: many.id, attachment: attachment($0)) != nil }, "not every image has arrived")
         expect(names.allSatisfy { FakeAssetServer.requests[$0] == 1 }, "an image was loaded more than once")
         expect(FakeAssetServer.mostAtOnce == 2, "\(FakeAssetServer.mostAtOnce) images at once")
+
+        // An export without connection: what is missing is missing, but not after minutes
+        let lost = AttachmentImages(client: client, disk: nil)
+        FakeAssetServer.requests = FakeAssetServer.requests.filter { !$0.key.hasPrefix("netz-") }
+        func downloads() -> Int { names.reduce(0) { $0 + (FakeAssetServer.requests[$1] ?? 0) } }
+        FakeAssetServer.isAway = true
+        var found: (loaded: Int, missing: Int)?
+        lost.loadAll(of: many) { found = ($0.count, $1) }
+        wait { found != nil }
+        expect(found?.loaded == 0 && found?.missing == names.count, "away: \(found.map { "\($0)" } ?? "no answer")")
+        expect(downloads() == 2, "\(downloads()) downloads have waited for a server that is away")
+        FakeAssetServer.isAway = false
+        found = nil
+        lost.loadAll(of: many) { found = ($0.count, $1) }
+        wait { found != nil }
+        expect(found?.loaded == names.count && found?.missing == 0, "back again: \(found.map { "\($0)" } ?? "no answer")")
+
+        // Another server: what waits ends at once, and only what is on its way reaches the old one
+        FakeAssetServer.delay = 2
+        before = uploads()
+        toasts = []
+        controller.attachImages(urls, to: root)
+        wait { uploads() == before + 2 && state.uploadingNodeCounts[root] == 5 }
+        state.activateDemoModeForScreenshots()
+        wait(1.5) { state.uploadingNodeCounts[root] == 2 }
+        expect(toasts == Array(repeating: "Nicht angehängt: Die Mindmap wurde gewechselt.", count: 3), "another server: \(toasts)")
+        wait { state.uploadingNodeCounts.isEmpty }
+        expect(uploads() == before + 2, "the old server gets \(uploads() - before) images after the change")
     }
 
     /// Import and export through the background, there and back.
@@ -945,6 +1003,8 @@ private final class FakeAssetServer: URLProtocol {
     static var gone: Set<String> = []
     /// Seconds until an answer comes.
     static var delay = 0.0
+    /// Nobody answers, and after `delay` the time is up.
+    static var isAway = false
     /// Of the files whose names begin with `counted`.
     static var mostAtOnce = 0
     static var counted = ""
@@ -977,6 +1037,10 @@ private final class FakeAssetServer: URLProtocol {
 
     private func answer(_ url: URL, _ name: String) {
         Self.running -= name.hasPrefix(Self.counted) ? 1 : 0
+        guard !Self.isAway else {
+            client?.urlProtocol(self, didFailWithError: URLError(.timedOut))
+            return
+        }
         let data = Self.files[name]
         guard let response = HTTPURLResponse(
             url: url, statusCode: data == nil ? 404 : 200, httpVersion: nil, headerFields: nil

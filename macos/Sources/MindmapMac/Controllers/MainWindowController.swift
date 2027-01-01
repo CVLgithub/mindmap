@@ -1364,6 +1364,7 @@ final class MainWindowController: NSWindowController,
     private func attachImages(to nodeId: String, count: Int, read: @escaping (Int) -> ImageImport.Prepared?) {
         guard count > 0 else { return }
         let isStillOpen = state.openMapCheck()
+        let round = state.uploadRound
         var unreadableCount = 0
         state.beginImageUpload(nodeId: nodeId)
         func attach(_ index: Int) {
@@ -1372,9 +1373,13 @@ final class MainWindowController: NSWindowController,
                 DispatchQueue.main.async { [weak self] in
                     guard let self = self else { return }
                     if image == nil { unreadableCount += 1 }
-                    if let image = image, isStillOpen() { self.state.attachImage(to: nodeId, image) }
-                    guard index == count - 1 else { return self.state.whenUploadHasRoom { attach(index + 1) } }
-                    self.state.finishImageUpload(nodeId: nodeId)
+                    // Otherwise there is no connection, and the rest need not be read.
+                    let canUpload = self.state.uploadRound == round
+                    if let image = image, isStillOpen(), canUpload { self.state.attachImage(to: nodeId, image) }
+                    guard index == count - 1 || !canUpload else { return self.state.whenUploadHasRoom { attach(index + 1) } }
+                    if isStillOpen(), !canUpload { self.state.giveUpImages(count - index - (image == nil ? 1 : 0)) }
+                    // Comes last: it reports the images without connection.
+                    defer { self.state.finishImageUpload(nodeId: nodeId) }
                     if !isStillOpen() {
                         self.toastView.show(message: "Nicht angehängt: Die Mindmap wurde gewechselt.")
                     } else if unreadableCount > 0 {
