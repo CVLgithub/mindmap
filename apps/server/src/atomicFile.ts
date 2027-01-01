@@ -32,8 +32,11 @@ export async function makeFolder(dir: string): Promise<void> {
 const temporaryName = (name: string): string => `.${name}.tmp.${process.pid}.${randomBytes(6).toString('hex')}`;
 /** Exactly what `temporaryName` makes. */
 const TEMPORARY_NAME = /^\.[a-zA-Z0-9][a-zA-Z0-9._-]*\.tmp\.\d+\.[0-9a-f]{12}$/;
+export const isTemporaryName = (name: string): boolean => TEMPORARY_NAME.test(name);
 /** Another server may still be writing into the same folder, e.g. one that is being replaced. */
 const ABANDONED_AFTER_MS = 60 * 60 * 1000;
+export const isAbandoned = ({ mtimeMs }: { mtimeMs: number }, now = Date.now()): boolean =>
+  now - mtimeMs >= ABANDONED_AFTER_MS;
 
 /**
  * Removes the temporary files a crash has left directly in `dir`. Returns how many, and all other entries.
@@ -44,13 +47,13 @@ export async function removeAbandoned(dir: string, now = Date.now()): Promise<{ 
   const others: Dirent[] = [];
   let removed = 0;
   for (const entry of entries) {
-    if (!entry.isFile() || !TEMPORARY_NAME.test(entry.name)) {
+    if (!entry.isFile() || !isTemporaryName(entry.name)) {
       others.push(entry);
       continue;
     }
     const file = path.join(dir, entry.name);
     const stat = await fs.lstat(file).catch(() => null);
-    if (!stat?.isFile() || now - stat.mtimeMs < ABANDONED_AFTER_MS) continue;
+    if (!stat?.isFile() || !isAbandoned(stat, now)) continue;
     await fs.unlink(file).then(() => (removed += 1), () => {});
   }
   return { removed, others };

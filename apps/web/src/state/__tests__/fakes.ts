@@ -17,6 +17,8 @@ export class FakeServer {
   loseNextAnswer = false;
   /** The save works, but the answer is of no use. */
   garbleNextAnswer = false;
+  /** Ids a crash has left without a map: they are taken, but there is nothing to load (older servers). */
+  readonly halfFolders = new Set<string>();
   /** While set, every save fails with it. */
   error: Error | null = null;
   /** While set, answers wait until release() is called. */
@@ -67,7 +69,7 @@ export class FakeServer {
   create = async (doc: MindmapDocument): Promise<MindmapDocument> => {
     if (this.offline) throw new ApiNetworkError();
     this.received.push(`neu: ${text(doc)}`);
-    if (this.maps.has(doc.id)) throw new ApiError(409, 'already_exists', 'exists');
+    if (this.maps.has(doc.id) || this.halfFolders.has(doc.id)) throw new ApiError(409, 'already_exists', 'exists');
     const created = this.add({ ...doc, revision: 1 });
     if (this.loseNextAnswer) {
       this.loseNextAnswer = false;

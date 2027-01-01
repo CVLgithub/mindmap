@@ -27,6 +27,8 @@ import {
 import {
   StagedFile,
   copyFileSynced,
+  isAbandoned,
+  isTemporaryName,
   linkFile,
   makeFolder,
   removeAbandoned,
@@ -58,6 +60,8 @@ const HISTORY_DIR_NAME = '.history';
 const ASSETS_DIR_NAME = 'assets';
 const MAP_JSON_FILE = 'map.json';
 const MAP_MD_FILE = 'map.md';
+/** Where a new map is put together. Has a dot, so it can never be the folder of a map. */
+const NEW_MAP_DIR = /^\.new-[0-9a-f]{12}$/;
 /** Has a dot, so it can never be the folder of a map. */
 const PINS_FILE = 'pins.json';
 
@@ -320,8 +324,8 @@ export class FileSystemStorage {
   }
 
   /**
-   * Removes the temporary files a crash has left, in all places where this class writes, also in the trash.
-   * Returns how many. Ends early once `isStopped` says so.
+   * Removes the temporary files and unfinished maps a crash has left, in all places where this class writes, also
+   * in the trash. Returns how many. Ends early once `isStopped` says so.
    */
   async removeAbandonedFiles(isStopped: () => boolean = () => false): Promise<number> {
     let count = 0;
@@ -342,6 +346,14 @@ export class FileSystemStorage {
       });
     };
     await clearMaps(this.dataDir);
+    // Maps that were never finished, so nobody was told that they exist
+    for (const entry of await fs.readdir(this.dataDir, { withFileTypes: true }).catch(() => [])) {
+      const unfinished = path.join(this.dataDir, entry.name);
+      if (isStopped() || !entry.isDirectory() || !NEW_MAP_DIR.test(entry.name)) continue;
+      const stat = await fs.lstat(unfinished).catch(() => null);
+      if (!stat?.isDirectory() || !isAbandoned(stat)) continue;
+      await fs.rm(unfinished, { recursive: true }).then(() => (count += 1), () => {});
+    }
     if ((await fs.lstat(this.trashDir).catch(() => null))?.isDirectory()) await clearMaps(this.trashDir);
     return count;
   }
@@ -384,7 +396,7 @@ export class FileSystemStorage {
       const id = await this.pickUniqueMapId(base, trashed);
       const done = await this.withMapLock(id, async () => {
         // Somebody may have taken it while this was waiting
-        const isTaken = (await pathExists(this.resolveMapDir(id))) || (isNew && (await this.trashedMapIds(id)).has(id));
+        const isTaken = !(await this.isFreePlace(this.resolveMapDir(id))) || (isNew && (await this.trashedMapIds(id)).has(id));
         return isTaken ? null : { result: await fn(id) };
       });
       if (done) return done.result;
@@ -499,6 +511,45 @@ export class FileSystemStorage {
     if (!(await pathExists(path.join(mapDir, MAP_JSON_FILE)))) throw new NotFoundError('Map not found.');
   }
 
+  /**
+   * Whether a map can have this folder: there is none, or only what a crash has left of creating one. Earlier
+   * versions of this server made the empty folders first. Anything else in there belongs to somebody.
+   */
+  private async isFreePlace(mapDir: string): Promise<boolean> {
+    const stat = await fs.lstat(mapDir).catch(unlessMissing);
+    if (!stat) return true;
+    if (!stat.isDirectory()) return false;
+    const ours = [mapDir, path.join(mapDir, ASSETS_DIR_NAME), path.join(mapDir, HISTORY_DIR_NAME)];
+    for (const dir of ours) {
+      const entries = await fs.readdir(dir, { withFileTypes: true }).catch((err: NodeJS.ErrnoException) => {
+        if (err.code === 'ENOENT') return [];
+        return null;
+      });
+      const isEmpty = entries?.every(
+        (entry) =>
+          (entry.isFile() && isTemporaryName(entry.name)) ||
+          (dir === mapDir && entry.isDirectory() && ours.includes(path.join(mapDir, entry.name))),
+      );
+      if (!isEmpty) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Puts a finished folder in its place, all at once. Call with the lock of the map. Fails if something has
+   * appeared there since `isFreePlace`, it is never overwritten: only empty folders are removed.
+   */
+  private async putInPlace(finishedDir: string, mapDir: string): Promise<void> {
+    for (const dir of [path.join(mapDir, ASSETS_DIR_NAME), path.join(mapDir, HISTORY_DIR_NAME), mapDir]) {
+      const names = await fs.readdir(dir).catch(unlessMissing);
+      if (!names) continue;
+      for (const name of names.filter(isTemporaryName)) await fs.unlink(path.join(dir, name));
+      await fs.rmdir(dir);
+    }
+    await fs.rename(finishedDir, mapDir);
+    this.summaries.drop(path.basename(mapDir));
+  }
+
   /** For a map that is not replaced but new in this place. The caller has to sync `dataDir` afterwards. */
   private async writeMapFiles(mapDir: string, doc: MindmapDocument): Promise<void> {
     // Writing the files syncs the folder they are all in
@@ -510,7 +561,7 @@ export class FileSystemStorage {
 
   private async pickUniqueMapId(baseSlug: string, trashed: ReadonlySet<string>): Promise<string> {
     const base = isValidId(baseSlug) ? baseSlug : 'mindmap';
-    const isFree = async (id: string) => !trashed.has(id) && !(await pathExists(path.join(this.dataDir, id)));
+    const isFree = async (id: string) => !trashed.has(id) && (await this.isFreePlace(path.join(this.dataDir, id)));
     if (await isFree(base)) return base;
 
     for (let i = 2; i < 10000; i++) {
@@ -734,27 +785,44 @@ export class FileSystemStorage {
   async createMap(input: CreateMapInput = {}): Promise<MindmapDocument> {
     await this.init();
 
-    const { id } = input;
-    if (id === undefined) return this.withFreeMapId(slugifyTitle(input.title ?? 'neue-mindmap'), true, (free) => this.createMapAt(free, input));
-    return this.withMapLock(id, async () => {
-      if (await pathExists(this.resolveMapDir(id))) throw new AlreadyExistsError(`Map "${id}" already exists.`);
-      return this.createMapAt(id, input);
-    });
+    const { id, title, map } = input;
+    if (title !== undefined && title !== null && typeof title !== 'string') {
+      throw new ValidationError('title must be a string.');
+    }
+    if (map !== undefined) {
+      const validation = validateDocument(map);
+      if (!validation.valid) throw new ValidationError('Invalid map payload.', validation.errors);
+      assertNotTooDeep(map as MindmapDocument);
+    }
+    // Before a lot is copied for nothing
+    const isTaken = async () => !(await this.isFreePlace(this.resolveMapDir(id!)));
+    const taken = () => new AlreadyExistsError(`Map "${id}" already exists.`);
+    if (id !== undefined && (await isTaken())) throw taken();
+
+    // Nobody sees the map before it is complete, and a crash leaves nothing with its name
+    const newDir = path.join(this.dataDir, `.new-${randomBytes(6).toString('hex')}`);
+    await fs.mkdir(newDir);
+    try {
+      if (map !== undefined) await this.copyAssets(map as MindmapDocument, newDir);
+      if (id === undefined) {
+        return await this.withFreeMapId(slugifyTitle(title ?? 'neue-mindmap'), true, (free) => this.createMapAt(free, input, newDir));
+      }
+      return await this.withMapLock(id, async () => {
+        if (await isTaken()) throw taken();
+        return this.createMapAt(id, input, newDir);
+      });
+    } finally {
+      // Is no longer there if all went well
+      await fs.rm(newDir, { recursive: true, force: true });
+    }
   }
 
-  /** Call with the lock of the id, and only if nothing has it. */
-  private async createMapAt(id: string, input: CreateMapInput): Promise<MindmapDocument> {
+  /** Call with the lock of the id, and only if nothing has it. `newDir` becomes the folder of the map. */
+  private async createMapAt(id: string, input: CreateMapInput, newDir: string): Promise<MindmapDocument> {
     const mapDir = this.resolveMapDir(id);
     let doc: MindmapDocument;
-    let copiedFrom: string | null = null;
     if (input.map !== undefined) {
-      const validation = validateDocument(input.map);
-      if (!validation.valid) {
-        throw new ValidationError('Invalid map payload.', validation.errors);
-      }
       const supplied = input.map as MindmapDocument;
-      assertNotTooDeep(supplied);
-      copiedFrom = supplied.id;
       const now = new Date().toISOString();
       doc = computeLayout({
         ...supplied,
@@ -771,10 +839,13 @@ export class FileSystemStorage {
         title: input.title,
       });
     }
+    // A new title and new places may have made it one that could not be read again
+    const validation = validateDocument(doc);
+    if (!validation.valid) throw new ValidationError('Invalid map payload.', validation.errors);
 
+    await this.writeMapFiles(newDir, doc);
+    await this.putInPlace(newDir, mapDir);
     try {
-      if (copiedFrom) await this.copyAssets(copiedFrom, mapDir, doc);
-      await this.writeMapFiles(mapDir, doc);
       await syncFolder(this.dataDir);
     } catch (err) {
       await fs.rm(mapDir, { recursive: true, force: true });
@@ -787,36 +858,47 @@ export class FileSystemStorage {
    * A map created from another one (duplicate, second version after a conflict) gets its own copies of
    * the images it shows. If the other map was deleted, they come from the trash.
    */
-  private async copyAssets(
-    sourceId: string,
-    targetDir: string,
-    doc: MindmapDocument,
-  ): Promise<void> {
-    const filenames = [...referencedAssets(doc)].filter((name) =>
+  private async copyAssets(source: MindmapDocument, targetDir: string): Promise<void> {
+    const filenames = [...referencedAssets(source)].filter((name) =>
       SAFE_ASSET_FILENAME_PATTERN.test(name),
     );
     if (filenames.length === 0) return;
+    await fs.mkdir(path.join(targetDir, ASSETS_DIR_NAME));
+    // Otherwise the other map could go to the trash in between, and its images would be in neither place
+    await this.withMapLock(source.id, () => this.copyAssetsOf(source.id, filenames, targetDir));
+    await syncFolder(path.join(targetDir, ASSETS_DIR_NAME));
+  }
 
+  /** Call with the lock of the source. */
+  private async copyAssetsOf(sourceId: string, filenames: string[], targetDir: string): Promise<void> {
     const trashed = (await this.listTrash()).filter((item) => item.originalId === sourceId);
     const sourceDirs = [
       this.resolveMapDir(sourceId),
       ...trashed.map((item) => this.resolveTrashDir(item.id)),
     ];
-    await fs.mkdir(path.join(targetDir, ASSETS_DIR_NAME), { recursive: true });
+    let isComplete = true;
     for (const filename of filenames) {
+      let isCopied = false;
       for (const sourceDir of sourceDirs) {
         try {
           await copyFileSynced(
             this.resolveAssetFile(sourceDir, filename),
             this.resolveAssetFile(targetDir, filename),
           );
+          isCopied = true;
           break;
         } catch (err) {
           if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
         }
       }
+      isComplete &&= isCopied;
     }
-    await syncFolder(path.join(targetDir, ASSETS_DIR_NAME));
+    // An image may have been missing all along. But the trash is not locked, and it can be emptied or restored
+    if (isComplete) return;
+    for (const item of trashed) {
+      if (await pathExists(this.resolveTrashDir(item.id))) continue;
+      throw new NotFoundError('The map the images belong to has just left the trash.');
+    }
   }
 
   async getMap(id: string): Promise<MindmapDocument> {
@@ -1009,7 +1091,7 @@ export class FileSystemStorage {
       return this.withFreeMapId(originalId, false, async (targetId) => {
         const targetDir = this.resolveMapDir(targetId);
 
-        await fs.rename(sourceDir, targetDir);
+        await this.putInPlace(sourceDir, targetDir);
         await fs.unlink(path.join(targetDir, TRASH_META_FILE)).catch(() => {});
 
         const restoredDoc: MindmapDocument = {

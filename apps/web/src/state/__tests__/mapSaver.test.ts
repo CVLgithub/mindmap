@@ -772,4 +772,23 @@ describe('MapSaver: maps created on this device', () => {
     expect(text(server.maps.get('neu')!)).toBe('Vom Mac');
     expect(text(saver.unsent('neu')!.doc)).toBe('Vom iPhone');
   });
+
+  it('keeps the map if its id is taken but nothing is there, and creates it once that is over (F3-03)', async () => {
+    server.halfFolders.add('neu');
+    saver.create(write(fresh(), 'Klausur'));
+    await settle(5000);
+    expect(saver.state('neu').status).toBe('deleted');
+    expect(saver.waitingForDecision().map(({ doc }) => text(doc))).toEqual(['Klausur']);
+
+    saver = start();
+    saver.resume();
+    await settle(5000);
+    expect(text(saver.unsent('neu')!.doc)).toBe('Klausur');
+    server.halfFolders.clear();
+    saver.resume();
+    await settle();
+    expect(text(server.maps.get('neu')!)).toBe('Klausur');
+    expect(saver.state('neu').status).toBe('saved');
+    expect(store.load('neu')).toBeNull();
+  });
 });

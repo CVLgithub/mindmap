@@ -82,6 +82,13 @@ function attachment(title: string, extension: string): string {
   return `attachment; filename="${slugifyTitle(title)}.${extension}"; filename*=UTF-8''${encoded}`;
 }
 
+/** Importing uses the title before the map is created, which is where it is checked otherwise. */
+function assertOptionalTitle(title: unknown): void {
+  if (title !== undefined && title !== null && typeof title !== 'string') {
+    throw new ValidationError('title must be a string.');
+  }
+}
+
 function parseOptionalPositiveNumber(value: string | number | undefined): number | undefined {
   if (typeof value === 'number') {
     return Number.isFinite(value) && value > 0 ? value : undefined;
@@ -296,7 +303,11 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   app.post<{ Body?: { id?: string; title?: string; map?: unknown } }>(
     '/api/maps',
     async (request, reply) => {
-      const body = request.body ?? {};
+      // Nothing at all is fine and makes an empty map, but `null` or a number is a mistake
+      const body = request.body === undefined ? {} : request.body;
+      if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+        throw new ValidationError('Request body must contain { id?, title?, map? }.');
+      }
       const map = await storage.createMap({
         id: body.id,
         title: body.title,
@@ -593,6 +604,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       if (!body || typeof body !== 'object' || typeof body.markdown !== 'string') {
         throw new ValidationError('Request body must contain { markdown: string, title? }.');
       }
+      assertOptionalTitle(body.title);
 
       const parsed = parseMarkdownToMindmap(body.markdown, {
         title: body.title,
@@ -615,6 +627,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       if (!body || typeof body !== 'object' || typeof body.xml !== 'string') {
         throw new ValidationError('Request body must contain { xml: string, title? }.');
       }
+      assertOptionalTitle(body.title);
 
       let parsed;
       try {

@@ -180,6 +180,7 @@ Jeder Schreibvorgang auf `map.json`, `map.md`, `pins.json`, `.trash-meta.json` u
 4. Den Ordner mit `fsync` sichern, erst danach antwortet der Server. Sonst könnte ein Stromausfall das `rename()` zurücknehmen. Dateisysteme, die das nicht können, werden toleriert.
 5. Im Fehlerfall wird die temporäre Datei sofort entfernt; die bisherige Zieldatei bleibt unbeschädigt.
 6. Was ein Absturz an temporären Dateien hinterlässt, entfernt der Server nach seinem nächsten Start, auch im Papierkorb und im Verlauf: nur genau dieses Namensmuster und nur, wenn die Datei seit über einer Stunde unverändert ist. Links folgt er nicht.
+7. Eine neue Map entsteht samt Bildern in einem versteckten Ordner (`.new-<zufall>`) und bekommt ihren Namen erst zum Schluss, per `rename()`. Ein Absturz hinterlässt also nie eine halbe Map unter ihrer ID. Übrig gebliebene `.new-`-Ordner entfernt der Server wie temporäre Dateien. Ein Ordner ohne `map.json`, in dem höchstens leere `assets/` und `.history/` und temporäre Dateien liegen (so hinterließen ihn ältere Versionen), gilt als frei. Liegt irgendetwas anderes darin, bleibt er unangetastet und die ID belegt.
 
 ### Konflikterkennung (`expectedRevision`)
 

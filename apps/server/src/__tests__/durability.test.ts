@@ -346,8 +346,12 @@ describe('everything that is confirmed is on disk', () => {
     await storage.createMap({ id: 'neu', title: 'Neu' });
     let done = steps();
     check(done);
-    // Its folder after everything was put in there, then the one it is in, and nothing twice
-    expect(done.filter((step) => step.name === 'sync').slice(-2).map((step) => step.file)).toEqual([path.join(dir, 'neu'), dir]);
+    // Its folder after everything was put in there, only then its name, and nothing twice
+    expect(done.filter((step) => step.name !== 'open').slice(-3)).toMatchObject([
+      { name: 'sync', file: expect.stringMatching(/\/\.new-\w+$/) },
+      { name: 'rename', file: path.join(dir, 'neu') },
+      { name: 'sync', file: dir },
+    ]);
     expect(done.filter((step) => step.name === 'sync')).toHaveLength(4);
 
     const { attachment } = await storage.saveAsset('m', { mimeType: 'image/svg+xml', buffer: Buffer.from(svg), type: 'sketch' });
@@ -360,8 +364,10 @@ describe('everything that is confirmed is on disk', () => {
     await storage.createMap({ id: 'kopie', map });
     done = steps();
     check(done);
-    const copy = path.join(dir, 'kopie', 'assets', attachment.filename);
-    expect(done.some((step) => step.name === 'sync' && step.file === copy)).toBe(true);
+    const named = done.findIndex((step) => step.name === 'rename' && step.file === path.join(dir, 'kopie'));
+    const copySynced = done.findIndex((step) => step.name === 'sync' && step.file.endsWith(path.join('assets', attachment.filename)));
+    expect(copySynced).toBeGreaterThan(-1);
+    expect(named).toBeGreaterThan(copySynced);
 
     await storage.setPinned('m', true);
     check(steps());
