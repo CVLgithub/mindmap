@@ -589,6 +589,7 @@ export class FileSystemStorage {
 
     let isReplaced = false;
     let mayBeReplaced = false;
+    let versionSaved: Promise<void> | undefined;
     try {
       // The old version is already on disk, and the map is never written in place: a second name is enough
       let isLinked = await linkFile(mapFile, versionFile);
@@ -599,7 +600,7 @@ export class FileSystemStorage {
         isLinked = false;
       }
       // Takes its time, like writing the new files, so both at once
-      const versionSaved = isLinked ? syncFolder(historyDir) : writeFileAtomic(versionFile, before.raw);
+      versionSaved = isLinked ? syncFolder(historyDir) : writeFileAtomic(versionFile, before.raw);
       versionSaved.catch(() => {});
       isReplaced = await writeFilesAtomic(mapFiles(mapDir, doc), async () => {
         await versionSaved;
@@ -614,7 +615,11 @@ export class FileSystemStorage {
       throw error;
     } finally {
       // Two names for one file must not stay, somebody may edit the map in place
-      if (!isReplaced) await fs.unlink(versionFile).catch(() => {});
+      if (!isReplaced) {
+        // If writing the map fails first, the version would otherwise appear after this
+        await versionSaved?.catch(() => {});
+        await fs.unlink(versionFile).catch(() => {});
+      }
     }
     if (isReplaced) {
       // The map is saved. Versions that are too many now can also go next time

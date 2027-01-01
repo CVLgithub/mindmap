@@ -160,6 +160,19 @@ describe('saving a map', () => {
     });
   }
 
+  it('leaves no version behind if the map fails before the version is written', async () => {
+    const versions = history().length;
+    disk.before = async (name, file) => {
+      await withoutLinks(name);
+      if (path.basename(file).startsWith('.map.json.tmp.')) throw errorWith('EIO');
+      if (path.dirname(file) === historyDir()) await new Promise((resolve) => setTimeout(resolve, 20));
+    };
+    await expect(save('Drei')).rejects.toThrow('EIO');
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(history().length).toBe(versions);
+    expect(leftovers()).toEqual([]);
+  });
+
   it('works where folders cannot be synced, but tells about real errors', async () => {
     const failFolders = (code: string) => async (name: string, file: string) => {
       if (name === 'sync' && realFs.statSync(file).isDirectory()) throw errorWith(code);
