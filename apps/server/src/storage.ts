@@ -67,13 +67,13 @@ const PINS_FILE = 'pins.json';
 
 const SAFE_ASSET_FILENAME_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 
-const MIME_TO_EXT: Record<string, string> = {
-  'image/png': '.png',
-  'image/jpeg': '.jpg',
-  'image/webp': '.webp',
-  'image/gif': '.gif',
-  'image/svg+xml': '.svg',
-};
+const MIME_TO_EXT: ReadonlyMap<string, string> = new Map([
+  ['image/png', '.png'],
+  ['image/jpeg', '.jpg'],
+  ['image/webp', '.webp'],
+  ['image/gif', '.gif'],
+  ['image/svg+xml', '.svg'],
+]);
 
 const EXT_TO_MIME: Record<string, string> = {
   '.png': 'image/png',
@@ -267,31 +267,55 @@ const mapFiles = (mapDir: string, doc: MindmapDocument): Array<[string, string]>
   [path.join(mapDir, MAP_MD_FILE), generateMarkdown(doc)],
 ];
 
-function assertValidSvgBuffer(buffer: Uint8Array): void {
-  const text = Buffer.from(buffer).toString('utf8').trim();
-  if (!text.startsWith('<svg') && !text.startsWith('<?xml')) {
-    throw new ValidationError('SVG content must start with <svg or <?xml.');
+/** Where the root element of an XML document begins: after its declaration, comments and the doctype. */
+function startOfRoot(xml: string): number {
+  let at = 0;
+  for (;;) {
+    while (/\s/.test(xml.charAt(at))) at += 1;
+    let end: number;
+    if (xml.startsWith('<?', at)) end = xml.indexOf('?>', at) + 2;
+    else if (xml.startsWith('<!--', at)) end = xml.indexOf('-->', at + 4) + 3;
+    else if (/^<!doctype/i.test(xml.slice(at, at + 9))) {
+      end = xml.indexOf('>', at) + 1;
+      // Some programs define names in there, in brackets
+      const bracket = xml.indexOf('[', at);
+      if (bracket !== -1 && bracket < end) end = xml.indexOf('>', xml.indexOf(']', bracket)) + 1;
+    } else return at;
+    if (end <= at) return at;
+    at = end;
   }
 }
 
-function sanitizeRequestedFilename(rawFilename: string, requiredExt: string): string {
-  const base = path.basename(rawFilename).trim();
-  if (
-    !SAFE_ASSET_FILENAME_PATTERN.test(base) ||
-    base.includes('..') ||
-    rawFilename.includes('/') ||
-    rawFilename.includes('\\')
-  ) {
-    throw new InvalidIdError(`Invalid asset filename "${rawFilename}".`);
+function assertValidSvgBuffer(buffer: Uint8Array): void {
+  // Leaves out the mark that some programs put at the beginning
+  const text = new TextDecoder().decode(buffer);
+  const start = startOfRoot(text);
+  if (!/^<(?:[\w.-]+:)?svg[\s/>]/.test(text.slice(start, start + 100))) {
+    throw new ValidationError('This is no SVG image.', [], 'not_svg');
   }
-  const currentExt = path.extname(base).toLowerCase();
-  const stem = (currentExt ? base.slice(0, -currentExt.length) : base)
-    .replace(/[^a-zA-Z0-9._-]/g, '-')
-    .slice(0, 96);
-  const safeStem = /^[a-zA-Z0-9]/.test(stem) ? stem : `asset-${stem}`;
-  const combined = `${safeStem}${requiredExt}`;
-  assertValidAssetFilename(combined);
-  return combined;
+}
+
+const UMLAUTS: Record<string, string> = { ä: 'ae', ö: 'oe', ü: 'ue', Ä: 'Ae', Ö: 'Oe', Ü: 'Ue', ß: 'ss' };
+
+/** A name for the file as close as possible to what the user has called it, null if nothing of that can be used. */
+function toAssetFilename(rawFilename: string, requiredExt: string): string | null {
+  const name = rawFilename.trim();
+  // No browser sends a path, so somebody is up to something
+  if (/[/\\]|\.\./.test(name)) {
+    throw new ValidationError(`Invalid asset filename "${rawFilename}".`, [], 'invalid_filename');
+  }
+  const stem = path
+    .basename(name, path.extname(name))
+    // macOS writes umlauts as two characters
+    .normalize('NFC')
+    .replace(/[äöüÄÖÜß]/g, (letter) => UMLAUTS[letter]!)
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .replace(/[^a-zA-Z0-9._-]+/g, '-')
+    .replace(/^[^a-zA-Z0-9]+/, '')
+    .slice(0, 96)
+    .replace(/-+$/, '');
+  return stem ? `${stem}${requiredExt}` : null;
 }
 
 export class FileSystemStorage {
@@ -594,8 +618,8 @@ export class FileSystemStorage {
     prefix: 'img' | 'sketch',
     ext: string,
   ): Promise<string> {
-    if (preferred !== undefined && preferred.trim().length > 0) {
-      const sanitized = sanitizeRequestedFilename(preferred, ext);
+    const sanitized = preferred === undefined ? null : toAssetFilename(preferred, ext);
+    if (sanitized !== null) {
       if (!(await pathExists(path.join(assetsDir, sanitized)))) {
         return sanitized;
       }
@@ -1217,7 +1241,7 @@ export class FileSystemStorage {
         yield chunk;
       }
     })();
-    const content = mime in MIME_TO_EXT && isValidId(mapId) ? await this.stage(mapId, counted) : null;
+    const content = MIME_TO_EXT.has(mime) && isValidId(mapId) ? await this.stage(mapId, counted) : null;
     for await (const _ of counted);
     return { size, content };
   }
@@ -1259,7 +1283,7 @@ export class FileSystemStorage {
     assertValidEntityId(mapId, 'map id');
 
     const normalizedMime = normalizeMime(input.mimeType);
-    const ext = MIME_TO_EXT[normalizedMime];
+    const ext = MIME_TO_EXT.get(normalizedMime);
     if (!ext) {
       // Browsers do not always know the type of an HEIC file. These messages are shown to the user
       const heic = /hei[cf]/.test(normalizedMime) || /\.hei[cf]$/i.test(input.filename ?? '');
@@ -1281,7 +1305,7 @@ export class FileSystemStorage {
     }
 
     if (size === 0) {
-      throw new ValidationError('Asset file must not be empty.');
+      throw new ValidationError('Asset file must not be empty.', [], 'empty_file');
     }
 
     if (size > MAX_ASSET_BYTES) {
@@ -1321,8 +1345,12 @@ export class FileSystemStorage {
       if (typeof input.height === 'number' && Number.isFinite(input.height) && input.height > 0) {
         attachment.height = Math.round(input.height);
       }
+      const name = input.filename?.trim() ?? '';
       if (typeof input.alt === 'string' && input.alt.length > 0) {
         attachment.alt = input.alt;
+      } else if (/[^a-zA-Z0-9._-]/.test(name)) {
+        // The file cannot be called like that, so this is where the user finds it
+        attachment.alt = path.basename(name, path.extname(name)).normalize('NFC').slice(0, 200);
       }
 
       return {

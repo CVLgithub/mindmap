@@ -32,6 +32,9 @@ describe('errorText', () => {
     expect(errorText(new ApiError(413, 'too_large_for_memory', ''), FALLBACK)).toContain('Speicher');
     expect(errorText(new ApiError(400, 'too_deep', ''), FALLBACK)).toContain(String(MAX_DEPTH));
     expect(errorText(new ApiError(400, 'heic_not_supported', ''), FALLBACK)).toContain('JPEG');
+    expect(errorText(new ApiError(400, 'invalid_filename', ''), FALLBACK)).toContain('Dateiname');
+    expect(errorText(new ApiError(400, 'not_svg', ''), FALLBACK)).toContain('SVG');
+    expect(errorText(new ApiError(400, 'empty_file', ''), FALLBACK)).toContain('leer');
     expect(errorText(new UserError('Bitte noch einmal wählen.'), FALLBACK)).toBe('Bitte noch einmal wählen.');
   });
 });

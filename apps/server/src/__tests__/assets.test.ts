@@ -71,6 +71,18 @@ describe('loading images', () => {
     expect((await get('ordner.png')).statusCode).toBe(404);
   });
 
+  it('reaches maps and images with the longest name there can be', async () => {
+    const id = 'k'.repeat(128);
+    const name = `${'b'.repeat(124)}.png`;
+    expect((await app.inject({ method: 'POST', url: '/api/maps', payload: { id } })).statusCode).toBe(201);
+    await fs.mkdir(path.join(dataDir, id, 'assets'), { recursive: true });
+    await fs.writeFile(path.join(dataDir, id, 'assets', name), 'x');
+    expect((await get(name, id)).body).toBe('x');
+    expect((await app.inject({ method: 'GET', url: `/api/maps/${id}` })).statusCode).toBe(200);
+    expect((await app.inject({ method: 'DELETE', url: `/api/maps/${id}` })).statusCode).toBe(200);
+    expect((await app.inject({ method: 'POST', url: `/api/trash/${id}/restore` })).statusCode).toBe(200);
+  });
+
   it('still refuses unsafe names', async () => {
     for (const name of ['..', '../map.json', '.versteckt', 'a b.png']) {
       expect([400, 404]).toContain((await get(name)).statusCode);

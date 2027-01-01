@@ -71,7 +71,7 @@ export function useImageUploads(options: Options): {
         if (changed) optionsRef.current.onAdded(mapId);
         else optionsRef.current.onRejected(mapId, 'Den Knoten zu diesem Bild gibt es nicht mehr.');
       } catch (error) {
-        if (error instanceof ApiError && error.status < 500) {
+        if (error instanceof ApiError && error.status < 500 && error.code !== 'upload_incomplete') {
           remove();
           optionsRef.current.onRejected(mapId, errorText(error, 'Bild nicht hochgeladen.'));
         } else {

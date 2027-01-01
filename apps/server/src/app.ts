@@ -89,6 +89,20 @@ function assertOptionalTitle(title: unknown): void {
   }
 }
 
+/** The connection ended too early, or this is no form at all. Not an error of the server. */
+function cutOff(error: unknown): never {
+  if (typeof (error as { statusCode?: unknown }).statusCode === 'number') throw error;
+  throw new ValidationError('The upload is not complete.', [String(error)], 'upload_incomplete');
+}
+
+async function* untilCutOff(file: AsyncIterable<Uint8Array>): AsyncGenerator<Uint8Array> {
+  try {
+    yield* file;
+  } catch (error) {
+    cutOff(error);
+  }
+}
+
 function parseOptionalPositiveNumber(value: string | number | undefined): number | undefined {
   if (typeof value === 'number') {
     return Number.isFinite(value) && value > 0 ? value : undefined;
@@ -106,6 +120,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       ? { ...(options.logger === true ? {} : options.logger), serializers: { req: loggedRequest } }
       : false,
     bodyLimit: MAX_BODY_BYTES,
+    // Ids and names of files have up to 128 characters
+    routerOptions: { maxParamLength: 200 },
   });
 
   const room = options.heapRoom ?? new HeapRoom();
@@ -447,7 +463,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     if (request.isMultipart()) {
       // More than one file is no error, but only the first one counts
       const parts = request.parts({ limits: { files: Infinity } });
-      const next = async () => (await parts.next()).value as Multipart | undefined;
+      const next = async () => (await parts.next().catch(cutOff)).value as Multipart | undefined;
       let part = await next();
       while (part && part.type !== 'file') part = await next();
       if (!part) {
@@ -455,7 +471,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       }
 
       const { file, fields, mimetype, filename } = part;
-      const result = await storage.receiveAsset(request.params.id, mimetype, file, async () => {
+      const result = await storage.receiveAsset(request.params.id, mimetype, untilCutOff(file), async () => {
         // It was cut off there
         if (file.truncated) throw new app.multipartErrors.RequestFileTooLargeError();
         for (let rest = await next(); rest; rest = await next()) {

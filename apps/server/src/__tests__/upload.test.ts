@@ -83,6 +83,71 @@ describe('uploading an image', () => {
     expect(realFs.readdirSync(assets())).toHaveLength(3);
   });
 
+  it.each([
+    ['Bildschirmfoto 2026-12-31 um 12.00.00.png', 'Bildschirmfoto-2026-12-31-um-12.00.00.png', 'Bildschirmfoto 2026-12-31 um 12.00.00'],
+    ['Übersicht.png', 'Uebersicht.png', 'Übersicht'],
+    // As macOS writes it
+    ['U\u0308bersicht.png', 'Uebersicht.png', 'Übersicht'],
+    ['Größe é.PNG', 'Groesse-e.png', 'Größe é'],
+    ['IMG (1).jpg', 'IMG-1.png', 'IMG (1)'],
+    [`${'a'.repeat(200)}.png`, `${'a'.repeat(96)}.png`, undefined],
+    ['.versteckt.png', 'versteckt.png', undefined],
+    ['foto.png', 'foto.png', undefined],
+    ['ohne-endung', 'ohne-endung.png', undefined],
+    ['图片.png', /^img-\w+-\w+\.png$/, '图片'],
+    ['', /^img-\w+-\w+\.png$/, undefined],
+  ])('accepts the name %j', async (name, filename, alt) => {
+    const { status, json } = await send(body({ bytes: Buffer.from('x'), name, mime: 'image/png' }));
+    expect(status).toBe(201);
+    expect(json.attachment.filename).toEqual(typeof filename === 'string' ? filename : expect.stringMatching(filename));
+    expect(json.attachment.alt).toBe(alt);
+    const loaded = await app.inject({ method: 'GET', url: json.url });
+    expect([loaded.statusCode, loaded.body]).toEqual([200, 'x']);
+  });
+
+  it.each(['foto..png', '../foto.png', 'a/b.png', 'a\\b.png'])('still refuses the name %j', async (filename) => {
+    const { status, json } = await send(body({ bytes: Buffer.from('x') }, ['filename', filename]));
+    expect([status, json.error]).toEqual([400, 'invalid_filename']);
+    expect(realFs.readdirSync(assets())).toEqual([]);
+  });
+
+  it('accepts SVG with whatever drawing programs write at its beginning, and nothing else', async () => {
+    const upload = (text: string) => send(body({ bytes: Buffer.from(text), name: 'bild.svg', mime: 'image/svg+xml' }));
+    const doctype = '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd"';
+    for (const start of [
+      '',
+      ' \n',
+      '\uFEFF',
+      '<?xml version="1.0"?>\n',
+      '<!-- Programm <svg> -->',
+      `${doctype}>`,
+      `<?xml version="1.0"?><!-- a -->\n${doctype} [ <!ENTITY ns "http://example.org/"> ]>\n<!-- b -->`,
+    ]) {
+      expect((await upload(`${start}<svg xmlns="http://www.w3.org/2000/svg"/>`)).status, start).toBe(201);
+      for (const other of ['<html><svg/></html>', '<svgx/>', 'svg', '']) {
+        const { status, json } = await upload(`${start}${other}`);
+        expect([status, json.error], start + other).toEqual([400, start + other ? 'not_svg' : 'empty_file']);
+      }
+    }
+    expect((await upload('<svg:svg xmlns:svg="http://www.w3.org/2000/svg"/>')).status).toBe(201);
+    for (const open of ['<!--', '<?xml', '<!DOCTYPE svg [', '<!DOCTYPE']) expect((await upload(open)).status).toBe(400);
+  });
+
+  it.each(['constructor', '__proto__', 'toString'])('does not take %s for a type', async (mime) => {
+    const { status, json } = await send(body({ bytes: Buffer.from('x'), mime }));
+    expect([status, json.error]).toEqual([400, 'image_not_supported']);
+  });
+
+  it('says that an upload was not complete, and does not call it an error of the server', async () => {
+    const whole = body(['type', 'image'], { bytes: randomBytes(100_000) });
+    for (const payload of [whole.subarray(0, 60_000), whole.subarray(0, 30), Buffer.from('x')]) {
+      expect((await send(payload)).status).toBe(400);
+    }
+    const noBoundary = await app.inject({ method: 'POST', url: '/api/maps/physik/assets', headers: { 'content-type': 'multipart/form-data' }, payload: whole });
+    expect(noBoundary.statusCode).toBe(400);
+    expect(realFs.readdirSync(assets())).toEqual([]);
+  });
+
   it('gives the file its name only when all of it is on disk', async () => {
     await send(body({ bytes: randomBytes(300_000) }, ['type', 'image']));
     const steps = disk.steps.filter((step, i) => step !== disk.steps[i - 1]);

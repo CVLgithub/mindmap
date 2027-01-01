@@ -7,6 +7,9 @@ const BY_CODE: Record<string, string> = {
   heic_not_supported: 'HEIC wird nicht unterstützt. Bitte als JPEG sichern.',
   image_not_supported:
     'Dieses Format wird nicht unterstützt. Möglich sind PNG, JPEG, WebP, GIF und SVG.',
+  invalid_filename: 'Dieser Dateiname geht nicht. Er darf „/“, „\\“ und „..“ nicht enthalten.',
+  not_svg: 'Das ist keine SVG-Datei.',
+  empty_file: 'Die Datei ist leer.',
   file_too_large: 'Die Datei ist größer als 15 MB.',
   body_too_large: 'Das ist zu groß. Der Server nimmt höchstens 16 MB an.',
   too_large_for_memory: 'Das ist zu groß für den Speicher, den der Server hat.',
