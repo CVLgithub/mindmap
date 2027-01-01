@@ -2,6 +2,11 @@ import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
+#if canImport(Glibc)
+import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import XCTest
 @testable import MindmapCore
 
@@ -221,6 +226,161 @@ final class MindmapAPIClientTests: XCTestCase {
         XCTAssertTrue(MindmapAPIClient.shouldFollowRedirect(originalMethod: "PUT", statusCode: 307, newMethod: "PUT"))
         XCTAssertTrue(MindmapAPIClient.shouldFollowRedirect(originalMethod: "PUT", statusCode: 308, newMethod: "PUT"))
         XCTAssertFalse(MindmapAPIClient.shouldFollowRedirect(originalMethod: "PUT", statusCode: 307, newMethod: "GET"))
+    }
+
+    func testConfigurationAllowsLongActiveTransfersWhileAbortingStalls() {
+        let config = MindmapAPIClient.makeConfiguration()
+        XCTAssertEqual(config.timeoutIntervalForRequest, 15)
+        XCTAssertGreaterThanOrEqual(config.timeoutIntervalForResource, 600)
+    }
+
+    /// Slow local mock server: steady progress past the inactivity timeout succeeds, a complete stall times out (A-2).
+    func testSlowSteadyTransferSucceedsAndStallTimesOut() throws {
+        let server = try LocalSlowHTTPServer()
+        defer { server.stop() }
+
+        let config = MindmapAPIClient.makeConfiguration(requestTimeout: 1.0, resourceTimeout: 10.0)
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let client = MindmapAPIClient(baseURL: try XCTUnwrap(URL(string: "http://127.0.0.1:\(server.port)")), session: session)
+
+        // 1. Steady progress: 6 chunks spaced 0.25 s apart (~1.5 s total > 1.0 s inactivity timeout) -> succeeds
+        server.mode = .trickle(chunks: 6, interval: 0.25)
+        let steadyDone = expectation(description: "steady transfer succeeds")
+        var steadyResult: Result<HealthResponse, MindmapAPIError>?
+        client.checkHealth {
+            steadyResult = $0
+            steadyDone.fulfill()
+        }
+        wait(for: [steadyDone], timeout: 8)
+        XCTAssertEqual(try steadyResult?.get().status, "ok")
+
+        // 2. Complete stall after headers (no progress for > 1.0 s) -> times out cleanly
+        server.mode = .stall(seconds: 3.5)
+        let stallDone = expectation(description: "stalled transfer fails")
+        var stallResult: Result<HealthResponse, MindmapAPIError>?
+        client.checkHealth {
+            stallResult = $0
+            stallDone.fulfill()
+        }
+        wait(for: [stallDone], timeout: 8)
+        if case .failure(.network) = stallResult {
+            // Expected timeout
+        } else {
+            XCTFail("expected network timeout on stalled server, got \(String(describing: stallResult))")
+        }
+    }
+}
+
+/// Minimal loopback TCP HTTP server for testing slow progress vs stalled transfers.
+private final class LocalSlowHTTPServer {
+    enum Mode {
+        case trickle(chunks: Int, interval: TimeInterval)
+        case stall(seconds: TimeInterval)
+    }
+
+    let port: UInt16
+    var mode: Mode = .trickle(chunks: 1, interval: 0)
+    private let listenFD: Int32
+    private var stopped = false
+    private let queue = DispatchQueue(label: "test.slow-http", attributes: .concurrent)
+
+    init() throws {
+        #if canImport(Glibc)
+        let sockType = Int32(SOCK_STREAM.rawValue)
+        #else
+        let sockType = SOCK_STREAM
+        #endif
+        let fd = socket(AF_INET, sockType, 0)
+        guard fd >= 0 else { throw NSError(domain: "socket", code: Int(errno)) }
+        var yes: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
+
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        addr.sin_port = 0
+        let bound = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard bound == 0, listen(fd, 8) == 0 else {
+            close(fd)
+            throw NSError(domain: "bind", code: Int(errno))
+        }
+        var actual = sockaddr_in()
+        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &actual) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                getsockname(fd, $0, &len)
+            }
+        }
+        self.listenFD = fd
+        self.port = UInt16(bigEndian: actual.sin_port)
+
+        queue.async { [weak self] in
+            self?.acceptLoop()
+        }
+    }
+
+    func stop() {
+        stopped = true
+        shutdown(listenFD, Int32(SHUT_RDWR))
+        close(listenFD)
+    }
+
+    private func acceptLoop() {
+        while !stopped {
+            var clientAddr = sockaddr_in()
+            var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let client = withUnsafeMutablePointer(to: &clientAddr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    accept(listenFD, $0, &len)
+                }
+            }
+            if client < 0 { break }
+            let currentMode = self.mode
+            queue.async { Self.handle(client: client, mode: currentMode) }
+        }
+    }
+
+    private static func writeAll(_ fd: Int32, _ text: String) -> Bool {
+        let bytes = Array(text.utf8)
+        return bytes.withUnsafeBufferPointer { buf in
+            guard let base = buf.baseAddress else { return true }
+            var sent = 0
+            while sent < bytes.count {
+                let n = send(fd, base.advanced(by: sent), bytes.count - sent, 0)
+                if n <= 0 { return false }
+                sent += n
+            }
+            return true
+        }
+    }
+
+    private static func handle(client: Int32, mode: Mode) {
+        defer { close(client) }
+        var buf = [UInt8](repeating: 0, count: 2048)
+        _ = recv(client, &buf, buf.count, 0)
+        switch mode {
+        case .trickle(let chunks, let interval):
+            let padding = String(repeating: " ", count: 64)
+            let bodyParts = [#"{"status":"ok","formatVersion":1,"#]
+                + (0..<max(1, chunks - 2)).map { _ in padding }
+                + [#""paperlessEnabled":false}"#]
+            let totalLen = bodyParts.reduce(0) { $0 + $1.utf8.count }
+            let header = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(totalLen)\r\nConnection: close\r\n\r\n"
+            guard writeAll(client, header) else { return }
+            for (idx, part) in bodyParts.enumerated() {
+                if idx > 0 { Thread.sleep(forTimeInterval: interval) }
+                if !writeAll(client, part) { return }
+            }
+        case .stall(let seconds):
+            let header = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\nConnection: close\r\n\r\n"
+            _ = writeAll(client, header)
+            Thread.sleep(forTimeInterval: seconds)
+        }
     }
 }
 

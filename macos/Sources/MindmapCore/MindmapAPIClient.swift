@@ -113,10 +113,15 @@ public final class MindmapAPIClient {
         if ownsSession { session.finishTasksAndInvalidate() }
     }
 
-    static func makeConfiguration() -> URLSessionConfiguration {
+    /// `timeoutIntervalForRequest` aborts stalled requests without progress; `timeoutIntervalForResource`
+    /// stays generous so large ZIP backups, image uploads and big maps are not cut off mid-transfer (A-2).
+    static func makeConfiguration(
+        requestTimeout: TimeInterval = 15,
+        resourceTimeout: TimeInterval = 10 * 60
+    ) -> URLSessionConfiguration {
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 15
-        config.timeoutIntervalForResource = 30
+        config.timeoutIntervalForRequest = requestTimeout
+        config.timeoutIntervalForResource = resourceTimeout
         config.httpAdditionalHeaders = [
             "Accept": "application/json",
             "User-Agent": "MindmapMac/1.0 (macOS 10.15)"
