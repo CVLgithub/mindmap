@@ -234,12 +234,7 @@ public final class MapSaver {
         entries[document.id] = entry
         if !entry.isDirty {
             entry.dirtySince = clock.now
-            entry.cancelSlow?()
-            entry.cancelSlow = clock.schedule(after: Self.slowAfter) { [weak self, weak entry] in
-                guard let self = self, let entry = entry else { return }
-                entry.isSlow = true
-                self.notify(entry)
-            }
+            noticeIfSlow(entry)
         }
         entry.map = EncodedMap(document)
         entry.changedAt = clock.now
@@ -250,6 +245,15 @@ public final class MapSaver {
             sendLater(entry, delay: max(0, min(Self.sendDelay, Self.maxSendDelay - waited)))
         }
         notify(entry)
+    }
+
+    private func noticeIfSlow(_ entry: Entry) {
+        entry.cancelSlow?()
+        entry.cancelSlow = clock.schedule(after: Self.slowAfter) { [weak self, weak entry] in
+            guard let self = self, let entry = entry else { return }
+            entry.isSlow = true
+            self.notify(entry)
+        }
     }
 
     /// Sends now. `completion` gets true once everything is on the server, false if it did not work.
@@ -621,6 +625,8 @@ public final class MapSaver {
         if entry.isDirty {
             setSent(entry, [])
             entry.dirtySince = clock.now
+            // What is left is newer than the change the clock was started for.
+            if !entry.isSlow, !isClosed { noticeIfSlow(entry) }
             persist(entry)
         } else {
             entry.sent = []

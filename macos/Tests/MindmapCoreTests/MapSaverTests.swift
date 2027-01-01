@@ -387,6 +387,46 @@ final class MapSaverTests: XCTestCase {
         XCTAssertFalse(statuses.contains(.saving))
     }
 
+    /// Each of two changes arrives quickly, only together they take longer.
+    func testTypingWithShortPausesNeverShowsSaving() {
+        server.holds = true
+        saver.change(write(base, "A"))
+        clock.advance(0.5)
+        saver.change(write(base, "A+B"))
+        clock.advance(0.1)
+        server.release()
+        server.holds = true
+        clock.advance(0.45)
+        XCTAssertEqual(server.received, ["A", "A+B"])
+        server.release()
+        clock.advance(5)
+        XCTAssertEqual(status(), .saved)
+        XCTAssertFalse(statuses.contains(.saving))
+    }
+
+    func testSaysSavingWhenTheRestTakesLonger() {
+        server.holds = true
+        saver.change(write(base, "A"))
+        clock.advance(0.5)
+        saver.change(write(base, "A+B"))
+        clock.advance(0.1)
+        server.release()
+        server.holds = true
+        clock.advance(0.8)
+        XCTAssertEqual(status(), .saved)
+        clock.advance(0.1)
+        XCTAssertEqual(status(), .saving)
+        // One that is shown already stays until everything has arrived.
+        saver.change(write(base, "A+B+C"))
+        server.release()
+        server.holds = true
+        XCTAssertEqual(status(), .saving)
+        clock.advance(0.5)
+        XCTAssertEqual(status(), .saving)
+        server.release()
+        XCTAssertEqual(status(), .saved)
+    }
+
     func testKeepsNothingInMemoryOnceItIsSaved() {
         saver.change(write(base, "A"))
         XCTAssertEqual(saver.heldMapIds, ["m"])
