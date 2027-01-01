@@ -857,7 +857,7 @@ Glas `sheet`, Scrim `--mm-scrim`. Desktop: 760 × max. 640 px, Radius 24, Paddin
 
 - Befehl „Verlauf…“ im Menü der Mindmap, Titel „Verlauf · Titel“.
 - **Liste** nach Tagen gruppiert („Heute“, „Gestern“, „Samstag, 27.12.2026“). Je Stand die Uhrzeit groß (17/600), die Knotenzahl und was danach geschah: „danach 12 Knoten entfernt, 3 hinzugefügt“. Der gesuchte Stand ist also der mit dieser Zeile, nicht der darunter. Revisionsnummern stehen nirgends.
-- **Vorschau** daneben (iPhone: darunter) als eingerückte Liste, Kopf „Stand von heute, 14:32“.
+- **Vorschau** daneben (iPhone: darunter) als eingerückte Liste, Kopf „Stand von heute, 14:32“. Lange Mindmaps werden gekürzt („… 51 weitere Knoten“), jeder Ast, der heute fehlt, steht aber immer mit seinem Knopf und den Knoten darüber da.
 - **Ast zurückholen:** Knoten, die es heute nicht mehr gibt, stehen in der Vorschau in `--mm-danger`, der Kopf nennt ihre Zahl („12 fehlen heute“), und die Vorschau rollt zum ersten. Der oberste Knoten jedes fehlenden Astes hat den Knopf „Ast zurückholen“. Der Ast kommt an seine alte Stelle, gibt es den Elternknoten nicht mehr, als Hauptast an die Mitte. Ein Schritt für Rückgängig, Toast „Ast zurückgeholt · Rückgängig“. Knoten, die nur verschoben wurden, bleiben, wo sie sind.
 - Lädt etwas nicht: ein Satz und „Erneut versuchen“. Auf dem iPhone schließt nur das ✕, kein zweiter Knopf „Schließen“.
 - **„Diesen Stand wiederherstellen“** ist eine normale Änderung: Rückgängig (⌘Z) führt zurück. Toast „Stand von heute, 14:32 wiederhergestellt · Rückgängig“. Vorher wird alles Ungesendete übertragen, damit der jetzige Stand auch im Verlauf liegt. Geht das nicht, ist der Knopf gesperrt, daneben steht „Erst möglich, wenn alles übertragen ist.“
