@@ -232,20 +232,35 @@ extension CanvasRect {
     }
 }
 
+/// What another version of a map means for the canvas.
+public enum CanvasChange {
+    case none
+    /// Only notes and dates of nodes, which the canvas does not show.
+    case invisible
+    /// Everything else, also in collapsed branches.
+    case visible
+}
+
 public extension MindmapDocument {
-    /// True if both look the same on the canvas. It shows neither notes nor dates. Everything else counts, also
-    /// what lies in collapsed branches.
-    func looksLike(_ other: MindmapDocument) -> Bool {
+    /// Compares the content of the nodes and not `updatedAt`: undo, a reset position or the version of the server can
+    /// bring other nodes with any date.
+    func canvasChange(since other: MindmapDocument) -> CanvasChange {
         guard id == other.id, rootId == other.rootId, crossLinks == other.crossLinks, nodes.count == other.nodes.count else {
-            return false
+            return .visible
         }
-        return nodes.allSatisfy { id, node in
-            guard var before = other.nodes[id] else { return false }
-            if before == node { return true }
+        // Mostly nothing has changed, and then both are the same table in memory.
+        let isSameTable = withUnsafeBytes(of: nodes) { one in withUnsafeBytes(of: other.nodes) { one.elementsEqual($0) } }
+        if isSameTable { return .none }
+        var change = CanvasChange.none
+        for (id, node) in nodes {
+            guard var before = other.nodes[id] else { return .visible }
+            if before == node { continue }
             before.note = node.note
             before.createdAt = node.createdAt
             before.updatedAt = node.updatedAt
-            return before == node
+            guard before == node else { return .visible }
+            change = .invisible
         }
+        return change
     }
 }

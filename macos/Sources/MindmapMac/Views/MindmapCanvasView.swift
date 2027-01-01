@@ -124,12 +124,9 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         let previous = self.document
         let previousSelection = self.selectedNodeId
         let mapChanged = previous.id != document.id
-        // Compares the content and not `updatedAt`: undo, a reset position or the version of the server can
-        // bring other nodes with any date. Unchanged nodes share their storage, which makes this immediate.
-        let contentChanged = mapChanged || previous.rootId != document.rootId
-            || previous.crossLinks != document.crossLinks || previous.nodes != document.nodes
         // Every letter of a note changes the document, but nothing on the canvas.
-        let looksDifferent = contentChanged && !document.looksLike(previous)
+        let change = document.canvasChange(since: previous)
+        let contentChanged = change != .none
         self.document = document
         self.selectedNodeId = selectedNodeId
         if contentChanged {
@@ -150,7 +147,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             // Another device deleted the node or hid it in a collapsed branch
             if dragState == nil { resetDragState() }
         }
-        if looksDifferent {
+        if change == .visible {
             redraw()
         } else {
             // An image that was still missing may have arrived

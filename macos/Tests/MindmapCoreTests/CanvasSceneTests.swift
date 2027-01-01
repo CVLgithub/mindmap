@@ -147,10 +147,10 @@ final class CanvasSceneTests: XCTestCase {
             change(&result.nodes[id]!)
             return result
         }
-        XCTAssertTrue(base.looksLike(base))
-        XCTAssertTrue(changed { $0.note = "Neu" }.looksLike(base))
-        XCTAssertTrue(base.looksLike(changed { $0.note = nil }))
-        XCTAssertTrue(changed { $0.updatedAt = "2030-01-01T00:00:00.000Z"; $0.createdAt = "2030-01-01T00:00:00.000Z" }.looksLike(base))
+        XCTAssertEqual(base.canvasChange(since: base), .none)
+        XCTAssertEqual(changed { $0.note = "Neu" }.canvasChange(since: base), .invisible)
+        XCTAssertEqual(changed { $0.note = "Neu" }.canvasChange(since: changed { $0.note = nil }), .invisible)
+        XCTAssertEqual(changed { $0.updatedAt = "2030-01-01T00:00:00.000Z"; $0.createdAt = "2030-01-01T00:00:00.000Z" }.canvasChange(since: base), .invisible)
 
         let image = NodeAttachment(id: "a", type: .image, filename: "a.png", mimeType: "image/png", createdAt: "")
         let changes: [(inout MindmapNode) -> Void] = [
@@ -161,15 +161,72 @@ final class CanvasSceneTests: XCTestCase {
             { $0.paperlessLinks.append(PaperlessLink(documentId: 1, title: "T")) }
         ]
         for (index, change) in changes.enumerated() {
-            XCTAssertFalse(changed(change).looksLike(base), "change \(index)")
+            XCTAssertEqual(changed(change).canvasChange(since: base), .visible, "change \(index)")
         }
-        XCTAssertFalse(MindmapOperations.addChild(in: base, parentId: id, text: "Neu")!.document.looksLike(base))
-        XCTAssertFalse(base.looksLike(MindmapOperations.addChild(in: base, parentId: id, text: "Neu")!.document))
+        XCTAssertEqual(MindmapOperations.addChild(in: base, parentId: id, text: "Neu")!.document.canvasChange(since: base), .visible)
+        XCTAssertEqual(base.canvasChange(since: MindmapOperations.addChild(in: base, parentId: id, text: "Neu")!.document), .visible)
         var other = base
         other.id = "andere"
-        XCTAssertFalse(other.looksLike(base))
+        XCTAssertEqual(other.canvasChange(since: base), .visible)
         other = base
         other.crossLinks.removeAll()
-        XCTAssertEqual(other.looksLike(base), base.crossLinks.isEmpty)
+        XCTAssertEqual(other.canvasChange(since: base), base.crossLinks.isEmpty ? .none : .visible)
+    }
+
+    /// In two passes: whether anything is different, and then whether it can be seen.
+    private func inTwoPasses(_ new: MindmapDocument, _ old: MindmapDocument) -> CanvasChange {
+        let isChanged = new.id != old.id || new.rootId != old.rootId || new.crossLinks != old.crossLinks || new.nodes != old.nodes
+        guard isChanged else { return .none }
+        func visible(_ map: MindmapDocument) -> [String: MindmapNode] {
+            map.nodes.mapValues { node in
+                var node = node
+                (node.note, node.createdAt, node.updatedAt) = (nil, "", "")
+                return node
+            }
+        }
+        let isVisible = new.id != old.id || new.rootId != old.rootId || new.crossLinks != old.crossLinks || visible(new) != visible(old)
+        return isVisible ? .visible : .invisible
+    }
+
+    func testOnePassFindsTheSameAsTwo() throws {
+        let base = SyntheticMindmapGenerator.generate(nodeCount: 60).document
+        // Equal, but not the same table in memory
+        let copy = try JSONDecoder().decode(MindmapDocument.self, from: JSONEncoder().encode(base))
+        let ids = base.nodes.keys.sorted()
+        func node(_ change: @escaping (inout MindmapNode) -> Void) -> (inout MindmapDocument, String) -> Void {
+            return { map, id in
+                guard var node = map.nodes[id] else { return }
+                change(&node)
+                map.nodes[id] = node
+            }
+        }
+        func map(_ change: @escaping (inout MindmapDocument) -> Void) -> (inout MindmapDocument, String) -> Void {
+            return { map, _ in change(&map) }
+        }
+        let edits: [(inout MindmapDocument, String) -> Void] = [
+            map { _ in }, node { $0.note = "Neu" }, node { $0.updatedAt = "2030" }, node { $0.text += "!" },
+            node { $0.position.y += 1 }, map { $0.revision += 1 }, map { $0.title += "!" },
+            map { $0.layout.horizontalGap += 1 }, map { $0.crossLinks.reverse() },
+            { (map: inout MindmapDocument, id: String) in map.rootId = id },
+            { (map: inout MindmapDocument, id: String) in map.nodes[id] = nil },
+            { (map: inout MindmapDocument, id: String) in
+                map.nodes["neu"] = map.nodes[id]
+                map.nodes[id] = nil
+            }
+        ]
+        var found: Set<CanvasChange> = []
+        for (number, start) in [base, copy].enumerated() {
+            for (index, first) in edits.enumerated() {
+                for (offset, second) in edits.enumerated() {
+                    var map = start
+                    first(&map, ids[(index * 7 + 3) % ids.count])
+                    second(&map, ids[(offset * 11 + 5) % ids.count])
+                    let change = map.canvasChange(since: base)
+                    XCTAssertEqual(change, inTwoPasses(map, base), "map \(number), edits \(index) and \(offset)")
+                    found.insert(change)
+                }
+            }
+        }
+        XCTAssertEqual(found.count, 3)
     }
 }
