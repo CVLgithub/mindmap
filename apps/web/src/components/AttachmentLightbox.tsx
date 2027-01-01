@@ -88,11 +88,6 @@ export function AttachmentLightbox({
       scrollTop: bodyRef.current.scrollTop,
       moved: false,
     };
-    try {
-      bodyRef.current.setPointerCapture(e.pointerId);
-    } catch {
-      /* ignore */
-    }
     setDragging(true);
   };
 
@@ -104,6 +99,12 @@ export function AttachmentLightbox({
     const dy = e.clientY - drag.startY;
     if (!drag.moved && Math.hypot(dx, dy) > 5) {
       drag.moved = true;
+      // Not before, it would take the click away from the image
+      try {
+        body.setPointerCapture(e.pointerId);
+      } catch {
+        /* ignore */
+      }
     }
     if (drag.moved) {
       body.scrollLeft = drag.scrollLeft - dx;
@@ -217,6 +218,7 @@ export function AttachmentLightbox({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerEnd}
         onPointerCancel={handlePointerEnd}
+        onPointerLeave={handlePointerEnd}
       >
         <img
           src={src}
