@@ -205,6 +205,12 @@ async function writing(bench: Bench): Promise<void> {
         return { ...saved, ms: saved.ms + found.ms };
       });
     }
+    if (count === 1000) {
+      await bench.measure('verlauf/nach-speichern/1000', async () => {
+        await typist.save();
+        return request(bench.port, 'GET', `/api/maps/${id}/history`);
+      });
+    }
     bench.check(`PUT ${id}: Verlauf bleibt voll`, before >= FULL && history >= FULL - 10, `${before} → ${history}`);
   }
 }
@@ -256,7 +262,16 @@ async function measurePair(
 async function history(bench: Bench): Promise<void> {
   for (const [id, count] of [[MAP_100, 100], [MAP_1000, 1000], [MAP_5000, 5000]] as const) {
     const url = `/api/maps/${id}/history`;
-    const { versions } = await json<{ versions: Array<{ versionId: string; nodeCount: number }> }>(bench.port, 'GET', url);
+    // Later on the server may remember it, so the first time counts on its own
+    const probe = await Probe.start(bench.port);
+    const clock = new ClockRate();
+    const cpu = bench.server.cpuMs();
+    const first = await request(bench.port, 'GET', url, { keep: true });
+    const cost = cpuCost(bench.server.cpuMs() - cpu, 1, clock.stop());
+    const blocked = Math.max(...(await probe.stop()));
+    bench.add(`verlauf/erstes-oeffnen/${count}`, { ...summarize([first.ms]), ...cost, bytes: first.bytes });
+    bench.add(`verlauf/erstes-oeffnen/${count}/laengste-blockade`, summarize([blocked]));
+    const { versions } = JSON.parse(first.body.toString()) as { versions: Array<{ versionId: string; nodeCount: number }> };
     bench.check(`Verlauf ${id}: voll`, versions.length >= FULL && versions[50]!.nodeCount === count, versions.length);
     await bench.measure(`verlauf/liste/${count}`, bench.get(url));
     await bench.measure(`verlauf/version/${count}`, bench.get(`${url}/${versions[50]!.versionId}`));

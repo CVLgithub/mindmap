@@ -6,6 +6,7 @@ Startet den gebauten Server als eigenen Prozess mit erfundenen Daten und einem f
 npm run build                                       # im Stand, der gemessen wird
 npm run bench -w @mindmap/server -- run .           # alles einmal, rund 5 Minuten
 npm run bench -w @mindmap/server -- compare ../alt . --only schreiben
+npm run bench -w @mindmap/server -- io .            # fsync je Speichern, und ob jeder neue Name gesichert ist
 npm run bench -w @mindmap/server --                 # zeigt alle Befehle und Optionen
 ```
 
@@ -42,12 +43,13 @@ Notizen, Aufgaben, Links, Querverbindungen, Formeln, Umlaute und Emoji sind gemi
 - **Antwort**: Bytes auf der Leitung, also komprimiert, wenn der Server das tut.
 - **RSS / Spitze**: Speicher nach der Messung und der höchste Wert während der Messung. Er enthält, was frühere Messungen derselben Gruppe hinterlassen haben.
 - **start/…/bis-suche**: vom Start bis zur ersten Antwort der Suche, der Speicher ist der danach. `start/…` selbst endet mit der ersten Antwort von `/api/health`.
-- **laengste-blockade**: die längste Wartezeit auf `/api/health`, während die Sicherung entsteht.
+- **laengste-blockade**: die längste Wartezeit auf `/api/health`, während die Sicherung oder die Versionsliste entsteht.
+- **verlauf/erstes-oeffnen/…**: Der Server kennt die Versionen noch nicht, ein Wert je Serverstart. `verlauf/liste/…` ist jedes weitere Öffnen, `verlauf/nach-speichern/…` das Öffnen direkt nach einem Speichern (nur die Liste zählt, bei der CPU auch das Speichern).
 - **gemischt/…**: Eine Person speichert alle 500 ms eine Karte mit 5.000 Knoten, daneben lesen und suchen andere.
 
 ## Wann ein Unterschied belegt ist
 
-`compare` wechselt nach jeder Gruppe zwischen altem und neuem Stand (A B A B …) und vergleicht je Runde das Paar. „Besser“ oder „schlechter“ steht nur da, wenn alles zutrifft, sonst „nicht belegt“:
+`compare` wechselt nach jeder Gruppe zwischen altem und neuem Stand, in jeder zweiten Runde ist der neue zuerst dran (A B, B A …), und vergleicht je Runde das Paar. „Besser“ oder „schlechter“ steht nur da, wenn alles zutrifft, sonst „nicht belegt“:
 
 1. mindestens 6 Runden,
 2. die Mediane unterscheiden sich um mindestens 5 % und um mehr als eine kleine feste Schwelle (0,1 ms, 0,3 Mio. Takte, 3 MB, 1 kB geschrieben, 1 Byte),

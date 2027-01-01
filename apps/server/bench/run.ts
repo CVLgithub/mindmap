@@ -15,7 +15,7 @@ import type { MindmapDocument } from '@mindmap/core';
 
 const USAGE = `Aufruf: npm run bench -w @mindmap/server -- <Befehl> [Optionen]
   run <Build>              alles einmal messen
-  compare <alt> <neu>      abwechselnd messen (A B A B …) und vergleichen
+  compare <alt> <neu>      abwechselnd messen (A B, B A …) und vergleichen
   io <Build>               fsync und geschriebene Bytes je Speichern (strace)
   profile <Build>          CPU-Profile: die teuersten Funktionen
   typing <Build>           wie oft die Web-App beim Tippen speichert
@@ -138,8 +138,11 @@ async function compareBuilds(before: Build, after: Build): Promise<void> {
     const results: [Report['results'], Report['results']] = [{}, {}];
     log(`Runde ${round + 1}/${rounds}`);
     // Old and new take turns after every group, so both meet about the same heat and the same disk
+    const sides = [...[before, after].entries()];
+    // The second one always gets the warmer processor
+    if (round % 2 === 1) sides.reverse();
     for (const group of groups) {
-      for (const [side, build] of [before, after].entries()) {
+      for (const [side, build] of sides) {
         const run = await runAll(build, { ...options, only: [group] });
         for (const check of failed(run.checks)) {
           wrong += 1;
