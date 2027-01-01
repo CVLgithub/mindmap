@@ -186,6 +186,15 @@ export class MapSaver {
     this.notify(entry);
   }
 
+  /**
+   * Takes over measured sizes. What goes out anyway then has them instead of estimated ones, but they alone
+   * are no reason to save: otherwise just opening a map would change it.
+   */
+  refine(doc: MindmapDocument): void {
+    const entry = this.entries.get(doc.id);
+    if (entry?.doc && isDirty(entry)) entry.doc = doc;
+  }
+
   private noticeIfSlow(entry: Entry): void {
     if (entry.slowTimer !== null) clearTimeout(entry.slowTimer);
     entry.slowTimer = setTimeout(() => {

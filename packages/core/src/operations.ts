@@ -970,31 +970,35 @@ export function setNodeSize(
   size: Size,
   now?: string,
 ): MindmapDocument {
-  const node = getNodeOrThrow(doc, nodeId);
-  if (
-    !Number.isFinite(size.width) ||
-    size.width <= 0 ||
-    !Number.isFinite(size.height) ||
-    size.height <= 0
-  ) {
-    throw new Error('Node size must have positive finite width and height.');
-  }
+  return setNodeSizes(doc, [{ id: nodeId, size }], now);
+}
 
+/** Same as `setNodeSize` for each of them, but arranges the map only once. */
+export function setNodeSizes(
+  doc: MindmapDocument,
+  updates: ReadonlyArray<{ id: string; size: Size }>,
+  now?: string,
+): MindmapDocument {
+  if (updates.length === 0) return doc;
   const timestamp = nowIso(now);
-  const nextDoc: MindmapDocument = {
-    ...doc,
-    updatedAt: timestamp,
-    nodes: {
-      ...doc.nodes,
-      [nodeId]: {
-        ...node,
-        size: { width: size.width, height: size.height },
-        updatedAt: timestamp,
-      },
-    },
-  };
-
-  return computeLayout(nextDoc);
+  const nodes = { ...doc.nodes };
+  for (const { id, size } of updates) {
+    const node = getNodeOrThrow(doc, id);
+    if (
+      !Number.isFinite(size.width) ||
+      size.width <= 0 ||
+      !Number.isFinite(size.height) ||
+      size.height <= 0
+    ) {
+      throw new Error('Node size must have positive finite width and height.');
+    }
+    nodes[id] = {
+      ...node,
+      size: { width: size.width, height: size.height },
+      updatedAt: timestamp,
+    };
+  }
+  return computeLayout({ ...doc, updatedAt: timestamp, nodes });
 }
 
 export function setNodeNote(

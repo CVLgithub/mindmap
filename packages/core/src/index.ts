@@ -65,6 +65,7 @@ export {
   setNodeNote,
   setNodePosition,
   setNodeSize,
+  setNodeSizes,
   setNodeTask,
   toggleCollapse,
   toggleNodeTask,

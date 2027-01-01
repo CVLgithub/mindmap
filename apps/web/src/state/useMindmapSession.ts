@@ -17,7 +17,7 @@ import {
   setNodeColor,
   setNodeNote,
   setNodePosition,
-  setNodeSize,
+  setNodeSizes,
   toggleCollapse,
   toggleNodeTask,
   toggleTaskChecked,
@@ -597,26 +597,17 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     const current = latestDocRef.current;
     if (!current || updates.length === 0) return;
 
-    let working = current;
-    let changed = false;
-    for (const item of updates) {
-      const existing = working.nodes[item.id];
-      if (!existing) continue;
-      if (
-        Math.abs(existing.size.width - item.size.width) >= 2 ||
-        Math.abs(existing.size.height - item.size.height) >= 2
-      ) {
-        working = setNodeSize(working, item.id, item.size, working.updatedAt);
-        changed = true;
-      }
-    }
-
-    if (changed) {
-      latestDocRef.current = working;
-      historyRef.current?.replacePresent(working);
-      setDoc(working);
-    }
-  }, []);
+    const changed = updates.filter(({ id, size }) => {
+      const known = current.nodes[id]?.size;
+      return known && (Math.abs(known.width - size.width) >= 2 || Math.abs(known.height - size.height) >= 2);
+    });
+    if (changed.length === 0) return;
+    const next = setNodeSizes(current, changed, current.updatedAt);
+    latestDocRef.current = next;
+    historyRef.current?.replacePresent(next);
+    setDoc(next);
+    saver.refine(next);
+  }, [saver]);
 
   /** Remembers a node created without text, see OpenEdit.created. */
   const trackNewNode = useCallback(

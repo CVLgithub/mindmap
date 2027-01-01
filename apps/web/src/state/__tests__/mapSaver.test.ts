@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createMindmap, type MindmapDocument } from '@mindmap/core';
+import { createMindmap, setNodeSize, type MindmapDocument } from '@mindmap/core';
 import { ApiConflictError, ApiError, ApiNetworkError } from '../../api/client';
 import { MapSaver, type PendingStore } from '../mapSaver';
 import type { PendingSaveEntry } from '../pendingCopies';
@@ -99,6 +99,36 @@ describe('MapSaver: normal saving', () => {
     server.release();
     await settle();
     expect(saver.state('m').status).toBe('saved');
+  });
+});
+
+describe('MapSaver: measured sizes', () => {
+  const measured = (doc: MindmapDocument) => setNodeSize(doc, doc.rootId, { width: 321, height: 99 }, doc.updatedAt);
+  const sizeOnServer = () => server.maps.get('m')!.nodes[base.rootId]!.size.width;
+
+  it('go out with a change that is waiting anyway', async () => {
+    const changed = write(base, 'A');
+    saver.change(changed);
+    saver.refine(measured(changed));
+    await settle(500);
+    expect([server.received, sizeOnServer()]).toEqual([['A'], 321]);
+  });
+
+  it('are no reason to save', async () => {
+    saver.refine(measured(base));
+    await settle(5000);
+    expect(server.received).toEqual([]);
+    expect(saver.state('m').status).toBe('saved');
+  });
+
+  it('that come while the change is on its way do not send it twice', async () => {
+    const changed = write(base, 'A');
+    saver.change(changed);
+    server.answerMs = 300;
+    await settle(500);
+    saver.refine(measured(changed));
+    await settle(5000);
+    expect(server.received).toEqual(['A']);
   });
 });
 

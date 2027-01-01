@@ -7,8 +7,11 @@ import {
   estimateNodeSize,
   getNodeBounds,
   getVisibleNodeIds,
+  parseMarkdownToMindmap,
   setLayoutOptions,
+  setNodePosition,
   setNodeSize,
+  setNodeSizes,
   toggleCollapse,
   type MindmapDocument,
 } from '../index.js';
@@ -101,6 +104,44 @@ describe('Layout engine', () => {
     // Collapsed branch still has zero overlaps among visible nodes
     const collapsedDoc = toggleCollapse(doc, 'b0', true);
     assertZeroOverlaps(collapsedDoc);
+  });
+
+  it('gives the same result for many sizes at once as for one after the other', () => {
+    for (let seed = 1; seed <= 40; seed++) {
+      let state = seed;
+      const random = (max: number) => (state = (state * 48271) % 2147483647) % max;
+      let doc = createMindmap({ id: 'm', title: 'Plan' });
+      const ids = [doc.rootId];
+      for (let i = 0; i < 40; i++) {
+        doc = addChild(doc, ids[random(ids.length)]!, `Knoten ${i}`, { id: `n${i}` }).doc;
+        ids.push(`n${i}`);
+      }
+      for (let i = 0; i < 4; i++) {
+        const position = { x: random(900) - 450, y: random(900) - 450 };
+        doc = setNodePosition(doc, ids[1 + random(40)]!, position);
+        if (seed % 2) doc = toggleCollapse(doc, ids[random(ids.length)]!, true);
+      }
+      if (seed % 3 === 0) doc = setLayoutOptions(doc, { direction: 'right' });
+      const updates = ids
+        .filter(() => random(3) > 0)
+        .map((id) => ({ id, size: { width: 60 + random(300), height: 30 + random(200) } }));
+      const now = '2026-01-02T03:04:05.000Z';
+      const oneByOne = updates.reduce((current, { id, size }) => setNodeSize(current, id, size, now), doc);
+      expect(setNodeSizes(doc, updates, now)).toEqual({ ...oneByOne, updatedAt: now });
+    }
+  });
+
+  it('takes over the sizes of an imported map with 3000 nodes in a moment', () => {
+    const lines = Array.from({ length: 3000 }, (_, i) => `${i % 10 ? '  ' : ''}- Knoten ${i}`);
+    const doc = parseMarkdownToMindmap(`# Groß\n\n${lines.join('\n')}`);
+    const updates = Object.values(doc.nodes).map(({ id, size }) => ({
+      id,
+      size: { width: size.width + 16, height: size.height + 8 },
+    }));
+    const start = performance.now();
+    setNodeSizes(doc, updates);
+    // One after the other takes about 40 seconds
+    expect(performance.now() - start).toBeLessThan(2000);
   });
 
   it('layouts a 300-node tree with zero overlaps in under 5 ms', () => {
