@@ -1,5 +1,6 @@
 import * as path from 'node:path';
 import { buildApp } from './app.js';
+import { closeOnSignal } from './shutdown.js';
 
 const PORT = Number(process.env.PORT ?? '8109');
 const HOST = process.env.HOST ?? '0.0.0.0';
@@ -21,18 +22,7 @@ async function main(): Promise<void> {
     },
   });
 
-  const shutdown = async (): Promise<void> => {
-    await app.close();
-    process.exit(0);
-  };
-
-  process.on('SIGINT', () => {
-    void shutdown();
-  });
-  process.on('SIGTERM', () => {
-    void shutdown();
-  });
-
+  closeOnSignal(app);
   await app.listen({ port: PORT, host: HOST });
 }
 

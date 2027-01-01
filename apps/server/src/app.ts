@@ -86,6 +86,19 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   app.addHook('onListen', async () => search.buildInBackground());
   app.addHook('onClose', () => search.close());
 
+  // The connection may be gone before the work is done. The process must not end in the middle of it
+  const changes = new Set<Promise<unknown>>();
+  app.addHook('onRoute', (route) => {
+    if (route.method === 'GET' || route.method === 'HEAD') return;
+    const { handler } = route;
+    route.handler = function (request, reply) {
+      const change = Promise.resolve(handler.call(this, request, reply)).finally(() => changes.delete(change));
+      changes.add(change);
+      return change;
+    };
+  });
+  app.addHook('onClose', async () => void (await Promise.allSettled(changes)));
+
   const paperless = new PaperlessClient(options.paperless);
 
   await app.register(cors, {
