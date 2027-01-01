@@ -9,6 +9,7 @@ const BY_CODE: Record<string, string> = {
     'Dieses Format wird nicht unterstützt. Möglich sind PNG, JPEG, WebP, GIF und SVG.',
   file_too_large: 'Die Datei ist größer als 15 MB.',
   body_too_large: 'Das ist zu groß. Der Server nimmt höchstens 16 MB an.',
+  too_large_for_memory: 'Das ist zu groß für den Speicher, den der Server hat.',
   not_freeplane: 'Das ist keine Freeplane-Datei (.mm).',
 };
 

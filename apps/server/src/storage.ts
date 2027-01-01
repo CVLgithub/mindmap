@@ -20,6 +20,7 @@ import {
   ConflictError,
   InvalidIdError,
   NotFoundError,
+  TooLargeForHeapError,
   ValidationError,
 } from './errors.js';
 import {
@@ -33,6 +34,7 @@ import {
   writeFilesAtomic,
 } from './atomicFile.js';
 import { FileCache, fileKey, inParallel, isSettled, keyOfFile, readWithKey, type FileContent } from './fileCache.js';
+import { HeapRoom, heapNeededFor, heapNeededForFile } from './heapRoom.js';
 import { parseVersionId, versionIdFor, versionsToDelete } from './history.js';
 import { HistoryList, type HistoryVersionInfo, type NewerVersion } from './historyList.js';
 import { inPieces, type ZipEntry } from './zip.js';
@@ -297,7 +299,10 @@ export class FileSystemStorage {
     }
   });
 
-  constructor(dataDir: string) {
+  constructor(
+    dataDir: string,
+    private readonly room: HeapRoom = new HeapRoom(),
+  ) {
     this.dataDir = path.resolve(dataDir);
     this.trashDir = path.join(this.dataDir, TRASH_DIR_NAME);
   }
@@ -409,6 +414,25 @@ export class FileSystemStorage {
   }
 
   /** The key says whether the file is still the same later on, null if that cannot be told. */
+  /** What it takes to read this map. Zero if it is small or not there. */
+  async heapNeededForMap(id: string): Promise<number> {
+    return this.heapNeededIn(path.join(this.dataDir, id));
+  }
+
+  async heapNeededForTrashed(trashId: string): Promise<number> {
+    return this.heapNeededIn(path.join(this.trashDir, trashId));
+  }
+
+  private async heapNeededIn(mapDir: string): Promise<number> {
+    const stat = isValidId(path.basename(mapDir)) && (await fs.stat(path.join(mapDir, MAP_JSON_FILE)).catch(() => null));
+    return stat ? heapNeededForFile(stat.size) : 0;
+  }
+
+  /** For reading a map just to take something out of it. Call the answer afterwards. */
+  async enterToRead(id: string): Promise<() => void> {
+    return this.room.enter(await this.heapNeededForMap(id));
+  }
+
   async loadMap(id: string): Promise<LoadedMap> {
     return (await this.loadMapUnless(id, () => false))!;
   }
@@ -613,7 +637,7 @@ export class FileSystemStorage {
 
     for (const [id, key] of keys) {
       try {
-        const summary = this.summaries.get(id, key) ?? summarizeDocument((await this.loadMap(id)).doc);
+        const summary = this.summaries.get(id, key) ?? (await this.readSummary(id));
         summaries.push({ ...summary, branchColors: [...summary.branchColors], pinned: pinned.has(id) });
       } catch {
         // Ignore unreadable or corrupted directories when listing
@@ -622,6 +646,15 @@ export class FileSystemStorage {
 
     summaries.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     return summaries;
+  }
+
+  private async readSummary(id: string): Promise<DocumentSummary> {
+    const leave = await this.enterToRead(id);
+    try {
+      return summarizeDocument((await this.loadMap(id)).doc);
+    } finally {
+      leave();
+    }
   }
 
   // ---------- Pinned maps (FORMAT.md §1.1) ----------
@@ -1001,10 +1034,16 @@ export class FileSystemStorage {
   async restoreHistoryVersion(id: string, versionId: string): Promise<MindmapDocument> {
     assertValidEntityId(id, 'map id');
     assertValidEntityId(versionId, 'version id');
+    const file = this.resolveHistoryFile(this.resolveMapDir(id), versionId);
+    const size = (await fs.stat(file).catch(() => null))?.size ?? 0;
+    // Reading such a version alone still works, replacing another one by it does not
+    if (heapNeededForFile(size) > 0 && this.room.isTooMuch(heapNeededFor(await fs.readFile(file)))) {
+      throw new TooLargeForHeapError();
+    }
 
     return this.withMapLock(id, () =>
       this.replaceMap(id, async (current) => ({
-        ...(await this.readMapJson(this.resolveHistoryFile(this.resolveMapDir(id), versionId))),
+        ...(await this.readMapJson(file)),
         id,
         revision: current.revision + 1,
         updatedAt: new Date().toISOString(),

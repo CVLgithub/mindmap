@@ -17,10 +17,12 @@ import {
   ConflictError,
   InvalidIdError,
   NotFoundError,
+  TooLargeForHeapError,
   ValidationError,
 } from './errors.js';
 import { compressJson, varyByEncoding } from './compress.js';
 import { etagOf, isKnown } from './etag.js';
+import { HeapRoom, SMALL_BODY_BYTES, heapNeededFor, heapNeededForImport } from './heapRoom.js';
 import { LiveSearch } from './liveSearch.js';
 import { PaperlessClient, type PaperlessConfig } from './paperless.js';
 import { ASSET_TOO_LARGE_MESSAGE, FileSystemStorage, MAX_ASSET_BYTES } from './storage.js';
@@ -38,6 +40,8 @@ export interface BuildAppOptions {
   /** A stream takes the log instead of the output of the process. */
   logger?: boolean | { stream: { write: (line: string) => void } };
   paperless?: PaperlessConfig;
+  /** For tests. Normally as large as the heap of the process allows. */
+  heapRoom?: HeapRoom;
 }
 
 /** Like Fastify does it, but without what somebody searched for. */
@@ -96,7 +100,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     bodyLimit: MAX_BODY_BYTES,
   });
 
-  const storage = new FileSystemStorage(options.dataDir);
+  const room = options.heapRoom ?? new HeapRoom();
+  const storage = new FileSystemStorage(options.dataDir, room);
   await storage.init();
 
   const search = new LiveSearch(storage, (error) => app.log.error(error, 'Search index'));
@@ -144,6 +149,46 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       fileSize: MAX_ASSET_BYTES,
       files: 1,
     },
+  });
+
+  // One large map can need most of the heap, and a full heap ends the process. So large maps wait for each
+  // other, and a body that does not even fit alone is refused before it is read
+  const leaveRoom = new WeakMap<FastifyRequest, () => void>();
+  /** The map this is about gets read as well, whatever is in the body. */
+  const neededForStored = async (request: FastifyRequest): Promise<number> => {
+    const { id } = request.params as { id?: string };
+    const route = request.routeOptions.url ?? '';
+    if (!id || route.includes('/assets')) return 0;
+    return route.startsWith('/api/trash/') ? storage.heapNeededForTrashed(id) : storage.heapNeededForMap(id);
+  };
+  const parseJson = app.getDefaultJsonParser('error', 'error');
+  app.addContentTypeParser<Buffer>('application/json', { parseAs: 'buffer' }, (request, body, done) => {
+    // `parseJson` takes a buffer as well
+    const parse = () => void parseJson(request, body as unknown as string, done);
+    if (body.length < SMALL_BODY_BYTES) return parse();
+    const isImport = request.routeOptions.url?.startsWith('/api/import/');
+    const needed = isImport ? heapNeededForImport(body) : heapNeededFor(body);
+    if (room.isTooMuch(needed)) return done(new TooLargeForHeapError());
+    void neededForStored(request)
+      .then((stored) => room.enter(Math.max(needed, needed / 2 + stored)))
+      .then((leave) => {
+        leaveRoom.set(request, leave);
+        parse();
+      });
+  });
+  app.addHook('preHandler', async (request) => {
+    if (leaveRoom.has(request)) return;
+    const needed = await neededForStored(request);
+    if (needed > 0) leaveRoom.set(request, await room.enter(needed));
+  });
+  // Comes after the handler, also after an error and when nobody listens any more
+  app.addHook('onSend', async (request, _reply, payload) => {
+    const leave = leaveRoom.get(request);
+    if (!leave) return payload;
+    // Outside of the heap, a slow connection may need it for long
+    const answer = typeof payload === 'string' ? Buffer.from(payload) : payload;
+    leave();
+    return answer;
   });
 
   // Allow raw image/svg+xml request bodies for PUT /api/maps/:id/assets/:filename
@@ -200,6 +245,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
     if ((error as { code?: unknown }).code === 'FST_ERR_CTP_BODY_TOO_LARGE') {
       return reply.code(413).send({ error: 'body_too_large', message: BODY_TOO_LARGE_MESSAGE });
+    }
+
+    if (error instanceof TooLargeForHeapError) {
+      return reply.code(413).send({ error: error.code, message: error.message });
     }
 
     const statusCode =

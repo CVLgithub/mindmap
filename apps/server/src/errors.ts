@@ -66,3 +66,17 @@ export class ConflictError extends Error {
     this.expectedRevision = expectedRevision;
   }
 }
+
+/** More than the process could work on without running out of memory. */
+export class TooLargeForHeapError extends Error {
+  readonly statusCode = 413;
+  readonly code = 'too_large_for_memory';
+
+  constructor() {
+    super(
+      'Das ist zu groß für den Speicher, den der Server hat. ' +
+        'Verkleinere die Mindmap oder gib dem Server mehr Speicher.',
+    );
+    this.name = 'TooLargeForHeapError';
+  }
+}

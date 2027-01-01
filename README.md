@@ -45,7 +45,7 @@ Voraussetzung sind Docker und Docker Compose v2 auf dem Host (z. B. dem Lifebook
    # Erwartete Antwort: {"status":"ok","formatVersion":1}
    ```
 
-Der Container läuft als Non-Root-Benutzer (`node`, UID `1000`), hat ein Speicherlimit von `256m` und liefert das gebaute Frontend direkt mit aus.
+Der Container läuft als Non-Root-Benutzer (`node`, UID `1000`), hat ein Speicherlimit von `256m` und liefert das gebaute Frontend direkt mit aus. Eine Mindmap, die nicht in den Speicher passt (gemessen ab etwa 11 MB oder 30.000 Knoten mit Zeichen außerhalb von Latin-1), lehnt der Server beim Speichern mit einer Meldung ab. Die Grenze wächst mit `--max-old-space-size` im `Dockerfile`.
 
 ## Caddy- & Pi-hole-Einrichtung (zum Einfügen)
 

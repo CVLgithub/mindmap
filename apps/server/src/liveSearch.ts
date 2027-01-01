@@ -6,6 +6,8 @@ import { SearchIndex, type SearchRebuildStats, type SearchResultItem } from './s
 export interface MapSource {
   mapKeys(): Promise<Map<string, string>>;
   loadMap(id: string): Promise<{ doc: MindmapDocument; key: string | null }>;
+  /** Waits until there is enough memory for reading the map. Has to be told when that is done. */
+  enterToRead?(id: string): Promise<() => void>;
 }
 
 /** Changes from outside are looked for at most this often. */
@@ -127,6 +129,7 @@ export class LiveSearch {
   }
 
   private async readMap(id: string): Promise<void> {
+    const leave = await this.source.enterToRead?.(id);
     try {
       const { doc, key } = await this.source.loadMap(id);
       // A copied folder that still has the id of the original cannot be opened under it
@@ -138,6 +141,8 @@ export class LiveSearch {
       // Keeps what it had of this map
       this.indexed.set(id, null);
       this.logError(error);
+    } finally {
+      leave?.();
     }
   }
 

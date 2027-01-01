@@ -28,6 +28,7 @@ describe('errorText', () => {
       'Diese Mindmap gibt es nicht mehr.',
     );
     expect(errorText(new ApiError(413, 'body_too_large', ''), FALLBACK)).toContain('16 MB');
+    expect(errorText(new ApiError(413, 'too_large_for_memory', ''), FALLBACK)).toContain('Speicher');
     expect(errorText(new ApiError(400, 'heic_not_supported', ''), FALLBACK)).toContain('JPEG');
     expect(errorText(new UserError('Bitte noch einmal wählen.'), FALLBACK)).toBe('Bitte noch einmal wählen.');
   });
