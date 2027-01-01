@@ -3,7 +3,7 @@ import { generateId, slugifyTitle } from './ids.js';
 import { computeLayout, estimateNodeSize } from './layout.js';
 import { LinkCollector } from './linkCollector.js';
 import { addChild, createMindmap } from './operations.js';
-import { CHECKBOX, LIST_MARK, measureIndent, parseTextLines } from './textLines.js';
+import { CHECKBOX, countingLines, LIST_MARK, listMarkOf, measureIndent, parseTextLines } from './textLines.js';
 import type { MindmapDocument, MindmapNode, NodeSide, NodeTask } from './types.js';
 
 export interface ImportOptions {
@@ -29,7 +29,8 @@ interface OpenItem {
   isMarkdown: boolean;
 }
 
-const HEADING = /^(#{1,6})\s+(.+)$/;
+// The text may contain characters that regular expressions take for the end of a line
+const HEADING = /^(#{1,6})\s+(.+)$/s;
 const FENCE = /^(`{3,}|~{3,})/;
 const RULE = /^([-*_])(?:\s*\1){2,}$/;
 const LINK_SECTIONS = ['querverbindungen', 'cross-links', 'crosslinks'];
@@ -86,7 +87,7 @@ function linkSection(lines: string[], start: number): { entries: string[]; end: 
     const trimmed = lines[i]!.trim();
     if (!trimmed) continue;
     if (HEADING.test(trimmed)) break;
-    const entry = /^[-*+]\s+(.+)$/.exec(trimmed)?.[1];
+    const entry = /^[-*+]\s+(.+)$/s.exec(trimmed)?.[1];
     if (!entry || !/(?:^|\s)(?:→|->)(?:\s|$)/.test(entry)) return null;
     entries.push(entry.trim());
   }
@@ -110,6 +111,7 @@ function parseStructure(lines: string[], start: number): Parsed | null {
   let isFirst = true;
   let afterBlank = false;
   let inParagraph = false;
+  const counting = countingLines(lines);
 
   for (let i = start; i < lines.length; i++) {
     const line = lines[i]!;
@@ -182,7 +184,7 @@ function parseStructure(lines: string[], start: number): Parsed | null {
       !(wasInParagraph && /^\d/.test(mark) && !/^1\D/.test(mark));
     if (isListItem) {
       isStructured = true;
-      const body = rest.slice(mark.length).trimStart();
+      const body = rest.slice(listMarkOf(rest, counting.has(i)).length);
       const checkbox = CHECKBOX.exec(`${body} `);
       const task = checkbox ? { checked: checkbox[1] !== ' ' } : null;
       const item = newItem(checkbox ? body.slice(checkbox[0].length) : body, task);
@@ -200,7 +202,7 @@ function parseStructure(lines: string[], start: number): Parsed | null {
       continue;
     }
 
-    const quote = /^>\s?(.*)$/.exec(rest);
+    const quote = /^>\s?(.*)$/s.exec(rest);
     if (quote) {
       if (owner) owner.item.note.push(quote[1]!);
       else addToNote([quote[1]!]);

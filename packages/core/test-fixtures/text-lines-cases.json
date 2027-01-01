@@ -1,0 +1,14 @@
+[
+  {"name": "Zahlen und Striche hinter dem Listenzeichen", "text": "Termine:\n- 12. Mai Zahnarzt\n- 14. Mai Frisör\n- - a\n- + 5 Grad", "lines": ["Termine:", "12. Mai Zahnarzt", "14. Mai Frisör", "- a", "+ 5 Grad"]},
+  {"name": "Zahlen am Anfang zählen nur mit Nachbarn", "text": "3. Oktober\n- x\n1. 2. Kapitel", "lines": ["3. Oktober", "x", "1. 2. Kapitel"]},
+  {"name": "nummerierte Liste", "text": "1. Kraft\n2) Masse\n3. 4 kg", "lines": ["Kraft", "Masse", "4 kg"]},
+  {"name": "nummerierte Liste mit Leerzeilen und Unterpunkten", "text": "1. A\n\n   - a\n     5. Mai\n2. B\n3. C", "lines": ["A", ">a", ">>5. Mai", "B", "C"]},
+  {"name": "Zahlen, die nicht weiterzählen", "text": "12. Mai\n14. Mai\n15. Mai\n\n7. Juni", "lines": ["12. Mai", "Mai", "Mai", "7. Juni"]},
+  {"name": "Zahlen auf verschiedenen Ebenen", "text": "1. A\n  2. B\nC\n3. D", "lines": ["1. A", ">2. B", "C", "3. D"]},
+  {"name": "Aufgaben", "text": "- [ ] Blatt\n- [x] 3. Oktober\n[X] ohne Strich\n4. [ ] mit Zahl\n- [ ]\n- [y] keine", "lines": ["[ ] Blatt", "[x] 3. Oktober", "[x] ohne Strich", "[ ] mit Zahl", "[y] keine"]},
+  {"name": "nur Listenzeichen", "text": "-\n- \n  •\n12.\n- -\n2024.", "lines": ["12.", "-", "2024."]},
+  {"name": "geschützte und andere Leerzeichen als Einrückung", "text": "x\n\u00a0\u00a0- a\n\u2003\u2003- b\n\u3000\u30001. c\n\u200b- d\n\ufeffe\u00a0", "lines": ["x", ">a", ">b", ">1. c", "d", "e"]},
+  {"name": "andere Zeilenumbrüche", "text": "eins\u2028zwei\u2029drei\u000bvier\u000cfünf\u0085sechs\r\nsieben\racht", "lines": ["eins", "zwei", "drei", "vier", "fünf", "sechs", "sieben", "acht"]},
+  {"name": "Akzent direkt hinter dem Listenzeichen, andere Ziffern", "text": "- \u0301a\n١. b\n٢. c", "lines": ["\u0301a", "١. b", "٢. c"]},
+  {"name": "Tabs und verschiedene Einrückungen", "text": "- A\n\t- B\n\t\t- C\n  - D\n- E", "lines": ["A", ">B", ">>C", ">D", "E"]}
+]

@@ -50,32 +50,52 @@ final class ImportSharedFixturesTests: XCTestCase {
         return try JSONSerialization.jsonObject(with: Data(contentsOf: url))
     }
 
-    func testSharedMarkdownImportFixturesMatchWeb() throws {
-        let rootObj = try XCTUnwrap(try sharedFixture("markdown-import-cases") as? [String: Any])
-        let cases = try XCTUnwrap(rootObj["cases"] as? [[String: Any]])
-        XCTAssertGreaterThanOrEqual(cases.count, 10)
+    func testSharedImportFixturesMatchWeb() throws {
+        for (kind, count) in [("markdown", 17), ("freeplane", 4)] {
+            let rootObj = try XCTUnwrap(try sharedFixture("\(kind)-import-cases") as? [String: Any])
+            let cases = try XCTUnwrap(rootObj["cases"] as? [[String: Any]])
+            XCTAssertGreaterThanOrEqual(cases.count, count)
 
-        for entry in cases {
-            let name = try XCTUnwrap(entry["name"] as? String)
-            let markdown = try XCTUnwrap(entry["markdown"] as? String)
-            let title = entry["title"] as? String
-            let expectedTitle = try XCTUnwrap(entry["expectedTitle"] as? String)
-            let expectedTree = try XCTUnwrap(entry["expectedTree"])
-            let expectedLinks = try XCTUnwrap(entry["expectedLinks"] as? [[String]])
+            for entry in cases {
+                let name = try XCTUnwrap(entry["name"] as? String)
+                let title = entry["title"] as? String
+                let expectedTitle = try XCTUnwrap(entry["expectedTitle"] as? String)
+                let expectedTree = try XCTUnwrap(entry["expectedTree"])
+                let expectedLinks = try XCTUnwrap(entry["expectedLinks"] as? [[String]])
 
-            let doc = ImportExport.parseMarkdownToMindmap(markdown, title: title)
-            XCTAssertEqual(doc.title, expectedTitle, "Title mismatch for fixture \(name)")
+                let doc: MindmapDocument
+                if let xml = entry["xml"] as? String {
+                    doc = try ImportExport.importFromFreeplaneXml(xml, title: title)
+                } else {
+                    doc = ImportExport.parseMarkdownToMindmap(try XCTUnwrap(entry["markdown"] as? String), title: title)
+                }
+                XCTAssertEqual(doc.title, expectedTitle, "Title mismatch for fixture \(name)")
 
-            let actualTree = treeValue(in: doc)
-            XCTAssertTrue(
-                jsonEqual(actualTree, expectedTree),
-                "Tree mismatch for fixture \(name):\nActual: \(actualTree)\nExpected: \(expectedTree)"
-            )
+                let actualTree = treeValue(in: doc)
+                XCTAssertTrue(
+                    jsonEqual(actualTree, expectedTree),
+                    "Tree mismatch for fixture \(name):\nActual: \(actualTree)\nExpected: \(expectedTree)"
+                )
 
-            let actualLinks = doc.crossLinks.map { link in
-                [doc.nodes[link.fromId]?.text ?? "", doc.nodes[link.toId]?.text ?? "", link.label]
+                let actualLinks = doc.crossLinks.map { link in
+                    [doc.nodes[link.fromId]?.text ?? "", doc.nodes[link.toId]?.text ?? "", link.label]
+                }
+                XCTAssertEqual(actualLinks, expectedLinks, "Links mismatch for fixture \(name)")
             }
-            XCTAssertEqual(actualLinks, expectedLinks, "Links mismatch for fixture \(name)")
+        }
+    }
+
+    func testSharedTextLineFixturesMatchWeb() throws {
+        let cases = try XCTUnwrap(try sharedFixture("text-lines-cases") as? [[String: Any]])
+        XCTAssertGreaterThanOrEqual(cases.count, 10)
+        for entry in cases {
+            let text = try XCTUnwrap(entry["text"] as? String)
+            let lines = TextLines.parseTextLines(text).map { line -> String in
+                let box = line.task.map { $0.checked ? "[x] " : "[ ] " } ?? ""
+                return String(repeating: ">", count: line.depth) + box + line.text
+            }
+            let expected = try XCTUnwrap(entry["lines"] as? [String])
+            XCTAssertEqual(lines.map { Array($0.unicodeScalars) }, expected.map { Array($0.unicodeScalars) }, "\(entry["name"] ?? "")")
         }
     }
 

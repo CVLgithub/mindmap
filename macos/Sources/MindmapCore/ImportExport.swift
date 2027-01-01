@@ -17,18 +17,43 @@ public struct ParsedTextLine: Equatable {
 }
 
 public enum TextLines {
-    private static let listMarkRegex = try! NSRegularExpression(pattern: #"^(?:[-*+•◦▪–]|\d{1,3}[.)])\s+"#)
-    private static let checkboxRegex = try! NSRegularExpression(pattern: #"^\[([ xX])\]\s+"#)
+    // ICU has other ideas than JavaScript of what a space and a digit is, so both are spelled out here
+    fileprivate static let space = #"[\t-\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]"#
+    private static let listMarkRegex = try! NSRegularExpression(pattern: "^(?:[-*+•◦▪–]|[0-9]{1,3}[.)])\(space)+")
+    private static let checkboxRegex = try! NSRegularExpression(pattern: #"^\[([ xX])\]"# + "\(space)+")
+
+    /// The same characters as `\s` of JavaScript.
+    static func isSpace(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x09...0x0D, 0x20, 0xA0, 0x1680, 0x2000...0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF: return true
+        default: return false
+        }
+    }
+
+    /// Spaces without a width also come before the mark of a list item.
+    private static func isIndent(_ scalar: Unicode.Scalar) -> Bool {
+        isSpace(scalar) || scalar == "\u{200B}" || scalar == "\u{2060}"
+    }
+
+    /// Like `trim()` of JavaScript. Looks at scalars, because a space and an accent behind it are one `Character`.
+    static func trimmed(_ text: String) -> String {
+        let scalars = text.unicodeScalars
+        guard let first = scalars.first, let last = scalars.last else { return text }
+        guard isSpace(first) || isSpace(last) else { return text }
+        guard let start = scalars.firstIndex(where: { !isSpace($0) }),
+              let end = scalars.lastIndex(where: { !isSpace($0) }) else { return "" }
+        return String(scalars[start...end])
+    }
 
     public static func measureIndent(_ space: String) -> Int {
         var count = 0
-        for ch in space {
-            count += (ch == "\t") ? (4 - (count % 4)) : 1
+        for scalar in space.unicodeScalars where ![0x200B, 0x2060, 0xFEFF].contains(scalar.value) {
+            count += (scalar == "\t") ? (4 - (count % 4)) : 1
         }
         return count
     }
 
-    public static func matchListMarkPrefix(in text: String) -> String? {
+    static func matchListMarkPrefix(in text: String) -> String? {
         // Most lines begin with a letter, no need to start the regular expression for them
         guard let first = text.utf8.first else { return nil }
         if first < 0x80 {
@@ -42,7 +67,7 @@ public enum TextLines {
         return ns.substring(with: m.range)
     }
 
-    public static func matchCheckbox(in text: String) -> (checked: Bool, length: Int)? {
+    static func matchCheckbox(in text: String) -> (checked: Bool, length: Int)? {
         guard text.utf8.first == UInt8(ascii: "[") else { return nil }
         let ns = text as NSString
         guard let m = checkboxRegex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) else {
@@ -52,29 +77,81 @@ public enum TextLines {
         return (checked: mark != " ", length: m.range.length)
     }
 
+    /// The mark of a list item at the start of `rest`, with the space behind it. Numbers only if they count something.
+    static func listMark(in rest: String, isCounting: Bool) -> String {
+        guard let mark = matchListMarkPrefix(in: rest) else { return "" }
+        let isNumber = mark.utf8.first.map { (48...57).contains($0) } ?? false
+        return !isNumber || isCounting || matchCheckbox(in: dropping(mark, from: rest) + " ") != nil ? mark : ""
+    }
+
+    /// Without `prefix`, also if an accent follows it.
+    static func dropping(_ prefix: String, from text: String) -> String {
+        String(text.unicodeScalars.dropFirst(prefix.unicodeScalars.count))
+    }
+
+    /// The number of `3. Oktober` or `3)`.
+    private static func number(of rest: String) -> Int? {
+        let digits = rest.utf8.prefix(4).prefix { (48...57).contains($0) }
+        guard (1...3).contains(digits.count) else { return nil }
+        let behind = rest.unicodeScalars.dropFirst(digits.count)
+        guard let end = behind.first, end == "." || end == ")", behind.dropFirst().first.map(isSpace) ?? true else { return nil }
+        return Int(rest.prefix(digits.count))
+    }
+
+    /// Which lines are items of a numbered list: another one right above or below, with the same indentation and
+    /// perhaps deeper lines between, has the number before or after. Alone, „3. Oktober“ is a date.
+    static func countingLines(_ lines: [String]) -> Set<Int> {
+        var counting: Set<Int> = []
+        var open: [(indent: Int, number: Int, index: Int)] = []
+        for (index, line) in lines.enumerated() {
+            let (space, rest) = splitIndent(line)
+            if rest.isEmpty { continue }
+            let indent = measureIndent(space)
+            while let last = open.last, last.indent > indent { open.removeLast() }
+            let before = open.last?.indent == indent ? open.popLast() : nil
+            guard let number = number(of: rest) else { continue }
+            if let before = before, before.number == number - 1 { counting.formUnion([before.index, index]) }
+            open.append((indent: indent, number: number, index: index))
+        }
+        return counting
+    }
+
+    /// Word processors, web pages and notes also have others than the usual line breaks.
+    private static func splitLines(_ text: String) -> [String] {
+        var lines: [String] = []
+        var line = String.UnicodeScalarView()
+        var isAfterReturn = false
+        for scalar in text.unicodeScalars {
+            switch scalar.value {
+            case 0x0A where isAfterReturn: break
+            case 0x0A...0x0D, 0x85, 0x2028, 0x2029:
+                lines.append(String(line))
+                line = String.UnicodeScalarView()
+            default: line.append(scalar)
+            }
+            isAfterReturn = scalar == "\r"
+        }
+        return lines + [String(line)]
+    }
+
     /// Parses plain text without Markdown structure into indented lines, stripping list marks and checkboxes.
     public static func parseTextLines(_ text: String) -> [ParsedTextLine] {
-        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
-        let lines = normalized.components(separatedBy: "\n")
+        let lines = splitLines(text)
+        let counting = countingLines(lines)
         var result: [ParsedTextLine] = []
         var indents: [Int] = []
 
-        for line in lines {
-            let (space, rest) = splitLeadingWhitespace(line)
-            var content = rest
-            if let prefix = matchListMarkPrefix(in: content) {
-                content = String(content.dropFirst(prefix.count))
+        for (index, line) in lines.enumerated() {
+            let (space, untrimmed) = splitIndent(line)
+            let rest = trimmed(untrimmed) + " "
+            var content = dropping(listMark(in: rest, isCounting: counting.contains(index)), from: rest)
+            var task: NodeTask?
+            if let checkbox = matchCheckbox(in: content) {
+                task = NodeTask(checked: checkbox.checked)
+                content = (content as NSString).substring(from: checkbox.length)
             }
-            content = content.trimmingCharacters(in: .whitespacesAndNewlines)
-            var task: NodeTask? = nil
-            if let cb = matchCheckbox(in: content) {
-                task = NodeTask(checked: cb.checked)
-                let ns = content as NSString
-                content = ns.substring(from: min(cb.length, ns.length))
-            }
-            if content.isEmpty || matchListMarkPrefix(in: content + " ") != nil {
-                continue
-            }
+            content = trimmed(content)
+            if content.isEmpty { continue }
 
             let indent = measureIndent(space)
             while let last = indents.last, last >= indent {
@@ -86,12 +163,16 @@ public enum TextLines {
         return result
     }
 
+    private static func splitIndent(_ line: String) -> (space: String, rest: String) {
+        let scalars = line.unicodeScalars
+        let start = scalars.firstIndex { !isIndent($0) } ?? scalars.endIndex
+        return (String(scalars[..<start]), String(scalars[start...]))
+    }
+
     fileprivate static func splitLeadingWhitespace(_ line: String) -> (space: String, rest: String) {
-        var idx = line.startIndex
-        while idx < line.endIndex, line[idx] == " " || line[idx] == "\t" {
-            idx = line.index(after: idx)
-        }
-        return (String(line[..<idx]), String(line[idx...]))
+        let scalars = line.unicodeScalars
+        let start = scalars.firstIndex { !isSpace($0) } ?? scalars.endIndex
+        return (String(scalars[..<start]), String(scalars[start...]))
     }
 }
 
@@ -181,16 +262,17 @@ public enum ImportExport {
         let links: [String]
     }
 
-    private static let headingRegex = try! NSRegularExpression(pattern: #"^(#{1,6})\s+(.+)$"#)
+    private static let space = TextLines.space
+    private static let headingRegex = try! NSRegularExpression(pattern: "^(#{1,6})\(space)+((?s:.+))\\z")
     private static let fenceRegex = try! NSRegularExpression(pattern: #"^(`{3,}|~{3,})"#)
-    private static let ruleRegex = try! NSRegularExpression(pattern: #"^([-*_])(?:\s*\1){2,}$"#)
-    private static let yamlEndRegex = try! NSRegularExpression(pattern: #"^(?:---|\.\.\.)\s*$"#)
-    private static let yamlLineRegex = try! NSRegularExpression(pattern: #"^(?:\s|#|-\s|[\w-]+\s*:|$)"#)
-    private static let linkEntryRegex = try! NSRegularExpression(pattern: #"^[-*+]\s+(.+)$"#)
-    private static let linkArrowPresenceRegex = try! NSRegularExpression(pattern: #"(?:^|\s)(?:→|->)(?:\s|$)"#)
-    private static let arrowSplitRegex = try! NSRegularExpression(pattern: #"\s+(?:→|->)\s+"#)
-    private static let markdownMarkRegex = try! NSRegularExpression(pattern: #"^(?:[-*+]|\d+\.)$"#)
-    private static let quoteRegex = try! NSRegularExpression(pattern: #"^>\s?(.*)$"#)
+    private static let ruleRegex = try! NSRegularExpression(pattern: "^([-*_])(?:\(space)*\\1){2,}$")
+    private static let yamlEndRegex = try! NSRegularExpression(pattern: #"^(?:---|\.\.\.)"# + "\(space)*$")
+    private static let yamlLineRegex = try! NSRegularExpression(pattern: "^(?:\(space)|#|-\(space)|[A-Za-z0-9_-]+\(space)*:|$)")
+    private static let linkEntryRegex = try! NSRegularExpression(pattern: "^[-*+]\(space)+((?s:.+))\\z")
+    private static let linkArrowPresenceRegex = try! NSRegularExpression(pattern: "(?:^|\(space))(?:→|->)(?:\(space)|$)")
+    private static let arrowSplitRegex = try! NSRegularExpression(pattern: "\(space)(?:→|->)\(space)+")
+    private static let markdownMarkRegex = try! NSRegularExpression(pattern: #"^(?:[-*+]|[0-9]+\.)$"#)
+    private static let quoteRegex = try! NSRegularExpression(pattern: "^>\(space)?((?s:.*))\\z")
     private static let linkSections: Set<String> = ["querverbindungen", "cross-links", "crosslinks"]
 
     private static func matches(_ regex: NSRegularExpression, in text: String) -> Bool {
@@ -208,30 +290,23 @@ public enum ImportExport {
     }
 
     private static func outdent(_ line: String, count: Int) -> String {
-        var rest = Substring(line)
+        var rest = line.unicodeScalars[...]
         var removed = 0
-        while removed < count, let ch = rest.first, ch == " " || ch == "\t" {
-            removed += (ch == " ") ? 1 : 2
+        while removed < count, let first = rest.first, first == " " || first == "\t" {
+            removed += (first == " ") ? 1 : 2
             rest = rest.dropFirst()
         }
         return String(rest)
     }
 
     private static func trimTrailingWhitespace(_ line: String) -> String {
-        var end = line.endIndex
-        while end > line.startIndex {
-            let prev = line.index(before: end)
-            if line[prev] == " " || line[prev] == "\t" {
-                end = prev
-            } else {
-                break
-            }
-        }
-        return String(line[..<end])
+        let scalars = line.unicodeScalars
+        guard let end = scalars.lastIndex(where: { !TextLines.isSpace($0) }) else { return "" }
+        return String(scalars[...end])
     }
 
     private static func afterFrontmatter(_ lines: [String]) -> Int {
-        guard let first = lines.first, first.trimmingCharacters(in: .whitespaces) == "---" else { return 0 }
+        guard let first = lines.first, TextLines.trimmed(first) == "---" else { return 0 }
         var end = -1
         for i in 1..<lines.count {
             if matches(yamlEndRegex, in: lines[i]) {
@@ -248,7 +323,7 @@ public enum ImportExport {
         guard let fenceChar = mark.first else { return -1 }
         var i = start
         while i < lines.count {
-            let trimmed = lines[i].trimmingCharacters(in: .whitespaces)
+            let trimmed = TextLines.trimmed(lines[i])
             if trimmed.isEmpty {
                 i += 1
                 continue
@@ -266,7 +341,7 @@ public enum ImportExport {
         var entries: [String] = []
         var i = start
         while i < lines.count {
-            let trimmed = lines[i].trimmingCharacters(in: .whitespaces)
+            let trimmed = TextLines.trimmed(lines[i])
             if trimmed.isEmpty {
                 i += 1
                 continue
@@ -278,7 +353,7 @@ public enum ImportExport {
             }
             let entry = ns.substring(with: match.range(at: 1))
             guard matches(linkArrowPresenceRegex, in: entry) else { return nil }
-            entries.append(entry.trimmingCharacters(in: .whitespaces))
+            entries.append(TextLines.trimmed(entry))
             i += 1
         }
         return entries.isEmpty ? nil : (entries: entries, end: i)
@@ -294,11 +369,12 @@ public enum ImportExport {
         var isFirst = true
         var afterBlank = false
         var inParagraph = false
+        let counting = TextLines.countingLines(lines)
 
         var i = start
         while i < lines.count {
             let line = lines[i]
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            let trimmed = TextLines.trimmed(line)
             if trimmed.isEmpty {
                 afterBlank = true
                 inParagraph = false
@@ -329,7 +405,7 @@ public enum ImportExport {
                 open = []
                 let ns = trimmed as NSString
                 let level = headingMatch.range(at: 1).length
-                let text = ns.substring(with: headingMatch.range(at: 2)).trimmingCharacters(in: .whitespaces)
+                let text = TextLines.trimmed(ns.substring(with: headingMatch.range(at: 2)))
                 if wasFirst && level == 1 {
                     title = text
                     i += 1
@@ -368,7 +444,7 @@ public enum ImportExport {
 
             let rest = TextLines.splitLeadingWhitespace(line).rest
             let rawMark = TextLines.matchListMarkPrefix(in: rest)
-            let mark = rawMark?.trimmingCharacters(in: .whitespaces)
+            let mark = rawMark.map(TextLines.trimmed)
             let isMarkdown = mark.map { matches(markdownMarkRegex, in: $0) } ?? false
             let startsWithDigitNotOne: Bool = {
                 guard let m = mark, let first = m.first, first.isNumber else { return false }
@@ -389,10 +465,9 @@ public enum ImportExport {
                 return true
             }()
 
-            if isListItem, let mark = mark {
+            if isListItem {
                 isStructured = true
-                let afterMark = String(rest.dropFirst(mark.count))
-                let body = TextLines.splitLeadingWhitespace(afterMark).rest
+                let body = TextLines.dropping(TextLines.listMark(in: rest, isCounting: counting.contains(i)), from: rest)
                 let task: NodeTask?
                 let itemText: String
                 if let cb = TextLines.matchCheckbox(in: body + " ") {
@@ -464,37 +539,51 @@ public enum ImportExport {
         return ParsedMarkdown(root: root, title: nil, links: [])
     }
 
-    private static func findLink(entry: String, idsByText: [String: [String]]) -> (fromId: String, toId: String, label: String)? {
+    /// Cross links of a map that is being imported, at most one between two nodes, as when drawing them. Other
+    /// programs allow more, and so did our own earlier versions: those are left out. Same as `linkCollector.ts`.
+    private struct LinkCollector {
+        private(set) var links: [CrossLink] = []
+        private var pairs: Set<Set<String>> = []
+
+        /// Returns false if the nodes are connected already, in whatever direction.
+        mutating func add(from fromId: String, to toId: String, label: String, color: NodeColorId?) -> Bool {
+            guard pairs.insert([fromId, toId]).inserted else { return false }
+            links.append(CrossLink(id: "link_\(links.count + 1)", fromId: fromId, toId: toId, label: label, color: color))
+            return true
+        }
+    }
+
+    /// Adds „from → to (label)“, found by the texts of the nodes, which may contain arrows and brackets as well.
+    /// Of several nodes with the text of `to` the first that is not connected yet, our export has one line for each.
+    /// Returns false if there are no such nodes, and true as well if they are connected already.
+    private static func addLink(entry: String, idsByText: [String: [String]], links: inout LinkCollector) -> Bool {
+        var isKnown = false
         let ns = entry as NSString
-        let matches = arrowSplitRegex.matches(in: entry, range: NSRange(location: 0, length: ns.length))
-        for match in matches {
-            let fromText = ns.substring(to: match.range.location).trimmingCharacters(in: .whitespaces)
-            guard let fromIds = idsByText[fromText], let fromId = fromIds.first else { continue }
-            let right = ns.substring(from: match.range.location + match.range.length).trimmingCharacters(in: .whitespaces)
-            var candidates: [(to: String, label: String)] = [(to: right, label: "")]
+        for match in arrowSplitRegex.matches(in: entry, range: NSRange(location: 0, length: ns.length)) {
+            guard let fromId = idsByText[TextLines.trimmed(ns.substring(to: match.range.location))]?.first else { continue }
+            let right = TextLines.trimmed(ns.substring(from: match.range.location + match.range.length)) as NSString
+            var candidates: [(to: String, label: String)] = [(to: right as String, label: "")]
             if right.hasSuffix(")") {
-                let rightNS = right as NSString
-                var searchEnd = rightNS.length
-                while searchEnd > 0 {
-                    let found = rightNS.range(of: " (", options: .backwards, range: NSRange(location: 0, length: searchEnd))
-                    guard found.location != NSNotFound && found.location > 0 else { break }
-                    let toPart = rightNS.substring(to: found.location).trimmingCharacters(in: .whitespaces)
-                    let labelStart = found.location + 2
-                    let labelLen = rightNS.length - 1 - labelStart
-                    let labelPart = labelLen >= 0
-                        ? rightNS.substring(with: NSRange(location: labelStart, length: labelLen)).trimmingCharacters(in: .whitespaces)
-                        : ""
-                    candidates.append((to: toPart, label: labelPart))
+                var searchEnd = right.length
+                while true {
+                    let found = right.range(of: " (", options: [.backwards, .literal], range: NSRange(location: 0, length: searchEnd))
+                    guard found.location != NSNotFound, found.location > 0 else { break }
+                    let start = found.location + 2
+                    candidates.append((
+                        to: TextLines.trimmed(right.substring(to: found.location)),
+                        label: TextLines.trimmed(right.substring(with: NSRange(location: start, length: max(right.length - 1 - start, 0))))
+                    ))
                     searchEnd = found.location
                 }
             }
-            for cand in candidates {
-                if let toId = idsByText[cand.to]?.first(where: { $0 != fromId }) {
-                    return (fromId: fromId, toId: toId, label: cand.label)
+            for (to, label) in candidates {
+                for toId in idsByText[to] ?? [] where toId != fromId {
+                    if links.add(from: fromId, to: toId, label: label, color: nil) { return true }
+                    isKnown = true
                 }
             }
         }
-        return nil
+        return isKnown
     }
 
     private static func splitByArrow(_ entry: String) -> [String] {
@@ -511,14 +600,14 @@ public enum ImportExport {
     }
 
     private static func stripEdgeArrows(_ text: String) -> String {
-        var s = text.trimmingCharacters(in: .whitespaces)
+        var s = TextLines.trimmed(text)
         for prefix in ["→", "->"] {
             if s.hasPrefix(prefix) { s = String(s.dropFirst(prefix.count)) }
         }
         for suffix in ["→", "->"] {
             if s.hasSuffix(suffix) { s = String(s.dropLast(suffix.count)) }
         }
-        return s.trimmingCharacters(in: .whitespaces)
+        return TextLines.trimmed(s)
     }
 
     public static func parseMarkdownToMindmap(
@@ -615,21 +704,11 @@ public enum ImportExport {
 
         build(parsed.root, nodeId: rootId, parentId: nil, side: .center, color: nil)
 
-        var crossLinks: [CrossLink] = []
+        var crossLinks = LinkCollector()
         var unresolved: [String] = []
-        var linkCounter = 0
 
         for entry in parsed.links {
-            if let found = findLink(entry: entry, idsByText: idsByText) {
-                linkCounter += 1
-                crossLinks.append(CrossLink(
-                    id: "link_\(linkCounter)",
-                    fromId: found.fromId,
-                    toId: found.toId,
-                    label: found.label,
-                    color: nil
-                ))
-            } else {
+            if !addLink(entry: entry, idsByText: idsByText, links: &crossLinks) {
                 let parts = splitByArrow(entry)
                 let hasMissingEndpoint = parts.contains { idsByText[stripEdgeArrows($0)] == nil }
                 if hasMissingEndpoint {
@@ -648,7 +727,7 @@ public enum ImportExport {
             rootId: rootId,
             layout: .default,
             nodes: nodes,
-            crossLinks: crossLinks
+            crossLinks: crossLinks.links
         )
 
         if !unresolved.isEmpty, var rootNode = doc.nodes[rootId] {
@@ -869,16 +948,13 @@ public enum ImportExport {
         }
 
         var nodes = delegate.nodes
-        var crossLinks: [CrossLink] = []
+        var crossLinks = LinkCollector()
         var skippedLinks = 0
-        var linkCounter = 0
         for raw in delegate.pendingLinks {
             let fromId = raw.fromRawId
             let toId = delegate.idMap[raw.toRawId] ?? raw.toRawId
-            if fromId != toId, nodes[fromId] != nil, nodes[toId] != nil {
-                linkCounter += 1
-                crossLinks.append(CrossLink(id: "link_\(linkCounter)", fromId: fromId, toId: toId, label: raw.label, color: raw.color))
-            } else {
+            if fromId == toId || nodes[fromId] == nil || nodes[toId] == nil
+                || !crossLinks.add(from: fromId, to: toId, label: raw.label, color: raw.color) {
                 skippedLinks += 1
             }
         }
@@ -905,7 +981,7 @@ public enum ImportExport {
             rootId: rootId,
             layout: .default,
             nodes: nodes,
-            crossLinks: crossLinks
+            crossLinks: crossLinks.links
         )
         MindmapOperations.recalculateAllSizes(in: &doc)
         LayoutEngine.computeLayout(in: &doc)
