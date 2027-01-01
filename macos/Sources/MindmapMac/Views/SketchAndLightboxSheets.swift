@@ -195,6 +195,11 @@ private final class SketchDrawingView: NSView {
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        layer?.borderColor = MindmapTheme.palette(for: effectiveAppearance).borderMedium.cgColor
+    }
+
     var canUndo: Bool { !undoStack.isEmpty }
     var canRedo: Bool { !redoStack.isEmpty }
 
@@ -677,6 +682,7 @@ final class AttachmentLightboxSheetController: NSWindowController {
     private let attachments: [NodeAttachment]
     private var currentIndex: Int
     private let imageProvider: (NodeAttachment) -> NSImage?
+    private let isFailedProvider: (NodeAttachment) -> Bool
     private let browserURLProvider: (NodeAttachment) -> URL?
     private let onAction: (Action) -> Void
 
@@ -690,8 +696,8 @@ final class AttachmentLightboxSheetController: NSWindowController {
     private let openInBrowserBtn: CustomButton
     private let editBtn: CustomButton
     private var observer: NSObjectProtocol?
-    /// What `refreshCurrent` has set up. Without an image it is still loading.
-    private var shown: (index: Int, image: NSImage?)?
+    /// What `refreshCurrent` has set up. Without an image it is still loading or failed.
+    private var shown: (index: Int, image: NSImage?, failed: Bool)?
 
     private var currentAttachment: NodeAttachment {
         attachments[max(0, min(currentIndex, attachments.count - 1))]
@@ -702,12 +708,14 @@ final class AttachmentLightboxSheetController: NSWindowController {
         initialIndex: Int,
         hostSize: NSSize,
         imageProvider: @escaping (NodeAttachment) -> NSImage?,
+        isFailedProvider: @escaping (NodeAttachment) -> Bool = { _ in false },
         browserURLProvider: @escaping (NodeAttachment) -> URL?,
         onAction: @escaping (Action) -> Void
     ) {
         self.attachments = attachments
         self.currentIndex = max(0, min(initialIndex, max(0, attachments.count - 1)))
         self.imageProvider = imageProvider
+        self.isFailedProvider = isFailedProvider
         self.browserURLProvider = browserURLProvider
         self.onAction = onAction
 
@@ -884,11 +892,12 @@ final class AttachmentLightboxSheetController: NSWindowController {
         let att = currentAttachment
         // Every change anywhere in the app asks. Images are always the same object once they are loaded.
         let image = imageProvider(att)
+        let failed = image == nil && isFailedProvider(att)
         // First comes a small one. Under memory pressure they may be gone for a moment: the one on screen stays until
         // there is another that is at least as sharp.
-        if let shown = shown, shown.index == currentIndex,
-           shown.image === image || image == nil || Self.pixels(of: image) < Self.pixels(of: shown.image) { return }
-        shown = (currentIndex, image)
+        if let shown = shown, shown.index == currentIndex, shown.failed == failed,
+           shown.image === image || (shown.image != nil && (image == nil || Self.pixels(of: image) < Self.pixels(of: shown.image))) { return }
+        shown = (currentIndex, image, failed)
         let displayName = (att.alt?.isEmpty == false) ? (att.alt ?? att.filename) : att.filename
         titleLabel.stringValue = displayName
         window?.title = displayName
@@ -921,7 +930,7 @@ final class AttachmentLightboxSheetController: NSWindowController {
         } else {
             imgView.image = nil
             imgView.isHidden = true
-            statusLabel.stringValue = "Bild wird geladen…"
+            statusLabel.stringValue = failed ? "Bild konnte nicht geladen werden." : "Bild wird geladen…"
             statusLabel.isHidden = false
         }
     }

@@ -49,9 +49,9 @@ final class MainWindowController: NSWindowController,
     private var hasShownCurrentSearchMatch = false
     private var inMapSearchMapId: String?
     private var inMapSearchChangeCount: Int = -1
-    /// Imports and exports on `fileQueue`.
+    /// Imports and exports on a dedicated 8 MB stack thread so deep trees never overflow 512 KB GCD stacks (F2-12).
     private let fileJobs = DispatchGroup()
-    private static let fileQueue = DispatchQueue(label: "de.cvl.mindmap-mac.files", qos: .userInitiated)
+    private static let fileWorker = LargeStackWorker()
     /// Exports currently in progress, including loading images or downloading a ZIP before writing (F2-09, A-2).
     private var activeExportCount = 0
     private var activeWorkObservers: [() -> Void] = []
@@ -1092,6 +1092,9 @@ final class MainWindowController: NSWindowController,
     func setDisplayMode(_ mode: DisplayMode) {
         guard mode != displayMode else { return }
         commitPendingEdits()
+        if mode == .outline && canvasView.isInCrossLinkMode {
+            canvasView.cancelCrossLinkMode()
+        }
         displayMode = mode
         UserDefaults.standard.set(mode.rawValue, forKey: WindowKeys.displayMode)
         syncAllViews()
@@ -1223,14 +1226,24 @@ final class MainWindowController: NSWindowController,
             return
         }
 
-        // 2. Image in clipboard
-        if let image = ImageImport.Clipboard(pb) {
-            attachImage(image, to: target)
+        // 2. Image files copied in Finder (F6-09)
+        let imageFiles = ImageImport.imageFileURLs(from: pb)
+        if !imageFiles.isEmpty {
+            attachImages(imageFiles, to: target)
             return
         }
 
-        // 3. Plain text -> indented child nodes (max 500 lines, one undo step)
-        if let text = pb.string(forType: .string), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        // 3. Text wins over preview images (e.g. Word/Excel), unless HTML is only an <img> (F6-09)
+        let text = pb.string(forType: .string)
+        let hasText = text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        let clipImage = ImageImport.Clipboard(pb)
+        if let clipImage = clipImage, !hasText || ImageImport.prefersImageOverText(pb) {
+            attachImage(clipImage, to: target)
+            return
+        }
+
+        // 4. Plain text -> indented child nodes (max 500 lines, one undo step)
+        if let text = text, hasText {
             let inserted = state.pastePlainText(into: target, text: text)
             if inserted > 0 {
                 revealSelectedNodeIfNeeded()
@@ -1585,6 +1598,11 @@ final class MainWindowController: NSWindowController,
         commitPendingEdits()
         guard let target = state.selectedNodeId ?? Optional(state.currentDocument.rootId) else { return }
         let pb = NSPasteboard.general
+        let files = ImageImport.imageFileURLs(from: pb)
+        if !files.isEmpty {
+            attachImages(files, to: target)
+            return
+        }
         if let image = ImageImport.Clipboard(pb) {
             attachImage(image, to: target)
             return
@@ -1594,11 +1612,22 @@ final class MainWindowController: NSWindowController,
 
     private func openSketchEditor(for nodeId: String, existing: NodeAttachment?) {
         guard let win = window, activeSketchSheet == nil else { return }
+        let mapId = state.currentDocument.id
+        let isStillOpen = state.openMapCheck()
         func showSheet(initialSVG: String?) {
+            guard isStillOpen() else { return }
             let sheet = SketchSheetController(
                 initialSVG: initialSVG,
                 onSave: { [weak self] svg, completion in
-                    self?.state.saveSketch(to: nodeId, svg: svg, replacing: existing, completion: completion)
+                    guard let self = self else { return }
+                    self.state.saveSketch(
+                        to: nodeId,
+                        svg: svg,
+                        replacing: existing,
+                        expectedMapId: mapId,
+                        isStillOpen: isStillOpen,
+                        completion: completion
+                    )
                 },
                 onClose: { [weak self] in self?.activeSketchSheet = nil }
             )
@@ -1607,7 +1636,8 @@ final class MainWindowController: NSWindowController,
         }
 
         if let existing = existing {
-            state.images.loadSketch(mapId: state.currentDocument.id, attachment: existing) { [weak self] svg in
+            state.images.loadSketch(mapId: mapId, attachment: existing) { [weak self] svg in
+                guard isStillOpen() else { return }
                 // An empty editor would overwrite the stored sketch on save.
                 guard let svg = svg else {
                     self?.toastView.show(message: "Skizze konnte nicht geladen werden.")
@@ -1633,6 +1663,7 @@ final class MainWindowController: NSWindowController,
             initialIndex: startIdx,
             hostSize: win.frame.size,
             imageProvider: { images.largeImage(mapId: mapId, attachment: $0) },
+            isFailedProvider: { images.isUnreadable(mapId: mapId, attachment: $0) },
             browserURLProvider: { [weak self] att in
                 self?.state.assetBrowserURL(mapId: mapId, attachment: att)
             }
@@ -1663,12 +1694,16 @@ final class MainWindowController: NSWindowController,
 
     private func openPaperlessSearch(for nodeId: String) {
         guard let win = window, activePaperlessSheet == nil else { return }
+        let isStillOpen = state.openMapCheck()
         let sheet = PaperlessSearchSheetController(state: state) { [weak self] link in
             self?.activePaperlessSheet = nil
-            if let link = link {
-                self?.state.addPaperlessLink(to: nodeId, link: link)
-                self?.toastView.show(message: "Dokument verknüpft")
+            guard let self = self, let link = link else { return }
+            guard isStillOpen() else {
+                self.toastView.show(message: "Nicht verknüpft: Die Mindmap wurde gewechselt.")
+                return
             }
+            self.state.addPaperlessLink(to: nodeId, link: link)
+            self.toastView.show(message: "Dokument verknüpft")
         }
         activePaperlessSheet = sheet
         sheet.present(from: win)
@@ -1677,6 +1712,15 @@ final class MainWindowController: NSWindowController,
     private func openPaperlessLink(_ link: PaperlessLink) {
         if let url = state.paperlessDetailsURL(for: link.documentId) {
             NSWorkspace.shared.open(url)
+            return
+        }
+        state.refreshPaperlessAddress { [weak self] _ in
+            guard let self = self else { return }
+            if let url = self.state.paperlessDetailsURL(for: link.documentId) {
+                NSWorkspace.shared.open(url)
+            } else {
+                self.toastView.show(message: "Paperless-Adresse konnte vom Server nicht geladen werden.")
+            }
         }
     }
 
@@ -1781,7 +1825,7 @@ final class MainWindowController: NSWindowController,
     /// For reading, writing and converting files. `then` runs on the main queue.
     private func inBackground<T>(_ work: @escaping () throws -> T, then: @escaping (Result<T, Error>) -> Void) {
         fileJobs.enter()
-        Self.fileQueue.async { [fileJobs] in
+        Self.fileWorker.async { [fileJobs] in
             let result = autoreleasepool { Result(catching: work) }
             DispatchQueue.main.async {
                 then(result)
@@ -2563,6 +2607,76 @@ final class MainWindowController: NSWindowController,
         window?.close()
     }
 
+    /// Quick startup smoke test for the packaged x86_64 Release binary (F6-13).
+    func runSmokeTest(completion: @escaping (Bool) -> Void) {
+        guard let win = window, let content = win.contentView else {
+            fputs("ERROR: [smoke-test] missing main window\n", stderr)
+            completion(false)
+            return
+        }
+        state.activateDemoModeForScreenshots()
+        win.appearance = NSAppearance(named: .aqua)
+        win.setContentSize(NSSize(width: 1280, height: 800))
+        win.orderFrontRegardless()
+        syncAllViews()
+        content.layoutSubtreeIfNeeded()
+        fitCanvasToVisibleArea()
+        content.displayIfNeeded()
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            content.layoutSubtreeIfNeeded()
+            content.displayIfNeeded()
+            let hasNodes = !self.state.currentDocument.nodes.isEmpty
+            let rendered = content.bitmapImageRepForCachingDisplay(in: content.bounds) != nil
+            self.setDisplayMode(.outline)
+            content.layoutSubtreeIfNeeded()
+            content.displayIfNeeded()
+            self.setDisplayMode(.mindmap)
+            let ok = hasNodes && rendered
+            fputs("[smoke-test] nodes=\(self.state.currentDocument.nodes.count) rendered=\(rendered) ok=\(ok)\n", stderr)
+            completion(ok)
+        }
+    }
+
+    /// Runs the full AppKit self-check suite independently of optional screenshot rendering (F6-13).
+    func runSelfChecks(savingTo outputDirectory: URL, completion: @escaping (Bool) -> Void) {
+        guard let win = window, let content = win.contentView else {
+            completion(false)
+            return
+        }
+        do {
+            try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+        } catch {
+            fputs("ERROR: Could not create self-check directory: \(error)\n", stderr)
+            completion(false)
+            return
+        }
+        state.activateDemoModeForScreenshots()
+        win.setContentSize(NSSize(width: 1280, height: 800))
+        win.orderFrontRegardless()
+        syncAllViews()
+        content.layoutSubtreeIfNeeded()
+        fitCanvasToVisibleArea()
+        content.displayIfNeeded()
+
+        #if DEBUG
+        var allOk = CanvasSelfCheck.run(savingTo: outputDirectory)
+        Timer.scheduledTimer(withTimeInterval: 0.01, repeats: false) { _ in
+            allOk = OutlineSelfCheck.leavingNoTraces {
+                [
+                    SelfCheckWatchdog.watch("image-check", seconds: 150) { ImageSelfCheck.run(savingTo: outputDirectory) },
+                    SelfCheckWatchdog.watch("panel-check", seconds: 90) { PanelSelfCheck.run(savingTo: outputDirectory) },
+                    SelfCheckWatchdog.watch("outline-check", seconds: 150) { OutlineSelfCheck.run(savingTo: outputDirectory) },
+                    SelfCheckWatchdog.watch("menu-check", seconds: 30) { PanelSelfCheck.runMenu(of: self) }
+                ].allSatisfy { $0 }
+            } && allOk
+            completion(allOk)
+        }
+        #else
+        completion(true)
+        #endif
+    }
+
     // MARK: - Headless Demo Screenshot Renderer (`--render-demo-screenshots <dir>`)
 
     func captureDemoScreenshots(to outputDirectory: URL, completion: @escaping (Bool) -> Void) {
@@ -2584,9 +2698,6 @@ final class MainWindowController: NSWindowController,
         win.orderFrontRegardless()
 
         var allOk = true
-        #if DEBUG
-        allOk = CanvasSelfCheck.run(savingTo: outputDirectory)
-        #endif
 
         func renderShot(
             name: String,
@@ -2689,22 +2800,7 @@ final class MainWindowController: NSWindowController,
         }
 
         func finish() {
-            #if DEBUG
-            // Not from a block of the main queue: the checks wait for other blocks of it.
-            Timer.scheduledTimer(withTimeInterval: 0.01, repeats: false) { _ in
-                allOk = OutlineSelfCheck.leavingNoTraces {
-                    [
-                        SelfCheckWatchdog.watch("image-check", seconds: 150) { ImageSelfCheck.run(savingTo: outputDirectory) },
-                        SelfCheckWatchdog.watch("panel-check", seconds: 90) { PanelSelfCheck.run(savingTo: outputDirectory) },
-                        SelfCheckWatchdog.watch("outline-check", seconds: 150) { OutlineSelfCheck.run(savingTo: outputDirectory) },
-                        SelfCheckWatchdog.watch("menu-check", seconds: 30) { PanelSelfCheck.runMenu(of: self) }
-                    ].allSatisfy { $0 }
-                } && allOk
-                completion(allOk)
-            }
-            #else
             completion(allOk)
-            #endif
         }
 
         renderShot(name: "macos-light-main.png", appearance: .aqua, showInspector: false, selectedNodeId: nil) {
@@ -2727,6 +2823,38 @@ final class MainWindowController: NSWindowController,
                     }
                 }
             }
+        }
+    }
+}
+
+/// Serial background worker on an 8 MB stack thread so deep Markdown/Freeplane trees never overflow 512 KB GCD stacks (F2-12).
+private final class LargeStackWorker {
+    private let condition = NSCondition()
+    private var jobs: [() -> Void] = []
+    private var started = false
+
+    func async(_ work: @escaping () -> Void) {
+        condition.lock()
+        jobs.append(work)
+        if !started {
+            started = true
+            let thread = Thread { [weak self] in self?.run() }
+            thread.name = "de.cvl.mindmap-mac.files"
+            thread.stackSize = 8 * 1024 * 1024
+            thread.qualityOfService = .userInitiated
+            thread.start()
+        }
+        condition.signal()
+        condition.unlock()
+    }
+
+    private func run() {
+        while true {
+            condition.lock()
+            while jobs.isEmpty { condition.wait() }
+            let job = jobs.removeFirst()
+            condition.unlock()
+            autoreleasepool { job() }
         }
     }
 }

@@ -15,17 +15,47 @@ enum ImageImport {
         let size: NSSize?
     }
 
+    static let imageExtensions: Set<String> = [
+        "png", "jpg", "jpeg", "webp", "gif", "heic", "heif", "svg", "tiff", "tif", "bmp"
+    ]
+
+    /// Image files copied in Finder (F6-09). Only the main queue may read the clipboard.
+    static func imageFileURLs(from pasteboard: NSPasteboard) -> [URL] {
+        guard let urls = pasteboard.readObjects(
+            forClasses: [NSURL.self],
+            options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL] else { return [] }
+        return urls.filter { $0.isFileURL && imageExtensions.contains($0.pathExtension.lowercased()) }
+    }
+
+    /// True when the clipboard HTML contains only an `<img>` tag (browser "Copy Image") without visible text (F6-09).
+    static func prefersImageOverText(_ pasteboard: NSPasteboard) -> Bool {
+        guard let html = pasteboard.string(forType: .html), !html.isEmpty else { return false }
+        let lowered = html.lowercased()
+        guard lowered.contains("<img") else { return false }
+        var stripped = html.replacingOccurrences(of: "<!--[\\s\\S]*?-->", with: "", options: .regularExpression)
+        stripped = stripped.replacingOccurrences(
+            of: "<(style|script|title)\\b[\\s\\S]*?</\\1>",
+            with: "",
+            options: [.regularExpression, .caseInsensitive]
+        )
+        stripped = stripped.replacingOccurrences(of: "<[^>]*>|&nbsp;", with: "", options: [.regularExpression, .caseInsensitive])
+        return stripped.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     static func read(_ url: URL) -> Prepared? {
         assert(!Thread.isMainThread)
         return autoreleasepool {
             guard let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
             let name = url.lastPathComponent
+            let base = url.deletingPathExtension().lastPathComponent
             switch url.pathExtension.lowercased() {
             case "svg":
                 return Prepared(data: data, filename: name, mimeType: "image/svg+xml", size: nil)
             case "heic", "heif":
-                let base = url.deletingPathExtension().lastPathComponent
                 return converted(data, to: "public.jpeg").flatMap { prepared($0, "\(base).jpg", "image/jpeg") }
+            case "tiff", "tif", "bmp":
+                return converted(data, to: "public.png").flatMap { prepared($0, "\(base).png", "image/png") }
             case "jpg", "jpeg": return prepared(data, name, "image/jpeg")
             case "webp": return prepared(data, name, "image/webp")
             case "gif": return prepared(data, name, "image/gif")

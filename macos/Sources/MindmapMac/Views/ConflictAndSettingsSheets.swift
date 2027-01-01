@@ -45,7 +45,7 @@ final class TreePreviewView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
 
     var missingCount: Int {
-        previewData.rows.filter { $0.marker == .removed }.count
+        previewData.totalMissingCount
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -70,7 +70,7 @@ final class TreePreviewView: NSView {
             docView.addSubview(rowView)
             rowViews.append(rowView)
         }
-        if previewData.omittedCount > 0 {
+        if previewData.omittedCount > 0 && !previewData.rows.contains(where: { $0.isGap }) {
             moreLabel.stringValue = "… und \(previewData.omittedCount) weitere Knoten"
             moreLabel.font = NSFont.systemFont(ofSize: 11.5)
             moreLabel.isSelectable = false
@@ -123,7 +123,7 @@ private final class TreePreviewRowView: NSView {
         markerLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .bold)
         markerLabel.alignment = .center
         markerLabel.isSelectable = false
-        markerLabel.stringValue = row.markerSymbol
+        markerLabel.stringValue = row.isGap ? "" : row.markerSymbol
 
         textLabel.lineBreakMode = .byTruncatingTail
         textLabel.isSelectable = false
@@ -141,6 +141,13 @@ private final class TreePreviewRowView: NSView {
 
     private func applyColors() {
         let palette = MindmapTheme.palette(for: effectiveAppearance)
+        if row.isGap {
+            layer?.backgroundColor = NSColor.clear.cgColor
+            textLabel.font = NSFont.systemFont(ofSize: 11.5)
+            textLabel.textColor = palette.textSecondary.nsColor
+            textLabel.stringValue = row.text
+            return
+        }
         let fg: NSColor
         switch row.marker {
         case .unchanged:
@@ -426,13 +433,21 @@ final class ConflictSheetController: NSWindowController {
 
 // MARK: - Server Settings Sheet (S6-04: URL normalization, test-before-save, fixed-height status card)
 
+private final class AppearanceCallbackView: NSView {
+    var onAppearanceChange: (() -> Void)?
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        onAppearanceChange?()
+    }
+}
+
 final class ServerSettingsSheetController: NSWindowController {
     private static let panelSize = NSSize(width: 520, height: 432)
 
     private let state: AppState
     private let urlBox = PaddedTextFieldBox(placeholder: "https://mindmap.example", showSearchIcon: false, isOnGlass: false)
     private let demoToggle = CustomToggleSwitch(title: "Lokalen Demo-Modus verwenden (ohne Server)")
-    private let statusCard = NSView()
+    private let statusCard = AppearanceCallbackView()
     private let statusDot = NSView()
     private let statusLabel = NSTextField(wrappingLabelWithString: "")
     private let testButton: CustomButton
@@ -519,6 +534,7 @@ final class ServerSettingsSheetController: NSWindowController {
         statusCard.layer?.cornerRadius = 10
         statusCard.layer?.cornerCurve = .continuous
         statusCard.layer?.borderWidth = 1
+        statusCard.onAppearanceChange = { [weak self] in self?.applyStatusColors() }
         statusCard.translatesAutoresizingMaskIntoConstraints = false
 
         statusDot.wantsLayer = true
@@ -612,25 +628,29 @@ final class ServerSettingsSheetController: NSWindowController {
     private func setStatus(_ kind: StatusKind, text: String) {
         statusKind = kind
         statusLabel.stringValue = text
+        applyStatusColors()
+    }
+
+    private func applyStatusColors() {
         let palette = MindmapTheme.palette(for: statusCard.effectiveAppearance)
         statusCard.layer?.backgroundColor = palette.surface.cgColor
-        switch kind {
+        switch statusKind {
         case .info:
             statusDot.layer?.backgroundColor = palette.borderControl.cgColor
             statusCard.layer?.borderColor = palette.borderSubtle.cgColor
-            statusLabel.textColor = MindmapTheme.textSecondary
+            statusLabel.textColor = palette.textSecondary.nsColor
         case .running:
             statusDot.layer?.backgroundColor = palette.accent.cgColor
             statusCard.layer?.borderColor = palette.borderMedium.cgColor
-            statusLabel.textColor = MindmapTheme.text
+            statusLabel.textColor = palette.text.nsColor
         case .success:
             statusDot.layer?.backgroundColor = palette.success.cgColor
             statusCard.layer?.borderColor = palette.success.withAlpha(0.35).cgColor
-            statusLabel.textColor = MindmapTheme.text
+            statusLabel.textColor = palette.text.nsColor
         case .error:
             statusDot.layer?.backgroundColor = palette.danger.cgColor
             statusCard.layer?.borderColor = palette.dangerBorder.cgColor
-            statusLabel.textColor = MindmapTheme.danger
+            statusLabel.textColor = palette.danger.nsColor
         }
     }
 

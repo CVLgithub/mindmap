@@ -70,7 +70,9 @@ final class AppState {
     private var uploadBytes = 0
     /// Called once when there is room for another image.
     private var onUploadRoom: [() -> Void] = []
-    private(set) var paperlessBaseURLString: String = "https://paperless.pi"
+    /// Paperless web address from the server; nil until known so we never open a wrong host (A-2).
+    private(set) var paperlessBaseURLString: String?
+    private var hasReportedDamagedDraft = false
 
     private(set) var serverURLString: String
     private(set) var isDemoMode: Bool
@@ -287,12 +289,61 @@ final class AppState {
         listProblem = nil
         trashProblem = nil
         hasReportedCertificate = false
+        hasReportedDamagedDraft = false
+        paperlessBaseURLString = isDemoMode ? "https://paperless.pi" : nil
         openRequest += 1
         listRequest += 1
         openingMapId = nil
         session?.saver.onChange = { [weak self] state, saved in
             self?.handleSaveState(state, saved: saved)
         }
+        session?.drafts.onDamagedDraft = { [weak self] _ in
+            guard let self = self, !self.hasReportedDamagedDraft else { return }
+            self.hasReportedDamagedDraft = true
+            self.postToast(
+                message: "Eine beschädigte Entwurfsdatei wurde gesichert und beiseitegelegt.",
+                actionTitle: nil,
+                action: nil
+            )
+        }
+    }
+
+    /// Loads the Paperless base URL in the background without delaying startup (A-2).
+    func refreshPaperlessAddress(completion: ((String?) -> Void)? = nil) {
+        if isDemoMode {
+            paperlessBaseURLString = "https://paperless.pi"
+            completion?(paperlessBaseURLString)
+            return
+        }
+        guard let session = session else {
+            completion?(nil)
+            return
+        }
+        session.client.fetchPaperlessStatus { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self, self.session === session else {
+                    completion?(nil)
+                    return
+                }
+                if case .success(let resp) = result {
+                    self.setPaperlessBaseURL(resp.baseUrl)
+                }
+                completion?(self.paperlessBaseURLString)
+            }
+        }
+    }
+
+    private func setPaperlessBaseURL(_ raw: String?) {
+        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let url = URL(string: raw),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http",
+              url.host != nil else {
+            return
+        }
+        var cleaned = raw
+        while cleaned.hasSuffix("/") { cleaned.removeLast() }
+        paperlessBaseURLString = cleaned
     }
 
     // MARK: - Loading & Sync
@@ -330,6 +381,7 @@ final class AppState {
         }
         notifyChange()
         loadLists()
+        refreshPaperlessAddress()
     }
 
     /// The map that was open last, if it still exists, otherwise the newest one.
@@ -951,7 +1003,6 @@ final class AppState {
             return
         }
         guard let session = session else { return }
-        let previousServerMaps = serverMaps
         serverMaps = serverMaps.map { item in
             guard item.id == mapId else { return item }
             var next = item
@@ -976,7 +1027,12 @@ final class AppState {
                     self.updateMapList()
                     self.notifyChange()
                 case .failure(let err):
-                    self.serverMaps = previousServerMaps
+                    self.serverMaps = self.serverMaps.map { item in
+                        guard item.id == mapId else { return item }
+                        var next = item
+                        next.pinned = !pinned
+                        return next
+                    }
                     self.updateMapList()
                     self.notifyChange()
                     let message: String
@@ -1517,7 +1573,133 @@ final class AppState {
             return nil
         }
         applyDocumentEdit(res.document, select: res.newRootId, actionName: "Einsetzen")
+        if let sourceMapId = clipboard.sourceMapId, sourceMapId != currentDocument.id {
+            copyPastedAttachments(from: sourceMapId, rootedAt: res.newRootId, in: res.document)
+        }
         return res.newRootId
+    }
+
+    /// Copies attached images and sketches when a subtree is pasted into another map (F6-06).
+    private func copyPastedAttachments(from sourceMapId: String, rootedAt rootId: String, in pastedDoc: MindmapDocument) {
+        let nodeIds = [rootId] + MindmapOperations.descendantIds(in: pastedDoc, of: rootId)
+        var items: [(nodeId: String, attachment: NodeAttachment)] = []
+        for id in nodeIds {
+            if let atts = pastedDoc.nodes[id]?.attachments {
+                for att in atts { items.append((id, att)) }
+            }
+        }
+        guard !items.isEmpty else { return }
+        let targetMapId = pastedDoc.id
+        let isStillOpen = openMapCheck()
+        let imageStore = images
+
+        if isDemoMode {
+            var failed = 0
+            for item in items {
+                if let data = demoStore.loadAssetData(mapId: sourceMapId, filename: item.attachment.filename) {
+                    demoStore.saveAssetData(mapId: targetMapId, filename: item.attachment.filename, data: data)
+                    imageStore.remember(data, mapId: targetMapId, filename: item.attachment.filename)
+                } else {
+                    failed += 1
+                }
+            }
+            if failed > 0 {
+                postToast(
+                    message: failed == 1
+                        ? "1 Bild konnte nicht in die andere Mindmap übernommen werden."
+                        : "\(failed) Bilder konnten nicht in die andere Mindmap übernommen werden.",
+                    actionTitle: nil,
+                    action: nil
+                )
+            }
+            return
+        }
+
+        let pasteChange = changeCount
+        whenOnServer(mapId: targetMapId, in: session) { [weak self] client, _ in
+            guard let self = self, let client = client else {
+                self?.postToast(
+                    message: items.count == 1
+                        ? "1 Bild konnte nicht in die andere Mindmap übernommen werden."
+                        : "\(items.count) Bilder konnten nicht in die andere Mindmap übernommen werden.",
+                    actionTitle: nil,
+                    action: nil
+                )
+                return
+            }
+            var failed = 0
+            var expectedChange = pasteChange
+            func step(_ index: Int) {
+                guard index < items.count else {
+                    if failed > 0 {
+                        self.postToast(
+                            message: failed == 1
+                                ? "1 Bild konnte nicht in die andere Mindmap übernommen werden."
+                                : "\(failed) Bilder konnten nicht in die andere Mindmap übernommen werden.",
+                            actionTitle: nil,
+                            action: nil
+                        )
+                    }
+                    return
+                }
+                let item = items[index]
+                client.fetchAssetData(mapId: sourceMapId, filename: item.attachment.filename) { [weak self] fetchResult in
+                    DispatchQueue.main.async {
+                        guard let self = self else { return }
+                        guard case .success(let data) = fetchResult, !data.isEmpty else {
+                            failed += 1
+                            step(index + 1)
+                            return
+                        }
+                        let finishUpload: (Result<AssetUploadResult, MindmapAPIError>) -> Void = { [weak self] uploadResult in
+                            DispatchQueue.main.async {
+                                guard let self = self else { return }
+                                switch uploadResult {
+                                case .success(let uploaded):
+                                    imageStore.remember(data, mapId: targetMapId, filename: uploaded.attachment.filename)
+                                    if isStillOpen() {
+                                        let next = MindmapOperations.replaceAttachment(
+                                            in: self.currentDocument,
+                                            nodeId: item.nodeId,
+                                            attachmentId: item.attachment.id,
+                                            with: uploaded.attachment
+                                        )
+                                        if next != self.currentDocument {
+                                            let extendsPaste = self.changeCount == expectedChange
+                                            self.applyDocumentEdit(
+                                                next,
+                                                select: nil,
+                                                extendingLastStep: extendsPaste,
+                                                actionName: "Einsetzen"
+                                            )
+                                            if extendsPaste { expectedChange = self.changeCount }
+                                        }
+                                    }
+                                case .failure:
+                                    failed += 1
+                                }
+                                step(index + 1)
+                            }
+                        }
+                        if item.attachment.type == .sketch, let svg = String(data: data, encoding: .utf8) {
+                            client.createSketchAsset(mapId: targetMapId, svg: svg, alt: item.attachment.alt ?? "Skizze", completion: finishUpload)
+                        } else {
+                            client.uploadImageAsset(
+                                mapId: targetMapId,
+                                data: data,
+                                filename: item.attachment.filename,
+                                mimeType: item.attachment.mimeType,
+                                width: item.attachment.width,
+                                height: item.attachment.height,
+                                alt: item.attachment.alt,
+                                completion: finishUpload
+                            )
+                        }
+                    }
+                }
+            }
+            step(0)
+        }
     }
 
     @discardableResult
@@ -1813,11 +1995,21 @@ final class AppState {
         to nodeId: String,
         svg: String,
         replacing existing: NodeAttachment?,
+        expectedMapId: String? = nil,
+        isStillOpen expectedCheck: (() -> Bool)? = nil,
         completion: @escaping (_ problem: String?) -> Void
     ) {
-        let mapId = currentDocument.id
+        let isStillOpen = expectedCheck ?? openMapCheck()
+        guard isStillOpen() else {
+            completion("Die Mindmap wurde inzwischen gewechselt.")
+            return
+        }
+        let mapId = expectedMapId ?? currentDocument.id
+        guard mapId == currentDocument.id else {
+            completion("Die Mindmap wurde inzwischen gewechselt.")
+            return
+        }
         let data = Data(svg.utf8)
-        let isStillOpen = openMapCheck()
         let source = images
         let attach: (NodeAttachment) -> Void = { [weak self] attachment in
             source.remember(data, mapId: mapId, filename: attachment.filename)
@@ -1903,7 +2095,7 @@ final class AppState {
     func searchPaperless(query: String, completion: @escaping (PaperlessSearchResponse) -> Void) {
         if isDemoMode {
             let res = demoStore.searchDemoPaperless(query: query)
-            paperlessBaseURLString = res.baseUrl
+            setPaperlessBaseURL(res.baseUrl)
             completion(res)
             return
         }
@@ -1911,7 +2103,7 @@ final class AppState {
             completion(PaperlessSearchResponse(
                 configured: false,
                 reachable: false,
-                baseUrl: paperlessBaseURLString,
+                baseUrl: paperlessBaseURLString ?? "",
                 results: [],
                 error: "Kein Server konfiguriert."
             ))
@@ -1922,13 +2114,13 @@ final class AppState {
                 guard let self = self else { return }
                 switch result {
                 case .success(let resp):
-                    self.paperlessBaseURLString = resp.baseUrl
+                    self.setPaperlessBaseURL(resp.baseUrl)
                     completion(resp)
                 case .failure(let err):
                     completion(PaperlessSearchResponse(
                         configured: false,
                         reachable: false,
-                        baseUrl: self.paperlessBaseURLString,
+                        baseUrl: self.paperlessBaseURLString ?? "",
                         results: [],
                         error: err.userText("Die Dokumente konnten nicht geladen werden.")
                     ))
@@ -1938,7 +2130,7 @@ final class AppState {
     }
 
     func paperlessDetailsURL(for documentId: Int) -> URL? {
-        var base = paperlessBaseURLString
+        guard var base = paperlessBaseURLString, !base.isEmpty else { return nil }
         while base.hasSuffix("/") { base.removeLast() }
         return URL(string: "\(base)/documents/\(documentId)/details")
     }

@@ -419,7 +419,8 @@ final class OutlineView: NSView {
 
     private func isPrintableStartTypingEvent(_ event: NSEvent, flags: NSEvent.ModifierFlags) -> Bool {
         guard !flags.contains(.command), !flags.contains(.control) else { return false }
-        guard let chars = event.characters, !chars.isEmpty else { return false }
+        let raw = (event.characters?.isEmpty == false) ? event.characters : event.charactersIgnoringModifiers
+        guard let chars = raw, !chars.isEmpty else { return false }
         for scalar in chars.unicodeScalars {
             if scalar.value < 0x20 || scalar.value == 0x7F { return false }
             if scalar.value >= 0xF700 && scalar.value <= 0xF8FF { return false }

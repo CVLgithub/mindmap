@@ -211,49 +211,30 @@ struct CanvasPainter {
 
     func drawCrossLinks(in area: CanvasRect) {
         guard !document.crossLinks.isEmpty else { return }
-        let rootRect = scene.index(of: document.rootId).map { rect($0) }
+        let rootRect = scene.index(of: document.rootId).map { CanvasRect(rect($0)) }
 
         for link in document.crossLinks {
             guard let from = scene.index(of: link.fromId), let to = scene.index(of: link.toId) else { continue }
-            let fromRect = rect(from)
-            let toRect = rect(to)
-
-            // Anchor on free top or bottom side midpoints (never left/right sides occupied by tree branches).
-            let rootMidY = rootRect?.midY ?? 0
-            let archDownward = (fromRect.midY > rootMidY + 32) && (toRect.midY > rootMidY + 32)
-
-            let p0 = CGPoint(x: fromRect.midX, y: archDownward ? fromRect.maxY : fromRect.minY)
-            let p3 = CGPoint(x: toRect.midX, y: archDownward ? toRect.maxY : toRect.minY)
-            let dist = hypot(p3.x - p0.x, p3.y - p0.y)
-            var lift = max(64, dist * 0.22)
-
-            // Extra clearance when spanning horizontally across the central root node.
-            if let rr = rootRect {
-                let minX = min(p0.x, p3.x)
-                let maxX = max(p0.x, p3.x)
-                if minX < rr.midX && maxX > rr.midX {
-                    let neededY = archDownward ? (rr.maxY + 42) : (rr.minY - 42)
-                    let baseMidY = (p0.y + p3.y) / 2
-                    let clearance = archDownward ? max(0, neededY - baseMidY) : max(0, baseMidY - neededY)
-                    lift = max(lift, clearance + 28)
-                }
-            }
-
-            let sign: CGFloat = archDownward ? 1.0 : -1.0
-            let p1 = CGPoint(x: p0.x, y: p0.y + sign * lift)
-            let p2 = CGPoint(x: p3.x, y: p3.y + sign * lift)
+            let trimmed = link.label.trimmingCharacters(in: .whitespacesAndNewlines)
+            let arch = CrossLinkArch.compute(
+                from: CanvasRect(rect(from)),
+                to: CanvasRect(rect(to)),
+                rootRect: rootRect,
+                label: trimmed
+            )
+            let curve = arch.curve
+            let p2 = CGPoint(curve.control2)
+            let p3 = CGPoint(curve.end)
 
             // Label pill at t = 0.5
-            let trimmed = link.label.trimmingCharacters(in: .whitespacesAndNewlines)
             let label = trimmed.isEmpty ? nil : caches.label(trimmed, style: .link, color: theme.linkLabelText)
             var pill = CGRect.null
             if let label = label {
-                let mid = CGPoint(x: (p0.x + 3 * p1.x + 3 * p2.x + p3.x) / 8, y: (p0.y + 3 * p1.y + 3 * p2.y + p3.y) / 8)
+                let mid = CGPoint(arch.midpoint)
                 let size = CGSize(width: label.size.width + 16, height: label.size.height + 6)
                 pill = CGRect(x: mid.x - size.width / 2, y: mid.y - size.height / 2, width: size.width, height: size.height)
             }
 
-            let curve = BezierCurve(start: CanvasPoint(p0), control1: CanvasPoint(p1), control2: CanvasPoint(p2), end: CanvasPoint(p3))
             // Room for the arrowhead and half of the line
             let nearby = area.expanded(by: 24 + 2 / Double(zoom))
             if !drawsEverything && !curve.bounds.touches(nearby) && !(label != nil && CanvasRect(pill).touches(nearby)) { continue }
@@ -444,9 +425,9 @@ struct CanvasPainter {
             let hasImage = !isExport && color.value.alpha >= 1
                 && caches.shadow(theme: theme, radius: radius).draw(around: rect, in: ctx, alpha: alpha * strength)
             if !hasImage {
-                // Shadow offset and blur use base pixel space
+                // Shadow offset uses base pixel space (+Y is up), so negative height casts downward
                 ctx.setShadow(
-                    offset: CGSize(width: 0, height: theme.shadowOffset * zoom),
+                    offset: CGSize(width: 0, height: -theme.shadowOffset * zoom),
                     blur: theme.shadowBlur * zoom,
                     color: strength < 1 ? theme.shadow.cg.copy(alpha: theme.shadow.cg.alpha * strength) : theme.shadow.cg
                 )
@@ -496,12 +477,21 @@ struct CanvasPainter {
         // Optional progress pill ("3/5") on right side of node
         let progress = item.progress
         if progress.total > 0 {
-            let label = caches.label(progress.label, style: .pill, color: progress.isAllDone ? theme.successText : theme.textSecondary)
+            let pillBg: ResolvedColor
+            let pillFg: ResolvedColor
+            if progress.isAllDone {
+                pillBg = depth == 0 ? theme.pillDoneRootBg : theme.successSoft
+                pillFg = depth == 0 ? theme.pillDoneRootText : theme.successText
+            } else {
+                pillBg = theme.pill
+                pillFg = theme.textSecondary
+            }
+            let label = caches.label(progress.label, style: .pill, color: pillFg)
             let width = label.size.width + 14
             let pill = CGRect(x: contentMaxX - width, y: geometry.headerMidY - 10, width: width, height: 20)
             ctx.saveGState()
             ctx.addPath(CGPath(roundedRect: pill, cornerWidth: 10, cornerHeight: 10, transform: nil))
-            ctx.setFillColor((progress.isAllDone ? theme.successSoft : theme.pill).cg)
+            ctx.setFillColor(pillBg.cg)
             ctx.fillPath()
             ctx.restoreGState()
             label.draw(centeredIn: pill)
@@ -591,23 +581,34 @@ struct CanvasPainter {
 
     private func drawOriginal(of attachment: NodeAttachment, in rect: CGRect) -> Bool {
         guard let image = imageProvider?(document.id, attachment) else { return false }
-        image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1.0, respectFlipped: true, hints: nil)
+        let fitted = CGRect(PixelSize.aspectFit(
+            imageWidth: Double(image.size.width),
+            imageHeight: Double(image.size.height),
+            in: CanvasRect(rect)
+        ))
+        image.draw(in: fitted, from: .zero, operation: .sourceOver, fraction: 1.0, respectFlipped: true, hints: nil)
         return true
     }
 
     private func drawSmallCopy(of attachment: NodeAttachment, nodeId: String, in rect: CGRect) -> Bool {
         let transform = ctx.userSpaceToDeviceSpaceTransform
+        let scale = hypot(transform.a, transform.b)
         let copy = caches.thumbnail(
             key: "\(document.id)/\(attachment.filename)",
-            pixelWidth: rect.width * hypot(transform.a, transform.b),
+            pixelSize: CGSize(width: rect.width * scale, height: rect.height * scale),
             image: { imageProvider?(document.id, attachment) }
         )
         if !copy.isFinal { caches.nodesWithoutImage.insert(nodeId) }
         guard let image = copy.image else { return false }
+        let fitted = CGRect(PixelSize.aspectFit(
+            imageWidth: Double(image.width),
+            imageHeight: Double(image.height),
+            in: CanvasRect(rect)
+        ))
         // Images are drawn from the bottom up, the canvas runs from the top down
-        ctx.translateBy(x: rect.minX, y: rect.maxY)
+        ctx.translateBy(x: fitted.minX, y: fitted.maxY)
         ctx.scaleBy(x: 1, y: -1)
-        ctx.draw(image, in: CGRect(origin: .zero, size: rect.size))
+        ctx.draw(image, in: CGRect(origin: .zero, size: fitted.size))
         return true
     }
 

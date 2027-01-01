@@ -790,7 +790,21 @@ private final class SidebarMapRowView: NSView, NSViewToolTipOwner {
         needsLayout = true
     }
 
+    private var didPressInside = false
+
+    override func mouseDown(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        if let button = deleteButton, !button.isHidden, button.frame.contains(pt) {
+            didPressInside = false
+            return
+        }
+        didPressInside = bounds.contains(pt)
+    }
+
     override func mouseUp(with event: NSEvent) {
+        let pressed = didPressInside
+        didPressInside = false
+        guard pressed else { return }
         let pt = convert(event.locationInWindow, from: nil)
         if let button = deleteButton, !button.isHidden, button.frame.contains(pt) { return }
         if bounds.contains(pt) { onSelect(summary) }
@@ -986,7 +1000,17 @@ private final class SidebarTrashRowView: NSView {
         applyColors()
     }
 
+    private var didPressInside = false
+
+    override func mouseDown(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        didPressInside = !restoreButton.frame.contains(pt) && !deleteButton.frame.contains(pt) && bounds.contains(pt)
+    }
+
     override func mouseUp(with event: NSEvent) {
+        let pressed = didPressInside
+        didPressInside = false
+        guard pressed else { return }
         let pt = convert(event.locationInWindow, from: nil)
         if restoreButton.frame.contains(pt) || deleteButton.frame.contains(pt) { return }
         if bounds.contains(pt) {

@@ -70,13 +70,22 @@ final class SaveStatusIndicatorView: NSView {
         super.hitTest(point) == nil ? nil : self
     }
 
+    private var didPressInside = false
+
     /// The capsule moves the window. Taking the click here makes sure that `mouseUp` arrives.
     override func mouseDown(with event: NSEvent) {
-        if !isClickable { super.mouseDown(with: event) }
+        if !isClickable {
+            didPressInside = false
+            super.mouseDown(with: event)
+        } else {
+            didPressInside = true
+        }
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard isClickable else { return }
+        let pressed = didPressInside
+        didPressInside = false
+        guard isClickable, pressed else { return }
         let pt = convert(event.locationInWindow, from: nil)
         if bounds.contains(pt) {
             onClick?()
@@ -538,6 +547,11 @@ final class ToastView: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        messageLabel.textColor = MindmapTheme.palette(for: effectiveAppearance).textOnGlass.nsColor
+    }
 
     override func layout() {
         super.layout()

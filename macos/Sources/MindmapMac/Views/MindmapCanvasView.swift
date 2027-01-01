@@ -103,6 +103,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
 
     private var trackingArea: NSTrackingArea?
     private var glassObserver: GlassObserver?
+    private var resignActiveObserver: NSObjectProtocol?
     /// Built lazily on demand for VoiceOver and cleared when the map changes (zero cost when off, S7-04).
     private var cachedAccessibilityRows: (all: [CanvasNodeAccessibilityElement], byId: [String: CanvasNodeAccessibilityElement])?
 
@@ -116,12 +117,37 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         glassObserver = GlassObserver { [weak self] in
             self?.redraw()
         }
+        resignActiveObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.clearSpacePanState()
+        }
+    }
+
+    deinit {
+        if let resignActiveObserver = resignActiveObserver {
+            NotificationCenter.default.removeObserver(resignActiveObserver)
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
+
+    override func resignFirstResponder() -> Bool {
+        clearSpacePanState()
+        return super.resignFirstResponder()
+    }
+
+    private func clearSpacePanState() {
+        guard isSpaceHeld else { return }
+        isSpaceHeld = false
+        spaceDidPan = false
+        NSCursor.arrow.set()
+    }
 
     // MARK: - Public Updates
 
@@ -145,6 +171,13 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             finishInlineEditing(commit: false)
             linkingFromNodeId = nil
             hasInitializedOrigin = false
+        } else {
+            if let editId = editingNodeId, document.nodes[editId] == nil {
+                finishInlineEditing(commit: false)
+            }
+            if let fromId = linkingFromNodeId, document.nodes[fromId] == nil {
+                cancelCrossLinkMode()
+            }
         }
 
         if contentChanged, isDraggingNode, let draggedId = draggingNodeId {
@@ -198,6 +231,16 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        if let nodeId = editingNodeId, let container = editorContainer, let tv = editorTextView {
+            let depth = nodeDepth(nodeId)
+            let palette = MindmapTheme.palette(for: effectiveAppearance)
+            container.layer?.backgroundColor = (depth == 0 ? palette.nodeRootBg : palette.surface).cgColor
+            container.layer?.borderColor = palette.nodeSelectedRing.cgColor
+            tv.textColor = (depth == 0 ? palette.nodeRootText : palette.nodeText).nsColor
+            tv.insertionPointColor = palette.nodeSelectedRing.nsColor
+            tv.placeholderColor = (depth == 0 ? palette.nodeRootText.withAlpha(0.5) : palette.textTertiary).nsColor
+            tv.needsDisplay = true
+        }
         redraw()
     }
 
@@ -222,6 +265,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         let clamped = max(floorZoom, min(DesignMetrics.maxZoom, newZoom))
         guard abs(clamped - zoomScale) > 0.001 else { return }
         cancelCameraAnimation()
+        savedSmartMagnifyCamera = nil
         let anchor = anchorViewPoint ?? CGPoint(x: bounds.midX, y: bounds.midY)
         let worldAtAnchor = viewToCanvas(anchor)
         zoomScale = clamped
@@ -254,8 +298,9 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     func fitToBounds(insets: NSEdgeInsets) {
         guard bounds.width > 40, bounds.height > 40 else { return }
         cancelCameraAnimation()
+        let contentBounds = document.crossLinks.isEmpty ? scene.bounds : LayoutEngine.boundingBoxIncludingCrossLinks(of: document)
         let cam = CameraMath.fitCamera(
-            bounds: scene.bounds,
+            bounds: contentBounds,
             viewport: CanvasSize(width: Double(bounds.width), height: Double(bounds.height)),
             insets: CameraMath.Insets(top: Double(insets.top), left: Double(insets.left), bottom: Double(insets.bottom), right: Double(insets.right))
         )
@@ -272,9 +317,10 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     func applyInitialView(insets: NSEdgeInsets) {
         guard bounds.width > 40, bounds.height > 40 else { return }
         cancelCameraAnimation()
+        let contentBounds = document.crossLinks.isEmpty ? scene.bounds : LayoutEngine.boundingBoxIncludingCrossLinks(of: document)
         let cam = CameraMath.initialCamera(
             for: document,
-            docBounds: scene.bounds,
+            docBounds: contentBounds,
             viewport: CanvasSize(width: Double(bounds.width), height: Double(bounds.height)),
             insets: CameraMath.Insets(top: Double(insets.top), left: Double(insets.left), bottom: Double(insets.bottom), right: Double(insets.right))
         )
@@ -378,6 +424,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         canvasOrigin.y += delta.y
         clampCanvasOrigin()
         guard canvasOrigin != before else { return false }
+        savedSmartMagnifyCamera = nil
         repositionInlineEditorIfNeeded()
         redraw()
         return true
@@ -1167,6 +1214,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         let custom = NSPasteboard.PasteboardType("de.cvl.mindmap.subtree")
         // Asks only for the types: reading a large image just to open the menu takes noticeable time
         return pb.availableType(from: [custom, .png, .tiff]) != nil
+            || !ImageImport.imageFileURLs(from: pb).isEmpty
             || (pb.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
     }
 
@@ -1370,7 +1418,8 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
 
     private func isPrintableStartTypingEvent(_ event: NSEvent, flags: NSEvent.ModifierFlags) -> Bool {
         guard !flags.contains(.command), !flags.contains(.control) else { return false }
-        guard let chars = event.characters, !chars.isEmpty else { return false }
+        let raw = (event.characters?.isEmpty == false) ? event.characters : event.charactersIgnoringModifiers
+        guard let chars = raw, !chars.isEmpty else { return false }
         for scalar in chars.unicodeScalars {
             // Exclude control chars, DEL, and macOS function key private-use range U+F700...U+F8FF
             if scalar.value < 0x20 || scalar.value == 0x7F { return false }
@@ -1613,7 +1662,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             expanded = LayoutEngine.computeLayout(expanded)
         }
 
-        let box = LayoutEngine.boundingBox(of: expanded)
+        let box = LayoutEngine.boundingBoxIncludingCrossLinks(of: expanded)
         let pad: CGFloat = 64
         let width = max(640, ceil(CGFloat(box.width)) + pad * 2)
         let height = max(420, ceil(CGFloat(box.height)) + pad * 2)

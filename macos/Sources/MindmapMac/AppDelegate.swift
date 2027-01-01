@@ -44,6 +44,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             exit(EfficiencyMaps.write(to: URL(fileURLWithPath: mapsPath, isDirectory: true)) ? 0 : 1)
         }
 
+        let isHeadless = probe != nil
+            || argumentValue(after: "--render-demo-screenshots") != nil
+            || argumentValue(after: "--self-check") != nil
+            || CommandLine.arguments.contains("--smoke-test")
+        if !isHeadless, let bundleId = Bundle.main.bundleIdentifier {
+            let myPid = ProcessInfo.processInfo.processIdentifier
+            if let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleId)
+                .first(where: { $0.processIdentifier != myPid }) {
+                running.activate(options: [.activateIgnoringOtherApps])
+                NSApp.terminate(nil)
+                return
+            }
+        }
+
         applyAppearance()
         NotificationCenter.default.addObserver(
             self,
@@ -54,6 +68,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         let controller = MainWindowController(state: state)
         mainWindowController = controller
+
+        // Release package startup smoke test: `MindmapMac --smoke-test` (F6-13)
+        if CommandLine.arguments.contains("--smoke-test") {
+            controller.runSmokeTest { success in
+                exit(success ? 0 : 1)
+            }
+            return
+        }
+
+        // Dedicated CI self-check suite: `MindmapMac --self-check /path/to/dir` (F6-13)
+        if let dirPath = argumentValue(after: "--self-check") {
+            let outputURL = URL(fileURLWithPath: dirPath, isDirectory: true)
+            controller.runSelfChecks(savingTo: outputURL) { success in
+                exit(success ? 0 : 1)
+            }
+            return
+        }
 
         // Headless CI screenshot mode: `MindmapMac --render-demo-screenshots /path/to/dir`
         if let dirPath = argumentValue(after: "--render-demo-screenshots") {
@@ -71,6 +102,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         return argumentValue(after: "--render-demo-screenshots") == nil
+            && argumentValue(after: "--self-check") == nil
+            && !CommandLine.arguments.contains("--smoke-test")
             && argumentValue(after: "--run-benchmarks") == nil
             && argumentValue(after: "--benchmark-probe") == nil
     }
@@ -343,10 +376,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return mainWindowController?.canRedoActiveContext ?? false
         }
 
-        if sheetOpen && Self.mutatingMapActions.contains(action) { return false }
-        if sheetOpen && (action == #selector(AppDelegate.menuShowHistory) || action == #selector(AppDelegate.menuGlobalSearch) || action == #selector(AppDelegate.menuFindInMap)) {
-            return false
-        }
+        if sheetOpen { return false }
         if Self.requiresMapActions.contains(action) && !state.isMapOpen { return false }
         if Self.canvasActions.contains(action) && mainWindowController?.isCanvasShown != true { return false }
 

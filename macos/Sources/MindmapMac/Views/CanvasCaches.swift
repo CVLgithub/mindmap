@@ -89,12 +89,12 @@ final class CanvasCaches {
     /// A small copy of an attached image. Scaling a photo of many megapixels in every frame is slow.
     /// `image` is only asked for a size that is not there yet. While it has nothing, the other size has to do
     /// and `isFinal` is false.
-    func thumbnail(key: String, pixelWidth: CGFloat, image: () -> NSImage?) -> (image: CGImage?, isFinal: Bool) {
+    func thumbnail(key: String, pixelSize: CGSize, image: () -> NSImage?) -> (image: CGImage?, isFinal: Bool) {
         let entry = thumbnails.object(forKey: key as NSString) ?? Thumbnail()
-        let isLarge = pixelWidth > Self.smallThumbnail.width
+        let isLarge = pixelSize.width > Self.smallThumbnail.width || pixelSize.height > Self.smallThumbnail.height
         if let known = isLarge ? entry.large : entry.small { return (known, true) }
         guard let source = image() else { return (entry.small ?? entry.large, false) }
-        let made = Thumbnail.render(source, size: isLarge ? Self.largeThumbnail : Self.smallThumbnail)
+        let made = Thumbnail.render(source, maxSize: isLarge ? Self.largeThumbnail : Self.smallThumbnail)
         if isLarge { entry.large = made } else { entry.small = made }
         thumbnails.setObject(entry, forKey: key as NSString, cost: entry.cost)
         return (made, true)
@@ -106,16 +106,23 @@ private final class Thumbnail {
     var large: CGImage?
     var cost: Int { [small, large].compactMap { $0 }.reduce(0) { $0 + $1.bytesPerRow * $1.height } }
 
-    static func render(_ image: NSImage, size: CGSize) -> CGImage? {
+    static func render(_ image: NSImage, maxSize: CGSize) -> CGImage? {
+        let fitted = PixelSize.aspectFit(
+            imageWidth: Double(image.size.width),
+            imageHeight: Double(image.size.height),
+            in: CanvasRect(left: 0, top: 0, right: Double(maxSize.width), bottom: Double(maxSize.height))
+        )
+        let width = max(1, Int(fitted.width.rounded()))
+        let height = max(1, Int(fitted.height.rounded()))
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
               let ctx = CGContext(
-                data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                 bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
               ) else { return nil }
         ctx.interpolationQuality = .high
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
-        image.draw(in: NSRect(origin: .zero, size: size), from: .zero, operation: .sourceOver, fraction: 1.0)
+        image.draw(in: NSRect(x: 0, y: 0, width: width, height: height), from: .zero, operation: .sourceOver, fraction: 1.0)
         NSGraphicsContext.restoreGraphicsState()
         return ctx.makeImage()
     }
@@ -277,11 +284,12 @@ final class ShadowImage {
                 bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
               ) else { return }
 
-        // The box itself lies outside of the image, only its shadow falls into it. Images are drawn from the
-        // bottom up and the canvas runs from the top down, hence the negative offset.
+        // The box itself lies outside of the image, only its shadow falls into it.
+        // Because `slices` reverses the rows and `ctx.draw` flips each slice on the flipped canvas,
+        // a positive offset here places the shadow below the box on screen.
         let distance = side * 2 * density
         ctx.setShadow(
-            offset: CGSize(width: distance, height: -theme.shadowOffset * density),
+            offset: CGSize(width: distance, height: theme.shadowOffset * density),
             blur: theme.shadowBlur * density,
             color: theme.shadow.cg
         )

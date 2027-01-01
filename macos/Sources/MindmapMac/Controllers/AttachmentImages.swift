@@ -119,6 +119,12 @@ final class AttachmentImages {
         return picture(.large, mapId: mapId, attachment: attachment)?.image ?? small.image
     }
 
+    func isUnreadable(mapId: String, attachment: NodeAttachment) -> Bool {
+        let name = Self.key(mapId: mapId, filename: attachment.filename)
+        return unreadable.contains("\(Size.map.rawValue) \(name)")
+            || unreadable.contains("\(Size.large.rawValue) \(name)")
+    }
+
     func releaseLarge() {
         keepsLarge = false
         largePictures.removeAllObjects()
@@ -143,10 +149,8 @@ final class AttachmentImages {
                 guard isUnreadable else { return }
                 if self.recoveries == recoveriesBefore {
                     self.unreadable.insert(key)
-                } else {
-                    // Asked for while something else answered: whoever shows it may ask once more.
-                    self.planChange()
                 }
+                self.planChange()
                 return
             }
             // The lightbox was closed in the meantime

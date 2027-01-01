@@ -43,6 +43,7 @@ final class CanvasTheme {
     let borderSubtle, borderMedium, borderControl: ResolvedColor
     let text, textSecondary, accentText, accentSoft: ResolvedColor
     let success, successCheckmark, successSoft, successText, danger, dangerSoft: ResolvedColor
+    let pillDoneRootBg, pillDoneRootText: ResolvedColor
     /// Box behind a formula on its own line, in normal nodes and in the root.
     let formulaBox, formulaBoxRoot: ResolvedColor
     let rootChip: ResolvedColor
@@ -85,6 +86,8 @@ final class CanvasTheme {
         successText = ResolvedColor(p.successText)
         danger = ResolvedColor(p.danger)
         dangerSoft = ResolvedColor(p.dangerSoft)
+        pillDoneRootBg = ResolvedColor(p.pillDoneRootBg)
+        pillDoneRootText = ResolvedColor(p.pillDoneRootText)
         formulaBox = ResolvedColor(p.surfaceSubtle.withAlpha(0.7))
         formulaBoxRoot = ResolvedColor(.white(0.10))
         rootChip = ResolvedColor(.white(0.14))

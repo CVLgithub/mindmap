@@ -919,7 +919,17 @@ private final class InspectorItemRow: NSView {
         titleLabel.frame = NSRect(x: 8, y: floor((h - 15) / 2), width: max(20, w - 40), height: 15)
     }
 
+    private var didPressInside = false
+
+    override func mouseDown(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        didPressInside = !removeButton.frame.contains(pt) && bounds.contains(pt)
+    }
+
     override func mouseUp(with event: NSEvent) {
+        let pressed = didPressInside
+        didPressInside = false
+        guard pressed else { return }
         let pt = convert(event.locationInWindow, from: nil)
         if !removeButton.frame.contains(pt) && bounds.contains(pt) {
             onClick?()
@@ -1016,8 +1026,18 @@ private final class InspectorCrossLinkRow: NSView {
         editBox.frame = NSRect(x: 4, y: floor((h - 26) / 2), width: max(40, w - 34), height: 26)
     }
 
+    private var didPressInside = false
+
+    override func mouseDown(with event: NSEvent) {
+        guard !isEditingLabel else { didPressInside = false; return }
+        let pt = convert(event.locationInWindow, from: nil)
+        didPressInside = !removeButton.frame.contains(pt) && !editButton.frame.contains(pt) && bounds.contains(pt)
+    }
+
     override func mouseUp(with event: NSEvent) {
-        guard !isEditingLabel else { return }
+        let pressed = didPressInside
+        didPressInside = false
+        guard !isEditingLabel, pressed else { return }
         let pt = convert(event.locationInWindow, from: nil)
         if !removeButton.frame.contains(pt) && !editButton.frame.contains(pt) && bounds.contains(pt) {
             onJump()

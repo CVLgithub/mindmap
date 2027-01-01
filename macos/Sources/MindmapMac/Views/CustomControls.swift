@@ -618,8 +618,16 @@ final class CustomToggleSwitch: NSView {
         )
     }
 
+    private var didPressInside = false
+
+    override func mouseDown(with event: NSEvent) {
+        didPressInside = isEnabled
+    }
+
     override func mouseUp(with event: NSEvent) {
-        guard isEnabled else { return }
+        let pressed = didPressInside
+        didPressInside = false
+        guard isEnabled, pressed else { return }
         let pt = convert(event.locationInWindow, from: nil)
         guard bounds.contains(pt) else { return }
         toggle()
@@ -901,8 +909,16 @@ final class ColorSwatchView: NSView {
         }
     }
 
+    private var didPressInside = false
+
+    override func mouseDown(with event: NSEvent) {
+        didPressInside = isEnabled
+    }
+
     override func mouseUp(with event: NSEvent) {
-        guard isEnabled else { return }
+        let pressed = didPressInside
+        didPressInside = false
+        guard isEnabled, pressed else { return }
         let pt = convert(event.locationInWindow, from: nil)
         if bounds.contains(pt) {
             onSelect?(colorId)
