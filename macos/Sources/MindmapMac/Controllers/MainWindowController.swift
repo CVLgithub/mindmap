@@ -45,6 +45,10 @@ final class MainWindowController: NSWindowController,
     private var inMapSearchDebounce: DispatchWorkItem?
     /// The matches still belong to an earlier text.
     private var isInMapSearchOutdated = false
+    /// Whether the current match has already been revealed on screen (F6-14).
+    private var hasShownCurrentSearchMatch = false
+    private var inMapSearchMapId: String?
+    private var inMapSearchChangeCount: Int = -1
     /// Imports and exports on `fileQueue`.
     private let fileJobs = DispatchGroup()
     private static let fileQueue = DispatchQueue(label: "de.cvl.mindmap-mac.files", qos: .userInitiated)
@@ -756,6 +760,10 @@ final class MainWindowController: NSWindowController,
         }
 
         if window?.title != doc.title { window?.title = doc.title }
+        if !inMapSearchBar.isHidden,
+           inMapSearchMapId != doc.id || inMapSearchChangeCount != state.changeCount {
+            updateInMapSearchResults(jump: false, preserveCurrentMatch: inMapSearchMapId == doc.id)
+        }
         updateTopbarIfNeeded()
     }
 
@@ -1366,6 +1374,7 @@ final class MainWindowController: NSWindowController,
     private func jumpToMatchSoon(after delay: TimeInterval) {
         planInMapSearch(after: delay) { [weak self] in
             guard let self = self, !self.inMapSearchMatches.isEmpty else { return }
+            self.hasShownCurrentSearchMatch = true
             self.jumpToNode(self.inMapSearchMatches[self.inMapSearchIndex])
         }
     }
@@ -1377,14 +1386,25 @@ final class MainWindowController: NSWindowController,
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
-    private func updateInMapSearchResults(jump: Bool) {
+    private func updateInMapSearchResults(jump: Bool, preserveCurrentMatch: Bool = false) {
         isInMapSearchOutdated = false
+        let previousMatchId = (preserveCurrentMatch && inMapSearchIndex < inMapSearchMatches.count)
+            ? inMapSearchMatches[inMapSearchIndex]
+            : nil
         let q = inMapSearchBar.searchBox.stringValue
         let trimmed = q.trimmingCharacters(in: .whitespacesAndNewlines)
+        inMapSearchMapId = state.currentDocument.id
+        inMapSearchChangeCount = state.changeCount
         inMapSearchMatches = MindmapOperations.searchNodes(in: state.currentDocument, query: trimmed)
-        inMapSearchIndex = 0
-        inMapSearchBar.updateCount(currentIndex: 0, total: inMapSearchMatches.count, hasQuery: !trimmed.isEmpty)
+        if let prevId = previousMatchId, let keptIdx = inMapSearchMatches.firstIndex(of: prevId) {
+            inMapSearchIndex = keptIdx
+        } else {
+            inMapSearchIndex = 0
+            hasShownCurrentSearchMatch = false
+        }
+        inMapSearchBar.updateCount(currentIndex: inMapSearchIndex, total: inMapSearchMatches.count, hasQuery: !trimmed.isEmpty)
         if jump, let first = inMapSearchMatches.first {
+            hasShownCurrentSearchMatch = true
             jumpToNode(first)
         }
     }
@@ -1392,8 +1412,16 @@ final class MainWindowController: NSWindowController,
     @objc func findNextInMap() {
         inMapSearchDebounce?.cancel()
         if inMapSearchBar.isHidden { openInMapSearch(); return }
-        if isInMapSearchOutdated { updateInMapSearchResults(jump: false) }
+        if isInMapSearchOutdated || inMapSearchMapId != state.currentDocument.id || inMapSearchChangeCount != state.changeCount {
+            updateInMapSearchResults(jump: false)
+        }
         guard !inMapSearchMatches.isEmpty else { return }
+        if !hasShownCurrentSearchMatch {
+            hasShownCurrentSearchMatch = true
+            inMapSearchBar.updateCount(currentIndex: inMapSearchIndex, total: inMapSearchMatches.count, hasQuery: true)
+            jumpToNode(inMapSearchMatches[inMapSearchIndex])
+            return
+        }
         inMapSearchIndex = (inMapSearchIndex + 1) % inMapSearchMatches.count
         inMapSearchBar.updateCount(currentIndex: inMapSearchIndex, total: inMapSearchMatches.count, hasQuery: true)
         jumpToNode(inMapSearchMatches[inMapSearchIndex])
@@ -1402,8 +1430,16 @@ final class MainWindowController: NSWindowController,
     @objc func findPreviousInMap() {
         inMapSearchDebounce?.cancel()
         if inMapSearchBar.isHidden { openInMapSearch(); return }
-        if isInMapSearchOutdated { updateInMapSearchResults(jump: false) }
+        if isInMapSearchOutdated || inMapSearchMapId != state.currentDocument.id || inMapSearchChangeCount != state.changeCount {
+            updateInMapSearchResults(jump: false)
+        }
         guard !inMapSearchMatches.isEmpty else { return }
+        if !hasShownCurrentSearchMatch {
+            hasShownCurrentSearchMatch = true
+            inMapSearchBar.updateCount(currentIndex: inMapSearchIndex, total: inMapSearchMatches.count, hasQuery: true)
+            jumpToNode(inMapSearchMatches[inMapSearchIndex])
+            return
+        }
         inMapSearchIndex = (inMapSearchIndex - 1 + inMapSearchMatches.count) % inMapSearchMatches.count
         inMapSearchBar.updateCount(currentIndex: inMapSearchIndex, total: inMapSearchMatches.count, hasQuery: true)
         jumpToNode(inMapSearchMatches[inMapSearchIndex])
@@ -1835,7 +1871,11 @@ final class MainWindowController: NSWindowController,
         }
     }
 
-    func exportMarkdown(_ doc: MindmapDocument, to url: URL, isLastKnownCopy: Bool = false) {
+    func exportMarkdown(_ doc: MindmapDocument, to url: URL) {
+        exportMarkdown(doc, to: url, isLastKnownCopy: false)
+    }
+
+    func exportMarkdown(_ doc: MindmapDocument, to url: URL, isLastKnownCopy: Bool) {
         let done = isLastKnownCopy ? "Markdown exportiert (letzter bekannter Stand)" : "Markdown exportiert"
         export(done, to: url) {
             try MindmapOperations.generateMarkdown(doc).write(to: $0, atomically: true, encoding: .utf8)
@@ -1855,7 +1895,11 @@ final class MainWindowController: NSWindowController,
         }
     }
 
-    func exportFreeplane(_ doc: MindmapDocument, to url: URL, isLastKnownCopy: Bool = false) {
+    func exportFreeplane(_ doc: MindmapDocument, to url: URL) {
+        exportFreeplane(doc, to: url, isLastKnownCopy: false)
+    }
+
+    func exportFreeplane(_ doc: MindmapDocument, to url: URL, isLastKnownCopy: Bool) {
         let done = isLastKnownCopy ? "Freeplane-Datei exportiert (letzter bekannter Stand)" : "Freeplane-Datei exportiert"
         export(done, to: url) {
             try ImportExport.exportToFreeplaneXml(doc).write(to: $0, atomically: true, encoding: .utf8)

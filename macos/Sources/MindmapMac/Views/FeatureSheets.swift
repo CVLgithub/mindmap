@@ -16,6 +16,8 @@ final class SearchResultsListView: NSView {
     private var entries: [Entry] = []
     private var retryButton: CustomButton?
     private(set) var activeIndex: Int = 0
+    /// True once the user moved the highlight with arrow keys since the current list was set (F6-03 / F8-01).
+    private(set) var hasManualSelection = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -39,6 +41,7 @@ final class SearchResultsListView: NSView {
         clear()
         entries = newEntries
         activeIndex = 0
+        hasManualSelection = false
         for (idx, item) in entries.enumerated() {
             let row = SheetListRow(title: item.title, subtitle: item.subtitle, isSelected: idx == 0) {
                 item.onActivate()
@@ -68,11 +71,13 @@ final class SearchResultsListView: NSView {
         retryButton?.removeFromSuperview()
         retryButton = nil
         activeIndex = 0
+        hasManualSelection = false
         layoutRows()
     }
 
     func moveSelection(delta: Int) {
         guard !rowViews.isEmpty else { return }
+        hasManualSelection = true
         let next = max(0, min(rowViews.count - 1, activeIndex + delta))
         guard next != activeIndex else { return }
         rowViews[activeIndex].setSelected(false)
@@ -115,6 +120,8 @@ final class PaperlessSearchSheetController: NSWindowController {
     private let closeBtn: CustomButton
     private var searchWorkItem: DispatchWorkItem?
     private var searchGeneration = 0
+    private var loadedQuery: String?
+    private var pendingEnterQuery: String?
 
     init(state: AppState, onSelect: @escaping (PaperlessLink?) -> Void) {
         self.state = state
@@ -147,14 +154,29 @@ final class PaperlessSearchSheetController: NSWindowController {
         title.translatesAutoresizingMaskIntoConstraints = false
 
         searchBox.translatesAutoresizingMaskIntoConstraints = false
-        searchBox.onChange = { [weak self] query in self?.scheduleSearch(query: query) }
-        searchBox.onMoveUp = { [weak self] in self?.resultsList.moveSelection(delta: -1) }
-        searchBox.onMoveDown = { [weak self] in self?.resultsList.moveSelection(delta: 1) }
+        searchBox.onChange = { [weak self] query in
+            self?.pendingEnterQuery = nil
+            self?.scheduleSearch(query: query)
+        }
+        searchBox.onMoveUp = { [weak self] in
+            self?.pendingEnterQuery = nil
+            self?.resultsList.moveSelection(delta: -1)
+        }
+        searchBox.onMoveDown = { [weak self] in
+            self?.pendingEnterQuery = nil
+            self?.resultsList.moveSelection(delta: 1)
+        }
         searchBox.onReturn = { [weak self] in
             guard let self = self else { return }
-            if !self.resultsList.activateSelected() {
-                self.runSearch(query: self.searchBox.stringValue)
+            let trimmed = self.searchBox.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if self.resultsList.hasManualSelection || self.loadedQuery == trimmed {
+                if !self.resultsList.activateSelected() {
+                    self.runSearch(query: self.searchBox.stringValue)
+                }
+                return
             }
+            self.pendingEnterQuery = trimmed
+            self.runSearch(query: self.searchBox.stringValue)
         }
 
         statusLabel.font = NSFont.systemFont(ofSize: 12)
@@ -209,17 +231,20 @@ final class PaperlessSearchSheetController: NSWindowController {
 
     private func runSearch(query: String) {
         searchWorkItem?.cancel()
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         statusLabel.stringValue = "Suche läuft…"
         searchGeneration += 1
         let generation = searchGeneration
         state.searchPaperless(query: query) { [weak self] response in
             guard let self = self, self.searchGeneration == generation else { return }
-            self.renderResults(response)
+            self.renderResults(response, query: trimmed)
         }
     }
 
-    private func renderResults(_ response: PaperlessSearchResponse) {
+    private func renderResults(_ response: PaperlessSearchResponse, query: String) {
+        loadedQuery = query
         if !response.reachable {
+            pendingEnterQuery = nil
             statusLabel.stringValue = response.error ?? "Paperless ist gerade nicht erreichbar – alle anderen Funktionen laufen normal weiter."
             resultsList.showErrorRetry { [weak self] in
                 self?.runSearch(query: self?.searchBox.stringValue ?? "")
@@ -228,6 +253,7 @@ final class PaperlessSearchSheetController: NSWindowController {
         }
 
         if response.results.isEmpty {
+            pendingEnterQuery = nil
             statusLabel.stringValue = "Keine passenden Dokumente gefunden."
             resultsList.clear()
             return
@@ -255,6 +281,10 @@ final class PaperlessSearchSheetController: NSWindowController {
             }
         }
         resultsList.setEntries(entries)
+        if pendingEnterQuery == query {
+            pendingEnterQuery = nil
+            _ = resultsList.activateSelected()
+        }
     }
 
     private func finish(_ link: PaperlessLink?) {
@@ -280,6 +310,8 @@ final class GlobalSearchSheetController: NSWindowController {
     private let closeBtn: CustomButton
     private var searchWorkItem: DispatchWorkItem?
     private var searchGeneration = 0
+    private var loadedQuery: String?
+    private var pendingEnterQuery: String?
 
     init(state: AppState, onSelectResult: @escaping (SearchResultItem?) -> Void) {
         self.state = state
@@ -312,14 +344,29 @@ final class GlobalSearchSheetController: NSWindowController {
         title.translatesAutoresizingMaskIntoConstraints = false
 
         searchBox.translatesAutoresizingMaskIntoConstraints = false
-        searchBox.onChange = { [weak self] q in self?.scheduleSearch(q) }
-        searchBox.onMoveUp = { [weak self] in self?.resultsList.moveSelection(delta: -1) }
-        searchBox.onMoveDown = { [weak self] in self?.resultsList.moveSelection(delta: 1) }
+        searchBox.onChange = { [weak self] q in
+            self?.pendingEnterQuery = nil
+            self?.scheduleSearch(q)
+        }
+        searchBox.onMoveUp = { [weak self] in
+            self?.pendingEnterQuery = nil
+            self?.resultsList.moveSelection(delta: -1)
+        }
+        searchBox.onMoveDown = { [weak self] in
+            self?.pendingEnterQuery = nil
+            self?.resultsList.moveSelection(delta: 1)
+        }
         searchBox.onReturn = { [weak self] in
             guard let self = self else { return }
-            if !self.resultsList.activateSelected() {
-                self.runSearch(self.searchBox.stringValue)
+            let trimmed = self.searchBox.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if self.resultsList.hasManualSelection || self.loadedQuery == trimmed {
+                if !self.resultsList.activateSelected() {
+                    self.runSearch(self.searchBox.stringValue)
+                }
+                return
             }
+            self.pendingEnterQuery = trimmed
+            self.runSearch(self.searchBox.stringValue)
         }
 
         statusLabel.font = NSFont.systemFont(ofSize: 12)
@@ -373,6 +420,7 @@ final class GlobalSearchSheetController: NSWindowController {
 
     /// Empty query shows recently changed maps for instant ⌘K switching (S6-05 point 2).
     private func showRecentMaps() {
+        loadedQuery = ""
         let recent = Array(state.mapSummaries.prefix(12))
         if recent.isEmpty {
             statusLabel.stringValue = "Suchbegriff eingeben (Titel, Knoten, Notiz, Paperless)"
@@ -397,6 +445,10 @@ final class GlobalSearchSheetController: NSWindowController {
             }
         }
         resultsList.setEntries(entries)
+        if pendingEnterQuery == "" {
+            pendingEnterQuery = nil
+            _ = resultsList.activateSelected()
+        }
     }
 
     private func runSearch(_ query: String) {
@@ -415,6 +467,8 @@ final class GlobalSearchSheetController: NSWindowController {
             case .success(let hits):
                 self.render(results: hits, query: trimmed)
             case .failure(let error):
+                self.loadedQuery = trimmed
+                self.pendingEnterQuery = nil
                 self.statusLabel.stringValue = error.userText("Die Suche hat nicht geklappt.")
                 self.resultsList.showErrorRetry { [weak self] in
                     self?.runSearch(self?.searchBox.stringValue ?? "")
@@ -424,7 +478,9 @@ final class GlobalSearchSheetController: NSWindowController {
     }
 
     private func render(results: [SearchResultItem], query: String) {
+        loadedQuery = query
         if results.isEmpty {
+            pendingEnterQuery = nil
             statusLabel.stringValue = "Keine Treffer für „\(query)“."
             resultsList.clear()
             return
@@ -459,6 +515,10 @@ final class GlobalSearchSheetController: NSWindowController {
             ) { [weak self] in self?.finish(item) }
         }
         resultsList.setEntries(entries)
+        if pendingEnterQuery == query {
+            pendingEnterQuery = nil
+            _ = resultsList.activateSelected()
+        }
     }
 
     private func finish(_ item: SearchResultItem?) {

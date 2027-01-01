@@ -1239,16 +1239,28 @@ export function App(): React.ReactElement {
       ? searchMatches[searchMatchIndex % searchMatches.length] ?? null
       : null;
 
+  const searchRevealedRef = useRef(false);
+  const searchJumpTimerRef = useRef<number | null>(null);
+
   useEffect(() => {
     setSearchMatchIndex(0);
-  }, [searchQuery]);
+    searchRevealedRef.current = false;
+  }, [searchQuery, searchOpen]);
 
   useEffect(() => {
     if (!activeSearchMatchId || !searchOpen) return;
     // Wait for a pause in typing, otherwise every letter would open other branches
     const pause = Math.max(0, searchTypedAtRef.current + 250 - performance.now());
-    const timer = window.setTimeout(() => revealNode(activeSearchMatchId), pause);
-    return () => window.clearTimeout(timer);
+    const timer = window.setTimeout(() => {
+      searchJumpTimerRef.current = null;
+      searchRevealedRef.current = true;
+      revealNode(activeSearchMatchId);
+    }, pause);
+    searchJumpTimerRef.current = timer;
+    return () => {
+      window.clearTimeout(timer);
+      searchJumpTimerRef.current = null;
+    };
   }, [activeSearchMatchId, revealNode, searchOpen]);
 
   // ---------- Etappe 3: Image Upload, Clipboard Paste & Sketch Handlers ----------
@@ -2151,18 +2163,30 @@ export function App(): React.ReactElement {
                   searchTypedAtRef.current = performance.now();
                   setSearchQuery(q);
                 }}
-                onPrev={() =>
+                onPrev={() => {
+                  if (!searchRevealedRef.current && activeSearchMatchId) {
+                    if (searchJumpTimerRef.current !== null) window.clearTimeout(searchJumpTimerRef.current);
+                    searchRevealedRef.current = true;
+                    revealNode(activeSearchMatchId);
+                    return;
+                  }
                   setSearchMatchIndex((i) =>
                     searchMatches.length > 0
                       ? (i - 1 + searchMatches.length) % searchMatches.length
                       : 0,
-                  )
-                }
-                onNext={() =>
+                  );
+                }}
+                onNext={() => {
+                  if (!searchRevealedRef.current && activeSearchMatchId) {
+                    if (searchJumpTimerRef.current !== null) window.clearTimeout(searchJumpTimerRef.current);
+                    searchRevealedRef.current = true;
+                    revealNode(activeSearchMatchId);
+                    return;
+                  }
                   setSearchMatchIndex((i) =>
                     searchMatches.length > 0 ? (i + 1) % searchMatches.length : 0,
-                  )
-                }
+                  );
+                }}
                 onClose={() => {
                   setSearchOpen(false);
                   setSearchQuery('');
