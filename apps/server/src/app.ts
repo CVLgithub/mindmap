@@ -387,7 +387,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   app.get<{ Params: { id: string; filename: string } }>(
     '/api/maps/:id/assets/:filename',
     async (request, reply) => {
-      const { buffer, mimeType } = await storage.readAsset(
+      const { stream, size, mimeType } = await storage.openAsset(
         request.params.id,
         request.params.filename,
       );
@@ -395,9 +395,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
         mimeType === 'image/svg+xml' ? 'no-cache' : 'private, max-age=60';
       return reply
         .header('Content-Type', mimeType)
+        .header('Content-Length', size)
         .header('Cache-Control', cacheControl)
         .header('X-Content-Type-Options', 'nosniff')
-        .send(buffer);
+        .send(stream);
     },
   );
 

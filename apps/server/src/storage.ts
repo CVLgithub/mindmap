@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
+import type { Readable } from 'node:stream';
 import {
   computeLayout,
   createMindmap,
@@ -31,6 +32,9 @@ import {
 
 export const MAX_ASSET_BYTES = 15 * 1024 * 1024; // 15 MiB
 export const ASSET_TOO_LARGE_MESSAGE = 'Die Datei ist größer als 15 MB.';
+
+/** Large enough for most images in one or two reads, small enough for many at the same time. */
+const ASSET_CHUNK_BYTES = 256 * 1024;
 
 const TRASH_DIR_NAME = '.trash';
 const TRASH_META_FILE = '.trash-meta.json';
@@ -110,8 +114,10 @@ export interface SaveAssetResult {
   url: string;
 }
 
-export interface ReadAssetResult {
-  buffer: Buffer;
+export interface OpenAsset {
+  /** Closes the file when it has ended or is destroyed. */
+  stream: Readable;
+  size: number;
   mimeType: string;
 }
 
@@ -327,6 +333,11 @@ export class FileSystemStorage {
     }
 
     return parsed as MindmapDocument;
+  }
+
+  /** For everything that only needs to know whether there is such a map. */
+  private async requireMap(mapDir: string): Promise<void> {
+    if (!(await pathExists(path.join(mapDir, MAP_JSON_FILE)))) throw new NotFoundError('Map not found.');
   }
 
   private async writeMapFiles(mapDir: string, doc: MindmapDocument): Promise<void> {
@@ -840,7 +851,7 @@ export class FileSystemStorage {
 
   async getHistoryVersion(id: string, versionId: string): Promise<MindmapDocument> {
     const mapDir = this.resolveMapDir(id);
-    await this.readMapJson(path.join(mapDir, MAP_JSON_FILE));
+    await this.requireMap(mapDir);
     const snapshotPath = this.resolveHistoryFile(mapDir, versionId);
     return this.readMapJson(snapshotPath);
   }
@@ -909,8 +920,7 @@ export class FileSystemStorage {
 
     return this.withLock(`asset:${mapId}`, async () => {
       const mapDir = this.resolveMapDir(mapId);
-      // Verify map exists
-      await this.readMapJson(path.join(mapDir, MAP_JSON_FILE));
+      await this.requireMap(mapDir);
 
       const assetsDir = path.join(mapDir, ASSETS_DIR_NAME);
       await fs.mkdir(assetsDir, { recursive: true });
@@ -973,7 +983,7 @@ export class FileSystemStorage {
 
     return this.withLock(`asset:${mapId}`, async () => {
       const mapDir = this.resolveMapDir(mapId);
-      await this.readMapJson(path.join(mapDir, MAP_JSON_FILE));
+      await this.requireMap(mapDir);
 
       const targetPath = this.resolveAssetFile(mapDir, filename);
       if (!(await pathExists(targetPath))) {
@@ -990,24 +1000,28 @@ export class FileSystemStorage {
     });
   }
 
-  async readAsset(mapId: string, filename: string): Promise<ReadAssetResult> {
+  async openAsset(mapId: string, filename: string): Promise<OpenAsset> {
     const mapDir = this.resolveMapDir(mapId);
-    await this.readMapJson(path.join(mapDir, MAP_JSON_FILE));
+    await this.requireMap(mapDir);
 
-    const targetPath = this.resolveAssetFile(mapDir, filename);
-    let buffer: Buffer;
+    const handle = await fs.open(this.resolveAssetFile(mapDir, filename), 'r').catch((err: unknown) => {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw err;
+    });
     try {
-      buffer = await fs.readFile(targetPath);
+      const stat = await handle?.stat();
+      if (!handle || !stat?.isFile()) throw new NotFoundError(`Asset "${filename}" not found.`);
+      const mimeType = EXT_TO_MIME[path.extname(filename).toLowerCase()] ?? 'application/octet-stream';
+      // Not past the size that was announced, even if somebody makes the file longer right now
+      const stream =
+        stat.size > 0
+          ? handle.createReadStream({ end: stat.size - 1, highWaterMark: ASSET_CHUNK_BYTES })
+          : handle.createReadStream();
+      return { stream, size: stat.size, mimeType };
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-        throw new NotFoundError(`Asset "${filename}" not found.`);
-      }
+      await handle?.close();
       throw err;
     }
-
-    const ext = path.extname(filename).toLowerCase();
-    const mimeType = EXT_TO_MIME[ext] ?? 'application/octet-stream';
-    return { buffer, mimeType };
   }
 
   /**
