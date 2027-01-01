@@ -3,6 +3,7 @@ import MindmapCore
 
 protocol InspectorViewDelegate: AnyObject {
     func inspectorDidRenameNode(_ nodeId: String, text: String)
+    func inspectorDidRejectEmptyRename()
     func inspectorDidSetColor(_ nodeId: String, color: NodeColorId?)
     func inspectorDidToggleTask(_ nodeId: String)
     func inspectorDidToggleTaskChecked(_ nodeId: String)
@@ -89,6 +90,7 @@ final class InspectorView: NSView, NSTextViewDelegate {
 
     private var currentNodeId: String?
     private var currentMapId: String?
+    private var currentNodeOriginalText: String = ""
     private var isUpdatingUI = false
 
     /// What each section was built from. While that stays the same, its rows stay too, together with the
@@ -203,6 +205,15 @@ final class InspectorView: NSView, NSTextViewDelegate {
     }
 
     func update(document: MindmapDocument, selectedNodeId: String?, isUploadingImage: Bool = false) {
+        if !isUpdatingUI, selectedNodeId != currentNodeId, document.id == currentMapId,
+           let prevId = currentNodeId, window?.firstResponder === textView {
+            let trimmed = textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty, let prevNode = document.nodes[prevId], prevNode.text != trimmed {
+                isUpdatingUI = true
+                delegate?.inspectorDidRenameNode(prevId, text: trimmed)
+                isUpdatingUI = false
+            }
+        }
         isUpdatingUI = true
         defer { isUpdatingUI = false }
 
@@ -211,6 +222,7 @@ final class InspectorView: NSView, NSTextViewDelegate {
         currentMapId = document.id
 
         guard let nodeId = selectedNodeId, let node = document.nodes[nodeId] else {
+            currentNodeOriginalText = ""
             setNodeText("")
             textView.isEditable = false
             textContainer.alphaValue = 0.55
@@ -241,6 +253,7 @@ final class InspectorView: NSView, NSTextViewDelegate {
 
         textView.isEditable = true
         textContainer.alphaValue = 1.0
+        currentNodeOriginalText = node.text
         if nodeChanged || window?.firstResponder !== textView {
             setNodeText(node.text)
         }
@@ -796,6 +809,12 @@ final class InspectorView: NSView, NSTextViewDelegate {
         let trimmed = textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
             delegate?.inspectorDidRenameNode(id, text: trimmed)
+        } else if !currentNodeOriginalText.isEmpty {
+            isUpdatingUI = true
+            setNodeText(currentNodeOriginalText)
+            updateFormulaPreview(for: currentNodeOriginalText)
+            isUpdatingUI = false
+            delegate?.inspectorDidRejectEmptyRename()
         }
         if endFocus {
             window?.makeFirstResponder(nil)

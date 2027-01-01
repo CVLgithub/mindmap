@@ -1222,6 +1222,8 @@ final class MainWindowController: NSWindowController,
     }
 
     func jumpToNode(_ nodeId: String, minZoom: CGFloat = CGFloat(CameraMath.jumpMinZoom)) {
+        let inSearchBar = (window?.firstResponder as? NSTextView)?.isDescendant(of: inMapSearchBar) == true
+        if !inSearchBar { commitPendingEdits() }
         guard state.revealAndSelectNode(nodeId) else { return }
         if displayMode == .mindmap {
             canvasView.reveal(nodeId: nodeId, insets: visibleCanvasInsets(), minZoom: minZoom)
@@ -2035,7 +2037,7 @@ final class MainWindowController: NSWindowController,
             field.stringValue = state.currentDocument.title
         }
         if obj.userInfo?["NSTextMovement"] as? Int == NSTextMovement.return.rawValue {
-            window?.makeFirstResponder(canvasView)
+            window?.makeFirstResponder(displayMode == .mindmap ? canvasView : outlineView)
         }
     }
 
@@ -2293,6 +2295,7 @@ final class MainWindowController: NSWindowController,
     // MARK: - InspectorViewDelegate
 
     func inspectorDidRenameNode(_ nodeId: String, text: String) { state.renameNode(nodeId, text: text) }
+    func inspectorDidRejectEmptyRename() { toastView.show(message: "Leerer Text nicht übernommen") }
     func inspectorDidSetColor(_ nodeId: String, color: NodeColorId?) { state.setNodeColor(nodeId, color: color) }
     func inspectorDidToggleTask(_ nodeId: String) { state.toggleNodeTask(nodeId) }
     func inspectorDidToggleTaskChecked(_ nodeId: String) { state.toggleTaskChecked(nodeId) }
