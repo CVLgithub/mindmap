@@ -331,7 +331,9 @@ async function profile(build: Build): Promise<void> {
 
 async function typing(build: Build): Promise<void> {
   const results = [];
-  for (const answerMs of [50, 300, 1500]) results.push(await measureTyping(build.root, answerMs));
+  for (const letterMs of [120, 600]) {
+    for (const answerMs of [50, 150, 300, 1500]) results.push(await measureTyping(build.root, answerMs, letterMs));
+  }
   save(results);
   console.table(results);
 }

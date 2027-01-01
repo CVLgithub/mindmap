@@ -215,6 +215,79 @@ describe('MapSaver: "saving" does not flicker (G4)', () => {
   });
 });
 
+describe('MapSaver: a pause after every save', () => {
+  /** Somebody types a letter every 100 ms, answers take 150 ms. */
+  const type = async (letters: number, from = 0) => {
+    for (let i = from; i < from + letters; i++) {
+      saver.change(write(base, `A${i}`));
+      expect(text(store.load('m')!.doc)).toBe(`A${i}`);
+      await settle(100);
+    }
+  };
+  beforeEach(() => {
+    server.answerMs = 150;
+  });
+
+  it('does not send one version after the other while somebody types', async () => {
+    await type(50);
+    expect(server.received.length).toBeLessThanOrEqual(3);
+    await settle(350 + 150);
+    expect(server.text()).toBe('A49');
+    expect(store.load('m')).toBeNull();
+  });
+
+  it('sends the rest at once if its pause is over already', async () => {
+    server.answerMs = 1000;
+    saver.change(write(base, 'A'));
+    await settle(500);
+    saver.change(write(base, 'B'));
+    await settle(960);
+    expect(server.received).toEqual(['A', 'B']);
+  });
+
+  it('flush does not wait for a pause, and only ends when everything is there', async () => {
+    await type(5);
+    const ends = vi.fn();
+    void saver.flush('m').then(ends);
+    await type(3, 5); // goes on while the first ones are on their way
+    expect(ends).not.toHaveBeenCalled();
+    await settle(300);
+    expect(ends).toHaveBeenCalledExactlyOnceWith(true);
+    expect(server.text()).toBe('A7');
+  });
+
+  it('hiding the page and leaving the map end the pause', async () => {
+    for (const leave of [() => saver.flushAll(), () => void saver.flush('m')]) {
+      saver.change(write(base, 'A'));
+      await settle(500);
+      saver.change(write(base, 'B')); // while A is on its way
+      await settle(200);
+      const before = server.received.length;
+      leave();
+      await settle();
+      expect(server.received.length).toBe(before + 1);
+      await settle(150);
+      expect([server.text(), saver.state('m').status]).toEqual(['B', 'saved']);
+    }
+  });
+
+  it('a map that is dropped when its answer arrives is not sent again', async () => {
+    saver = new MapSaver({
+      save: server.save,
+      create: server.create,
+      load: server.load,
+      store,
+      onChange: (_state, saved) => saved && saver.discard('m'),
+    });
+    saver.track('m', base.revision);
+    saver.change(write(base, 'A'));
+    await settle(500);
+    saver.change(write(base, 'B'));
+    await settle(10_000);
+    expect(server.received).toEqual(['A']);
+  });
+});
+
 describe('MapSaver: leaving a map (S2-01)', () => {
   it('case 1: a change made while saving survives leaving the map', async () => {
     server.hold();

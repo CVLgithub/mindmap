@@ -83,7 +83,11 @@ interface Entry {
   sent: string[];
   /** Marks our own local copy, see PendingSaveEntry.stamp. */
   stamp: string | null;
-  sending: Promise<void> | null;
+  sending: boolean;
+  /** Everything up to this version goes out at once, without waiting for a pause in typing. */
+  urgentVersion: number;
+  /** Who waits for the end of sending. They get true if everything is on the server. */
+  waiters: Array<(arrived: boolean) => void>;
   /** The page may disappear any moment, so what is sent from now on has to outlive it. */
   keepalive: boolean;
   problem: Problem | null;
@@ -95,6 +99,8 @@ interface Entry {
   /** The change has been waiting long enough to say so. */
   slow: boolean;
   dirtySince: number;
+  /** When the newest version was made. */
+  changedAt: number;
   sendTimer: ReturnType<typeof setTimeout> | null;
   slowTimer: ReturnType<typeof setTimeout> | null;
 }
@@ -135,7 +141,7 @@ export class MapSaver {
     entry.isNew = true;
     this.entries.set(doc.id, entry);
     this.change(doc);
-    void this.send(entry);
+    this.send(entry);
   }
 
   change(doc: MindmapDocument): void {
@@ -146,6 +152,7 @@ export class MapSaver {
       this.noticeIfSlow(entry);
     }
     entry.doc = doc;
+    entry.changedAt = Date.now();
     entry.version += 1;
     this.persist(entry);
     if (canSend(entry)) {
@@ -163,17 +170,19 @@ export class MapSaver {
     }, SLOW_AFTER_MS);
   }
 
-  /** Sends now and waits. Returns true if everything is on the server. */
+  /** Sends now and waits, also for what is changed meanwhile. Returns true if everything is on the server. */
   async flush(mapId: string): Promise<boolean> {
     const entry = this.entry(mapId);
     if (!entry) return true;
-    await this.send(entry);
-    return !isDirty(entry);
+    return new Promise((resolve) => {
+      entry.waiters.push(resolve);
+      this.send(entry);
+    });
   }
 
   /** The page may disappear any moment: start sending whatever is open. */
   flushAll(): void {
-    for (const entry of this.entries.values()) void this.send(entry, true);
+    for (const entry of this.entries.values()) this.send(entry, true);
   }
 
   /** On start and when the connection is back: send everything that is still waiting. */
@@ -181,7 +190,7 @@ export class MapSaver {
     for (const { mapId } of this.options.store.list()) this.entry(mapId);
     for (const entry of this.entries.values()) {
       entry.attempts = 0;
-      void this.send(entry);
+      this.send(entry);
     }
   }
 
@@ -287,7 +296,9 @@ export class MapSaver {
       syncedVersion: 0,
       sent: [],
       stamp: null,
-      sending: null,
+      sending: false,
+      urgentVersion: 0,
+      waiters: [],
       keepalive: false,
       problem: null,
       rejectedWith: null,
@@ -296,6 +307,7 @@ export class MapSaver {
       conflict: null,
       slow: false,
       dirtySince: 0,
+      changedAt: 0,
       sendTimer: null,
       slowTimer: null,
     };
@@ -326,13 +338,18 @@ export class MapSaver {
     return isDirty(entry) && entry.slow ? 'saving' : 'saved';
   }
 
+  /** False once the entry was discarded or replaced while sending. */
+  private isCurrent(entry: Entry): boolean {
+    return this.entries.get(entry.mapId) === entry;
+  }
+
   private isStuck(entry: Entry): boolean {
     return entry.problem !== null || entry.conflict !== null;
   }
 
   private notify(entry: Entry, saved?: MindmapDocument): void {
     // An entry that was discarded or replaced while sending no longer speaks for its map
-    if (this.entries.get(entry.mapId) !== entry) return;
+    if (!this.isCurrent(entry)) return;
     this.options.onChange?.(this.state(entry.mapId), saved);
   }
 
@@ -354,22 +371,47 @@ export class MapSaver {
     if (entry.sendTimer !== null) clearTimeout(entry.sendTimer);
     entry.sendTimer = setTimeout(() => {
       entry.sendTimer = null;
-      void this.send(entry);
+      // Otherwise `waitForPause` decides once the answer is there
+      if (!entry.sending) void this.sendAll(entry);
     }, delay);
   }
 
-  /** Sends until the newest version has arrived or an attempt fails. Never runs twice for one map. */
-  private send(entry: Entry, keepalive = false): Promise<void> {
+  /** Sends at once. Never runs twice for one map. */
+  private send(entry: Entry, keepalive = false): void {
+    entry.urgentVersion = entry.version;
     // Also counts for what follows an upload that is already running
     entry.keepalive ||= keepalive;
-    entry.sending ??= this.sendAll(entry).finally(() => {
-      entry.sending = null;
-      entry.keepalive = false;
-    });
-    return entry.sending;
+    if (!entry.sending) void this.sendAll(entry);
   }
 
   private async sendAll(entry: Entry): Promise<void> {
+    entry.sending = true;
+    try {
+      await this.sendVersions(entry);
+    } finally {
+      entry.sending = false;
+      entry.keepalive = false;
+      const { waiters } = entry;
+      entry.waiters = [];
+      const arrived = !isDirty(entry);
+      for (const done of waiters) done(arrived);
+    }
+  }
+
+  /**
+   * After a confirmed version. Changes made since then wait for a pause in typing as always, unless somebody
+   * waits for them. Without this, one save follows the other for as long as somebody types.
+   */
+  private waitForPause(entry: Entry): boolean {
+    const pause = SEND_DELAY_MS - (Date.now() - entry.changedAt);
+    const isUrgent = entry.waiters.length > 0 || entry.urgentVersion > entry.syncedVersion;
+    if (!isDirty(entry) || isUrgent || pause <= 0) return false;
+    this.sendLater(entry, pause);
+    return true;
+  }
+
+  /** Until the newest version has arrived, an attempt fails or what is left can wait. */
+  private async sendVersions(entry: Entry): Promise<void> {
     while (entry.doc && isDirty(entry) && canSend(entry)) {
       if (entry.sendTimer !== null) clearTimeout(entry.sendTimer);
       entry.sendTimer = null;
@@ -383,17 +425,19 @@ export class MapSaver {
         const saved = entry.isNew
           ? await this.options.create(doc, { keepalive })
           : await this.options.save(entry.mapId, doc, entry.revision, { keepalive });
-        if (this.entries.get(entry.mapId) !== entry) return;
+        if (!this.isCurrent(entry)) return;
         this.confirm(entry, version, saved);
+        if (!this.isCurrent(entry) || this.waitForPause(entry)) return;
       } catch (caught) {
         const error = isAlreadyThere(entry, caught) ? await this.findExisting(entry) : caught;
-        if (this.entries.get(entry.mapId) !== entry) return;
+        if (!this.isCurrent(entry)) return;
         if (error === null) continue;
         if (error instanceof ApiConflictError) {
           // The answer to an earlier attempt may have been lost: then the server has our own version
           const serverHash = contentHash(error.serverMap);
           if (serverHash === hash) {
             this.confirm(entry, version, error.serverMap);
+            if (!this.isCurrent(entry) || this.waitForPause(entry)) return;
             continue;
           }
           if (entry.sent.includes(serverHash)) {
@@ -416,7 +460,7 @@ export class MapSaver {
   private async findExisting(entry: Entry): Promise<unknown> {
     try {
       const existing = await this.options.load(entry.mapId);
-      if (this.entries.get(entry.mapId) !== entry) return null;
+      if (!this.isCurrent(entry)) return null;
       entry.isNew = false;
       entry.revision = existing.revision;
       this.persist(entry);

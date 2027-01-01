@@ -14,6 +14,8 @@ interface SaverModule {
 }
 
 export interface TypingResult {
+  /** Between two letters. */
+  letterMs: number;
   answerMs: number;
   /** Requests until everything is saved. */
   saves: number;
@@ -21,14 +23,15 @@ export interface TypingResult {
   whileTyping: number;
   /** From the last letter until the server has it. */
   lastLetterSavedAfterMs: number;
+  /** How often „Speichert…“ appears. */
+  notices: number;
 }
 
 const LETTERS = 50;
-const LETTER_MS = 120;
 const STEP_MS = 10;
 
-/** Somebody types LETTERS letters. Runs with a fake clock and a fake server that needs `answerMs`. */
-export async function measureTyping(root: string, answerMs: number): Promise<TypingResult> {
+/** Somebody types LETTERS letters, one every `letterMs`. Runs with a fake clock and a fake server that needs `answerMs`. */
+export async function measureTyping(root: string, answerMs: number, letterMs = 120): Promise<TypingResult> {
   const { MapSaver } = (await import(
     pathToFileURL(path.join(root, 'apps/web/src/state/mapSaver.ts')).href
   )) as SaverModule;
@@ -38,6 +41,8 @@ export async function measureTyping(root: string, answerMs: number): Promise<Typ
     let revision = doc.revision;
     const sentAt: number[] = [];
     let savedAt = 0;
+    let status = 'saved';
+    let notices = 0;
     const entries = new Map<string, object>();
     const saver = new MapSaver({
       save: (_id: string, sent: MindmapDocument, expected: number) =>
@@ -50,6 +55,10 @@ export async function measureTyping(root: string, answerMs: number): Promise<Typ
             resolve({ ...sent, revision, updatedAt: new Date().toISOString() });
           }, answerMs);
         }),
+      onChange: (state: { status: string }) => {
+        if (state.status === 'saving' && status !== 'saving') notices += 1;
+        status = state.status;
+      },
       create: () => Promise.reject(new Error('nicht erwartet')),
       load: () => Promise.reject(new Error('nicht erwartet')),
       store: {
@@ -63,8 +72,8 @@ export async function measureTyping(root: string, answerMs: number): Promise<Typ
     saver.track('m', revision);
 
     let lastLetter = 0;
-    for (let now = 0; now < LETTERS * LETTER_MS + 30_000; now += STEP_MS) {
-      if (now % LETTER_MS === 0 && now / LETTER_MS < LETTERS) {
+    for (let now = 0; now < LETTERS * letterMs + 30_000; now += STEP_MS) {
+      if (now % letterMs === 0 && now / letterMs < LETTERS) {
         const root = doc.nodes[doc.rootId]!;
         doc = { ...doc, nodes: { ...doc.nodes, [root.id]: { ...root, text: `${root.text}x` } } };
         saver.change(doc);
@@ -74,13 +83,15 @@ export async function measureTyping(root: string, answerMs: number): Promise<Typ
       // setImmediate is real: everything that waits for an answer gets its turn
       await new Promise((resolve) => setImmediate(resolve));
     }
-    const { status } = saver.state('m');
-    if (status !== 'saved') throw new Error(`Am Ende nicht gespeichert: ${status}`);
+    const end = saver.state('m').status;
+    if (end !== 'saved') throw new Error(`Am Ende nicht gespeichert: ${end}`);
     return {
+      letterMs,
       answerMs,
       saves: sentAt.length,
       whileTyping: sentAt.filter((at) => at <= lastLetter).length,
       lastLetterSavedAfterMs: savedAt - lastLetter,
+      notices,
     };
   } finally {
     mock.timers.reset();
