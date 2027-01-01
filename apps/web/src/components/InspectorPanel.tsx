@@ -34,7 +34,9 @@ interface InspectorPanelProps {
   onToggleTask: (nodeId: string) => void;
   onToggleChecked: (nodeId: string) => void;
   onToggleCollapse: (nodeId: string) => void;
+  /** Called with every letter. */
   onSetNote: (nodeId: string, note: string) => void;
+  onLeaveNote: () => void;
   onStartConnect: (nodeId: string) => void;
   onJumpToNode: (nodeId: string) => void;
   onEditCrossLink: (link: CrossLink) => void;
@@ -59,6 +61,7 @@ export function InspectorPanel({
   onToggleChecked,
   onToggleCollapse,
   onSetNote,
+  onLeaveNote,
   onStartConnect,
   onJumpToNode,
   onEditCrossLink,
@@ -130,6 +133,7 @@ export function InspectorPanel({
               rows={5}
               value={node.note ?? ''}
               onChange={(e) => onSetNote(node.id, e.target.value)}
+              onBlur={onLeaveNote}
               placeholder="Notiz zum Knoten…"
             />
             {noteLinks.length > 0 && (

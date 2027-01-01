@@ -49,6 +49,9 @@ export interface TopbarProps {
   onToggleSidebar: () => void;
   onToggleInspector: () => void;
   onChangeViewMode: (mode: MapViewMode) => void;
+  /** While the field is open, so that nothing is lost. */
+  onTypeTitle: (draft: string) => void;
+  /** The field was left. Also called if the title is the one from before. */
   onRenameTitle: (next: string) => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -123,6 +126,7 @@ export function Topbar({
   onToggleSidebar,
   onToggleInspector,
   onChangeViewMode,
+  onTypeTitle,
   onRenameTitle,
   onUndo,
   onRedo,
@@ -153,6 +157,7 @@ export function Topbar({
   );
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const titleBtnRef = useRef<HTMLButtonElement | null>(null);
+  const titleBeforeRef = useRef(title);
 
   useEffect(() => {
     const onResize = () => setWindowWidth(window.innerWidth);
@@ -163,12 +168,14 @@ export function Topbar({
   const beginTitleEdit = () => {
     const w = titleBtnRef.current?.getBoundingClientRect().width;
     setTitleEditWidth(w && w > 0 ? Math.round(w) : null);
+    titleBeforeRef.current = title;
     setEditingTitle(true);
   };
 
+  // Not while typing, what was stored has no space at its end
   useEffect(() => {
-    setDraftTitle(title);
-  }, [title]);
+    if (!editingTitle) setDraftTitle(title);
+  }, [editingTitle, title]);
 
   useEffect(() => {
     if (editingTitle) {
@@ -179,12 +186,12 @@ export function Topbar({
 
   const commitTitle = () => {
     setEditingTitle(false);
-    const trimmed = draftTitle.trim();
-    if (trimmed && trimmed !== title) {
-      onRenameTitle(trimmed);
-    } else {
-      setDraftTitle(title);
-    }
+    onRenameTitle(draftTitle.trim() || titleBeforeRef.current);
+  };
+
+  const typeTitle = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setDraftTitle(e.target.value);
+    onTypeTitle(e.target.value);
   };
 
   const statusLabel = SAVE_STATUS_LABEL[saveStatus];
@@ -219,7 +226,7 @@ export function Topbar({
                 type="text"
                 className="mm-topbar-title-input"
                 value={draftTitle}
-                onChange={(e) => setDraftTitle(e.target.value)}
+                onChange={typeTitle}
                 onBlur={commitTitle}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === 'Escape') {
@@ -233,7 +240,7 @@ export function Topbar({
               <button
                 type="button"
                 className="mm-mobile-title-btn"
-                onClick={() => setEditingTitle(true)}
+                onClick={beginTitleEdit}
                 aria-label={`Titel: ${title}. Tippen zum Umbenennen`}
               >
                 <h1 className="mm-topbar-title-text">{title}</h1>
@@ -470,7 +477,7 @@ export function Topbar({
             className="mm-topbar-title-input mm-topbar-title-input--desktop"
             style={titleEditWidth ? { width: `${titleEditWidth}px` } : undefined}
             value={draftTitle}
-            onChange={(e) => setDraftTitle(e.target.value)}
+            onChange={typeTitle}
             onBlur={commitTitle}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === 'Escape') {

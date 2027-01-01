@@ -821,6 +821,8 @@ Punkt 8 px in der Titel-Kapsel (iPhone: nur Punkt, Tippen zeigt einen Toast mit 
 
 Grundsatz: Eine Eingabe wird nie still verworfen, und der Status behauptet nie „Gespeichert“ oder „Offline gespeichert“, wenn das nicht stimmt.
 
+**Offene Felder (Web):** Was in Knoten, Gliederung, Titel oder Notiz getippt wird, ist nach 300 ms Pause auf dem Gerät gesichert, beim Weitertippen jede Sekunde. Ein Absturz kostet also höchstens die letzte Sekunde. Das Feld bleibt dabei offen, und alles bis zum Verlassen ist ein Schritt für Rückgängig. In der Notiz am Desktop endet ein Schritt auch nach 2 s Pause.
+
 **Zustände mit Dreieck** brauchen eine Entscheidung. Ihr Hinweis ist ein Toast mit „Ansehen“, der bleibt, bis man darauf reagiert oder sich das Problem löst. Kurze Toasts verdecken ihn nur vorübergehend. Er erscheint auch auf der Startseite, dann mit dem Titel der Mindmap. „Ansehen“ und der Status öffnen den Dialog, von selbst öffnet er sich nie:
 
 - Gelöscht: „Diese Mindmap wurde gelöscht. Deine letzten Änderungen sind noch hier.“ → **„Als neue Mindmap speichern“** (↵), „Verwerfen“, „Später“.

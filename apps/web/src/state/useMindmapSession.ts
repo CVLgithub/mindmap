@@ -48,7 +48,7 @@ import {
 } from './storage';
 import { MapSaver, type ConflictState, type SaveState, type SaveStatus } from './mapSaver';
 import { newMapId, summaryOf, type WaitingMap } from './mapList';
-import { applyNodeText, retitle, type OpenEdit } from './nodeText';
+import { applyNodeText, continueTyping, endTyping, openEdit, retitle, type OpenEdit, type TypingStep } from './nodeText';
 import { removeAttachment } from './attachments';
 import { restoreBranch } from './restoreBranch';
 import { expandAncestors, nodeAfterDelete } from './treeSelection';
@@ -154,6 +154,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
   const historyRef = useRef<HistoryStack<MindmapDocument> | null>(null);
   const latestDocRef = useRef<MindmapDocument | null>(null);
   const openEditRef = useRef<OpenEdit | null>(null);
+  const typingRef = useRef<TypingStep | null>(null);
   const expectedRevisionRef = useRef<number>(1);
   const openTokenRef = useRef<number>(0);
   const saveStatusRef = useRef<SaveStatus>('saved');
@@ -551,7 +552,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
   /** Remembers a node created without text, see OpenEdit.created. */
   const trackNewNode = useCallback(
     (base: MindmapDocument | null, nodeId: string | null, text: string) => {
-      if (base && nodeId && !text) openEditRef.current = { nodeId, base, created: true };
+      if (base && nodeId && !text) openEditRef.current = openEdit(base, nodeId, true);
     },
     [],
   );
@@ -605,7 +606,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
       if (!history) return false;
       const before = history.present;
       if (openEditRef.current?.nodeId !== nodeId) {
-        openEditRef.current = { nodeId, base: before, created: false };
+        openEditRef.current = openEdit(before, nodeId, false);
       }
       const kept = applyNodeText(history, openEditRef.current, text, options);
       if (options.final) openEditRef.current = null;
@@ -636,11 +637,29 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     [writeNodeText],
   );
 
-  const renameMapTitle = useCallback(
-    (title: string) => {
-      commitChange((current) => retitle(current, title));
+  /** A change with every letter, or nearly. Until the field is left or a pause is too long, it is one undo step. */
+  const typeInto = useCallback(
+    (field: string, maxPause: number, updater: (current: MindmapDocument) => MindmapDocument) => {
+      const history = historyRef.current;
+      const before = history?.present;
+      commitChange(updater);
+      if (!history || !before || history.present === before) return;
+      const change = { field, before, at: Date.now(), maxPause };
+      typingRef.current = continueTyping(history, typingRef.current, change);
     },
     [commitChange],
+  );
+
+  /** The field for the title or the note was left. */
+  const finishTyping = useCallback(() => {
+    if (historyRef.current && typingRef.current) endTyping(historyRef.current, typingRef.current);
+    typingRef.current = null;
+    syncUndoFlags();
+  }, [syncUndoFlags]);
+
+  const renameMapTitle = useCallback(
+    (title: string) => typeInto('title', Infinity, (current) => retitle(current, title)),
+    [typeInto],
   );
 
   const deleteNodeById = useCallback(
@@ -780,10 +799,9 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
   );
 
   const setNodeNoteText = useCallback(
-    (nodeId: string, note: string) => {
-      commitChange((current) => setNodeNote(current, nodeId, note));
-    },
-    [commitChange],
+    (nodeId: string, note: string, maxPause = Infinity) =>
+      typeInto(`note:${nodeId}`, maxPause, (current) => setNodeNote(current, nodeId, note)),
+    [typeInto],
   );
 
   const addCrossLinkEdge = useCallback(
@@ -1094,6 +1112,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     saveNodeDraft,
     commitNodeText,
     renameMapTitle,
+    finishTyping,
     deleteNodeById,
     duplicateNodeById,
     moveNodeTo,

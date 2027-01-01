@@ -67,6 +67,7 @@ import {
   withWaitingMaps,
   type ListProblem,
 } from './state/mapList';
+import { DraftTimer } from './state/draftTimer';
 import { retitle } from './state/nodeText';
 import { useQuickNotes } from './state/useQuickNotes';
 import { addAttachment, replaceAttachment } from './state/attachments';
@@ -123,6 +124,8 @@ import { Toast, type ToastItem } from './components/Toast';
 
 /** Longer than React needs to render the editor that takes the focus. */
 const KEYBOARD_HANDOVER_MS = 300;
+/** After a pause this long while typing a note, undo starts a new step. As on the Mac (DESIGN.md §8.9). */
+const NOTE_PAUSE_MS = 2000;
 
 /** After this time a quick note is written without the map. */
 const QUICK_NOTE_WAIT_MS = 4000;
@@ -242,6 +245,7 @@ export function App(): React.ReactElement {
   // Set while a node created without text is edited for the first time
   const newNodeRef = useRef<{ previousId: string | null; keepEmpty: boolean } | null>(null);
   const spaceTapRef = useRef(new SpaceTap());
+  const [draftTimer] = useState(() => new DraftTimer());
 
   const beginEdit = useCallback((nodeId: string, draft: string, keepDraft = false) => {
     if (focusAfterEditRafRef.current !== null) {
@@ -282,6 +286,7 @@ export function App(): React.ReactElement {
     const active = document.activeElement;
     const wasInMapEditor =
       active instanceof Element && active.closest('.mm-canvas, .mm-outline-page') !== null;
+    draftTimer.cancel();
     editingNodeIdRef.current = null;
     newNodeRef.current = null;
     setEditingNodeId(null);
@@ -308,7 +313,7 @@ export function App(): React.ReactElement {
         }
       });
     }
-  }, []);
+  }, [draftTimer]);
 
   const showToast = useCallback(
     (
@@ -367,6 +372,7 @@ export function App(): React.ReactElement {
       Boolean(document.activeElement?.matches('textarea, input[type="text"]')),
     onHide: () => {
       // The editor stays open, the text must not depend on the page coming back
+      draftTimer.saveNow();
       if (editingNodeIdRef.current) {
         session.saveNodeDraft(editingNodeIdRef.current, editDraftRef.current);
       }
@@ -458,11 +464,16 @@ export function App(): React.ReactElement {
   const saveNoteRef = useRef(saveNote);
   saveNoteRef.current = saveNote;
 
+  const { finishTyping } = session;
   const closeNote = useCallback(() => {
-    saveNoteRef.current();
+    if (noteDraftRef.current) {
+      draftTimer.cancel();
+      saveNoteRef.current();
+      finishTyping();
+    }
     noteDraftRef.current = null;
     setNoteNodeId(null);
-  }, []);
+  }, [draftTimer, finishTyping]);
 
   const noteDoc = session.doc;
   const openNote = useCallback(
@@ -999,15 +1010,18 @@ export function App(): React.ReactElement {
     [beginEdit, commitActiveEditIfAny, session.doc],
   );
 
+  const { saveNodeDraft } = session;
   const handleEditDraftChange = useCallback(
     (text: string) => {
       editDraftRef.current = text;
       setEditingDraft(text);
+      const nodeId = editingNodeIdRef.current;
+      if (nodeId !== null) draftTimer.later(`node:${nodeId}`, () => saveNodeDraft(nodeId, text));
       if (!isMobile && hasUnescapedDollar(text)) {
         setDesktopFormulaBarOpen(true);
       }
     },
-    [isMobile],
+    [draftTimer, isMobile, saveNodeDraft],
   );
 
   /** Before adding another node. Returns false if a new node is open and still empty: it stays open. */
@@ -2043,7 +2057,12 @@ export function App(): React.ReactElement {
                 }}
                 onToggleInspector={() => setInspectorOpen((v) => !v)}
                 onChangeViewMode={changeViewMode}
-                onRenameTitle={session.renameMapTitle}
+                onTypeTitle={(title) => draftTimer.later('title', () => session.renameMapTitle(title))}
+                onRenameTitle={(title) => {
+                  draftTimer.cancel();
+                  session.renameMapTitle(title);
+                  session.finishTyping();
+                }}
                 onUndo={handleUndo}
                 onRedo={handleRedo}
                 onZoomIn={() => canvasRef.current?.zoomIn()}
@@ -2207,7 +2226,8 @@ export function App(): React.ReactElement {
                     onToggleTask={(id) => session.toggleNodeTaskFlag(id)}
                     onToggleChecked={(id) => session.toggleTaskCheckedFlag(id)}
                     onToggleCollapse={(id) => session.toggleCollapseNode(id)}
-                    onSetNote={(id, note) => session.setNodeNoteText(id, note)}
+                    onSetNote={(id, note) => session.setNodeNoteText(id, note, NOTE_PAUSE_MS)}
+                    onLeaveNote={session.finishTyping}
                     onStartConnect={handleStartConnect}
                     onJumpToNode={revealNode}
                     onEditCrossLink={(link) => setEditingCrossLink(link)}
@@ -2327,6 +2347,7 @@ export function App(): React.ReactElement {
                   initialText={activeDoc.nodes[noteNodeId].note ?? ''}
                   onDraftChange={(text) => {
                     noteDraftRef.current = { nodeId: noteNodeId, text };
+                    draftTimer.later('note', () => saveNoteRef.current());
                   }}
                   onClose={closeNote}
                 />

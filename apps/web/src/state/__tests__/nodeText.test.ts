@@ -9,7 +9,7 @@ import {
   toggleNodeTask,
   type MindmapDocument,
 } from '@mindmap/core';
-import { applyNodeText, retitle, type OpenEdit } from '../nodeText';
+import { applyNodeText, continueTyping, endTyping, openEdit, retitle, type OpenEdit, type TypingStep } from '../nodeText';
 
 const start = () => {
   let doc = createMindmap({ id: 'test', title: 'Kinematik' });
@@ -24,14 +24,10 @@ const change = (h: HistoryStack<MindmapDocument>, fn: (d: MindmapDocument) => Mi
 const create = (h: HistoryStack<MindmapDocument>, parentId = 'a'): OpenEdit => {
   const base = h.present;
   change(h, (d) => addChild(d, parentId, '', { id: 'neu' }).doc);
-  return { nodeId: 'neu', base, created: true };
+  return openEdit(base, 'neu', true);
 };
 
-const existing = (h: HistoryStack<MindmapDocument>, nodeId = 'a'): OpenEdit => ({
-  nodeId,
-  base: h.present,
-  created: false,
-});
+const existing = (h: HistoryStack<MindmapDocument>, nodeId = 'a'): OpenEdit => openEdit(h.present, nodeId, false);
 
 const text = (h: HistoryStack<MindmapDocument>, id = 'a') => h.present.nodes[id]?.text;
 
@@ -161,9 +157,109 @@ describe('applyNodeText: existing node', () => {
     expect(h.pastCount).toBe(3);
   });
 
+  it('after such a change everything that is typed is one step again', () => {
+    const h = start();
+    const edit = existing(h);
+    applyNodeText(h, edit, 'Lage', { final: false });
+    change(h, (d) => toggleNodeTask(d, 'b'));
+    for (const value of ['Lage n', 'Lage ne', 'Lage neu']) applyNodeText(h, edit, value, { final: false });
+    applyNodeText(h, edit, 'Lage neuer', { final: true });
+    expect(h.pastCount).toBe(3);
+    h.undo();
+    expect([text(h), h.present.nodes.b!.task !== null]).toEqual(['Lage', true]);
+  });
+
+  it('the title follows the central node, whatever was there on the way', () => {
+    for (const [drafts, title] of [
+      [['K', '', 'Dyn', 'Dynamik'], 'Dynamik'],
+      [['Dyn', ''], 'Kinematik'],
+      [['Dyn', 'Kinematik'], 'Kinematik'],
+    ] as const) {
+      const h = start();
+      const root = h.present.rootId;
+      const edit = existing(h, root);
+      for (const draft of drafts) applyNodeText(h, edit, draft, { final: false });
+      applyNodeText(h, edit, drafts.at(-1)!, { final: true });
+      expect([h.present.title, text(h, root)]).toEqual([title, drafts.at(-1)]);
+      if (h.canUndo) h.undo();
+      expect([h.present.title, text(h, root), h.canUndo]).toEqual(['Kinematik', 'Kinematik', false]);
+    }
+  });
+
+  it('a title of its own stays, also if the text is the same for a moment', () => {
+    const h = start();
+    const root = h.present.rootId;
+    change(h, (d) => ({ ...d, title: 'Dyn' }));
+    const edit = existing(h, root);
+    for (const draft of ['Dy', 'Dyn', 'Dynamik']) applyNodeText(h, edit, draft, { final: false });
+    expect(h.present.title).toBe('Dyn');
+  });
+
   it('ignores a node that no longer exists', () => {
     const h = start();
     expect(applyNodeText(h, existing(h, 'weg'), 'x', { final: true })).toBe(false);
+    expect(h.canUndo).toBe(false);
+  });
+});
+
+describe('typing into a note or the title', () => {
+  const PAUSE = 2000;
+  const typist = (h: HistoryStack<MindmapDocument>) => {
+    let step: TypingStep | null = null;
+    return {
+      type: (note: string, at: number, field = 'a') => {
+        const before = h.present;
+        change(h, (d) => setNodeNote(d, field, note));
+        step = continueTyping(h, step, { field, before, at, maxPause: PAUSE });
+      },
+      leave: () => {
+        if (step) endTyping(h, step);
+        step = null;
+      },
+    };
+  };
+  const note = (h: HistoryStack<MindmapDocument>, id = 'a') => h.present.nodes[id]!.note ?? '';
+
+  it('is one step without a long pause', () => {
+    const h = start();
+    const { type } = typist(h);
+    ['M', 'Me', 'Mer', 'Merke'].forEach((value, i) => type(value, i * 1900));
+    expect(h.pastCount).toBe(1);
+    type('Merke dir', 10_000);
+    expect(h.pastCount).toBe(2);
+    h.undo();
+    expect(note(h)).toBe('Merke');
+    h.undo();
+    expect(note(h)).toBe('');
+  });
+
+  it('ends when the field is left, in another field and with any other change', () => {
+    const h = start();
+    const { type, leave } = typist(h);
+    type('M', 0);
+    leave();
+    type('Me', 1);
+    expect(h.pastCount).toBe(2);
+    type('B', 2, 'b');
+    expect(h.pastCount).toBe(3);
+    change(h, (d) => toggleNodeTask(d, 'b'));
+    type('Be', 3, 'b');
+    type('Ber', 4, 'b');
+    expect(h.pastCount).toBe(5);
+    h.undo();
+    expect([note(h, 'b'), h.present.nodes.b!.task !== null]).toEqual(['B', true]);
+    type('Bx', 5, 'b');
+    expect(h.canRedo).toBe(false);
+    h.undo();
+    expect([note(h, 'b'), h.present.nodes.b!.task !== null]).toEqual(['B', true]);
+  });
+
+  it('leaves no step if nothing is different in the end', () => {
+    const h = start();
+    const { type, leave } = typist(h);
+    type('M', 0);
+    type('', 1);
+    leave();
     expect(h.canUndo).toBe(false);
   });
 });
