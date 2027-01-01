@@ -209,6 +209,19 @@ final class MindmapAPIClientTests: XCTestCase {
         wait(for: [answered], timeout: 10)
         XCTAssertEqual(try result?.get().document.id, "map-new")
     }
+
+    func testWritingRequestsDoNotFollowMethodChangingRedirects() {
+        XCTAssertTrue(MindmapAPIClient.shouldFollowRedirect(originalMethod: "GET", statusCode: 301, newMethod: "GET"))
+        XCTAssertTrue(MindmapAPIClient.shouldFollowRedirect(originalMethod: "GET", statusCode: 302, newMethod: "GET"))
+        XCTAssertFalse(MindmapAPIClient.shouldFollowRedirect(originalMethod: "PUT", statusCode: 301, newMethod: "GET"))
+        XCTAssertFalse(MindmapAPIClient.shouldFollowRedirect(originalMethod: "PUT", statusCode: 302, newMethod: "GET"))
+        XCTAssertFalse(MindmapAPIClient.shouldFollowRedirect(originalMethod: "PUT", statusCode: 302, newMethod: "PUT"))
+        XCTAssertFalse(MindmapAPIClient.shouldFollowRedirect(originalMethod: "POST", statusCode: 301, newMethod: "GET"))
+        XCTAssertFalse(MindmapAPIClient.shouldFollowRedirect(originalMethod: "DELETE", statusCode: 302, newMethod: "GET"))
+        XCTAssertTrue(MindmapAPIClient.shouldFollowRedirect(originalMethod: "PUT", statusCode: 307, newMethod: "PUT"))
+        XCTAssertTrue(MindmapAPIClient.shouldFollowRedirect(originalMethod: "PUT", statusCode: 308, newMethod: "PUT"))
+        XCTAssertFalse(MindmapAPIClient.shouldFollowRedirect(originalMethod: "PUT", statusCode: 307, newMethod: "GET"))
+    }
 }
 
 private final class EndWatcher: NSObject, URLSessionDelegate {

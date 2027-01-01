@@ -588,6 +588,15 @@ public final class MapSaver {
             }
             switch result {
             case .success(let saved):
+                let doc = saved.document
+                let isValid = doc.id == entry.mapId && (isNew ? doc.revision >= 1 : doc.revision > entry.base.revision)
+                guard isValid else {
+                    self.handleFailure(
+                        entry, version: version, fingerprint: fingerprint,
+                        error: .decoding("Die Antwort des Servers passt nicht zur Mindmap.")
+                    )
+                    return
+                }
                 self.confirm(entry, version: version, saved: saved)
                 self.sendRest(entry)
             case .failure(.alreadyExists) where isNew:

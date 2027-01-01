@@ -569,6 +569,29 @@ describe('MapSaver: answers that got lost (S4-03)', () => {
     expect(store.load('m')).toBeNull();
   });
 
+  it('rejects a 200 answer whose revision did not advance or whose id does not match (F6-04)', async () => {
+    const originalSave = server.save;
+    let first = true;
+    server.save = async (id, doc, expected, options) => {
+      if (first) {
+        first = false;
+        return base; // stale revision returned as 200 OK
+      }
+      return originalSave(id, doc, expected, options);
+    };
+    saver = start();
+    saver.track(base);
+    saver.change(write(base, 'Wichtig'));
+    await settle(500);
+    expect(saver.state('m').status).toBe('retrying');
+    expect(text(store.load('m')!.doc)).toBe('Wichtig');
+    expect(server.text()).toBe('Start');
+    await settle(2000);
+    expect(saver.state('m').status).toBe('saved');
+    expect(server.text()).toBe('Wichtig');
+    expect(store.load('m')).toBeNull();
+  });
+
   it('sends newer changes on top of its own save', async () => {
     server.loseNextAnswer = true;
     saver.change(write(base, 'A'));

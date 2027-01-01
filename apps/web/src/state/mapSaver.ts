@@ -573,6 +573,13 @@ export class MapSaver {
               ...(entry.createdAt ? { expectedCreatedAt: entry.createdAt } : {}),
             });
         if (!this.isCurrent(entry)) return;
+        const isValid =
+          saved.id === entry.mapId &&
+          Number.isInteger(saved.revision) &&
+          (entry.isNew ? saved.revision >= 1 : saved.revision > entry.revision);
+        if (!isValid) {
+          throw new ApiError(200, 'unexpected_answer', 'Die Antwort des Servers passt nicht zur Mindmap.');
+        }
         this.confirm(entry, version, saved);
         if (!this.isCurrent(entry) || this.waitForPause(entry)) return;
       } catch (caught) {

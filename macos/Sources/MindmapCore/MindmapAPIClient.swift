@@ -87,8 +87,18 @@ public final class MindmapAPIClient {
 
     public init(baseURL: URL, session: URLSession? = nil) {
         self.baseURL = baseURL
-        self.session = session ?? URLSession(configuration: Self.makeConfiguration())
+        self.session = session ?? URLSession(
+            configuration: Self.makeConfiguration(), delegate: RedirectGuardDelegate(), delegateQueue: nil
+        )
         ownsSession = session == nil
+    }
+
+    /// Read requests follow normal redirects. Writing requests only follow 307/308 when the method stays unchanged,
+    /// so a proxy redirect (301/302) can never turn a PUT/POST into a GET.
+    static func shouldFollowRedirect(originalMethod: String?, statusCode: Int, newMethod: String?) -> Bool {
+        let orig = (originalMethod ?? "GET").uppercased()
+        if orig == "GET" || orig == "HEAD" { return true }
+        return (statusCode == 307 || statusCode == 308) && newMethod?.uppercased() == orig
     }
 
     /// For tests: a session of its own that answers without a network.
@@ -713,5 +723,22 @@ public final class MindmapAPIClient {
             }
         }
         dataTask.resume()
+    }
+}
+
+private final class RedirectGuardDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        let allow = MindmapAPIClient.shouldFollowRedirect(
+            originalMethod: task.originalRequest?.httpMethod,
+            statusCode: response.statusCode,
+            newMethod: request.httpMethod
+        )
+        completionHandler(allow ? request : nil)
     }
 }

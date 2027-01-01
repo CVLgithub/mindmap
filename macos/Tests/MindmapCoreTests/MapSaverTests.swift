@@ -33,6 +33,8 @@ final class FakeServer: MapTransport {
     var createdSources: [String: String?] = [:]
     var isOffline = false
     var losesNextAnswer = false
+    /// Returns a stale or wrong document as a 200 OK save response once (e.g. redirected PUT -> GET).
+    var fakeNextAnswer: MindmapDocument?
     /// While set, every save fails with it.
     var error: MindmapAPIError?
     var holds = false
@@ -68,7 +70,9 @@ final class FakeServer: MapTransport {
         if let error = error { return completion(.failure(error)) }
         openRequests[document.id, default: 0] += 1
         mostOpenRequestsPerMap = max(mostOpenRequestsPerMap, openRequests[document.id] ?? 0)
-        let result = apply(document, base)
+        let fake = fakeNextAnswer
+        fakeNextAnswer = nil
+        let result = fake.map { Result<MindmapDocument, MindmapAPIError>.success($0) } ?? apply(document, base)
         let loses = losesNextAnswer
         losesNextAnswer = false
         let answer = {
@@ -831,6 +835,32 @@ final class MapSaverTests: XCTestCase {
         XCTAssertEqual(server.createdSources["map-copy"] ?? nil, base.id)
         XCTAssertEqual(status("map-copy"), .saved)
         XCTAssertNil(store.drafts["map-copy"])
+    }
+
+    func testAnswerWithoutHigherRevisionOrWrongIdNeverCountsAsSaved() {
+        // Same revision returned (e.g. redirected PUT -> GET returning old state)
+        server.fakeNextAnswer = base
+        saver.change(write(base, "Wichtig"))
+        clock.advance(0.5)
+        XCTAssertEqual(status(), .retrying)
+        XCTAssertEqual(stored(), "Wichtig")
+        XCTAssertEqual(server.rootText(), "Start")
+
+        // Next retry succeeds normally
+        clock.advance(2.0)
+        XCTAssertEqual(status(), .saved)
+        XCTAssertEqual(server.rootText(), "Wichtig")
+        XCTAssertNil(stored())
+
+        // Wrong map id with higher revision also rejected
+        var wrongId = server.maps["m"]!
+        wrongId.id = "andere"
+        wrongId.revision += 5
+        server.fakeNextAnswer = wrongId
+        saver.change(write(server.maps["m"]!, "Noch wichtiger"))
+        clock.advance(0.5)
+        XCTAssertEqual(status(), .retrying)
+        XCTAssertEqual(stored(), "Noch wichtiger")
     }
 
     func testDoesNotRepeatARejectedVersion() {
