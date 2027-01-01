@@ -877,6 +877,69 @@ final class MapSaverTests: XCTestCase {
         XCTAssertEqual(status(), .deleted)
     }
 
+    func testOpenTextDraftTimerStoresAfterPauseAndOncePerSecond() {
+        let timer = OpenTextDraftTimer(clock: clock)
+        var saved = 0
+        timer.later(field: "a") { saved += 1 }
+        clock.advance(0.29)
+        XCTAssertEqual(saved, 0)
+        clock.advance(0.02)
+        XCTAssertEqual(saved, 1)
+
+        saved = 0
+        for _ in 0..<50 {
+            timer.later(field: "a") { saved += 1 }
+            clock.advance(0.10)
+        }
+        clock.advance(1.0)
+        XCTAssertGreaterThanOrEqual(saved, 4)
+        XCTAssertLessThanOrEqual(saved, 6)
+
+        // Switching fields flushes the first field immediately; cancel drops pending save
+        var first = 0, second = 0
+        timer.later(field: "a") { first += 1 }
+        timer.later(field: "b") { second += 1 }
+        XCTAssertEqual(first, 1)
+        timer.cancel()
+        clock.advance(5)
+        timer.saveNow()
+        XCTAssertEqual(second, 0)
+    }
+
+    func testStageOpenTextSurvivesCrashWithoutUploadingAndClearsCleanly() {
+        // Staging open text writes to disk without uploading or marking dirty
+        saver.stageOpenText(write(base, "Noch offen"))
+        clock.advance(5)
+        XCTAssertTrue(server.received.isEmpty)
+        XCTAssertNil(saver.unsent(mapId: "m"))
+        XCTAssertEqual(stored(), "Noch offen")
+
+        // Clearing removes the disk draft when nothing else is dirty
+        saver.clearOpenText(mapId: "m")
+        XCTAssertNil(stored())
+
+        // After a crash (restart without clearOpenText), the open text is recovered and sent
+        saver.stageOpenText(write(base, "Vor Absturz"))
+        saver = start()
+        XCTAssertEqual(saver.unsent(mapId: "m").map(text), "Vor Absturz")
+        saver.resume()
+        XCTAssertEqual(server.rootText(), "Vor Absturz")
+        XCTAssertEqual(status(), .saved)
+        XCTAssertNil(stored())
+
+        // If an earlier committed save finishes while a newer open-text draft is staged, the open draft stays on disk
+        let current = server.maps["m"]!
+        saver.track(current)
+        server.holds = true
+        saver.change(write(current, "Fertig"))
+        clock.advance(0.5)
+        saver.stageOpenText(write(current, "Fertig + offen"))
+        server.release()
+        XCTAssertEqual(server.rootText(), "Fertig")
+        XCTAssertEqual(stored(), "Fertig + offen")
+        XCTAssertEqual(store.drafts["m"]?.expectedRevision, server.maps["m"]?.revision)
+    }
+
     func testDoesNotRepeatARejectedVersion() {
         for code in [400, 413, 422] {
             server.received = []

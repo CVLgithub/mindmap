@@ -169,6 +169,8 @@ public final class MapSaver {
         let mapId: String
         /// Newest local version, nil if the server has everything.
         var map: EncodedMap?
+        /// Uncommitted text typed in an open field, written to disk on crash/sleep without uploading (F2-06).
+        var openTextMap: EncodedMap?
         var document: MindmapDocument? { map?.document }
         /// What the local version is based on.
         var base: SavedVersion
@@ -262,6 +264,7 @@ public final class MapSaver {
     public func change(_ document: MindmapDocument) {
         let entry = self.entry(document.id) ?? Entry(mapId: document.id, base: SavedVersion(revision: document.revision))
         entries[document.id] = entry
+        entry.openTextMap = nil
         if !entry.isDirty {
             entry.dirtySince = clock.now
             noticeIfSlow(entry)
@@ -452,6 +455,29 @@ public final class MapSaver {
         send(entry, completion: completion)
     }
 
+    /// Stores text currently being typed in an open field on disk so it survives a crash or sleep,
+    /// without starting an upload or changing the committed local state (F2-06).
+    public func stageOpenText(_ document: MindmapDocument) {
+        let entry = self.entry(document.id) ?? Entry(mapId: document.id, base: SavedVersion(document))
+        entries[document.id] = entry
+        entry.openTextMap = EncodedMap(document)
+        persist(entry)
+    }
+
+    /// Removes a staged open-field draft when editing ends. Committed unsent changes stay intact.
+    public func clearOpenText(mapId: String) {
+        guard let entry = entries[mapId], entry.openTextMap != nil else { return }
+        entry.openTextMap = nil
+        if entry.isDirty {
+            persist(entry)
+        } else {
+            store.clear(mapId: entry.mapId, ifStamp: entry.stamp)
+            entry.stamp = nil
+            entry.isStored = true
+            entry.isWriting = false
+        }
+    }
+
     /// Drops unsent changes. Only for decisions of the user.
     public func discard(mapId: String) {
         entries[mapId]?.stopTimers()
@@ -510,7 +536,7 @@ public final class MapSaver {
     }
 
     private func persist(_ entry: Entry) {
-        guard let map = entry.map else { return }
+        guard let map = entry.openTextMap ?? entry.map else { return }
         let stamp = UUID().uuidString
         entry.stamp = stamp
         entry.isWriting = true
@@ -699,10 +725,15 @@ public final class MapSaver {
             entry.map = nil
             entry.stopTimers()
             entry.isSlow = false
-            store.clear(mapId: entry.mapId, ifStamp: entry.stamp)
-            entry.stamp = nil
-            entry.isStored = true
-            entry.isWriting = false
+            if entry.openTextMap != nil {
+                // Keep the staged open-field draft on disk with the updated base version.
+                persist(entry)
+            } else {
+                store.clear(mapId: entry.mapId, ifStamp: entry.stamp)
+                entry.stamp = nil
+                entry.isStored = true
+                entry.isWriting = false
+            }
         }
         notify(entry, saved: saved)
     }
@@ -872,5 +903,42 @@ public enum MapFingerprint {
             hash = (hash ^ UInt64(byte)) &* 0x0000_0100_0000_01b3
         }
         return "\(data.count)-\(String(hash, radix: 36))"
+    }
+}
+
+/// Stores text being typed in an open field after a short pause (300 ms) or at most once a second while
+/// typing continues, so little is lost on crash or sleep without uploading or redrawing per keystroke (F2-06).
+public final class OpenTextDraftTimer {
+    public static let pauseDelay: TimeInterval = 0.30
+    public static let maxDelay: TimeInterval = 1.00
+
+    private let clock: SaverClock
+    private var waiting: (field: String, save: () -> Void, since: TimeInterval)?
+    private var cancelTimer: (() -> Void)?
+
+    public init(clock: SaverClock = MainQueueClock()) {
+        self.clock = clock
+    }
+
+    public func later(field: String, _ save: @escaping () -> Void) {
+        if let existing = waiting, existing.field != field { saveNow() }
+        let since = waiting?.since ?? clock.now
+        cancelTimer?()
+        waiting = (field, save, since)
+        let left = since + Self.maxDelay - clock.now
+        let delay = max(0, min(Self.pauseDelay, left))
+        cancelTimer = clock.schedule(after: delay) { [weak self] in self?.saveNow() }
+    }
+
+    public func saveNow() {
+        let current = waiting
+        cancel()
+        current?.save()
+    }
+
+    public func cancel() {
+        cancelTimer?()
+        cancelTimer = nil
+        waiting = nil
     }
 }

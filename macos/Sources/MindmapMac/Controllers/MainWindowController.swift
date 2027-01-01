@@ -81,6 +81,8 @@ final class MainWindowController: NSWindowController,
     /// Text typed right after ⇧⌘N while the quick-notes map is still loading from the server (F6-02).
     private var pendingQuickNoteText: String?
     private var pendingQuickNoteTargetId: String?
+    /// Stores typed text from open fields after a short pause without uploading or redrawing per keystroke (F2-06).
+    private let openTextTimer = OpenTextDraftTimer()
     /// Where the images on the canvas came from.
     private var imageSource: AttachmentImages?
     private var checkTimer: Timer?
@@ -534,7 +536,27 @@ final class MainWindowController: NSWindowController,
         handleLeaving()
     }
 
-    @objc private func handleLeaving() { state.leaveForeground() }
+    @objc private func handleLeaving() {
+        openTextTimer.saveNow()
+        state.leaveForeground()
+    }
+
+    private func scheduleOpenNodeDraft(nodeId: String, text: String) {
+        openTextTimer.later(field: "node:\(nodeId)") { [weak self] in
+            self?.state.stageOpenNodeText(nodeId: nodeId, text: text)
+        }
+    }
+
+    private func scheduleOpenTitleDraft(_ text: String) {
+        openTextTimer.later(field: "title") { [weak self] in
+            self?.state.stageOpenMapTitle(text)
+        }
+    }
+
+    private func clearOpenTextDraft() {
+        openTextTimer.cancel()
+        state.clearOpenTextDraft()
+    }
 
     /// The network needs a moment after sleep.
     @objc private func handleWake() {
@@ -2027,8 +2049,14 @@ final class MainWindowController: NSWindowController,
         return false
     }
 
+    func controlTextDidChange(_ obj: Notification) {
+        guard let field = obj.object as? NSTextField, field === mapTitleField else { return }
+        scheduleOpenTitleDraft(field.stringValue)
+    }
+
     func controlTextDidEndEditing(_ obj: Notification) {
         guard let field = obj.object as? NSTextField, field === mapTitleField else { return }
+        clearOpenTextDraft()
         window?.undoManager?.removeAllActions()
         let trimmed = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
@@ -2064,6 +2092,8 @@ final class MainWindowController: NSWindowController,
         }
     }
     func canvasDidRenameNode(_ nodeId: String, text: String) { state.renameNode(nodeId, text: text) }
+    func canvasDidChangeOpenNodeText(_ nodeId: String, text: String) { scheduleOpenNodeDraft(nodeId: nodeId, text: text) }
+    func canvasDidEndOpenNodeText() { clearOpenTextDraft() }
     func canvasDidDiscardEmptyFreshNode(_ nodeId: String) { state.discardFreshEmptyNode(nodeId) }
     func canvasIsFreshEmptyNode(_ nodeId: String) -> Bool { state.isFreshEmptyNode(nodeId) }
     func canvasDidRejectEmptyRename() { toastView.show(message: "Leerer Text nicht übernommen") }
@@ -2129,6 +2159,8 @@ final class MainWindowController: NSWindowController,
 
     func outlineDidSelectNode(_ nodeId: String?) { state.selectNode(nodeId) }
     func outlineDidRenameNode(_ nodeId: String, text: String) { state.renameNode(nodeId, text: text) }
+    func outlineDidChangeOpenNodeText(_ nodeId: String, text: String) { scheduleOpenNodeDraft(nodeId: nodeId, text: text) }
+    func outlineDidEndOpenNodeText() { clearOpenTextDraft() }
     func outlineDidDiscardEmptyFreshNode(_ nodeId: String) { state.discardFreshEmptyNode(nodeId) }
     func outlineIsFreshEmptyNode(_ nodeId: String) -> Bool { state.isFreshEmptyNode(nodeId) }
     func outlineDidRejectEmptyRename() { toastView.show(message: "Leerer Text nicht übernommen") }
@@ -2295,6 +2327,8 @@ final class MainWindowController: NSWindowController,
     // MARK: - InspectorViewDelegate
 
     func inspectorDidRenameNode(_ nodeId: String, text: String) { state.renameNode(nodeId, text: text) }
+    func inspectorDidChangeOpenNodeText(_ nodeId: String, text: String) { scheduleOpenNodeDraft(nodeId: nodeId, text: text) }
+    func inspectorDidEndOpenNodeText() { clearOpenTextDraft() }
     func inspectorDidRejectEmptyRename() { toastView.show(message: "Leerer Text nicht übernommen") }
     func inspectorDidSetColor(_ nodeId: String, color: NodeColorId?) { state.setNodeColor(nodeId, color: color) }
     func inspectorDidToggleTask(_ nodeId: String) { state.toggleNodeTask(nodeId) }

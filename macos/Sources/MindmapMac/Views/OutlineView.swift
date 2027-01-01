@@ -4,6 +4,8 @@ import MindmapCore
 protocol OutlineViewDelegate: AnyObject {
     func outlineDidSelectNode(_ nodeId: String?)
     func outlineDidRenameNode(_ nodeId: String, text: String)
+    func outlineDidChangeOpenNodeText(_ nodeId: String, text: String)
+    func outlineDidEndOpenNodeText()
     func outlineDidDiscardEmptyFreshNode(_ nodeId: String)
     func outlineIsFreshEmptyNode(_ nodeId: String) -> Bool
     func outlineDidRejectEmptyRename()
@@ -77,6 +79,9 @@ final class OutlineView: NSView {
         scrollView.translatesAutoresizingMaskIntoConstraints = false
 
         editBox.isHidden = true
+        editBox.onChange = { [weak self] text in
+            if let nodeId = self?.edit?.nodeId { self?.delegate?.outlineDidChangeOpenNodeText(nodeId, text: text) }
+        }
         editBox.onReturn = { [weak self] in self?.finishEditing(endsFieldEditing: true, followUp: .addSibling) }
         editBox.onEscape = { [weak self] in self?.finishEditing(endsFieldEditing: true, followUp: .none) }
         editBox.onTab = { [weak self] isShift in
@@ -171,6 +176,7 @@ final class OutlineView: NSView {
     private func finishEditing(endsFieldEditing: Bool, followUp: EditFollowUp) {
         guard let edit = edit else { return }
         self.edit = nil
+        delegate?.outlineDidEndOpenNodeText()
         let text = editBox.stringValue
         if endsFieldEditing { window?.makeFirstResponder(nil) }
         editBox.isHidden = true
@@ -182,6 +188,7 @@ final class OutlineView: NSView {
     private func discardEditing() {
         guard let edit = edit else { return }
         self.edit = nil
+        delegate?.outlineDidEndOpenNodeText()
         let hadKeyboard = editBox.textField.currentEditor() != nil
         editBox.cancelEditing()
         editBox.isHidden = true

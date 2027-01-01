@@ -9,6 +9,8 @@ protocol MindmapCanvasDelegate: AnyObject {
     func canvasDidAddChild(parentId: String)
     func canvasDidAddSibling(siblingId: String, before: Bool)
     func canvasDidRenameNode(_ nodeId: String, text: String)
+    func canvasDidChangeOpenNodeText(_ nodeId: String, text: String)
+    func canvasDidEndOpenNodeText()
     func canvasDidDiscardEmptyFreshNode(_ nodeId: String)
     func canvasIsFreshEmptyNode(_ nodeId: String) -> Bool
     func canvasDidRejectEmptyRename()
@@ -1475,6 +1477,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         editorScrollView = nil
         editorTextView = nil
         editorUndoManager.removeAllActions()
+        delegate?.canvasDidEndOpenNodeText()
 
         if commit {
             if newText.isEmpty {
@@ -1556,6 +1559,9 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     func textDidChange(_ notification: Notification) {
         repositionInlineEditorIfNeeded()
         editorTextView?.needsDisplay = true
+        if let nodeId = editingNodeId, let text = editorTextView?.string {
+            delegate?.canvasDidChangeOpenNodeText(nodeId, text: text)
+        }
     }
 
     func textDidEndEditing(_ notification: Notification) {

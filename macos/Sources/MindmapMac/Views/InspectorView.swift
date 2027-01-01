@@ -3,6 +3,8 @@ import MindmapCore
 
 protocol InspectorViewDelegate: AnyObject {
     func inspectorDidRenameNode(_ nodeId: String, text: String)
+    func inspectorDidChangeOpenNodeText(_ nodeId: String, text: String)
+    func inspectorDidEndOpenNodeText()
     func inspectorDidRejectEmptyRename()
     func inspectorDidSetColor(_ nodeId: String, color: NodeColorId?)
     func inspectorDidToggleTask(_ nodeId: String)
@@ -806,6 +808,7 @@ final class InspectorView: NSView, NSTextViewDelegate {
 
     private func commitNodeText(endFocus: Bool) {
         guard !isUpdatingUI, let id = currentNodeId else { return }
+        delegate?.inspectorDidEndOpenNodeText()
         let trimmed = textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
             delegate?.inspectorDidRenameNode(id, text: trimmed)
@@ -838,6 +841,7 @@ final class InspectorView: NSView, NSTextViewDelegate {
         guard !isUpdatingUI, let nodeId = currentNodeId else { return }
         if let tv = notification.object as? NSTextView, tv === textView {
             updateFormulaPreview(for: tv.string)
+            delegate?.inspectorDidChangeOpenNodeText(nodeId, text: tv.string)
         } else {
             delegate?.inspectorDidUpdateNote(nodeId, note: noteTextView.string)
         }

@@ -1343,6 +1343,43 @@ final class AppState {
         applyDocumentEdit(next, actionName: "Mindmap umbenennen")
     }
 
+    /// Saves text typed in an open node field to the local draft cache without uploading, pushing undo,
+    /// or redrawing the canvas (F2-06).
+    func stageOpenNodeText(nodeId: String, text: String) {
+        guard !isDemoMode, isMapOpen, let session = session else { return }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, var node = currentDocument.nodes[nodeId], node.text != trimmed else {
+            session.saver.clearOpenText(mapId: currentDocument.id)
+            return
+        }
+        var snapshot = currentDocument
+        node.text = trimmed
+        snapshot.nodes[nodeId] = node
+        session.saver.stageOpenText(snapshot)
+    }
+
+    /// Saves text typed in the open map title field to the local draft cache (F2-06).
+    func stageOpenMapTitle(_ title: String) {
+        guard !isDemoMode, isMapOpen, let session = session else { return }
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, currentDocument.title != trimmed else {
+            session.saver.clearOpenText(mapId: currentDocument.id)
+            return
+        }
+        var snapshot = currentDocument
+        snapshot.title = trimmed
+        if var root = snapshot.nodes[snapshot.rootId], root.text == currentDocument.title {
+            root.text = trimmed
+            snapshot.nodes[snapshot.rootId] = root
+        }
+        session.saver.stageOpenText(snapshot)
+    }
+
+    func clearOpenTextDraft() {
+        guard !isDemoMode, isMapOpen else { return }
+        session?.saver.clearOpenText(mapId: currentDocument.id)
+    }
+
     func deleteNode(_ nodeId: String) {
         freshlyCreatedNodeId = nil
         let result = MindmapOperations.deleteNode(in: currentDocument, nodeId: nodeId)
