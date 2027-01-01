@@ -1,8 +1,20 @@
-import { defineConfig } from 'vite';
+import * as path from 'node:path';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+import { precompress } from './precompress';
+
+function precompressed(): Plugin {
+  let outDir = '';
+  return {
+    name: 'precompressed',
+    apply: 'build',
+    configResolved: (config) => void (outDir = path.resolve(config.root, config.build.outDir)),
+    closeBundle: () => precompress(outDir),
+  };
+}
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), precompressed()],
   server: {
     port: 5173,
     host: true,

@@ -1,6 +1,7 @@
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { addChild, renameNode, type MindmapDocument } from '@mindmap/core';
 import { buildApp } from '../app.js';
@@ -388,6 +389,51 @@ describe('@mindmap/server API & FileSystemStorage', () => {
       const api404 = await app.inject({ method: 'GET', url: '/api/does-not-exist' });
       expect(api404.statusCode).toBe(404);
       expect(api404.json()).toMatchObject({ error: 'not_found' });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('sends the web app compressed if the build has done that', async () => {
+    const staticDir = path.join(tmpDir, '_gepackt');
+    await fs.mkdir(path.join(staticDir, 'assets'), { recursive: true });
+    const files = { 'index.html': '<p>Seite</p>', 'assets/app-abc.js': '/* app */', 'icon.svg': '<svg></svg>' };
+    for (const [name, content] of Object.entries(files)) {
+      await fs.writeFile(path.join(staticDir, name), content);
+      if (name === 'icon.svg') continue;
+      await fs.writeFile(path.join(staticDir, `${name}.br`), brotliCompressSync(content));
+      await fs.writeFile(path.join(staticDir, `${name}.gz`), gzipSync(content));
+    }
+    const app = await buildApp({ dataDir: path.join(tmpDir, 'data'), staticDir });
+    const unpack = { br: brotliDecompressSync, gzip: gunzipSync, none: (content: Buffer) => content };
+    try {
+      for (const [url, name, type, cache] of [
+        ['/', 'index.html', 'text/html', 'no-cache'],
+        ['/index.html', 'index.html', 'text/html', 'no-cache'],
+        ['/maps/projekt-1', 'index.html', 'text/html', 'no-cache'],
+        ['/assets/app-abc.js', 'assets/app-abc.js', 'application/javascript', 'public, max-age=31536000, immutable'],
+        ['/icon.svg', 'icon.svg', 'image/svg+xml', 'no-cache'],
+      ] as const) {
+        const tags = new Set<unknown>();
+        for (const [accepted, sent] of [['gzip, deflate, br, zstd', 'br'], ['gzip', 'gzip'], ['identity', 'none'], [undefined, 'none']] as const) {
+          const headers: Record<string, string> = accepted ? { 'accept-encoding': accepted } : {};
+          const res = await app.inject({ method: 'GET', url, headers });
+          const where = `${url} ${accepted}`;
+          const expected = name === 'icon.svg' ? 'none' : sent;
+          expect(res.statusCode, where).toBe(200);
+          expect(res.headers['content-encoding'] ?? 'none', where).toBe(expected);
+          expect(unpack[expected](res.rawPayload).toString(), where).toBe(files[name]);
+          expect(res.headers['content-type'], where).toContain(type);
+          expect(res.headers['cache-control'], where).toBe(cache);
+          expect(res.headers.vary, where).toContain('Accept-Encoding');
+          tags.add(res.headers.etag);
+          const again = await app.inject({ method: 'GET', url, headers: { ...headers, 'if-none-match': String(res.headers.etag) } });
+          expect([again.statusCode, again.headers.vary], where).toEqual([304, res.headers.vary]);
+        }
+        expect(tags.size, url).toBe(name === 'icon.svg' ? 1 : 3);
+      }
+      const gone = await app.inject({ method: 'GET', url: '/assets/app-old.js', headers: { 'accept-encoding': 'br' } });
+      expect(gone.statusCode).toBe(404);
     } finally {
       await app.close();
     }

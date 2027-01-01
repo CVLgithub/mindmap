@@ -586,11 +586,17 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   const hasStaticDir = Boolean(staticDir && fs.existsSync(staticDir));
 
   if (hasStaticDir && staticDir) {
+    // Not in `setHeaders`, because CORS sets its own `Vary` over that
+    app.addHook('onSend', async (request, reply) => {
+      if (!request.url.startsWith('/api/')) varyByEncoding(reply);
+    });
     await app.register(fastifyStatic, {
       root: staticDir,
       prefix: '/',
       wildcard: false,
       cacheControl: false,
+      // The build puts `.br` and `.gz` next to the files. Where they are missing, the file itself is sent
+      preCompressed: true,
       setHeaders: (res, filePath) => {
         // Names under assets/ contain a hash of the content. Everything else is checked every time, so
         // that no old index.html or service worker keeps an old version alive
