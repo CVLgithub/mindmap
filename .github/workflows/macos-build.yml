@@ -25,6 +25,11 @@ on:
         required: false
         default: ''
         type: string
+      compare_ref:
+        description: 'Benchmarks abwechselnd mit diesem früheren Stand laufen lassen, auf demselben Rechner (volle Commit-SHA). Leer: aus'
+        required: false
+        default: ''
+        type: string
   push:
     tags:
       - 'v*'
@@ -249,5 +254,63 @@ jobs:
             efficiency/*.json
             efficiency/*.md
             efficiency/*.txt
+          retention-days: 14
+          if-no-files-found: error
+
+  # Zwei Läufe auf verschiedenen Rechnern streuen bis zum Doppelten. Hier baut ein Rechner beide Stände gleich und lässt
+  # sie abwechselnd laufen.
+  compare:
+    name: Compare benchmarks with an earlier commit
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.compare_ref != '' }}
+    runs-on: macos-15
+    timeout-minutes: 50
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Nur ein Commit aus der eigenen Vorgeschichte, kein fremder Code.
+      - name: Check out earlier commit
+        env:
+          COMPARE_REF: ${{ inputs.compare_ref }}
+        run: |
+          if [[ ! "${COMPARE_REF}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "ERROR: compare_ref is not a full commit SHA" >&2
+            exit 1
+          fi
+          git merge-base --is-ancestor "${COMPARE_REF}" HEAD
+          git worktree add --detach "${RUNNER_TEMP}/old" "${COMPARE_REF}"
+          # Beide gleich verpacken, auch ohne lokale Symbole
+          cp macos/scripts/package_app.sh "${RUNNER_TEMP}/old/macos/scripts/package_app.sh"
+
+      - name: Build both
+        run: |
+          if [[ -d /Applications/Xcode_16.4.app/Contents/Developer ]]; then
+            sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
+          fi
+          swift --version
+          for root in "${RUNNER_TEMP}/old/macos" "${GITHUB_WORKSPACE}/macos"; do
+            cd "${root}"
+            swift build -c release --arch x86_64
+            bash scripts/package_app.sh .build/x86_64-apple-macosx/release/MindmapMac
+          done
+
+      - name: Measure in turn
+        run: |
+          arch -x86_64 /usr/bin/true
+          sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
+          python3 macos/scripts/compare_benchmarks.py --old "${RUNNER_TEMP}/old/macos/dist/MindmapMac.app" \
+            --new macos/dist/MindmapMac.app --out comparison
+
+      - name: Upload comparison
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-comparison
+          path: comparison/
           retention-days: 14
           if-no-files-found: error
