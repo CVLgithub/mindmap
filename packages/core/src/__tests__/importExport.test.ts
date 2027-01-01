@@ -200,4 +200,14 @@ describe('Import / Export Roundtrip (Markdown & Freeplane .mm)', () => {
       expect(back.nodes.a!.note).toBe(allowed(note).replace(/\r\n|[\r\v\f]/g, '\n'));
     }
   });
+
+  it('imports a Freeplane note with a huge run of spaces in linear time (F9-01)', () => {
+    const spaces = ' '.repeat(100_000);
+    const xml = `<map version="1.0.1"><node ID="root" TEXT="Wurzel"><richcontent TYPE="NOTE"><html><body><p>A${spaces}B</p></body></html></richcontent></node></map>`;
+    const started = performance.now();
+    const doc = importFromFreeplaneXml(xml);
+    const elapsedMs = performance.now() - started;
+    expect(doc.nodes[doc.rootId]!.note).toBe(`A${spaces}B`);
+    expect(elapsedMs).toBeLessThan(500);
+  });
 });

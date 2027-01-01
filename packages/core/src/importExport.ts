@@ -329,6 +329,26 @@ const PARAGRAPH_TAGS = new Set(['p', 'div', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 
 const BLOCK_TAGS = new Set(['ul', 'ol', 'dl', 'dt', 'dd', 'table', 'caption', 'tr', 'blockquote', 'hr', 'body']);
 const SKIPPED_TAGS = new Set(['head', 'style', 'script']);
 
+function trimLeadingSpaces(text: string): string {
+  let i = 0;
+  while (i < text.length && (text.charCodeAt(i) === 32 || text.charCodeAt(i) === 9)) i += 1;
+  return i === 0 ? text : text.slice(i);
+}
+
+function trimTrailingSpaces(text: string): string {
+  let end = text.length;
+  while (end > 0 && (text.charCodeAt(end - 1) === 32 || text.charCodeAt(end - 1) === 9)) end -= 1;
+  return end === text.length ? text : text.slice(0, end);
+}
+
+function isOnlySpaces(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code !== 32 && code !== 9) return false;
+  }
+  return true;
+}
+
 /** The lines of a text while it is read. */
 class TextCollector {
   lines: string[] = [];
@@ -341,15 +361,21 @@ class TextCollector {
   add(text: string): void {
     for (const [i, part] of text.split(/[\v\f]/).entries()) {
       if (i > 0) this.breakLine();
-      for (const [j, piece] of part.split(/[ \t]*\n[ \t\n]*/).entries()) {
+      const pieces = part.split('\n');
+      for (let j = 0; j < pieces.length; j += 1) {
+        let piece = pieces[j]!;
+        if (j < pieces.length - 1) piece = trimTrailingSpaces(piece);
         if (j > 0) this.hasBreak = true;
         // The spaces after a break belong to it, also if there is a tag in between
-        const words = this.hasBreak ? piece.replace(/^[ \t]+/, '') : piece;
+        const words = this.hasBreak ? trimLeadingSpaces(piece) : piece;
         if (words === '') continue;
-        if (this.hasBreak && this.line !== null && !/[ \t]$/.test(this.line)) this.line += ' ';
+        if (this.hasBreak && this.line !== null) {
+          const last = this.line.charCodeAt(this.line.length - 1);
+          if (last !== 32 && last !== 9) this.line += ' ';
+        }
         this.hasBreak = false;
         if (this.line !== null) this.line += words;
-        else if (/^[ \t]*$/.test(words)) this.lead += words;
+        else if (isOnlySpaces(words)) this.lead += words;
         else this.line = this.lead + words;
       }
     }
