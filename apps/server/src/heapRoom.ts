@@ -13,12 +13,17 @@ const SHARE_ALONE = 0.75;
 /** Less, because then several estimates can be a little too low at the same time. */
 const SHARE_TOGETHER = 0.6;
 
+/** How often the whole text is in the heap at the same time, as request, map and file. */
+const COPIES_OF_MAP = 5;
+/** A sketch is only one long text and not compared with anything. */
+export const COPIES_OF_SKETCH = 3;
+
 /**
  * Estimate of the heap it takes to read this JSON and to save it as a map. Ten times the size is
  * normal for text beyond Latin-1, where every character takes two bytes, and `[{},{},…]` takes more.
  * The factors are measured with Node 22 (the smallest heap that survives) and rounded up.
  */
-export function heapNeededFor(json: Buffer): number {
+export function heapNeededFor(json: Buffer, copies = COPIES_OF_MAP): number {
   let characters = 0;
   let isWide = false;
   let containers = 0;
@@ -45,7 +50,7 @@ export function heapNeededFor(json: Buffer): number {
   }
   const text = characters * (isWide ? 2 : 1);
   const toRead = text + containers * 64 + separators * 8 + keys * 96;
-  const toSave = text * 5 + containers * 64 + separators * 16;
+  const toSave = text * copies + containers * 64 + separators * 16;
   return Math.max(toRead, toSave);
 }
 

@@ -23,7 +23,7 @@ import {
 } from './errors.js';
 import { compressJson, varyByEncoding } from './compress.js';
 import { etagOf, isKnown } from './etag.js';
-import { HeapRoom, SMALL_BODY_BYTES, heapNeededFor, heapNeededForImport } from './heapRoom.js';
+import { COPIES_OF_SKETCH, HeapRoom, SMALL_BODY_BYTES, heapNeededFor, heapNeededForImport } from './heapRoom.js';
 import { LiveSearch } from './liveSearch.js';
 import { PaperlessClient, type PaperlessConfig } from './paperless.js';
 import { ASSET_TOO_LARGE_MESSAGE, FileSystemStorage, MAX_ASSET_BYTES } from './storage.js';
@@ -167,8 +167,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     // `parseJson` takes a buffer as well
     const parse = () => void parseJson(request, body as unknown as string, done);
     if (body.length < SMALL_BODY_BYTES) return parse();
-    const isImport = request.routeOptions.url?.startsWith('/api/import/');
-    const needed = isImport ? heapNeededForImport(body) : heapNeededFor(body);
+    const route = request.routeOptions.url ?? '';
+    const needed = route.startsWith('/api/import/')
+      ? heapNeededForImport(body)
+      : heapNeededFor(body, route.includes('/assets') ? COPIES_OF_SKETCH : undefined);
     if (room.isTooMuch(needed)) return done(new TooLargeForHeapError());
     void neededForStored(request)
       .then((stored) => room.enter(Math.max(needed, needed / 2 + stored)))

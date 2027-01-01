@@ -149,6 +149,13 @@ describe('a server with little memory', () => {
     expect((await save(withNote(MB))).statusCode).toBe(200);
   });
 
+  it('takes a sketch that would be too large as a map', async () => {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg"><!--${'x'.repeat(1.6 * MB)}--></svg>`;
+    const answer = await app.inject({ method: 'POST', url: `/api/maps/${map.id}/assets`, payload: { type: 'sketch', svg } });
+    expect(answer.statusCode).toBe(201);
+    expect((await save(withNote(1.6 * MB))).statusCode).toBe(413);
+  });
+
   it('reads JSON as before', async () => {
     const put = async (payload: string) => {
       const answer = await app.inject({
