@@ -240,6 +240,8 @@ export const MAP_IMAGES = 'karte-bilder';
 export const IMAGES_IN_MAP = 20;
 export const SMALL_IMAGE = 200_000;
 export const LARGE_IMAGE = 3_000_000;
+/** The server takes nothing larger. */
+export const LARGEST_IMAGE = 15 * 1024 * 1024;
 
 /** id and number of nodes */
 function plan(stock: StockName, random: Random): Array<[string, number]> {

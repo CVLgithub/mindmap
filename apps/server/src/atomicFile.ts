@@ -28,10 +28,11 @@ export async function makeFolder(dir: string): Promise<void> {
   if (firstNew !== undefined) await syncFolder(path.dirname(firstNew));
 }
 
+const temporaryName = (name: string): string => `.${name}.tmp.${process.pid}.${randomBytes(6).toString('hex')}`;
+
 /** Writes the content next to `filePath` and waits until it is on disk. */
 async function writeTemporary(filePath: string, content: string | Uint8Array): Promise<string> {
-  const suffix = `${process.pid}.${randomBytes(6).toString('hex')}`;
-  const tmpPath = path.join(path.dirname(filePath), `.${path.basename(filePath)}.tmp.${suffix}`);
+  const tmpPath = path.join(path.dirname(filePath), temporaryName(path.basename(filePath)));
   const handle = await fs.open(tmpPath, 'wx', 0o644);
   try {
     try {
@@ -74,6 +75,55 @@ export async function writeFilesAtomic(
 
 export async function writeFileAtomic(filePath: string, content: string | Uint8Array): Promise<void> {
   await writeFilesAtomic([[filePath, content]]);
+}
+
+/** A file that arrives piece by piece, before it is clear whether it is wanted and what its name will be. */
+export class StagedFile {
+  private constructor(
+    private readonly tmpPath: string,
+    readonly size: number,
+  ) {}
+
+  /**
+   * Writes everything into a temporary file in `dir` and waits until it is on disk. Reads `source` to its end
+   * even if writing fails, so that whoever sends it can receive the error.
+   */
+  static async receive(dir: string, source: AsyncIterable<Uint8Array>): Promise<StagedFile> {
+    const tmpPath = path.join(dir, temporaryName('upload'));
+    let size = 0;
+    let failure: { error: unknown } | null = null;
+    const attempt = async (run: () => Promise<unknown>): Promise<void> => {
+      if (!failure) await run().catch((error: unknown) => void (failure = { error }));
+    };
+
+    let handle: fs.FileHandle | undefined;
+    await attempt(async () => (handle = await fs.open(tmpPath, 'wx', 0o644)));
+    try {
+      for await (const chunk of source) {
+        size += chunk.length;
+        await attempt(() => handle!.writeFile(chunk));
+      }
+      await attempt(() => handle!.sync());
+    } catch (error) {
+      failure = { error };
+    }
+    await handle?.close().catch((error: unknown) => void (failure ??= { error }));
+    const staged = new StagedFile(tmpPath, size);
+    if (!failure) return staged;
+    await staged.discard();
+    throw (failure as { error: unknown }).error;
+  }
+
+  /** Gives the file its name in the same folder and waits until that is on disk as well. */
+  async moveTo(filePath: string): Promise<void> {
+    await fs.rename(this.tmpPath, filePath);
+    await syncFolder(path.dirname(filePath));
+  }
+
+  /** Does nothing if it was moved. */
+  async discard(): Promise<void> {
+    await fs.unlink(this.tmpPath).catch(() => {});
+  }
 }
 
 /** Copies a file so that the copy is safe on disk. The folder is up to the caller. */

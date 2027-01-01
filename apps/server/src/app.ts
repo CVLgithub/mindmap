@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import cors from '@fastify/cors';
-import multipart, { type MultipartValue } from '@fastify/multipart';
+import multipart, { type Multipart, type MultipartValue } from '@fastify/multipart';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance } from 'fastify';
 import {
@@ -355,25 +355,30 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     };
   }>('/api/maps/:id/assets', async (request, reply) => {
     if (request.isMultipart()) {
-      const filePart = await request.file();
-      if (!filePart) {
+      // More than one file is no error, but only the first one counts
+      const parts = request.parts({ limits: { files: Infinity } });
+      const next = async () => (await parts.next()).value as Multipart | undefined;
+      let part = await next();
+      while (part && part.type !== 'file') part = await next();
+      if (!part) {
         throw new ValidationError('No file provided in multipart upload.');
       }
 
-      const buffer = await filePart.toBuffer();
-      const fields = filePart.fields as Record<string, unknown> | undefined;
-      const typeField = readMultipartField(fields, 'type');
-      const assetType: 'image' | 'sketch' =
-        typeField === 'sketch' ? 'sketch' : 'image';
-
-      const result = await storage.saveAsset(request.params.id, {
-        filename: readMultipartField(fields, 'filename') ?? filePart.filename,
-        mimeType: filePart.mimetype,
-        buffer,
-        type: assetType,
-        width: parseOptionalPositiveNumber(readMultipartField(fields, 'width')),
-        height: parseOptionalPositiveNumber(readMultipartField(fields, 'height')),
-        alt: readMultipartField(fields, 'alt'),
+      const { file, fields, mimetype, filename } = part;
+      const result = await storage.receiveAsset(request.params.id, mimetype, file, async () => {
+        // It was cut off there
+        if (file.truncated) throw new app.multipartErrors.RequestFileTooLargeError();
+        for (let rest = await next(); rest; rest = await next()) {
+          if (rest.type === 'file') rest.file.resume();
+        }
+        return {
+          filename: readMultipartField(fields, 'filename') ?? filename,
+          mimeType: mimetype,
+          type: readMultipartField(fields, 'type') === 'sketch' ? 'sketch' : 'image',
+          width: parseOptionalPositiveNumber(readMultipartField(fields, 'width')),
+          height: parseOptionalPositiveNumber(readMultipartField(fields, 'height')),
+          alt: readMultipartField(fields, 'alt'),
+        };
       });
 
       return reply.code(201).send(result);

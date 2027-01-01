@@ -2,7 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MindmapDocument, NodeAttachment } from '@mindmap/core';
 import { ApiError, uploadImageAsset } from '../api/client';
 import { errorText } from '../utils/errorText';
+import { atMost } from '../utils/limit';
 import { addAttachment } from './attachments';
+
+/** Many images at once would only slow each other down. */
+const inTurn = atMost(3);
 
 /** An image on its way to the server, shown as a tile on its node. */
 export interface ImageUpload {
@@ -58,7 +62,7 @@ export function useImageUploads(options: Options): {
       put(false);
       try {
         await optionsRef.current.ensureOnServer(mapId);
-        attachment ??= (await uploadImageAsset(mapId, file)).attachment;
+        attachment ??= (await inTurn(() => uploadImageAsset(mapId, file))).attachment;
         const added = attachment;
         const changed = await optionsRef.current.changeMap(mapId, (doc) =>
           addAttachment(doc, nodeId, added),

@@ -4,6 +4,7 @@ import type { MindmapDocument } from '@mindmap/core';
 import {
   FREQUENT_TERM,
   IMAGES_IN_MAP,
+  LARGEST_IMAGE,
   LARGE_IMAGE,
   MAP_100,
   MAP_1000,
@@ -361,6 +362,24 @@ async function images(bench: Bench): Promise<void> {
   await bench.measure('hochladen/3MB', upload(LARGE_IMAGE), { max: 25 });
   const sizeLarge = fs.statSync(path.join(folder, uploaded.at(-1)!)).size;
   bench.check('Hochgeladene Bilder vollständig', sizeSmall === SMALL_IMAGE && sizeLarge === LARGE_IMAGE, `${sizeSmall}, ${sizeLarge}`);
+
+  const largest = upload(LARGEST_IMAGE);
+  let whole = true;
+  await bench.measure(
+    'hochladen/10-parallel-15MB',
+    async () => {
+      const begin = performance.now();
+      const answers = await Promise.all(Array.from({ length: 10 }, largest));
+      const ms = performance.now() - begin;
+      for (const name of uploaded.splice(-10)) {
+        whole &&= fs.statSync(path.join(folder, name)).size === LARGEST_IMAGE;
+        fs.rmSync(path.join(folder, name));
+      }
+      return { ...answers[0]!, ms };
+    },
+    { max: 5, warmups: 1 },
+  );
+  bench.check('10 Uploads zugleich: alle vollständig', whole, String(whole));
 
   // Nothing shows these images, so the whole history is searched before one is really deleted
   await bench.measure('loeschen/bild', () => request(bench.port, 'DELETE', `/api/maps/${MAP_1000}/assets/${uploaded.pop()!}`), {

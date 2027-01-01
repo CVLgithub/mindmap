@@ -22,7 +22,15 @@ import {
   NotFoundError,
   ValidationError,
 } from './errors.js';
-import { copyFileSynced, linkFile, makeFolder, syncFolder, writeFileAtomic, writeFilesAtomic } from './atomicFile.js';
+import {
+  StagedFile,
+  copyFileSynced,
+  linkFile,
+  makeFolder,
+  syncFolder,
+  writeFileAtomic,
+  writeFilesAtomic,
+} from './atomicFile.js';
 import { FileCache, fileKey, inParallel, isSettled, keyOfFile, readWithKey, type FileContent } from './fileCache.js';
 import { parseVersionId, versionIdFor, versionsToDelete } from './history.js';
 import { HistoryList, type HistoryVersionInfo, type NewerVersion } from './historyList.js';
@@ -66,6 +74,8 @@ const EXT_TO_MIME: Record<string, string> = {
   '.svg': 'image/svg+xml',
 };
 
+const normalizeMime = (mimeType: string): string => mimeType.split(';')[0]!.trim().toLowerCase();
+
 export interface MapSummary extends DocumentSummary {
   pinned: boolean;
 }
@@ -91,14 +101,23 @@ export interface RestoreTrashResult {
   renamed: boolean;
 }
 
-export interface SaveAssetInput {
+export interface AssetDescription {
   filename?: string;
   mimeType: string;
-  buffer: Uint8Array;
   type: 'image' | 'sketch';
   width?: number;
   height?: number;
   alt?: string;
+}
+
+export interface SaveAssetInput extends AssetDescription {
+  buffer: Uint8Array;
+}
+
+/** What of an upload was kept. Nothing if it will be refused anyway. */
+interface ReceivedAsset {
+  size: number;
+  content: Uint8Array | StagedFile | null;
 }
 
 export interface SaveAssetResult {
@@ -944,10 +963,71 @@ export class FileSystemStorage {
 
   // --- Etappe 3: Assets (Images & SVG Sketches) ---
 
-  async saveAsset(mapId: string, input: SaveAssetInput): Promise<SaveAssetResult> {
+  async saveAsset(mapId: string, { buffer, ...description }: SaveAssetInput): Promise<SaveAssetResult> {
+    return this.addAsset(mapId, description, { size: buffer.byteLength, content: buffer });
+  }
+
+  /**
+   * Like `saveAsset`, for a file that is still arriving. `describe` is called once all of it is here, because
+   * the browser sends some of that after the file.
+   */
+  async receiveAsset(
+    mapId: string,
+    mimeType: string,
+    source: AsyncIterable<Uint8Array>,
+    describe: () => Promise<AssetDescription>,
+  ): Promise<SaveAssetResult> {
+    const received = await this.receive(mapId, normalizeMime(mimeType), source);
+    try {
+      return await this.addAsset(mapId, await describe(), received);
+    } finally {
+      if (received.content instanceof StagedFile) await received.content.discard();
+    }
+  }
+
+  /** Reads `source` to its end in any case, otherwise the sender may not get to know what is wrong. */
+  private async receive(mapId: string, mime: string, source: AsyncIterable<Uint8Array>): Promise<ReceivedAsset> {
+    // Has to be looked into, and is small
+    if (mime === 'image/svg+xml') {
+      const chunks: Uint8Array[] = [];
+      for await (const chunk of source) chunks.push(chunk);
+      const content = Buffer.concat(chunks);
+      return { size: content.length, content };
+    }
+    const assetsDir = mime in MIME_TO_EXT && isValidId(mapId) ? await this.assetsDirOf(mapId) : null;
+    if (assetsDir) {
+      const content = await StagedFile.receive(assetsDir, source);
+      return { size: content.size, content };
+    }
+    let size = 0;
+    for await (const chunk of source) size += chunk.length;
+    return { size, content: null };
+  }
+
+  /** Null if there is no such map. Never creates the folder of the map. */
+  private async assetsDirOf(mapId: string): Promise<string | null> {
+    const mapDir = this.resolveMapDir(mapId);
+    if (!(await pathExists(path.join(mapDir, MAP_JSON_FILE)))) return null;
+    const assetsDir = path.join(mapDir, ASSETS_DIR_NAME);
+    try {
+      await fs.mkdir(assetsDir);
+      await syncFolder(mapDir);
+    } catch (err) {
+      const { code } = err as NodeJS.ErrnoException;
+      if (code === 'ENOENT') return null;
+      if (code !== 'EEXIST') throw err;
+    }
+    return assetsDir;
+  }
+
+  private async addAsset(
+    mapId: string,
+    input: AssetDescription,
+    { size, content }: ReceivedAsset,
+  ): Promise<SaveAssetResult> {
     assertValidEntityId(mapId, 'map id');
 
-    const normalizedMime = input.mimeType.split(';')[0]!.trim().toLowerCase();
+    const normalizedMime = normalizeMime(input.mimeType);
     const ext = MIME_TO_EXT[normalizedMime];
     if (!ext) {
       // Browsers do not always know the type of an HEIC file. These messages are shown to the user
@@ -969,16 +1049,16 @@ export class FileSystemStorage {
       throw new ValidationError('Sketches must use MIME type "image/svg+xml".');
     }
 
-    if (input.buffer.byteLength === 0) {
+    if (size === 0) {
       throw new ValidationError('Asset file must not be empty.');
     }
 
-    if (input.buffer.byteLength > MAX_ASSET_BYTES) {
+    if (size > MAX_ASSET_BYTES) {
       throw new ValidationError(ASSET_TOO_LARGE_MESSAGE, [], 'file_too_large');
     }
 
-    if (normalizedMime === 'image/svg+xml') {
-      assertValidSvgBuffer(input.buffer);
+    if (normalizedMime === 'image/svg+xml' && content instanceof Uint8Array) {
+      assertValidSvgBuffer(content);
     }
 
     return this.withLock(`asset:${mapId}`, async () => {
@@ -996,7 +1076,10 @@ export class FileSystemStorage {
       );
 
       const targetPath = this.resolveAssetFile(mapDir, safeFilename);
-      await writeFileAtomic(targetPath, input.buffer);
+      if (content instanceof StagedFile) await content.moveTo(targetPath);
+      else if (content) await writeFileAtomic(targetPath, content);
+      // The map has come back while the file was arriving
+      else throw new NotFoundError('Map not found.');
 
       const attachment: NodeAttachment = {
         id: generateId('att'),
