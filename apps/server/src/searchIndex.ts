@@ -1,4 +1,4 @@
-import type { MindmapDocument, MindmapNode } from '@mindmap/core';
+import type { MindmapDocument } from '@mindmap/core';
 import type { FileSystemStorage } from './storage.js';
 
 export type SearchMatchType = 'title' | 'node' | 'note' | 'crossLink' | 'paperless';
@@ -18,56 +18,90 @@ export interface SearchRebuildStats {
   indexedNodes: number;
 }
 
-interface IndexedEntry {
-  mapId: string;
-  mapTitle: string;
-  nodeId: string;
-  nodeText: string;
-  matchType: SearchMatchType;
-  breadcrumb: string[];
-  searchableText: string;
-  searchableLower: string;
-  priority: number;
+/** Lower is better. */
+const PRIORITY: Record<SearchMatchType, number> = { title: 0, node: 1, note: 2, crossLink: 3, paperless: 3 };
+
+const SNIPPET_LENGTH = 140;
+
+/** A node as the results show it. */
+interface IndexedNode {
+  text: string;
+  parent: IndexedNode | null;
 }
+
+interface IndexedEntry {
+  type: SearchMatchType;
+  nodeId: string;
+  /** Null if a damaged map names a node that does not exist. */
+  node: IndexedNode | null;
+  text: string;
+  lower: string;
+}
+
+interface IndexedMap {
+  id: string;
+  title: string;
+  nodeCount: number;
+  entries: IndexedEntry[];
+}
+
+interface Match {
+  score: number;
+  titleRank: number;
+  map: IndexedMap;
+  entry: IndexedEntry;
+}
+
+const NEEDS_CLEANING = /[^\S ]|  |^ | $/;
 
 function cleanSingleLine(text: string): string {
-  return text.replace(/\s+/g, ' ').trim();
+  // Most texts are clean already, and then no copy of them is needed
+  return NEEDS_CLEANING.test(text) ? text.replace(/\s+/g, ' ').trim() : text;
 }
 
-function buildBreadcrumb(doc: MindmapDocument, nodeId: string): string[] {
+function breadcrumbOf(map: IndexedMap, entry: IndexedEntry): string[] {
+  if (entry.type === 'title') return [map.title];
   const path: string[] = [];
-  let currentId: string | null = nodeId;
-  const visited = new Set<string>();
-
-  while (currentId !== null && !visited.has(currentId)) {
-    visited.add(currentId);
-    const node: MindmapNode | undefined = doc.nodes[currentId];
-    if (!node) break;
-    path.push(cleanSingleLine(node.text));
-    currentId = node.parentId;
+  const visited = new Set<IndexedNode>();
+  for (let node = entry.node; node && !visited.has(node); node = node.parent) {
+    visited.add(node);
+    path.push(node.text);
   }
-
   return path.reverse();
 }
 
-function buildSnippet(text: string, firstToken: string, maxLen = 140): string {
+function buildSnippet(text: string, firstToken: string): string {
   const cleaned = cleanSingleLine(text);
-  if (cleaned.length <= maxLen) {
-    return cleaned;
-  }
+  if (cleaned.length <= SNIPPET_LENGTH) return cleaned;
 
-  const lower = cleaned.toLowerCase();
-  const idx = firstToken.length > 0 ? lower.indexOf(firstToken) : 0;
-  if (idx === -1) {
-    return `${cleaned.slice(0, maxLen - 1)}…`;
-  }
+  const idx = cleaned.toLowerCase().indexOf(firstToken);
+  if (idx === -1) return `${cleaned.slice(0, SNIPPET_LENGTH - 1)}…`;
 
-  const half = Math.floor(maxLen / 2);
-  const start = Math.max(0, idx - half);
-  const end = Math.min(cleaned.length, start + maxLen);
-  const prefix = start > 0 ? '…' : '';
-  const suffix = end < cleaned.length ? '…' : '';
-  return `${prefix}${cleaned.slice(start, end)}${suffix}`;
+  const start = Math.max(0, idx - SNIPPET_LENGTH / 2);
+  const end = Math.min(cleaned.length, start + SNIPPET_LENGTH);
+  return `${start > 0 ? '…' : ''}${cleaned.slice(start, end)}${end < cleaned.length ? '…' : ''}`;
+}
+
+/** The best matches so far, in order. Of equal ones the first stays in front. */
+class BestMatches {
+  readonly list: Match[] = [];
+
+  constructor(private readonly limit: number) {}
+
+  add(score: number, titleRank: number, map: IndexedMap, entry: IndexedEntry): void {
+    const { list, limit } = this;
+    const isBefore = (other: Match) => score < other.score || (score === other.score && titleRank < other.titleRank);
+    if (list.length >= limit && !isBefore(list[limit - 1]!)) return;
+    let low = 0;
+    let high = list.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (isBefore(list[middle]!)) high = middle;
+      else low = middle + 1;
+    }
+    list.splice(low, 0, { score, titleRank, map, entry });
+    if (list.length > limit) list.pop();
+  }
 }
 
 /**
@@ -75,197 +109,136 @@ function buildSnippet(text: string, firstToken: string, maxLen = 140): string {
  * No database — built from `daten/*\/map.json` and rebuildable at any time.
  */
 export class SearchIndex {
-  private readonly entriesByMap = new Map<string, IndexedEntry[]>();
-  private readonly nodeCountByMap = new Map<string, number>();
+  private readonly maps = new Map<string, IndexedMap>();
+  /** Position of every title in alphabetical order, null if titles have changed since. */
+  private titleRanks: Map<string, number> | null = null;
 
   async rebuild(storage: FileSystemStorage): Promise<SearchRebuildStats> {
-    this.entriesByMap.clear();
-    this.nodeCountByMap.clear();
+    this.maps.clear();
+    this.titleRanks = null;
 
-    const summaries = await storage.listMaps();
-    let indexedMaps = 0;
-    let indexedNodes = 0;
-
-    for (const summary of summaries) {
+    for (const summary of await storage.listMaps()) {
       try {
-        const doc = await storage.getMap(summary.id);
-        this.upsertMap(doc);
-        indexedMaps += 1;
-        indexedNodes += Object.keys(doc.nodes).length;
+        this.upsertMap(await storage.getMap(summary.id));
       } catch {
         // Skip unreadable maps during rebuild
       }
     }
 
-    return { indexedMaps, indexedNodes };
+    return this.getStats();
   }
 
   upsertMap(doc: MindmapDocument): void {
-    const entries: IndexedEntry[] = [];
-    const rootNode = doc.nodes[doc.rootId];
-    const rootText = rootNode ? cleanSingleLine(rootNode.text) : doc.title;
-
-    // 1. Map title
-    if (doc.title.trim().length > 0) {
-      entries.push({
-        mapId: doc.id,
-        mapTitle: doc.title,
-        nodeId: doc.rootId,
-        nodeText: rootText,
-        matchType: 'title',
-        breadcrumb: [doc.title],
-        searchableText: doc.title,
-        searchableLower: doc.title.toLowerCase(),
-        priority: 0,
-      });
+    const nodes = Object.values(doc.nodes);
+    const indexed = new Map<string, IndexedNode>();
+    for (const node of nodes) indexed.set(node.id, { text: cleanSingleLine(node.text), parent: null });
+    for (const node of nodes) {
+      if (node.parentId !== null) indexed.get(node.id)!.parent = indexed.get(node.parentId) ?? null;
     }
 
-    // 2. Nodes: text, notes, paperless links
-    for (const node of Object.values(doc.nodes)) {
-      const nodeText = cleanSingleLine(node.text);
-      const breadcrumb = buildBreadcrumb(doc, node.id);
+    const entries: IndexedEntry[] = [];
+    const add = (type: SearchMatchType, nodeId: string, text: string, lower = text.toLowerCase()) =>
+      entries.push({ type, nodeId, node: indexed.get(nodeId) ?? null, text, lower });
 
-      if (nodeText.length > 0) {
-        entries.push({
-          mapId: doc.id,
-          mapTitle: doc.title,
-          nodeId: node.id,
-          nodeText,
-          matchType: 'node',
-          breadcrumb,
-          searchableText: node.text,
-          searchableLower: node.text.toLowerCase(),
-          priority: 1,
-        });
-      }
+    if (doc.title.trim().length > 0) add('title', doc.rootId, doc.title);
 
-      if (node.note && node.note.trim().length > 0) {
-        entries.push({
-          mapId: doc.id,
-          mapTitle: doc.title,
-          nodeId: node.id,
-          nodeText,
-          matchType: 'note',
-          breadcrumb,
-          searchableText: node.note,
-          searchableLower: node.note.toLowerCase(),
-          priority: 2,
-        });
-      }
-
+    for (const node of nodes) {
+      if (indexed.get(node.id)!.text.length > 0) add('node', node.id, node.text);
+      if (node.note && node.note.trim().length > 0) add('note', node.id, node.note);
       for (const link of node.paperlessLinks) {
         const combined = [link.title, link.correspondent, link.documentType]
           .filter((part): part is string => typeof part === 'string' && part.trim().length > 0)
           .join(' · ');
-        if (combined.length > 0) {
-          entries.push({
-            mapId: doc.id,
-            mapTitle: doc.title,
-            nodeId: node.id,
-            nodeText,
-            matchType: 'paperless',
-            breadcrumb,
-            searchableText: combined,
-            searchableLower: combined.toLowerCase(),
-            priority: 3,
-          });
-        }
+        if (combined.length > 0) add('paperless', node.id, combined);
       }
     }
 
-    // 3. Cross-links
     for (const link of doc.crossLinks) {
       if (link.label.trim().length === 0) continue;
-      const fromNode = doc.nodes[link.fromId];
-      const toNode = doc.nodes[link.toId];
-      const fromText = fromNode ? cleanSingleLine(fromNode.text) : link.fromId;
-      const toText = toNode ? cleanSingleLine(toNode.text) : link.toId;
-      const display = `${fromText} → ${toText}: ${link.label}`;
-      entries.push({
-        mapId: doc.id,
-        mapTitle: doc.title,
-        nodeId: link.fromId,
-        nodeText: fromText,
-        matchType: 'crossLink',
-        breadcrumb: buildBreadcrumb(doc, link.fromId),
-        searchableText: display,
-        searchableLower: `${link.label} ${fromText} ${toText}`.toLowerCase(),
-        priority: 3,
-      });
+      const fromText = indexed.get(link.fromId)?.text ?? link.fromId;
+      const toText = indexed.get(link.toId)?.text ?? link.toId;
+      add(
+        'crossLink',
+        link.fromId,
+        `${fromText} → ${toText}: ${link.label}`,
+        `${link.label} ${fromText} ${toText}`.toLowerCase(),
+      );
     }
 
-    this.entriesByMap.set(doc.id, entries);
-    this.nodeCountByMap.set(doc.id, Object.keys(doc.nodes).length);
+    if (this.maps.get(doc.id)?.title !== doc.title) this.titleRanks = null;
+    this.maps.set(doc.id, { id: doc.id, title: doc.title, nodeCount: nodes.length, entries });
   }
 
   removeMap(mapId: string): void {
-    this.entriesByMap.delete(mapId);
-    this.nodeCountByMap.delete(mapId);
+    this.maps.delete(mapId);
   }
 
   getStats(): SearchRebuildStats {
     let indexedNodes = 0;
-    for (const count of this.nodeCountByMap.values()) {
-      indexedNodes += count;
-    }
-    return {
-      indexedMaps: this.entriesByMap.size,
-      indexedNodes,
-    };
+    for (const map of this.maps.values()) indexedNodes += map.nodeCount;
+    return { indexedMaps: this.maps.size, indexedNodes };
+  }
+
+  private rankTitles(): Map<string, number> {
+    if (this.titleRanks) return this.titleRanks;
+    const titles = [...new Set([...this.maps.values()].map((map) => map.title))].sort((a, b) => a.localeCompare(b));
+    const ranks = new Map<string, number>();
+    let rank = 0;
+    titles.forEach((title, i) => {
+      // Different strings can be equal in the alphabet, e.g. ü as one or as two characters
+      if (i > 0 && titles[i - 1]!.localeCompare(title) !== 0) rank += 1;
+      ranks.set(title, rank);
+    });
+    this.titleRanks = ranks;
+    return ranks;
   }
 
   search(query: string, limit = 50): SearchResultItem[] {
     const trimmed = query.trim().toLowerCase();
-    if (trimmed.length === 0) {
-      return [];
-    }
+    const tokens = trimmed.split(/\s+/).filter((token) => token.length > 0);
+    if (tokens.length === 0) return [];
 
-    const tokens = trimmed.split(/\s+/).filter((t) => t.length > 0);
-    if (tokens.length === 0) {
-      return [];
-    }
-
-    const matches: Array<{ score: number; item: SearchResultItem }> = [];
-    const seen = new Set<string>();
-
-    for (const entries of this.entriesByMap.values()) {
-      for (const entry of entries) {
-        let allMatch = true;
+    // One letter matches nearly everything, so everything costly waits until it is clear what is shown
+    const ranks = this.rankTitles();
+    const best = new BestMatches(limit);
+    for (const map of this.maps.values()) {
+      const titleRank = ranks.get(map.title)!;
+      const seen = new Set<string>();
+      for (const entry of map.entries) {
+        const { lower, type } = entry;
         let firstPos = Infinity;
         for (const token of tokens) {
-          const pos = entry.searchableLower.indexOf(token);
+          const pos = lower.indexOf(token);
           if (pos === -1) {
-            allMatch = false;
+            firstPos = -1;
             break;
           }
           if (pos < firstPos) firstPos = pos;
         }
-        if (!allMatch) continue;
+        if (firstPos === -1) continue;
 
-        const dedupeKey = `${entry.mapId}:${entry.nodeId}:${entry.matchType}:${entry.searchableText}`;
-        if (seen.has(dedupeKey)) continue;
-        seen.add(dedupeKey);
+        // Only links can say the same twice at one node
+        if (type === 'crossLink' || type === 'paperless') {
+          const key = `${entry.nodeId}:${type}:${entry.text}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+        }
 
-        const exactBonus = entry.searchableLower === trimmed ? -10 : 0;
+        const exactBonus = lower === trimmed ? -10 : 0;
         const prefixBonus = firstPos === 0 ? -3 : 0;
-        const score = entry.priority * 10 + exactBonus + prefixBonus + Math.min(firstPos, 50) * 0.01;
-
-        matches.push({
-          score,
-          item: {
-            mapId: entry.mapId,
-            mapTitle: entry.mapTitle,
-            nodeId: entry.nodeId,
-            nodeText: entry.nodeText,
-            matchType: entry.matchType,
-            breadcrumb: entry.breadcrumb,
-            snippet: buildSnippet(entry.searchableText, tokens[0]!),
-          },
-        });
+        const score = PRIORITY[type] * 10 + exactBonus + prefixBonus + Math.min(firstPos, 50) * 0.01;
+        best.add(score, titleRank, map, entry);
       }
     }
 
-    matches.sort((a, b) => a.score - b.score || a.item.mapTitle.localeCompare(b.item.mapTitle));
-    return matches.slice(0, limit).map((m) => m.item);
+    return best.list.map(({ map, entry }) => ({
+      mapId: map.id,
+      mapTitle: map.title,
+      nodeId: entry.nodeId,
+      nodeText: entry.node?.text ?? (entry.type === 'title' ? map.title : entry.nodeId),
+      matchType: entry.type,
+      breadcrumb: breadcrumbOf(map, entry),
+      snippet: buildSnippet(entry.text, tokens[0]!),
+    }));
   }
 }
