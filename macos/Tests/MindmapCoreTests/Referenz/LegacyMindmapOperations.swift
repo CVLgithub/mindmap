@@ -392,6 +392,17 @@ enum LegacyMindmapOperations {
             return nil
         }
 
+        let reparented = (oldParentId != newParentId)
+        let targetSide: NodeSide?
+        if let explicitSide = side {
+            targetSide = explicitSide
+        } else if newParentId == doc.rootId {
+            targetSide = node.side ?? .right
+        } else {
+            targetSide = doc.nodes[newParentId]?.side
+        }
+
+        let originalChildIds = oldParent.childIds
         var updated = doc
         oldParent.childIds.removeAll { $0 == nodeId }
         oldParent.updatedAt = now
@@ -400,22 +411,22 @@ enum LegacyMindmapOperations {
         guard var newParent = updated.nodes[newParentId] else { return nil }
         let insertIndex = max(0, min(index ?? newParent.childIds.count, newParent.childIds.count))
         newParent.childIds.insert(nodeId, at: insertIndex)
+        if !reparented,
+           !newParent.collapsed,
+           newParent.childIds == originalChildIds,
+           node.manualPosition != true,
+           node.side == targetSide {
+            return nil
+        }
         newParent.collapsed = false
         newParent.updatedAt = now
         updated.nodes[newParentId] = newParent
 
-        let reparented = (oldParentId != newParentId)
         let oldPosition = node.position
 
         node.parentId = newParentId
         node.manualPosition = nil
-        if let explicitSide = side {
-            node.side = explicitSide
-        } else if newParentId == doc.rootId {
-            node.side = node.side ?? .right
-        } else {
-            node.side = newParent.side
-        }
+        node.side = targetSide
         node.updatedAt = now
         updated.nodes[nodeId] = node
 

@@ -538,8 +538,9 @@ public enum MindmapOperations {
         guard var newParent = updated.nodes[newParentId] else { return nil }
         let insertIndex = max(0, min(index ?? newParent.childIds.count, newParent.childIds.count))
         newParent.childIds.insert(nodeId, at: insertIndex)
-        // Moving to the exact same place without clearing a manual position or changing side is a no-op (F1-06 / A-2 #11).
+        // Moving to the exact same place without clearing a manual position, expanding, or changing side is a no-op (F1-06 / A-2 #11).
         if !reparented,
+           !newParent.collapsed,
            newParent.childIds == originalChildIds,
            node.manualPosition != true,
            node.side == targetSide {

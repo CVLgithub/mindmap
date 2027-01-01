@@ -568,9 +568,13 @@ final class MapFingerprintTests: XCTestCase {
     func testDamagedDraftIsQuarantinedInsteadOfDeleted() throws {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("damaged-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
+        let notified = expectation(description: "damaged draft callback")
         var notifiedCount = 0
         let damagedCache = DraftCache(directoryURL: dir, server: "https://mindmap.example")
-        damagedCache.onDamagedDraft = { _ in notifiedCount += 1 }
+        damagedCache.onDamagedDraft = { count in
+            notifiedCount = count
+            notified.fulfill()
+        }
         let url = try XCTUnwrap(damagedCache.draftURL(for: "kaputt"))
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let broken = Data("{not valid json".utf8)
@@ -578,6 +582,7 @@ final class MapFingerprintTests: XCTestCase {
 
         XCTAssertNil(damagedCache.load(mapId: "kaputt"))
         XCTAssertEqual(damagedCache.damagedDraftCount, 1)
+        waitForExpectations(timeout: 2)
         XCTAssertEqual(notifiedCount, 1)
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
 
