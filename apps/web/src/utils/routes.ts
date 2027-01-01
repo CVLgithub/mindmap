@@ -4,7 +4,11 @@ export function parseHashRoute(hash = window.location.hash): { view: AppView; ma
   if (hash === '#/trash') return { view: 'trash', mapId: null };
   const mapMatch = /^#\/map\/([^/?#]+)/.exec(hash);
   if (mapMatch && mapMatch[1]) {
-    return { view: 'map', mapId: decodeURIComponent(mapMatch[1]) };
+    try {
+      return { view: 'map', mapId: decodeURIComponent(mapMatch[1]) };
+    } catch {
+      // A single "%" for example: no map has this address
+    }
   }
   return { view: 'home', mapId: null };
 }

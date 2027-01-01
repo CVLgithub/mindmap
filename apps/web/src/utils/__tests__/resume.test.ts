@@ -24,4 +24,10 @@ describe('addresses', () => {
     expect(parseHashRoute(pageOf('home')).view).toBe('home');
     expect(parseHashRoute('').view).toBe('home');
   });
+
+  it('opens the start page for an address that cannot be read', () => {
+    for (const hash of ['#/map/50%', '#/map/%E0%A4%A', '#/map/']) {
+      expect(parseHashRoute(hash)).toEqual({ view: 'home', mapId: null });
+    }
+  });
 });
