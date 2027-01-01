@@ -53,6 +53,10 @@ describe('loading images', () => {
     }
     const head = await app.inject({ method: 'HEAD', url: '/api/maps/physik/assets/foto.jpg' });
     expect([head.statusCode, head.headers['content-length'], head.body]).toEqual([200, '3000000', '']);
+    await new Promise((resolve) => setTimeout(resolve, 130));
+    const { etag } = (await get('foto.jpg')).headers;
+    const again = { method: 'GET', url: '/api/maps/physik/assets/foto.jpg', headers: { 'if-none-match': String(etag) } } as const;
+    for (let i = 0; i < 20; i++) expect((await app.inject(again)).statusCode).toBe(304);
     await waitUntilClosed();
   });
 

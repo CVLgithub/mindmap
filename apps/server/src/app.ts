@@ -19,6 +19,7 @@ import {
   NotFoundError,
   ValidationError,
 } from './errors.js';
+import { etagOf, isKnown } from './etag.js';
 import { LiveSearch } from './liveSearch.js';
 import { PaperlessClient, type PaperlessConfig } from './paperless.js';
 import { ASSET_TOO_LARGE_MESSAGE, FileSystemStorage, MAX_ASSET_BYTES } from './storage.js';
@@ -26,6 +27,8 @@ import { zipStream } from './zip.js';
 
 /** For large mindmaps and SVG sketches. */
 export const MAX_BODY_BYTES = 16 * 1024 * 1024;
+/** Part of every ETag of a map. Count it up if the answer ever looks different for the same file. */
+const MAP_ANSWER = 'map1';
 const BODY_TOO_LARGE_MESSAGE = 'Das ist zu groß. Der Server nimmt höchstens 16 MB an.';
 
 export interface BuildAppOptions {
@@ -217,9 +220,18 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     },
   );
 
-  app.get<{ Params: { id: string } }>('/api/maps/:id', async (request) => {
-    const map = await storage.getMap(request.params.id);
-    return { map };
+  app.get<{ Params: { id: string } }>('/api/maps/:id', async (request, reply) => {
+    const header = request.headers['if-none-match'];
+    let etag: string | null = null;
+    const loaded = await storage.loadMapUnless(request.params.id, (key) => {
+      etag = etagOf(MAP_ANSWER, key);
+      return isKnown(etag, header);
+    });
+    if (loaded) etag = loaded.key && etagOf(MAP_ANSWER, loaded.key);
+    if (etag) reply.header('ETag', etag);
+    // Browsers may keep it, but have to ask before they use it
+    reply.header('Cache-Control', 'private, no-cache');
+    return loaded ? { map: loaded.doc } : reply.code(304).send();
   });
 
   app.put<{
@@ -403,12 +415,18 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   app.get<{ Params: { id: string; filename: string } }>(
     '/api/maps/:id/assets/:filename',
     async (request, reply) => {
-      const { stream, size, mimeType } = await storage.openAsset(
+      const { stream, size, mimeType, key } = await storage.openAsset(
         request.params.id,
         request.params.filename,
       );
       const cacheControl =
         mimeType === 'image/svg+xml' ? 'no-cache' : 'private, max-age=60';
+      const etag = key && etagOf('asset1', key);
+      if (etag) reply.header('ETag', etag);
+      if (etag && isKnown(etag, request.headers['if-none-match'])) {
+        stream.destroy();
+        return reply.code(304).header('Cache-Control', cacheControl).send();
+      }
       return reply
         .header('Content-Type', mimeType)
         .header('Content-Length', size)

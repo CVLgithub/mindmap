@@ -96,7 +96,7 @@ class Bench {
     const begin = performance.now();
     while (times.length < max && (times.length < min || performance.now() - begin < this.options.budgetMs)) {
       last = await once(i++);
-      if (last.status >= 300) throw new Error(`${id}: Status ${last.status} ${last.body.toString()}`);
+      if (last.status >= 300 && last.status !== 304) throw new Error(`${id}: Status ${last.status} ${last.body.toString()}`);
       times.push(last.ms);
     }
     const memory = this.server.memory();
@@ -119,6 +119,12 @@ class Bench {
 
   get(path: string, options?: RequestOptions): () => Promise<Answer> {
     return () => request(this.port, 'GET', path, options);
+  }
+
+  /** Like a browser that still has the last answer. Without an ETag it gets everything again. */
+  async getAgain(path: string): Promise<() => Promise<Answer>> {
+    const { etag } = (await request(this.port, 'GET', path)).headers;
+    return this.get(path, { headers: { 'if-none-match': etag ?? 'W/"-"' } });
   }
 
   async map(id: string): Promise<MindmapDocument> {
@@ -169,6 +175,7 @@ async function reading(bench: Bench): Promise<void> {
     bench.check(`GET ${id}: Knoten`, nodes === count, nodes);
     await bench.measure(`karte/${count}`, bench.get(`/api/maps/${id}`));
     await bench.measure(`karte/${count}/br`, bench.get(`/api/maps/${id}`, { headers: COMPRESSED }));
+    await bench.measure(`karte/${count}/unveraendert`, await bench.getAgain(`/api/maps/${id}`));
   }
 }
 
@@ -309,6 +316,7 @@ async function images(bench: Bench): Promise<void> {
   const loaded = await request(bench.port, 'GET', `${url}/${large}`, { keep: true });
   bench.check('Bild 3 MB kommt unverändert an', loaded.body.equals(original) && original.length === LARGE_IMAGE, loaded.bytes);
   await bench.measure('bild/200kB', bench.get(`${url}/${names[0]}`));
+  await bench.measure('bild/200kB/unveraendert', await bench.getAgain(`${url}/${names[0]}`));
   await bench.measure('bild/3MB', bench.get(`${url}/${large}`));
 
   let complete = true;

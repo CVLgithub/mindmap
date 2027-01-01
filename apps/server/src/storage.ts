@@ -23,7 +23,7 @@ import {
   ValidationError,
 } from './errors.js';
 import { copyFileSynced, linkFile, makeFolder, syncFolder, writeFileAtomic, writeFilesAtomic } from './atomicFile.js';
-import { FileCache, inParallel, keyOfFile, readWithKey, type FileContent } from './fileCache.js';
+import { FileCache, fileKey, inParallel, isSettled, keyOfFile, readWithKey, type FileContent } from './fileCache.js';
 import { parseVersionId, versionIdFor, versionsToDelete } from './history.js';
 import { HistoryList, type HistoryVersionInfo, type NewerVersion } from './historyList.js';
 import { inPieces, type ZipEntry } from './zip.js';
@@ -116,6 +116,8 @@ export interface OpenAsset {
   stream: Readable;
   size: number;
   mimeType: string;
+  /** Says whether the file is still the same later on, null if that cannot be told. */
+  key: string | null;
 }
 
 export interface UpdateAssetResult {
@@ -339,10 +341,16 @@ export class FileSystemStorage {
 
   /** The key says whether the file is still the same later on, null if that cannot be told. */
   async loadMap(id: string): Promise<LoadedMap> {
+    return (await this.loadMapUnless(id, () => false))!;
+  }
+
+  /** Null if `isKnown` says yes to the key of the file. Then it is not read at all. */
+  async loadMapUnless(id: string, isKnown: (key: string) => boolean): Promise<LoadedMap | null> {
     const filePath = path.join(this.resolveMapDir(id), MAP_JSON_FILE);
     const reading = this.summaries.startReading(id);
     try {
-      const { raw, key } = await readWithKey(filePath).catch(mapNotFound);
+      const { raw, key } = await readWithKey(filePath, { isKnown }).catch(mapNotFound);
+      if (raw === null) return null;
       const doc = parseMap(raw, filePath);
       reading.store(key, summarizeDocument(doc));
       return { doc, key };
@@ -1059,20 +1067,20 @@ export class FileSystemStorage {
     const mapDir = this.resolveMapDir(mapId);
     await this.requireMap(mapDir);
 
-    const handle = await fs.open(this.resolveAssetFile(mapDir, filename), 'r').catch((err: unknown) => {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
-      throw err;
-    });
+    const handle = await fs.open(this.resolveAssetFile(mapDir, filename), 'r').catch(unlessMissing);
     try {
-      const stat = await handle?.stat();
+      const now = Date.now();
+      const stat = await handle?.stat({ bigint: true });
       if (!handle || !stat?.isFile()) throw new NotFoundError(`Asset "${filename}" not found.`);
+      const size = Number(stat.size);
       const mimeType = EXT_TO_MIME[path.extname(filename).toLowerCase()] ?? 'application/octet-stream';
-      // Not past the size that was announced, even if somebody makes the file longer right now
+      // Not past the size that was announced, even if somebody makes the file longer right now. Whoever gets a
+      // mixture because of that asks for it with a key that no file has any more
       const stream =
-        stat.size > 0
-          ? handle.createReadStream({ end: stat.size - 1, highWaterMark: ASSET_CHUNK_BYTES })
+        size > 0
+          ? handle.createReadStream({ end: size - 1, highWaterMark: ASSET_CHUNK_BYTES })
           : handle.createReadStream();
-      return { stream, size: stat.size, mimeType };
+      return { stream, size, mimeType, key: isSettled(stat, now) ? fileKey(stat) : null };
     } catch (err) {
       await handle?.close();
       throw err;

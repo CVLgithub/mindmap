@@ -184,6 +184,10 @@ Jeder Schreibvorgang auf `map.json`, `map.md`, `pins.json`, `.trash-meta.json` u
 
 Bei `PUT /api/maps/:id` übermittelt der Client `{ map, expectedRevision }`. Stimmt `expectedRevision` nicht mit der aktuellen `revision` auf dem Server überein, lehnt der Server das Speichern mit **HTTP 409 Conflict** ab und liefert `{ error: "conflict", serverMap, serverRevision, expectedRevision }` zurück. Der gespeicherte Stand auf der Platte wird dabei niemals stillschweigend überschrieben.
 
+### Nachfragen statt neu laden (`ETag`)
+
+`GET /api/maps/:id` und Bilder tragen einen schwachen `ETag`. Er hängt an der Datei (Inode, Größe, `mtime`, `ctime`), ändert sich also bei jedem Speichern und bei jeder Änderung von außen. Mit `If-None-Match` antwortet der Server `304` ohne Inhalt, solange die Datei dieselbe ist. Direkt nach einer Änderung (100 ms) fehlt der `ETag`. Karten tragen `Cache-Control: private, no-cache`: behalten erlaubt, aber vor jeder Nutzung nachfragen.
+
 ---
 
 ## 5. Versionsverlauf (`.history/`)
@@ -229,7 +233,7 @@ Bei `PUT /api/maps/:id` übermittelt der Client `{ map, expectedRevision }`. Sti
 - Endpunkte:
   - `POST /api/maps/:id/assets` (`multipart/form-data` für Bilder oder JSON `{ type: "sketch", svg, width?, height?, alt?, filename? }` für SVG-Skizzen)
   - `PUT /api/maps/:id/assets/:filename` (atomares Aktualisieren bestehender `.svg`-Skizzen via JSON `{ svg }` oder `image/svg+xml`)
-  - `GET /api/maps/:id/assets/:filename` (mit `X-Content-Type-Options: nosniff`; Bilder `Cache-Control: private, max-age=60`, SVGs `no-cache`)
+  - `GET /api/maps/:id/assets/:filename` (mit `X-Content-Type-Options: nosniff`; Bilder `Cache-Control: private, max-age=60`, SVGs `no-cache`, dazu ein `ETag`)
   - `DELETE /api/maps/:id/assets/:filename`
 
 ### Paperless-ngx Read-Only-Proxy

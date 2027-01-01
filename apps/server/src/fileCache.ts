@@ -36,13 +36,26 @@ export interface FileContent {
 
 const READ_ATTEMPTS = 3;
 
-/** Reads a file together with its key. With `sync`, what was read is also safe on disk afterwards. */
-export async function readWithKey(filePath: string, options: { sync?: boolean } = {}): Promise<FileContent> {
+interface ReadOptions {
+  /** What was read is also safe on disk afterwards. */
+  sync?: boolean;
+  /** Is asked before reading. If it says yes, only the key comes back. */
+  isKnown?: (key: string) => boolean;
+}
+
+/** Reads a file together with its key. */
+export async function readWithKey(filePath: string, options?: { sync?: boolean }): Promise<FileContent>;
+export async function readWithKey(filePath: string, options: ReadOptions): Promise<FileContent | { raw: null; key: string }>;
+export async function readWithKey(
+  filePath: string,
+  options: ReadOptions = {},
+): Promise<FileContent | { raw: null; key: string }> {
   for (let attempt = 1; ; attempt++) {
     const handle = await fs.open(filePath, 'r');
     try {
       const now = Date.now();
       const stat = await handle.stat({ bigint: true });
+      if (options.isKnown?.(fileKey(stat))) return { raw: null, key: fileKey(stat) };
       const raw = await handle.readFile();
       if (options.sync) await handle.sync();
       const isSame = fileKey(await handle.stat({ bigint: true })) === fileKey(stat);
