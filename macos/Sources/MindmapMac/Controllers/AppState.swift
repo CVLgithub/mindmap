@@ -1000,17 +1000,23 @@ final class AppState {
             updateMapList()
             notifyChange()
         }
-        loadClosedMap(id: id, session: session) { [weak self] result in
+        loadClosedMap(id: id, allowStaleCopy: false, session: session) { [weak self] result in
             guard let self = self, self.session === session else { return }
             switch result {
-            case .success(let doc):
+            case .success(let loaded):
                 if self.isMapOpen, self.currentDocument.id == id {
                     self.renameCurrentMap(title: cleaned)
                 } else {
-                    applyRename(to: doc)
+                    applyRename(to: loaded.document)
                 }
             case .failure(let err):
-                self.postToast(message: err.userText("Umbenennen hat nicht geklappt."), actionTitle: nil, action: nil)
+                let message: String
+                if case .network = err {
+                    message = "Umbenennen geht nur mit Verbindung."
+                } else {
+                    message = err.userText("Umbenennen hat nicht geklappt.")
+                }
+                self.postToast(message: message, actionTitle: nil, action: nil)
             }
         }
     }
@@ -1025,7 +1031,7 @@ final class AppState {
             return
         }
         guard let session = session else { return }
-        func createDuplicate(from source: MindmapDocument) {
+        func createDuplicate(from source: MindmapDocument, isLastKnownCopy: Bool) {
             let now = MindmapIdentifiers.isoTimestamp()
             var copy = source
             copy.id = MindmapIdentifiers.generateId(prefix: "map")
@@ -1038,50 +1044,60 @@ final class AppState {
             setCurrentDocument(copy, resetHistory: true)
             updateMapList()
             notifyChange()
-            postToast(message: "Mindmap dupliziert", actionTitle: nil, action: nil)
+            postToast(
+                message: isLastKnownCopy ? "Mindmap dupliziert (letzter bekannter Stand)" : "Mindmap dupliziert",
+                actionTitle: nil,
+                action: nil
+            )
         }
         if isMapOpen, currentDocument.id == id {
-            createDuplicate(from: currentDocument)
+            createDuplicate(from: currentDocument, isLastKnownCopy: false)
             return
         }
-        loadClosedMap(id: id, session: session) { [weak self] result in
+        loadClosedMap(id: id, allowStaleCopy: true, session: session) { [weak self] result in
             guard let self = self, self.session === session else { return }
             switch result {
-            case .success(let doc):
-                createDuplicate(from: doc)
+            case .success(let loaded):
+                createDuplicate(from: loaded.document, isLastKnownCopy: loaded.isLastKnownCopy)
             case .failure(let err):
                 self.postToast(message: err.userText("Duplizieren hat nicht geklappt."), actionTitle: nil, action: nil)
             }
         }
     }
 
-    /// A map that is not on screen: with its unsent changes, otherwise the copy on this Mac, otherwise from
-    /// the server. `completion` runs on the main queue.
+    /// A map that is not on screen: with its unsent changes, otherwise the copy on this Mac only if the server list
+    /// confirms it is current, otherwise from the server. `completion` runs on the main queue.
     private func loadClosedMap(
         id: String,
+        allowStaleCopy: Bool,
         session: ServerSession,
-        completion: @escaping (Result<MindmapDocument, MindmapAPIError>) -> Void
+        completion: @escaping (Result<ClosedMapResult, MindmapAPIError>) -> Void
     ) {
-        if let unsent = session.saver.unsent(mapId: id) { return completion(.success(unsent)) }
-        session.cache.load(mapId: id) { copy in
-            // The user may have opened and changed the map while the copy was being read.
-            if let local = session.saver.unsent(mapId: id) ?? copy { return completion(.success(local)) }
-            session.client.getMap(id: id) { result in
-                DispatchQueue.main.async {
-                    completion(session.saver.unsent(mapId: id).map { .success($0) } ?? result.map { $0.document })
+        MapList.loadClosedMap(
+            id: id,
+            allowStaleCopy: allowStaleCopy,
+            isServerKnownDown: listProblem != nil,
+            serverMaps: serverMaps,
+            unsent: { session.saver.unsent(mapId: $0) },
+            loadCopy: { session.cache.load(mapId: $0, completion: $1) },
+            saveCopy: { session.cache.save($0) },
+            loadFromServer: { mapId, done in
+                session.client.getMap(id: mapId) { result in
+                    DispatchQueue.main.async { done(result) }
                 }
-            }
-        }
+            },
+            completion: completion
+        )
     }
 
-    func loadMapForExport(id: String, completion: @escaping (Result<MindmapDocument, MindmapAPIError>) -> Void) {
+    func loadMapForExport(id: String, completion: @escaping (Result<ClosedMapResult, MindmapAPIError>) -> Void) {
         if isMapOpen, currentDocument.id == id {
-            completion(.success(currentDocument))
+            completion(.success(ClosedMapResult(document: currentDocument, isLastKnownCopy: false)))
             return
         }
         if isDemoMode {
             if let doc = demoStore.getMap(id: id) {
-                completion(.success(doc))
+                completion(.success(ClosedMapResult(document: doc, isLastKnownCopy: false)))
             } else {
                 completion(.failure(.notFound("Nicht gefunden")))
             }
@@ -1091,7 +1107,7 @@ final class AppState {
             completion(.failure(.invalidURL(serverURLString)))
             return
         }
-        loadClosedMap(id: id, session: session, completion: completion)
+        loadClosedMap(id: id, allowStaleCopy: true, session: session, completion: completion)
     }
 
     private func updateMapList() {

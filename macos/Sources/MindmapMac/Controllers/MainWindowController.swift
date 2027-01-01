@@ -1686,8 +1686,9 @@ final class MainWindowController: NSWindowController,
         }
     }
 
-    func exportMarkdown(_ doc: MindmapDocument, to url: URL) {
-        export("Markdown exportiert", to: url) {
+    func exportMarkdown(_ doc: MindmapDocument, to url: URL, isLastKnownCopy: Bool = false) {
+        let done = isLastKnownCopy ? "Markdown exportiert (letzter bekannter Stand)" : "Markdown exportiert"
+        export(done, to: url) {
             try MindmapOperations.generateMarkdown(doc).write(to: $0, atomically: true, encoding: .utf8)
         }
     }
@@ -1705,8 +1706,9 @@ final class MainWindowController: NSWindowController,
         }
     }
 
-    func exportFreeplane(_ doc: MindmapDocument, to url: URL) {
-        export("Freeplane-Datei exportiert", to: url) {
+    func exportFreeplane(_ doc: MindmapDocument, to url: URL, isLastKnownCopy: Bool = false) {
+        let done = isLastKnownCopy ? "Freeplane-Datei exportiert (letzter bekannter Stand)" : "Freeplane-Datei exportiert"
+        export(done, to: url) {
             try ImportExport.exportToFreeplaneXml(doc).write(to: $0, atomically: true, encoding: .utf8)
         }
     }
@@ -2163,15 +2165,21 @@ final class MainWindowController: NSWindowController,
             switch result {
             case .failure(let err):
                 self.toastView.show(message: err.userText("Mindmap konnte nicht geladen werden."))
-            case .success(let doc):
+            case .success(let loaded):
+                let doc = loaded.document
                 let panel = NSSavePanel()
                 let isMarkdown = (format == "md")
+                let base = isMarkdown ? "Als Markdown exportieren" : "Als Freeplane (.mm) exportieren"
                 panel.allowedFileTypes = [format]
                 panel.nameFieldStringValue = ImportExport.fileName(for: doc.title, extension: format)
-                panel.message = isMarkdown ? "Als Markdown exportieren" : "Als Freeplane (.mm) exportieren"
+                panel.message = loaded.isLastKnownCopy ? "\(base) (letzter bekannter Stand)" : base
                 panel.beginSheetModal(for: win) { response in
                     guard response == .OK, let url = panel.url else { return }
-                    if isMarkdown { self.exportMarkdown(doc, to: url) } else { self.exportFreeplane(doc, to: url) }
+                    if isMarkdown {
+                        self.exportMarkdown(doc, to: url, isLastKnownCopy: loaded.isLastKnownCopy)
+                    } else {
+                        self.exportFreeplane(doc, to: url, isLastKnownCopy: loaded.isLastKnownCopy)
+                    }
                 }
             }
         }

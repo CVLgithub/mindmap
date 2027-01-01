@@ -1246,6 +1246,85 @@ final class MapListTests: XCTestCase {
         XCTAssertFalse(MapList.isCurrent(mapId: "a", version: version(3), in: []))
     }
 
+    func testLoadClosedMapChecksListAndFallsBackCleanly() {
+        var v1 = MindmapOperations.createMindmap(id: "m", title: "Einkauf")
+        v1.revision = 1
+        v1.updatedAt = "2026-12-30T10:00:00.000Z"
+        var v2 = MindmapOperations.addChild(in: v1, parentId: v1.rootId, text: "Vom Handy")!.document
+        v2.revision = 2
+        v2.updatedAt = "2026-12-30T11:00:00.000Z"
+
+        var cached: MindmapDocument? = v1
+        var unsentDoc: MindmapDocument? = nil
+        var serverAnswer: Result<EncodedMap, MindmapAPIError> = .success(EncodedMap(v2))
+        var serverAsked = 0
+
+        func load(allowStale: Bool, down: Bool, list: [MapSummary]) -> Result<ClosedMapResult, MindmapAPIError> {
+            var out: Result<ClosedMapResult, MindmapAPIError>?
+            MapList.loadClosedMap(
+                id: "m",
+                allowStaleCopy: allowStale,
+                isServerKnownDown: down,
+                serverMaps: list,
+                unsent: { _ in unsentDoc },
+                loadCopy: { _, done in done(cached) },
+                saveCopy: { cached = $0.document },
+                loadFromServer: { _, done in
+                    serverAsked += 1
+                    done(serverAnswer)
+                },
+                completion: { out = $0 }
+            )
+            return out!
+        }
+
+        // Stale copy (rev 1) while list already knows rev 2 -> asks server and updates cache
+        let r1 = try? load(allowStale: true, down: false, list: [MapSummary(v2)]).get()
+        XCTAssertEqual(r1, ClosedMapResult(document: v2, isLastKnownCopy: false))
+        XCTAssertEqual(serverAsked, 1)
+        XCTAssertEqual(cached?.revision, 2)
+
+        // Fresh copy matches fresh list -> no server call
+        let r2 = try? load(allowStale: false, down: false, list: [MapSummary(v2)]).get()
+        XCTAssertEqual(r2, ClosedMapResult(document: v2, isLastKnownCopy: false))
+        XCTAssertEqual(serverAsked, 1)
+
+        // Known offline: duplicate/export uses local copy immediately with flag, no server wait
+        let r3 = try? load(allowStale: true, down: true, list: [MapSummary(v2)]).get()
+        XCTAssertEqual(r3, ClosedMapResult(document: v2, isLastKnownCopy: true))
+        XCTAssertEqual(serverAsked, 1)
+
+        // Offline on rename (allowStale == false): refuses stale copy
+        serverAnswer = .failure(.network("offline"))
+        if case .failure(.network) = load(allowStale: false, down: true, list: [MapSummary(v2)]) {
+            XCTAssertEqual(serverAsked, 2)
+        } else {
+            XCTFail("rename must not silently use a stale copy without server")
+        }
+
+        // Server unreachable during duplicate/export when not known down yet -> falls back with flag
+        cached = v1
+        let r4 = try? load(allowStale: true, down: false, list: [MapSummary(v2)]).get()
+        XCTAssertEqual(r4, ClosedMapResult(document: v1, isLastKnownCopy: true))
+        XCTAssertEqual(serverAsked, 3)
+
+        // Deleted on server (404) -> never falls back to stale copy
+        serverAnswer = .failure(.notFound("gone"))
+        if case .failure(.notFound) = load(allowStale: true, down: false, list: [MapSummary(v2)]) {
+            XCTAssertEqual(serverAsked, 4)
+        } else {
+            XCTFail("deleted map must not fall back to cached copy")
+        }
+
+        // Unsent local changes win even when offline and allowStale == false
+        var local = v1
+        local.title = "Lokal geändert"
+        unsentDoc = local
+        let r5 = try? load(allowStale: false, down: true, list: [MapSummary(v2)]).get()
+        XCTAssertEqual(r5, ClosedMapResult(document: local, isLastKnownCopy: false))
+        XCTAssertEqual(serverAsked, 4)
+    }
+
     func testDemoStoreKnowsWhatWouldBeLost() {
         let store = DemoStore()
         XCTAssertTrue(store.changedMaps.isEmpty)

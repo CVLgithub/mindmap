@@ -15,6 +15,17 @@ public struct MapSections: Equatable {
     }
 }
 
+public struct ClosedMapResult: Equatable {
+    public let document: MindmapDocument
+    /// True if the server could not be reached and a local read-only copy was used instead.
+    public let isLastKnownCopy: Bool
+
+    public init(document: MindmapDocument, isLastKnownCopy: Bool = false) {
+        self.document = document
+        self.isLastKnownCopy = isLastKnownCopy
+    }
+}
+
 /// The list of maps as the user should see it, matching `apps/web/src/state/mapList.ts` (S3-06 & S6-09).
 public enum MapList {
     public static let quickNotesId = "schnellnotizen"
@@ -59,6 +70,55 @@ public enum MapList {
     /// deleted and created again can have the same id and revision, but not the same time.
     public static func isCurrent(mapId: String, version: SavedVersion, in maps: [MapSummary]) -> Bool {
         maps.contains { $0.id == mapId && $0.revision == version.revision && $0.updatedAt == version.updatedAt }
+    }
+
+    /// Loads a map that is not open on screen: unsent local changes first, otherwise a local read-only copy only if the
+    /// fresh server list matches its revision and `updatedAt`, otherwise from the server.
+    /// When `allowStaleCopy` is true (duplicate or export) and the server is unreachable, falls back to the local copy
+    /// with `isLastKnownCopy == true` (immediately if `isServerKnownDown` is already true).
+    public static func loadClosedMap(
+        id: String,
+        allowStaleCopy: Bool,
+        isServerKnownDown: Bool,
+        serverMaps: [MapSummary],
+        unsent: @escaping (String) -> MindmapDocument?,
+        loadCopy: @escaping (String, @escaping (MindmapDocument?) -> Void) -> Void,
+        saveCopy: @escaping (EncodedMap) -> Void,
+        loadFromServer: @escaping (String, @escaping (Result<EncodedMap, MindmapAPIError>) -> Void) -> Void,
+        completion: @escaping (Result<ClosedMapResult, MindmapAPIError>) -> Void
+    ) {
+        if let local = unsent(id) {
+            return completion(.success(ClosedMapResult(document: local, isLastKnownCopy: false)))
+        }
+        loadCopy(id) { copy in
+            if let local = unsent(id) {
+                return completion(.success(ClosedMapResult(document: local, isLastKnownCopy: false)))
+            }
+            if let copy = copy {
+                if !isServerKnownDown, isCurrent(mapId: id, version: SavedVersion(copy), in: serverMaps) {
+                    return completion(.success(ClosedMapResult(document: copy, isLastKnownCopy: false)))
+                }
+                if isServerKnownDown, allowStaleCopy {
+                    return completion(.success(ClosedMapResult(document: copy, isLastKnownCopy: true)))
+                }
+            }
+            loadFromServer(id) { result in
+                if let local = unsent(id) {
+                    return completion(.success(ClosedMapResult(document: local, isLastKnownCopy: false)))
+                }
+                switch result {
+                case .success(let serverMap):
+                    saveCopy(serverMap)
+                    completion(.success(ClosedMapResult(document: serverMap.document, isLastKnownCopy: false)))
+                case .failure(let error):
+                    if allowStaleCopy, MapSaver.problem(of: error) != .deleted, let copy = copy {
+                        completion(.success(ClosedMapResult(document: copy, isLastKnownCopy: true)))
+                    } else {
+                        completion(.failure(error))
+                    }
+                }
+            }
+        }
     }
 
     /// Takes over a version that has just arrived on the server, preserving its `pinned` flag.
