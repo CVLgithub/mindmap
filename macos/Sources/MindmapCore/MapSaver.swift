@@ -192,6 +192,8 @@ public final class MapSaver {
         /// The newest version is on its way to the disk.
         var isWriting = false
         var attempts = 0
+        /// Once more for a deleted map, it may have been restored.
+        var askAgain = false
         var conflict: ConflictDetails?
         /// The change has been waiting long enough to say so.
         var isSlow = false
@@ -205,8 +207,8 @@ public final class MapSaver {
         }
 
         var isDirty: Bool { version != syncedVersion }
-        /// After a conflict or for a deleted map every attempt has the same result.
-        var canSend: Bool { conflict == nil && problem != .deleted }
+        /// After a conflict every attempt has the same result, and for a deleted map until somebody asks again.
+        var canSend: Bool { conflict == nil && (problem != .deleted || askAgain) }
 
         func stopTimers() {
             cancelSend?()
@@ -230,7 +232,9 @@ public final class MapSaver {
     // MARK: - Changes
 
     /// Call after loading a map without unsent changes, with the problem if it came from the local cache.
+    /// Never replaces an entry that already has unsent local changes.
     public func track(mapId: String, version: SavedVersion, problem: SaveProblem? = nil, error: MindmapAPIError? = nil) {
+        guard self.entry(mapId)?.isDirty != true else { return }
         entries[mapId]?.stopTimers()
         let entry = Entry(mapId: mapId, base: version)
         entry.problem = problem
@@ -285,6 +289,7 @@ public final class MapSaver {
             completion?(true)
             return
         }
+        entry.askAgain = true
         send(entry, completion: completion)
     }
 
@@ -315,6 +320,7 @@ public final class MapSaver {
         for mapId in store.mapIds() where entries[mapId] == nil { _ = entry(mapId) }
         for entry in Array(entries.values) {
             entry.attempts = 0
+            entry.askAgain = true
             send(entry)
         }
     }
@@ -563,6 +569,7 @@ public final class MapSaver {
         }
         entry.cancelSend?()
         entry.cancelSend = nil
+        entry.askAgain = false
         let version = entry.version
         let fingerprint = map.fingerprint
         if !entry.sent.contains(fingerprint) {
@@ -609,6 +616,11 @@ public final class MapSaver {
             }
         }
         fail(entry, error)
+        // Somebody came back or restored the map while this was on its way.
+        if entry.problem == .deleted && entry.askAgain {
+            sendNext(entry)
+            return
+        }
         finishSending(entry)
     }
 

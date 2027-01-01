@@ -827,12 +827,25 @@ final class AppState {
         openRequest += 1
         openingMapId = nil
         let request = openRequest
-        apiClient?.restoreTrash(id: id) { [weak self] result in
+        let session = self.session
+        session?.client.restoreTrash(id: id) { [weak self] result in
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                guard let self = self, self.session === session else { return }
                 switch result {
                 case .success(let restored):
-                    if self.openRequest == request { self.showFromServer(EncodedMap(restored.map)) }
+                    let restoredMap = EncodedMap(restored.map)
+                    if let unsent = session?.saver.unsent(mapId: restored.map.id) {
+                        session?.cache.save(restoredMap)
+                        if self.openRequest == request {
+                            if !self.isMapOpen || self.currentDocument.id != restored.map.id {
+                                self.setCurrentDocument(unsent, resetHistory: true)
+                            }
+                            self.refreshSaveStatus()
+                        }
+                        session?.saver.flush(mapId: restored.map.id)
+                    } else if self.openRequest == request {
+                        self.showFromServer(restoredMap)
+                    }
                     self.loadLists()
                     self.postToast(message: "Mindmap wiederhergestellt", actionTitle: nil, action: nil)
                     self.notifyChange()

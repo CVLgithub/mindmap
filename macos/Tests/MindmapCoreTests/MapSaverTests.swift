@@ -740,6 +740,75 @@ final class MapSaverTests: XCTestCase {
         XCTAssertNil(stored())
     }
 
+    func testDeletedMapSavesAgainAfterRestoreOnResumeOrFlush() {
+        for viaFlush in [false, true] {
+            setUp()
+            server.maps["m"] = nil
+            saver.change(write(base, "Hier geschrieben"))
+            clock.advance(0.5)
+            XCTAssertEqual(status(), .deleted)
+
+            // Restored on the server (same revision and createdAt, newer updatedAt)
+            var restored = base!
+            restored.updatedAt = "2026-12-31T12:00:00.000Z"
+            server.maps["m"] = restored
+
+            if viaFlush {
+                var ok = false
+                saver.flush(mapId: "m") { ok = $0 }
+                XCTAssertTrue(ok)
+            } else {
+                saver.resume()
+            }
+            XCTAssertEqual(status(), .saved)
+            XCTAssertEqual(server.rootText(), "Hier geschrieben")
+            XCTAssertNil(stored())
+        }
+
+        // Restored map had another revision before deletion -> conflict instead of silent overwrite
+        setUp()
+        server.maps["m"] = nil
+        saver.change(write(base, "Lokal"))
+        clock.advance(0.5)
+        XCTAssertEqual(status(), .deleted)
+        var other = write(base, "Woanders")
+        other.revision = base.revision + 1
+        server.maps["m"] = other
+        saver.flush(mapId: "m") { XCTAssertFalse($0) }
+        XCTAssertEqual(status(), .conflict)
+        XCTAssertEqual(server.rootText(), "Woanders")
+
+        // Resume while a 404 is in flight tries once more right after
+        setUp()
+        server.maps["m"] = nil
+        server.holds = true
+        saver.change(write(base, "Waehrenddessen"))
+        clock.advance(0.5)
+        server.maps["m"] = base
+        saver.resume()
+        server.release()
+        XCTAssertEqual(status(), .saved)
+        XCTAssertEqual(server.rootText(), "Waehrenddessen")
+    }
+
+    func testTrackNeverReplacesUnsentChanges() {
+        // In memory
+        server.maps["m"] = nil
+        saver.change(write(base, "Lokal"))
+        clock.advance(0.5)
+        XCTAssertEqual(status(), .deleted)
+        saver.track(base)
+        XCTAssertEqual(saver.unsent(mapId: "m").map(text), "Lokal")
+        XCTAssertEqual(status(), .deleted)
+        XCTAssertEqual(stored(), "Lokal")
+
+        // Only on disk after a restart
+        saver = start()
+        saver.track(base)
+        XCTAssertEqual(saver.unsent(mapId: "m").map(text), "Lokal")
+        XCTAssertEqual(stored(), "Lokal")
+    }
+
     func testDoesNotRepeatARejectedVersion() {
         for code in [400, 413, 422] {
             server.received = []
