@@ -212,6 +212,7 @@ textarea:focus-visible {
 }
 
 .mm-glass-btn--circle {
+  flex-shrink: 0;
   width: 32px;
   padding: 0;
 }
