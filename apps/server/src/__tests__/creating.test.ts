@@ -115,6 +115,20 @@ describe('creating a map', () => {
   });
 });
 
+describe('after a crash while a map is deleted for good', () => {
+  it('only its empty folders are removed', async () => {
+    for (const folder of ['weg/.history', 'weg/assets', 'leer', 'bild/assets', 'angaben/assets', 'eigenes/notizen']) {
+      fs.mkdirSync(path.join(dir, '.trash', folder), { recursive: true });
+    }
+    for (const file of ['bild/assets/a.png', 'angaben/.trash-meta.json', 'eigenes/notizen/a.txt']) put(`.trash/${file}`);
+    await storage.removeAbandonedFiles();
+    expect(fs.readdirSync(path.join(dir, '.trash')).sort()).toEqual(['angaben', 'bild', 'eigenes']);
+    for (const file of ['bild/assets/a.png', 'angaben/assets', 'eigenes/notizen/a.txt']) {
+      expect(fs.existsSync(path.join(dir, '.trash', file)), file).toBe(true);
+    }
+  });
+});
+
 describe('copying a map while the original is being deleted', () => {
   const IMAGES = Array.from({ length: 12 }, (_, index) => `bild-${index}.png`);
   const original = async (): Promise<MindmapDocument> => {

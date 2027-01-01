@@ -318,6 +318,16 @@ function toAssetFilename(rawFilename: string, requiredExt: string): string | nul
   return stem ? `${stem}${requiredExt}` : null;
 }
 
+/** Removes a folder for which `isFreePlace` is true. Fails if something else is in it after all. */
+async function removeEmptyPlace(mapDir: string): Promise<void> {
+  for (const dir of [path.join(mapDir, ASSETS_DIR_NAME), path.join(mapDir, HISTORY_DIR_NAME), mapDir]) {
+    const names = await fs.readdir(dir).catch(unlessMissing);
+    if (!names) continue;
+    for (const name of names.filter(isTemporaryName)) await fs.unlink(path.join(dir, name));
+    await fs.rmdir(dir);
+  }
+}
+
 export class FileSystemStorage {
   readonly dataDir: string;
   readonly trashDir: string;
@@ -378,7 +388,15 @@ export class FileSystemStorage {
       if (!stat?.isDirectory() || !isAbandoned(stat)) continue;
       await fs.rm(unfinished, { recursive: true }).then(() => (count += 1), () => {});
     }
-    if ((await fs.lstat(this.trashDir).catch(() => null))?.isDirectory()) await clearMaps(this.trashDir);
+    if ((await fs.lstat(this.trashDir).catch(() => null))?.isDirectory()) {
+      await clearMaps(this.trashDir);
+      // What is left of a map if the server crashes while it is deleted for good
+      for (const entry of await fs.readdir(this.trashDir, { withFileTypes: true }).catch(() => [])) {
+        const mapDir = path.join(this.trashDir, entry.name);
+        if (isStopped() || !entry.isDirectory() || !isValidId(entry.name)) continue;
+        if (await this.isFreePlace(mapDir).catch(() => false)) await removeEmptyPlace(mapDir).then(() => (count += 1), () => {});
+      }
+    }
     return count;
   }
 
@@ -589,12 +607,7 @@ export class FileSystemStorage {
    * appeared there since `isFreePlace`, it is never overwritten: only empty folders are removed.
    */
   private async putInPlace(finishedDir: string, mapDir: string): Promise<void> {
-    for (const dir of [path.join(mapDir, ASSETS_DIR_NAME), path.join(mapDir, HISTORY_DIR_NAME), mapDir]) {
-      const names = await fs.readdir(dir).catch(unlessMissing);
-      if (!names) continue;
-      for (const name of names.filter(isTemporaryName)) await fs.unlink(path.join(dir, name));
-      await fs.rmdir(dir);
-    }
+    await removeEmptyPlace(mapDir);
     await fs.rename(finishedDir, mapDir);
     this.summaries.drop(path.basename(mapDir));
   }
