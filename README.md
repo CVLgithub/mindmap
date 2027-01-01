@@ -28,15 +28,17 @@ Voraussetzung sind Docker und Docker Compose v2 auf dem Host (z. B. dem Lifebook
 
    Prüfe bei Bedarf `.env`:
    - `PORT` (Standard `8109`) und `DATA_DIR_HOST` (Standard `./daten`)
-   - `CADDY_ROOT_CA_HOST`: zeigt standardmäßig auf `/usr/local/share/ca-certificates/caddy-pi-root.crt` und wird schreibgeschützt nach `/certs/caddy-pi-root.crt` gemountet (`NODE_EXTRA_CA_CERTS`), damit der Server internen `*.pi`-Zertifikaten vertraut (z. B. für die Paperless-Anbindung ohne TLS-Prüfung abzuschalten).
+   - `CADDY_ROOT_CA_HOST`: zeigt standardmäßig auf `/usr/local/share/ca-certificates/caddy-pi-root.crt` und wird schreibgeschützt nach `/certs/caddy-pi-root.crt` gemountet (`NODE_EXTRA_CA_CERTS`), damit der Server internen `*.pi`-Zertifikaten vertraut (z. B. für die Paperless-Anbindung ohne TLS-Prüfung abzuschalten). Gibt es diese Datei bei dir nicht, trage vor dem ersten Start `CADDY_ROOT_CA_HOST=/dev/null` ein. Sonst legt Docker an ihrer Stelle einen leeren Ordner an, der `root` gehört.
    - `PAPERLESS_URL` / `PAPERLESS_TOKEN`: optional für die schreibgeschützte Paperless-ngx-Dokumentensuche (Token steht niemals im Code oder Repository; ist Paperless nicht erreichbar, läuft alles andere normal weiter).
 
-2. Datenordner anlegen (optional, sonst legt Docker ihn an) und Container starten:
+2. Datenordner anlegen und Container starten. Den Ordner nicht Docker überlassen: Dann gehört er `root`, und der Server (Benutzer-ID `1000`) kann nicht hineinschreiben.
 
    ```bash
    mkdir -p daten
    docker compose up -d --build
    ```
+
+   Startet der Container immer wieder neu und steht im Protokoll „Der Datenordner /data ist für den Server nicht beschreibbar“, hilft `sudo chown -R 1000:1000 daten`. Das gilt auch, wenn dein Benutzer auf dem Rechner eine andere ID als `1000` hat (`id -u`).
 
 3. Erreichbarkeit und Healthcheck prüfen:
 
@@ -67,6 +69,8 @@ mindmap.pi {
     reverse_proxy <SERVER-TAILSCALE-IP>:8109
 }
 ```
+
+Der Server nimmt Änderungen nur von seiner eigenen Seite an und vergleicht dafür die Adresse im Browser mit dem `Host`, der bei ihm ankommt. Caddy gibt ihn von sich aus weiter. Ein anderer Proxy muss `Host` oder `X-Forwarded-Host` setzen, sonst lehnt der Server das Speichern mit `403 foreign_page` ab. In andere Seiten einbetten (`iframe`) lässt sich die App nicht.
 
 Danach prüfen und ausrollen:
 
@@ -147,7 +151,7 @@ Für ältere Intel-Macs (macOS 10.15 Catalina, `x86_64`) liegt unter `macos/` ei
 
 Um private GitHub-Actions-Minuten zu sparen, läuft der macOS-Build (`.github/workflows/macos-build.yml`) **nicht** bei normalen Pushes, sondern ausschließlich:
 
-- manuell in GitHub unter **Actions → macOS Build → Run workflow**, oder
+- manuell in GitHub unter **Actions → Build & Package macOS 10.15 MindmapMac → Run workflow**, oder
 - automatisch beim Pushen eines Release-Tags (`v*`).
 
 Lade nach dem Lauf das ZIP-Artifact (`MindmapMac-macos10.15-x86_64.zip`) herunter, entpacke es und schiebe `MindmapMac.app` in `/Applications`.

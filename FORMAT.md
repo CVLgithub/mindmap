@@ -205,7 +205,8 @@ JSON-Antworten ab 8 kB schickt der Server komprimiert, wenn der Client `br` oder
 ## 5. Versionsverlauf (`.history/`)
 
 - Vor jedem Überschreiben von `map.json` (sowie vor dem Wiederherstellen eines älteren Standes) wird der bisherige Inhalt von `map.json` im Ordner `<id>/.history/` gesichert, Byte für Byte. Er ist dort dauerhaft gespeichert, bevor `map.json` ersetzt wird.
-  Dafür bekommt die alte Datei einen zweiten Namen (Hardlink); wo das nicht geht, wird sie atomar kopiert. Ändert jemand `map.json` während des Speicherns von außen, liest der Server neu und prüft `expectedRevision` noch einmal.
+  Dafür bekommt die alte Datei einen zweiten Namen (Hardlink); wo das nicht geht, wird sie atomar kopiert. Ändert jemand `map.json` während des Speicherns von außen, liest der Server neu und prüft `expectedRevision` noch einmal. Ganz lückenlos ist das nicht: Trifft die Änderung genau zwischen diese letzte Prüfung und das `rename()`, geht sie verloren (gezielt ins Speichern hinein geschrieben rund 4 von 1000 Mal). Wer `map.json` von Hand oder mit Skripten ändert, tut das am besten, wenn gerade niemand in der Map schreibt.
+  Bricht der Server zwischen Hardlink und `rename()` ab, sind `map.json` und der neueste Stand vorübergehend dieselbe Datei. Beim nächsten Start trennt er sie wieder.
 - Dateinamen folgen dem Schema:
   `rev-<6-stellige-Revision>-<epochMs>-<seq>-<rand>.json`, bei Bedarf mit `-del` vor `.json`
   - `<epochMs>` ist der Zeitpunkt, zu dem dieser Stand gespeichert wurde (`updatedAt`). In älteren Dateien ist es der Zeitpunkt, zu dem er ersetzt wurde.
