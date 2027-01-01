@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { addChild, createMindmap, deleteNode, renameNode, toggleCollapse } from '@mindmap/core';
+import { makeMap, seeded } from '../../bench/data.js';
 import {
   countChanges,
   HISTORY_ALWAYS_KEPT,
   parseVersionId,
+  REMOVAL_MIN_NODES,
   versionIdFor,
   versionsToDelete,
   type StoredVersion,
@@ -124,6 +126,26 @@ describe('version ids', () => {
     });
     const id = versionIdFor(full, deleteNode(full, 'a'), 7, 'ab12');
     expect(parseVersionId(id)?.beforeRemoval).toBe(false);
+  });
+
+  it('marks deletions of any kind like the full comparison does, and nothing else', () => {
+    const marks = new Set<boolean>();
+    for (let seed = 1; seed <= 200; seed++) {
+      const random = seeded(seed);
+      const before = makeMap(random, 'm', 12, START);
+      const after = structuredClone(before);
+      for (const id of Object.keys(before.nodes)) {
+        const what = random();
+        if (what < 0.2) delete after.nodes[id];
+        else if (what < 0.6) after.nodes[id]!.text += ' geändert';
+        else if (what < 0.7) after.nodes[`neu-${id}`] = { ...after.nodes[id]!, id: `neu-${id}` };
+      }
+      const isMarked = versionIdFor(before, after, 7, 'ab12').endsWith('-del');
+      expect(isMarked).toBe(countChanges(before, after).removed >= REMOVAL_MIN_NODES);
+      expect(isMarked).toBe(Object.keys(before.nodes).filter((id) => !(id in after.nodes)).length >= 3);
+      marks.add(isMarked);
+    }
+    expect(marks.size).toBe(2);
   });
 
   it('leaves files with other names alone', () => {

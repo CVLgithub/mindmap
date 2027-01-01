@@ -75,10 +75,14 @@ const contentOf = (node: MindmapNode): string =>
     node.paperlessLinks,
   ]);
 
+/** By the ID in the node, not its key, they could differ in a file from outside. */
+const countRemoved = (from: MindmapDocument, to: MindmapDocument): number =>
+  Object.values(from.nodes).filter((node) => !to.nodes[node.id]).length;
+
 export function countChanges(from: MindmapDocument, to: MindmapDocument): VersionChanges {
   const before = Object.values(from.nodes);
   return {
-    removed: before.filter((node) => !to.nodes[node.id]).length,
+    removed: countRemoved(from, to),
     added: Object.keys(to.nodes).filter((id) => !from.nodes[id]).length,
     changed: before.filter((node) => {
       const other = to.nodes[node.id];
@@ -93,7 +97,7 @@ const VERSION_ID = /^rev-(\d+)-(\d+)-(\d+)-([0-9a-f]+)(-del)?$/;
 export function versionIdFor(doc: MindmapDocument, next: MindmapDocument, seq: number, rand: string): string {
   const savedAt = Date.parse(doc.updatedAt);
   const at = Number.isFinite(savedAt) && savedAt > 0 ? savedAt : Date.now();
-  const suffix = countChanges(doc, next).removed >= REMOVAL_MIN_NODES ? '-del' : '';
+  const suffix = countRemoved(doc, next) >= REMOVAL_MIN_NODES ? '-del' : '';
   return `rev-${String(doc.revision).padStart(6, '0')}-${String(at).padStart(13, '0')}-${String(seq).padStart(4, '0')}-${rand}${suffix}`;
 }
 
