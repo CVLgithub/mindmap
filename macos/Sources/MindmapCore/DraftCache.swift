@@ -172,9 +172,20 @@ public enum LocalStorage {
         return identity
     }
 
+    /// Waits until the file is on the disk. Only some disks, such as shared folders, cannot do that.
+    static func sync(_ file: URL) throws {
+        let descriptor = open(file.path, O_RDONLY)
+        guard descriptor >= 0 else { throw failure() }
+        defer { close(descriptor) }
+        guard fsync(descriptor) == 0 || [EINVAL, ENOTSUP, EOPNOTSUPP].contains(errno) else { throw failure() }
+    }
+
     /// Moves a finished file to where the user wants it, also onto another disk. What lies there stays until the new
-    /// file is complete next to it. The file is gone from its old place afterwards, even if this fails.
-    public static func place(_ file: URL, at target: URL) throws {
+    /// file is complete next to it and on the disk. The file is gone from its old place afterwards, even if this fails.
+    /// Takes a moment and belongs in the background.
+    public static func place(_ file: URL, at target: URL) throws { try place(file, at: target, syncing: sync) }
+
+    static func place(_ file: URL, at target: URL, syncing sync: (URL) throws -> Void) throws {
         let staged = target.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).tmp", isDirectory: false)
         defer {
             unlink(file.path)
@@ -184,6 +195,8 @@ public enum LocalStorage {
         // A download may only be read by its owner. Disks without permissions refuse this, which does not matter.
         let known = try? FileManager.default.attributesOfItem(atPath: target.path)[.posixPermissions]
         try? FileManager.default.setAttributes([.posixPermissions: known ?? 0o644], ofItemAtPath: staged.path)
+        // Otherwise a power failure could leave neither the old file nor the whole new one.
+        try sync(staged)
         guard rename(staged.path, target.path) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
     }
 }

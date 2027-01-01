@@ -55,6 +55,29 @@ final class MindmapAPIClientTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted(), ["erste.zip", "sicherung.zip"])
     }
 
+    func testBackupIsOnTheDiskBeforeItReplacesTheOldOne() throws {
+        let target = folder.appendingPathComponent("sicherung.zip")
+        let kept = try keep("PK neu").get()
+        try Data("PK alt".utf8).write(to: target)
+        var synced: [Data] = []
+        try LocalStorage.place(kept, at: target) { file in
+            XCTAssertEqual(try Data(contentsOf: target), Data("PK alt".utf8))
+            try LocalStorage.sync(file)
+            synced.append(try Data(contentsOf: file))
+        }
+        XCTAssertEqual(synced, [Data("PK neu".utf8)])
+        XCTAssertEqual(try Data(contentsOf: target), Data("PK neu".utf8))
+
+        // The disk reports only now that it is full: the old backup stays and nothing else is left
+        let full = NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))
+        let lost = try keep("PK halb").get()
+        XCTAssertThrowsError(try LocalStorage.place(lost, at: target) { _ in throw full })
+        XCTAssertEqual(try Data(contentsOf: target), Data("PK neu".utf8))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), ["sicherung.zip"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: lost.path))
+        XCTAssertThrowsError(try LocalStorage.sync(folder.appendingPathComponent("fehlt.zip")))
+    }
+
     /// Linux keeps /dev/shm on a file system of its own.
     func testBackupGoesOntoAnotherDisk() throws {
         let other = URL(fileURLWithPath: "/dev/shm/sicherung-\(UUID().uuidString).zip")
