@@ -536,6 +536,31 @@ export class FileSystemStorage {
   }
 
   /**
+   * While a map is being replaced, the version before is the same file under a second name. After a crash at
+   * that moment it stays like this until the next save, and an editor that writes into the one changes both.
+   */
+  async separateVersions(isStopped: () => boolean = () => false): Promise<void> {
+    for (const entry of await fs.readdir(this.dataDir, { withFileTypes: true })) {
+      if (isStopped()) return;
+      if (!entry.isDirectory() || !isValidId(entry.name)) continue;
+      const mapDir = this.resolveMapDir(entry.name);
+      const mapFile = path.join(mapDir, MAP_JSON_FILE);
+      const hasTwoNames = async () => ((await fs.stat(mapFile).catch(unlessMissing))?.nlink ?? 1) > 1;
+      if (!(await hasTwoNames())) continue;
+      await this.withMapLock(entry.name, async () => {
+        if (!(await hasTwoNames())) return;
+        const { ino, dev } = await fs.stat(mapFile);
+        const historyDir = path.join(mapDir, HISTORY_DIR_NAME);
+        for (const name of (await fs.readdir(historyDir).catch(unlessMissing)) ?? []) {
+          const version = path.join(historyDir, name);
+          const stat = await fs.lstat(version);
+          if (stat.ino === ino && stat.dev === dev) await writeFileAtomic(version, await fs.readFile(version));
+        }
+      });
+    }
+  }
+
+  /**
    * Whether a map can have this folder: there is none, or only what a crash has left of creating one. Earlier
    * versions of this server made the empty folders first. Anything else in there belongs to somebody.
    */
@@ -996,9 +1021,6 @@ export class FileSystemStorage {
       const wasPinned = (await this.knownPins()).includes(id);
       if (wasPinned) await this.setPinned(id, false);
 
-      this.summaries.drop(id);
-      await fs.rename(mapDir, destination);
-
       const meta: TrashItem = {
         id: trashId,
         originalId: id,
@@ -1008,10 +1030,16 @@ export class FileSystemStorage {
         nodeCount: Object.keys(current.nodes).length,
       };
 
-      await writeFileAtomic(
-        path.join(destination, TRASH_META_FILE),
-        formatJson(wasPinned ? { ...meta, pinned: true } : meta),
-      );
+      // Before it gets there, because from then on it may be restored or deleted for good at any moment
+      const metaFile = path.join(mapDir, TRASH_META_FILE);
+      await writeFileAtomic(metaFile, formatJson(wasPinned ? { ...meta, pinned: true } : meta));
+      this.summaries.drop(id);
+      try {
+        await fs.rename(mapDir, destination);
+      } catch (err) {
+        await fs.unlink(metaFile).catch(() => {});
+        throw err;
+      }
       await syncFolder(this.trashDir);
       await syncFolder(this.dataDir);
       return meta;
@@ -1080,7 +1108,23 @@ export class FileSystemStorage {
   }
 
   async getTrashedMap(trashId: string): Promise<MindmapDocument> {
-    return this.readMapJson(path.join(this.resolveTrashDir(trashId), MAP_JSON_FILE));
+    const itemDir = this.resolveTrashDir(trashId);
+    const doc = await this.readMapJson(path.join(itemDir, MAP_JSON_FILE));
+    return named(doc, (await this.readTrashMeta(itemDir)).originalId ?? doc.id);
+  }
+
+  /** What is known about a map in the trash apart from itself. Nothing if that is missing or damaged. */
+  private async readTrashMeta(itemDir: string): Promise<{ originalId?: string; pinned: boolean }> {
+    try {
+      const parsed = JSON.parse(await fs.readFile(path.join(itemDir, TRASH_META_FILE), 'utf8')) as Record<string, unknown>;
+      const { originalId, pinned } = parsed;
+      return {
+        ...(typeof originalId === 'string' && isValidId(originalId) ? { originalId } : {}),
+        pinned: pinned === true,
+      };
+    } catch {
+      return { pinned: false };
+    }
   }
 
   async restoreFromTrash(trashId: string): Promise<RestoreTrashResult> {
@@ -1094,23 +1138,8 @@ export class FileSystemStorage {
       }
 
       const doc = await this.readMapJson(path.join(sourceDir, MAP_JSON_FILE));
-      let originalId = doc.id;
-      let wasPinned = false;
-
-      const metaPath = path.join(sourceDir, TRASH_META_FILE);
-      if (await pathExists(metaPath)) {
-        try {
-          const parsed = JSON.parse(await fs.readFile(metaPath, 'utf8')) as Partial<TrashItem> & {
-            pinned?: unknown;
-          };
-          wasPinned = parsed.pinned === true;
-          if (typeof parsed.originalId === 'string' && isValidId(parsed.originalId)) {
-            originalId = parsed.originalId;
-          }
-        } catch {
-          // Use doc.id fallback
-        }
-      }
+      const meta = await this.readTrashMeta(sourceDir);
+      const originalId = meta.originalId ?? doc.id;
 
       return this.withFreeMapId(originalId, false, async (targetId) => {
         const targetDir = this.resolveMapDir(targetId);
@@ -1128,7 +1157,7 @@ export class FileSystemStorage {
         await syncFolder(this.dataDir);
         await syncFolder(this.trashDir);
         // The map is back in any case, the pin is not worth an error
-        if (wasPinned) await this.setPinned(targetId, true).catch(() => {});
+        if (meta.pinned) await this.setPinned(targetId, true).catch(() => {});
 
         return {
           map: restoredDoc,

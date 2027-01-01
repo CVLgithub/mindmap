@@ -140,7 +140,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     cleaning = storage.removeAbandonedFiles(() => isClosing).then(
       (count) => void (count > 0 && app.log.info(`Removed ${count} temporary files of an earlier crash`)),
       (error: unknown) => app.log.error(error, 'Temporary files'),
-    );
+    ).then(() => storage.separateVersions(() => isClosing)).catch((error: unknown) => app.log.error(error, 'Versions'));
   });
   app.addHook('onClose', async () => {
     isClosing = true;

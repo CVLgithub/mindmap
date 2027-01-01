@@ -26,7 +26,22 @@ async function main(): Promise<void> {
   await app.listen({ port: PORT, host: HOST });
 }
 
-main().catch((err) => {
-  console.error('Failed to start Mindmap server:', err);
+/** Docker creates a missing folder as root, and then this is the first thing that fails. */
+function isForbidden(err: unknown): err is NodeJS.ErrnoException {
+  const { code, path: file } = err as NodeJS.ErrnoException;
+  return ['EACCES', 'EPERM', 'EROFS'].includes(code ?? '') && Boolean(file?.startsWith(DATA_DIR));
+}
+
+main().catch((err: unknown) => {
+  if (isForbidden(err)) {
+    const user = process.getuid?.() ?? 1000;
+    console.error(
+      `Der Datenordner ${DATA_DIR} ist für den Server nicht beschreibbar (${err.code}). Er muss der Benutzer-ID ${user} gehören.\n` +
+        `Auf dem Rechner, auf dem Docker läuft, im Ordner der docker-compose.yml: sudo chown -R ${user}:${user} daten\n` +
+        '(statt daten den Ordner aus DATA_DIR_HOST, falls er in der .env steht)',
+    );
+  } else {
+    console.error('Failed to start Mindmap server:', err);
+  }
   process.exit(1);
 });

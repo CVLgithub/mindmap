@@ -373,7 +373,8 @@ describe('everything that is confirmed is on disk', () => {
     check(steps());
     await storage.moveToTrash('m');
     done = steps();
-    expectSynced(done, path.join(trash(), 'm'), [trash(), dir, path.join(trash(), 'm')]);
+    // What is in it was synced before it moved
+    expectSynced(done, path.join(trash(), 'm'), [trash(), dir]);
     check(done);
     await storage.restoreFromTrash('m');
     done = steps();
