@@ -13,8 +13,8 @@ COPY packages/core/package.json ./packages/core/package.json
 COPY apps/server/package.json ./apps/server/package.json
 COPY apps/web/package.json ./apps/web/package.json
 
-# Abhängigkeiten installieren (bevorzugt reproduzierbar via package-lock.json)
-RUN npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+# Genau die Versionen aus package-lock.json. Passt sie nicht, soll der Bau scheitern und nicht still andere nehmen
+RUN npm ci --no-audit --no-fund
 
 COPY packages ./packages
 COPY apps ./apps
@@ -43,13 +43,12 @@ ENV NODE_ENV=production \
 # ohne Warnung oder Fehler.
 
 # Nur Produktions-Abhängigkeiten für @mindmap/core und @mindmap/server installieren
-COPY package.json package-lock.json* ./
+COPY package.json package-lock.json ./
 COPY packages/core/package.json ./packages/core/package.json
 COPY apps/server/package.json ./apps/server/package.json
 COPY apps/web/package.json ./apps/web/package.json
 
-RUN (npm ci --omit=dev --workspace=packages/core --workspace=apps/server --no-audit --no-fund \
-     || npm install --omit=dev --workspace=packages/core --workspace=apps/server --no-audit --no-fund) \
+RUN npm ci --omit=dev --workspace=packages/core --workspace=apps/server --no-audit --no-fund \
     && npm cache clean --force \
     && rm -f /app/apps/web/package.json
 

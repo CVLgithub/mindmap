@@ -34,11 +34,44 @@ on:
     tags:
       - 'v*'
 
+# Mehr braucht kein Job, auch nicht die Artefakte
+permissions:
+  contents: read
+
 concurrency:
   group: macos-build-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  # Node wie im Dockerfile
+  check-js:
+    name: Typecheck & JS tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci --no-audit --no-fund
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test core, server and web
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
   build-macos:
     name: Build x86_64 (macOS 10.15 Catalina) & Package
     runs-on: macos-15
@@ -156,7 +189,8 @@ jobs:
 
           bench_bin, report_path, probe_path = sys.argv[1], pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
           timeout_s = 30
-          probe_results = None
+          probe_results = []
+          timed_out = False
           proc = subprocess.Popen(
               [bench_bin, "--benchmark-probe", "outline-5000", "--probe-output", str(probe_path)],
               start_new_session=True,
@@ -166,6 +200,7 @@ jobs:
               if rc == 0 and probe_path.exists():
                   probe_results = json.loads(probe_path.read_text(encoding="utf-8"))
           except subprocess.TimeoutExpired:
+              timed_out = True
               print(f"[benchmarks] outline-5000 probe hit {timeout_s}s watchdog", flush=True)
               try:
                   os.killpg(proc.pid, signal.SIGKILL)
@@ -173,7 +208,7 @@ jobs:
                   pass
               proc.wait()
 
-          if not probe_results:
+          if timed_out:
               ms = float(timeout_s * 1000)
               probe_results = [
                   {
@@ -221,6 +256,9 @@ jobs:
           probe_path.unlink(missing_ok=True)
           for r in probe_results:
               print(f"| {r['category']} | {r['name']} | {r['nodeCount']} | {r['iterations']} | {r['minMs']:.3f} | {r['medianMs']:.3f} | {r['p95Ms']:.3f} | {r['maxMs']:.3f} | {r.get('detail', '')} |")
+          # Abgestürzt: Der übrige Bericht ist gesichert, der Lauf soll trotzdem rot sein
+          if not probe_results:
+              sys.exit(f"ERROR: outline-5000 probe has no result, exit code {rc}")
           PYEOF
           ls -lh benchmarks/macos-benchmarks.json
 

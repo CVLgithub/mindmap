@@ -76,9 +76,18 @@ def compare(before, after):
     return {"ratio": ratio, "shareSlower": share, "verdict": verdict}
 
 
+def common(runs):
+    return [key for key in runs[0]["samplesMs"] if all(key in run["samplesMs"] for run in runs)]
+
+
+def only_in_some(runs):
+    return sorted({key for run in runs for key in run["samplesMs"]} - set(common(runs)))
+
+
 def evaluate(data):
     rows = []
-    for key in data["runs"][0]["samplesMs"]:
+    # Only what both programs measure. One of them may have a new one, or another name for it
+    for key in common(data["runs"]):
         values = {
             name: [statistics.median(r["samplesMs"][key]) for r in data["runs"] if r["program"] == name] for name in ("old", "new")
         }
@@ -106,6 +115,13 @@ def table(rows):
     return "\n".join(lines) + "\n"
 
 
+def report(data):
+    rows = evaluate(data)
+    missing = only_in_some(data["runs"])
+    text = table(rows) if rows else "Keine gemeinsame Messung\n"
+    return text + (f"\nNicht in allen Läufen, deshalb nicht verglichen: {', '.join(missing)}\n" if missing else "")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--old", type=pathlib.Path)
@@ -116,14 +132,17 @@ def main():
     parser.add_argument("--report", type=pathlib.Path, help="only evaluate this file again")
     options = parser.parse_args()
     if options.report:
-        print(table(evaluate(json.loads(options.report.read_text(encoding="utf-8")))))
+        print(report(json.loads(options.report.read_text(encoding="utf-8"))))
         return 0
     if not (options.old and options.new and options.out):
         parser.error("--old, --new and --out are needed")
     data = measure(options.old, options.new, options.blocks, options.minutes, options.out)
+    # Before anything can go wrong with them, they took half an hour. `--report` evaluates them again
+    raw = options.out / "comparison.json"
+    raw.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
     data["rows"] = evaluate(data)
-    (options.out / "comparison.json").write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
-    text = table(data["rows"])
+    raw.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+    text = report(data)
     (options.out / "comparison.md").write_text(text, encoding="utf-8")
     print(text)
     return 0
