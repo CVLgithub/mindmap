@@ -26,6 +26,7 @@ import { copyFileSynced, linkFile, makeFolder, syncFolder, writeFileAtomic, writ
 import { FileCache, inParallel, keyOfFile, readWithKey, type FileContent } from './fileCache.js';
 import { parseVersionId, versionIdFor, versionsToDelete } from './history.js';
 import { HistoryList, type HistoryVersionInfo, type NewerVersion } from './historyList.js';
+import { inPieces, type ZipEntry } from './zip.js';
 
 export const MAX_ASSET_BYTES = 15 * 1024 * 1024; // 15 MiB
 export const ASSET_TOO_LARGE_MESSAGE = 'Die Datei ist größer als 15 MB.';
@@ -129,6 +130,33 @@ function referencedAssets(doc: MindmapDocument): Set<string> {
   return new Set(
     Object.values(doc.nodes).flatMap((node) => node.attachments.map((att) => att.filename)),
   );
+}
+
+/** What is not there is null, every other error stays one. */
+function unlessMissing(err: unknown): null {
+  if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+  throw err;
+}
+
+/** Null if there is no such file, or something else with this name. */
+async function readIfFile(filePath: string): Promise<Buffer | null> {
+  const handle = await fs.open(filePath, 'r').catch(unlessMissing);
+  if (!handle) return null;
+  try {
+    return (await handle.stat()).isFile() ? await handle.readFile() : null;
+  } finally {
+    await handle.close();
+  }
+}
+
+/** Always the same buffer, otherwise reading many images leaves a lot of garbage. */
+async function* piecesOf(handle: fs.FileHandle): AsyncGenerator<Uint8Array> {
+  const buffer = Buffer.allocUnsafe(ASSET_CHUNK_BYTES);
+  for (;;) {
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
+    if (bytesRead === 0) return;
+    yield buffer.subarray(0, bytesRead);
+  }
 }
 
 async function pathExists(target: string): Promise<boolean> {
@@ -1095,49 +1123,45 @@ export class FileSystemStorage {
   }
 
   /**
-   * Collects all active maps (`<id>/map.json`, `<id>/map.md`, `<id>/assets/*`)
-   * as raw byte entries for ZIP export.
+   * Everything that belongs into a backup: `pins.json` and the files of every map, one after the other. It goes
+   * by the folders and not by the list, so that a damaged or copied map is in there as well. What disappears in
+   * the meantime is left out, any other error ends the backup.
    */
-  async collectZipEntries(): Promise<Record<string, Uint8Array>> {
-    const summaries = await this.listMaps();
-    const zipEntries: Record<string, Uint8Array> = {};
+  async *backupEntries(): AsyncGenerator<ZipEntry> {
+    const pins = await readIfFile(path.join(this.dataDir, PINS_FILE));
+    if (pins) yield { name: PINS_FILE, content: inPieces(pins) };
 
-    const pinsPath = path.join(this.dataDir, PINS_FILE);
-    if (await pathExists(pinsPath)) {
-      zipEntries[PINS_FILE] = new Uint8Array(await fs.readFile(pinsPath));
-    }
-
-    for (const summary of summaries) {
-      const mapDir = this.resolveMapDir(summary.id);
-
-      const jsonPath = path.join(mapDir, MAP_JSON_FILE);
-      if (await pathExists(jsonPath)) {
-        zipEntries[`${summary.id}/${MAP_JSON_FILE}`] = new Uint8Array(
-          await fs.readFile(jsonPath),
-        );
+    const ids = (await fs.readdir(this.dataDir, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory() && isValidId(entry.name))
+      .map((entry) => entry.name)
+      .sort();
+    for (const id of ids) {
+      const mapDir = this.resolveMapDir(id);
+      // Not in the middle of saving, so that both show the same
+      const files = await this.withLock(`map:${id}`, async () => [
+        [MAP_JSON_FILE, await readIfFile(path.join(mapDir, MAP_JSON_FILE))] as const,
+        [MAP_MD_FILE, await readIfFile(path.join(mapDir, MAP_MD_FILE))] as const,
+      ]);
+      for (const [name, content] of files) {
+        if (content) yield { name: `${id}/${name}`, content: inPieces(content) };
       }
 
-      const mdPath = path.join(mapDir, MAP_MD_FILE);
-      if (await pathExists(mdPath)) {
-        zipEntries[`${summary.id}/${MAP_MD_FILE}`] = new Uint8Array(
-          await fs.readFile(mdPath),
-        );
-      }
-
+      // Images are saved before the map that shows them, so all of them are there by now
       const assetsDir = path.join(mapDir, ASSETS_DIR_NAME);
-      if (await pathExists(assetsDir)) {
-        const assetFiles = await fs.readdir(assetsDir, { withFileTypes: true });
-        for (const entry of assetFiles) {
-          if (!entry.isFile() || entry.name.startsWith('.')) continue;
-          if (!SAFE_ASSET_FILENAME_PATTERN.test(entry.name)) continue;
-          const filePath = path.join(assetsDir, entry.name);
-          zipEntries[`${summary.id}/${ASSETS_DIR_NAME}/${entry.name}`] = new Uint8Array(
-            await fs.readFile(filePath),
-          );
+      const assets = await fs.readdir(assetsDir, { withFileTypes: true }).catch(unlessMissing);
+      const names = (assets ?? [])
+        .filter((entry) => entry.isFile() && SAFE_ASSET_FILENAME_PATTERN.test(entry.name))
+        .map((entry) => entry.name)
+        .sort();
+      for (const name of names) {
+        const handle = await fs.open(path.join(assetsDir, name), 'r').catch(unlessMissing);
+        if (!handle) continue;
+        try {
+          yield { name: `${id}/${ASSETS_DIR_NAME}/${name}`, content: piecesOf(handle) };
+        } finally {
+          await handle.close();
         }
       }
     }
-
-    return zipEntries;
   }
 }

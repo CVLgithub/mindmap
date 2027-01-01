@@ -118,3 +118,6 @@ export async function inParallel<T, R>(items: T[], limit: number, run: (item: T)
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, work));
   return results;
 }
+
+/** Lets everybody else who is waiting have their turn first. */
+export const nextTurn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));

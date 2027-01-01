@@ -1,6 +1,6 @@
 import * as path from 'node:path';
 import type { MindmapDocument } from '@mindmap/core';
-import { inParallel, keyOfFile } from './fileCache.js';
+import { inParallel, keyOfFile, nextTurn } from './fileCache.js';
 import { countChanges, type VersionChanges } from './history.js';
 
 export interface HistoryVersionInfo {
@@ -36,8 +36,6 @@ export interface NewerVersion {
 
 const MAX_MAPS = 20;
 const PARALLEL_STATS = 16;
-
-const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 /** The list of versions of a map. Remembers the rows, never the maps, they would need far too much memory. */
 export class HistoryList {

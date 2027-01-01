@@ -248,6 +248,6 @@ Bei `PUT /api/maps/:id` übermittelt der Client `{ map, expectedRevision }`. Sti
   - Ohne Überschrift und Liste wird jede Zeile ein Knoten, die Einrückung ergibt die Ebene.
   - Querverbindungen, deren Knoten fehlen, bleiben als Text im Ast „Querverbindungen“.
 - **Globaler In-Memory-Suchindex** (keine Datenbank): `GET /api/search?q=...` durchsucht Titel, Knotentexte, Notizen, Querverbindungen und Paperless-Verknüpfungen über alle aktiven Mindmaps; `POST /api/search/rebuild` baut den Index jederzeit aus `daten/*/map.json` neu auf.
-- **ZIP-Gesamtexport**: `GET /api/export/zip` liefert alle aktiven Mindmaps (`<id>/map.json`, `<id>/map.md`, `<id>/assets/*`) und `pins.json` als `mindmaps-backup.zip`.
+- **ZIP-Gesamtexport**: `GET /api/export/zip` liefert alle aktiven Mindmaps (`<id>/map.json`, `<id>/map.md`, `<id>/assets/*`) und `pins.json` als `mindmaps-backup.zip`. Das Archiv entsteht beim Senden, deshalb ohne `Content-Length`. Es geht nach den Ordnern, auch Karten mit defekter `map.json` sind enthalten. Kann etwas nicht gelesen werden, bricht die Verbindung ab; ein sauber beendetes Archiv ist immer vollständig.
 - **Versionsvorschau**: `GET /api/maps/:id/history/:versionId` liefert den vollständigen historischen `MindmapDocument`-Stand zur Vorschau vor einem `restore`.
 

@@ -4,7 +4,6 @@ import cors from '@fastify/cors';
 import multipart, { type MultipartValue } from '@fastify/multipart';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { zipSync } from 'fflate';
 import {
   FORMAT_VERSION,
   exportToFreeplaneXml,
@@ -23,6 +22,7 @@ import {
 import { LiveSearch } from './liveSearch.js';
 import { PaperlessClient, type PaperlessConfig } from './paperless.js';
 import { ASSET_TOO_LARGE_MESSAGE, FileSystemStorage, MAX_ASSET_BYTES } from './storage.js';
+import { zipStream } from './zip.js';
 
 /** For large mindmaps and SVG sketches. */
 export const MAX_BODY_BYTES = 16 * 1024 * 1024;
@@ -459,13 +459,12 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   // Etappe 5: ZIP Backup Export
   app.get('/api/export/zip', async (_request, reply) => {
-    const entries = await storage.collectZipEntries();
-    const archive = zipSync(entries, { level: 6 });
+    await storage.init();
     return reply
       .header('Content-Type', 'application/zip')
       .header('Content-Disposition', 'attachment; filename="mindmaps-backup.zip"')
       .header('Cache-Control', 'no-store')
-      .send(Buffer.from(archive));
+      .send(zipStream(storage.backupEntries()));
   });
 
   // Etappe 5: Markdown & Freeplane Import / Export
