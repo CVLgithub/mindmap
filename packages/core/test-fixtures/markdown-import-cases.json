@@ -201,6 +201,30 @@
         ["A", "A", ""],
         ["A", "A", ""]
       ]
+    },
+    {
+      "name": "main_branches_get_the_colors_as_when_added_by_hand",
+      "markdown": "# T\n- 1\n  - Kind\n- 2\n- 3\n- 4\n- 5\n- 6\n- 7\n- 8\n- 9\n## Querverbindungen\n- 1 → fehlt",
+      "expectedTitle": "T",
+      "expectedTree": {"T": [{"1": ["Kind"]}, "2", "3", "4", "5", "6", "7", "8", "9", {"Querverbindungen": ["1 → fehlt"]}]},
+      "expectedLinks": [],
+      "expectedColors": ["blue", "teal", "green", "amber", "orange", "red", "purple", "slate", "blue", "teal"]
+    },
+    {
+      "name": "links_to_texts_with_blank_lines_and_wide_spaces",
+      "markdown": "# T\n- Absatz\n\n  noch  einer\n- B\u00a0C\n## Querverbindungen\n- Absatz  noch  einer → B C (weil)",
+      "expectedTitle": "T",
+      "expectedTree": {"T": ["Absatz\nnoch  einer", "B\u00a0C"]},
+      "expectedLinks": [
+        ["Absatz\nnoch  einer", "B\u00a0C", "weil"]
+      ]
+    },
+    {
+      "name": "masked_checkbox_is_text",
+      "markdown": "# T\n- \\[ ] offen\n- [x] \\[x]\n- \\\\[X] a\n- \\[a] b\n- \\[ ]c",
+      "expectedTitle": "T",
+      "expectedTree": {"T": ["[ ] offen", "[x] [x]", "\\[X] a", "\\[a] b", "\\[ ]c"]},
+      "expectedLinks": []
     }
   ]
 }

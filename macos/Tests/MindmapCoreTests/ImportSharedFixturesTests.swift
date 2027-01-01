@@ -54,7 +54,7 @@ final class ImportSharedFixturesTests: XCTestCase {
     }
 
     func testSharedImportFixturesMatchWeb() throws {
-        for (kind, count) in [("markdown", 17), ("freeplane", 22)] {
+        for (kind, count) in [("markdown", 20), ("freeplane", 22)] {
             let rootObj = try XCTUnwrap(try sharedFixture("\(kind)-import-cases") as? [String: Any])
             let cases = try XCTUnwrap(rootObj["cases"] as? [[String: Any]])
             XCTAssertGreaterThanOrEqual(cases.count, count)
@@ -84,6 +84,11 @@ final class ImportSharedFixturesTests: XCTestCase {
                     [doc.nodes[link.fromId]?.text ?? "", doc.nodes[link.toId]?.text ?? "", link.label]
                 }
                 XCTAssertEqual(actualLinks, expectedLinks, "Links mismatch for fixture \(name)")
+
+                if let colors = entry["expectedColors"] as? [String] {
+                    let actual = try XCTUnwrap(doc.nodes[doc.rootId]).childIds.map { doc.nodes[$0]?.color?.rawValue }
+                    XCTAssertEqual(actual, colors, "Colors mismatch for fixture \(name)")
+                }
             }
         }
     }
@@ -107,7 +112,8 @@ final class ImportSharedFixturesTests: XCTestCase {
         doc = MindmapOperations.setNodeNote(in: doc, nodeId: doc.rootId, note: "Notiz zur Mitte\n\n- mit Strich")
         let samples = [
             "Weg", "Kraft\n– Reibung", "Kraft\n1) Feder", "Liste\n• Punkt",
-            "Code\n```\nx = 1\n```", "# Raute", "Titel\n## Raute", "2024. Jahr", "A → B"
+            "Code\n```\nx = 1\n```", "# Raute", "Titel\n## Raute", "2024. Jahr", "A → B",
+            "[ ] offen", "[x]", "\\[ ] mit Strich", "\\[a] b", "zwei  Räume", "Seite\u{2028}Zeile"
         ]
         var ids: [String] = []
         for (i, text) in samples.enumerated() {
@@ -123,11 +129,19 @@ final class ImportSharedFixturesTests: XCTestCase {
             }
         }
         doc = MindmapOperations.addCrossLink(in: doc, fromId: ids[0], toId: ids[5], label: "A → C (Grund)")!.document
+        doc = MindmapOperations.addCrossLink(in: doc, fromId: ids[13], toId: ids[9], label: "")!.document
+        doc = MindmapOperations.setNodeNote(in: doc, nodeId: ids[10], note: "eins\u{2028}zwei\u{0B}drei\n vier")
         let md = MindmapOperations.generateMarkdown(doc)
         let back = ImportExport.parseMarkdownToMindmap(md)
         XCTAssertTrue(jsonEqual(treeValue(in: back), treeValue(in: doc)))
-        XCTAssertEqual(back.crossLinks.count, 1)
+        XCTAssertEqual(back.crossLinks.count, 2)
         XCTAssertEqual(back.crossLinks.first?.label, "A → C (Grund)")
+    }
+
+    func testLinkMeansTheFirstNodeWithTheTextFromAbove() throws {
+        let doc = ImportExport.parseMarkdownToMindmap("# T\n- A\n  - A\n- B\n## Querverbindungen\n- A → B")
+        let link = try XCTUnwrap(doc.crossLinks.first)
+        XCTAssertEqual(doc.nodes[link.fromId]?.parentId, doc.rootId)
     }
 
     func testSharedTextDecodingFixturesMatchWeb() throws {
@@ -165,7 +179,6 @@ final class ImportSharedFixturesTests: XCTestCase {
             XCTAssertEqual(MindmapOperations.crossLinkLabel(typed: typed, before: before), entry["expected"], entry["name"] ?? "")
         }
     }
-}
 
     /// Same as the test of the web core, and the strict parser of Foundation reads them as well.
     func testFreeplaneFilesCanBeReadWhateverIsInAText() throws {
@@ -202,3 +215,4 @@ final class ImportSharedFixturesTests: XCTestCase {
             XCTAssertThrowsError(try ImportExport.importFromFreeplaneXml(String(whole.prefix(length))), "\(length)")
         }
     }
+}

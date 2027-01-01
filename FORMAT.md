@@ -268,6 +268,8 @@ JSON-Antworten ab 8 kB schickt der Server komprimiert, wenn der Client `br` oder
   - Listenzeichen sind `-`, `*`, `+`, `1.`, `1)`, `•` und `–`, Aufgaben `[ ]` und `[x]`.
   - Fließtext und Codeblöcke werden Notiz des Knotens darüber.
   - Ohne Überschrift und Liste wird jede Zeile ein Knoten, die Einrückung ergibt die Ebene.
+  - Ein Text, der selbst mit `[ ] ` beginnt, steht im Export als `\[ ] `.
+  - Hauptäste bekommen ihre Farben in derselben Reihenfolge wie beim Anlegen von Hand.
   - Querverbindungen, deren Knoten fehlen, bleiben als Text im Ast „Querverbindungen“.
 - **Globaler In-Memory-Suchindex** (keine Datenbank): `GET /api/search?q=...` durchsucht Titel, Knotentexte, Notizen, Querverbindungen und Paperless-Verknüpfungen über alle aktiven Mindmaps; `POST /api/search/rebuild` baut den Index jederzeit aus `daten/*/map.json` neu auf.
 - **ZIP-Gesamtexport**: `GET /api/export/zip` liefert alle aktiven Mindmaps (`<id>/map.json`, `<id>/map.md`, `<id>/assets/*`) und `pins.json` als `mindmaps-backup.zip`. Das Archiv entsteht beim Senden, deshalb ohne `Content-Length`. Es geht nach den Ordnern, auch Karten mit defekter `map.json` sind enthalten. Kann etwas nicht gelesen werden, bricht die Verbindung ab; ein sauber beendetes Archiv ist immer vollständig.

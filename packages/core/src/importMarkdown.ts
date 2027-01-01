@@ -2,9 +2,9 @@ import { MAX_DEPTH, TooDeepError } from './depth.js';
 import { generateId, slugifyTitle } from './ids.js';
 import { computeLayout, estimateNodeSize } from './layout.js';
 import { LinkCollector } from './linkCollector.js';
-import { addChild, createMindmap } from './operations.js';
+import { addChild, createMindmap, pickNextBranchColor } from './operations.js';
 import { CHECKBOX, countingLines, LIST_MARK, listMarkOf, measureIndent, parseTextLines } from './textLines.js';
-import type { MindmapDocument, MindmapNode, NodeSide, NodeTask } from './types.js';
+import { NODE_COLOR_IDS, type MindmapDocument, type MindmapNode, type NodeSide, type NodeTask } from './types.js';
 
 export interface ImportOptions {
   id?: string;
@@ -44,7 +44,10 @@ const newItem = (text: string, task: NodeTask | null = null): Item => ({
   children: [],
 });
 
-const singleLine = (text: string): string => text.replace(/\n/g, ' ').trim();
+/** Our export writes a text as one line here, blank lines and the like would not be found again. */
+const linkKey = (text: string): string => text.trim().replace(/\s+/g, ' ');
+/** See `maskCheckbox` of the export. */
+const unmaskCheckbox = (text: string): string => (/^\\+\[[ xX]\](?:\s|$)/.test(text) ? text.slice(1) : text);
 const indentOf = (line: string): number => measureIndent(/^\s*/.exec(line)![0]);
 
 /** Removes up to `count` columns of indentation. */
@@ -187,7 +190,7 @@ function parseStructure(lines: string[], start: number): Parsed | null {
       const body = rest.slice(listMarkOf(rest, counting.has(i)).length);
       const checkbox = CHECKBOX.exec(`${body} `);
       const task = checkbox ? { checked: checkbox[1] !== ' ' } : null;
-      const item = newItem(checkbox ? body.slice(checkbox[0].length) : body, task);
+      const item = newItem(unmaskCheckbox(checkbox ? body.slice(checkbox[0].length) : body), task);
       while (open.length > 0 && open[open.length - 1]!.indent >= indent) open.pop();
       (open[open.length - 1]?.item ?? section).children.push(item);
       const contentIndent = indent + 2;
@@ -242,7 +245,7 @@ function parsePlainText(lines: string[]): Parsed {
 function addLink(entry: string, idsByText: Map<string, string[]>, links: LinkCollector): boolean {
   let isKnown = false;
   for (const arrow of entry.matchAll(ARROW)) {
-    const fromId = idsByText.get(entry.slice(0, arrow.index).trim())?.[0];
+    const fromId = idsByText.get(linkKey(entry.slice(0, arrow.index)))?.[0];
     if (!fromId) continue;
     const right = entry.slice(arrow.index + arrow[0].length).trim();
     const candidates = [{ to: right, label: '' }];
@@ -250,7 +253,7 @@ function addLink(entry: string, idsByText: Map<string, string[]>, links: LinkCol
       candidates.push({ to: right.slice(0, at).trim(), label: right.slice(at + 2, -1).trim() });
     }
     for (const { to, label } of candidates) {
-      for (const toId of idsByText.get(to) ?? []) {
+      for (const toId of idsByText.get(linkKey(to)) ?? []) {
         if (toId === fromId) continue;
         if (links.add(fromId, toId, label, null)) return true;
         isKnown = true;
@@ -293,13 +296,13 @@ export function parseMarkdownToMindmap(
   const nodes: Record<string, MindmapNode> = {};
   const idsByText = new Map<string, string[]>();
   const register = (nodeId: string, text: string) => {
-    const key = singleLine(text);
+    const key = linkKey(text);
     const ids = idsByText.get(key);
     if (ids) ids.push(nodeId);
     else idsByText.set(key, [nodeId]);
   };
   // All at once instead of with addChild, which copies the map and computes the layout for every node
-  const build = (item: Item, nodeId: string, parentId: string | null, side: NodeSide, depth: number): number => {
+  const build = (item: Item, nodeId: string, parentId: string | null, side: NodeSide, depth: number, index = 0): number => {
     if (depth > MAX_DEPTH) throw new TooDeepError();
     const { text, task, note } = item;
     const attachments = { attachments: [], paperlessLinks: [] };
@@ -308,6 +311,8 @@ export function parseMarkdownToMindmap(
       id: nodeId,
       parentId,
       text,
+      // As if the main branches had been added by hand, one after the other
+      color: depth === 1 ? NODE_COLOR_IDS[index % NODE_COLOR_IDS.length]! : null,
       task,
       side,
       size: estimateNodeSize({ text, parentId, task, ...attachments }),
@@ -319,12 +324,12 @@ export function parseMarkdownToMindmap(
     register(nodeId, text);
     let size = 1;
     const sides = { left: { count: 0, size: 0 }, right: { count: 0, size: 0 } };
-    for (const child of item.children) {
+    for (const [i, child] of item.children.entries()) {
       const childSide =
         side === 'left' || side === 'right' ? side : lighterSide(sides.left, sides.right);
       const childId = generateId('n');
       node.childIds.push(childId);
-      const childSize = build(child, childId, nodeId, childSide, depth + 1);
+      const childSize = build(child, childId, nodeId, childSide, depth + 1, i);
       sides[childSide].count += 1;
       sides[childSide].size += childSize;
       size += childSize;
@@ -338,7 +343,7 @@ export function parseMarkdownToMindmap(
   for (const entry of links) {
     if (
       !addLink(entry, idsByText, crossLinks) &&
-      entry.split(ARROW).some((text) => !idsByText.has(text.trim().replace(/^(?:→|->)|(?:→|->)$/g, '').trim()))
+      entry.split(ARROW).some((text) => !idsByText.has(linkKey(text.trim().replace(/^(?:→|->)|(?:→|->)$/g, ''))))
     ) {
       // Not just a link to a node without text, or from a node to itself
       unresolved.push(newItem(entry));
@@ -346,7 +351,7 @@ export function parseMarkdownToMindmap(
   }
   let doc: MindmapDocument = { ...empty, nodes, crossLinks: crossLinks.links };
   if (unresolved.length > 0) {
-    const branch = addChild(doc, doc.rootId, 'Querverbindungen', { now });
+    const branch = addChild(doc, doc.rootId, 'Querverbindungen', { now, color: pickNextBranchColor(doc) });
     doc = unresolved.reduce(
       (current, item) => addChild(current, branch.nodeId, item.text, { now }).doc,
       branch.doc,

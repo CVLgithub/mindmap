@@ -1116,7 +1116,7 @@ public enum MindmapOperations {
 
             let textLines = node.text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
             let firstLine = textLines.first ?? ""
-            lines.append("\(indent)\(bullet)\(firstLine)")
+            lines.append("\(indent)\(bullet)\(ImportExport.maskCheckbox(firstLine))")
 
             let continuationIndent = String(repeating: "  ", count: depth + 1)
             if textLines.count > 1 {

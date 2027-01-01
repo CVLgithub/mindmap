@@ -4,6 +4,11 @@ function singleLine(text: string): string {
   return text.replace(/\r?\n/g, ' ').trim();
 }
 
+/** A text that itself begins with „[ ] “ would be read as a task, `\[ ] ` is how Markdown writes such a text. */
+function maskCheckbox(line: string): string {
+  return line.replace(/^(\s*)(?=\\*\[[ xX]\](?:\s|$))/, '$1\\');
+}
+
 function renderNodeLines(
   doc: MindmapDocument,
   node: MindmapNode,
@@ -19,7 +24,7 @@ function renderNodeLines(
     node.task !== null ? (node.task.checked ? '- [x] ' : '- [ ] ') : '- ';
 
   const textLines = node.text.replace(/\r\n/g, '\n').split('\n');
-  const firstLine = textLines[0] ?? '';
+  const firstLine = maskCheckbox(textLines[0] ?? '');
   lines.push(`${indent}${bullet}${firstLine}`);
 
   const continuationIndent = '  '.repeat(depth + 1);

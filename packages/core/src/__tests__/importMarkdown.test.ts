@@ -123,6 +123,7 @@ describe('parseMarkdownToMindmap', () => {
     const texts = [
       'Weg', 'Kraft\n– Reibung', 'Kraft\n1) Feder', 'Liste\n• Punkt', 'Code\n```\nx = 1\n```', '```js\n- a\n# b\n```',
       '# Raute', 'Titel\n## Raute', 'Offen\n```', '2024. Jahr', 'Zeile\n> 5 Meter', 'A → B', 'f(x) (gerade)', 'Text  ', '---', 'x\n---', '',
+      '[ ] offen', '[x]', '\\[ ] mit Strich', '\\[a] b', 'zwei  Räume', 'Seite\u2028Zeile',
     ];
     // Lines that look like notes or lists of our own format were ambiguous before, too
     const stable = texts.filter((text) => !text.includes('\n>'));
@@ -138,6 +139,9 @@ describe('parseMarkdownToMindmap', () => {
       parent = added.nodeId;
     });
     doc = addCrossLink(doc, 'n0', 'n10', 'A → C (Grund)').doc;
+    const nodeOf = (text: string) => Object.values(doc.nodes).find((node) => node.text === text)!.id;
+    doc = addCrossLink(doc, nodeOf('zwei  Räume'), nodeOf('[ ] offen')).doc;
+    doc = setNodeNote(doc, nodeOf('[x]'), 'eins\u2028zwei\u000bdrei\n vier');
     const back = parseMarkdownToMindmap(generateMarkdown(doc));
     expect(tree(back)).toEqual(tree(doc));
     expect(links(back)).toEqual(links(doc));
@@ -147,6 +151,9 @@ describe('parseMarkdownToMindmap', () => {
     const doc = parse('# T', '- A', '- Z', '  - eins', '- Z', '  - zwei', '- Z', '  - drei', '## Querverbindungen', '- A → Z', '- A → Z');
     const childOf = (id: string) => doc.nodes[doc.nodes[id]!.childIds[0]!]!.text;
     expect(doc.crossLinks.map((link) => childOf(link.toId))).toEqual(['eins', 'zwei']);
+
+    const nested = parse('# T', '- A', '  - A', '- B', '## Querverbindungen', '- A → B');
+    expect(nested.nodes[nested.crossLinks[0]!.fromId]!.parentId).toBe(nested.rootId);
   });
 
   it('a map with links in both directions stays valid and comes back with one of them', () => {
@@ -182,9 +189,10 @@ describe('parseMarkdownToMindmap', () => {
         expectedTitle: string;
         expectedTree: unknown;
         expectedLinks: string[][];
+        expectedColors?: string[];
       }>;
     };
-    expect(data.cases.length).toBeGreaterThanOrEqual(kind === 'markdown' ? 17 : 4);
+    expect(data.cases.length).toBeGreaterThanOrEqual(kind === 'markdown' ? 20 : 22);
     for (const testCase of data.cases) {
       const options = { title: testCase.title };
       const doc = testCase.xml
@@ -194,6 +202,10 @@ describe('parseMarkdownToMindmap', () => {
       expect(doc.title, testCase.name).toBe(testCase.expectedTitle);
       expect(tree(doc), testCase.name).toEqual(testCase.expectedTree);
       expect(links(doc), testCase.name).toEqual(testCase.expectedLinks);
+      if (testCase.expectedColors) {
+        const colors = doc.nodes[doc.rootId]!.childIds.map((id) => doc.nodes[id]!.color);
+        expect(colors, testCase.name).toEqual(testCase.expectedColors);
+      }
     }
   });
 });

@@ -272,6 +272,25 @@ public enum ImportExport {
     private static let quoteRegex = try! NSRegularExpression(pattern: "^>\(space)?((?s:.*))\\z")
     private static let linkSections: Set<String> = ["querverbindungen", "cross-links", "crosslinks"]
 
+    private static let maskedCheckboxRegex = try! NSRegularExpression(pattern: #"^\\+\[[ xX]\]"# + "(?:\(space)|\\z)")
+    private static let checkboxTextRegex = try! NSRegularExpression(pattern: "^\(space)*" + #"(?=\\*\[[ xX]\]"# + "(?:\(space)|\\z))")
+
+    /// A text that itself begins with „[ ] “ would be read as a task, `\[ ] ` is how Markdown writes such a text.
+    static func maskCheckbox(_ line: String) -> String {
+        guard line.utf8.contains(UInt8(ascii: "[")), let match = firstMatch(checkboxTextRegex, in: line) else { return line }
+        return (line as NSString).replacingCharacters(in: NSRange(location: match.range.length, length: 0), with: "\\")
+    }
+
+    private static func unmaskCheckbox(_ text: String) -> String {
+        guard text.utf8.first == UInt8(ascii: "\\"), matches(maskedCheckboxRegex, in: text) else { return text }
+        return TextLines.dropping("\\", from: text)
+    }
+
+    /// Our export writes a text as one line behind „Querverbindungen“, blank lines and the like would not be found again.
+    private static func linkKey(_ text: String) -> String {
+        text.unicodeScalars.split(whereSeparator: TextLines.isSpace).map { String($0) }.joined(separator: " ")
+    }
+
     private static func matches(_ regex: NSRegularExpression, in text: String) -> Bool {
         let ns = text as NSString
         return regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) != nil
@@ -475,7 +494,7 @@ public enum ImportExport {
                     task = nil
                     itemText = body
                 }
-                let item = ParsedItem(text: itemText, task: task)
+                let item = ParsedItem(text: unmaskCheckbox(itemText), task: task)
                 while let last = open.last, last.indent >= indent {
                     open.removeLast()
                 }
@@ -563,7 +582,7 @@ public enum ImportExport {
         var isKnown = false
         let ns = entry as NSString
         for match in arrowSplitRegex.matches(in: entry, range: NSRange(location: 0, length: ns.length)) {
-            guard let fromId = idsByText[TextLines.trimmed(ns.substring(to: match.range.location))]?.first else { continue }
+            guard let fromId = idsByText[linkKey(ns.substring(to: match.range.location))]?.first else { continue }
             let right = TextLines.trimmed(ns.substring(from: match.range.location + match.range.length)) as NSString
             var candidates: [(to: String, label: String)] = [(to: right as String, label: "")]
             if right.hasSuffix(")") {
@@ -580,7 +599,7 @@ public enum ImportExport {
                 }
             }
             for (to, label) in candidates {
-                for toId in idsByText[to] ?? [] where toId != fromId {
+                for toId in idsByText[linkKey(to)] ?? [] where toId != fromId {
                     if links.add(from: fromId, to: toId, label: label, color: nil) { return true }
                     isKnown = true
                 }
@@ -642,11 +661,13 @@ public enum ImportExport {
         }
 
         func register(_ nodeId: String, text: String) {
-            idsByText[singleLine(text), default: []].append(nodeId)
+            idsByText[linkKey(text), default: []].append(nodeId)
         }
 
         @discardableResult
         func build(_ item: ParsedItem, nodeId: String, parentId: String?, side: NodeSide, color: NodeColorId?) -> Int {
+            // Before the children: of several nodes with the same text a link means the first one from above
+            register(nodeId, text: item.text)
             var childIds: [String] = []
             var totalSize = 1
             var leftWeight = (count: 0, size: 0)
@@ -693,7 +714,6 @@ public enum ImportExport {
                 createdAt: now,
                 updatedAt: now
             )
-            register(nodeId, text: item.text)
             return totalSize
         }
 
@@ -705,7 +725,7 @@ public enum ImportExport {
         for entry in parsed.links {
             if !addLink(entry: entry, idsByText: idsByText, links: &crossLinks) {
                 let parts = splitByArrow(entry)
-                let hasMissingEndpoint = parts.contains { idsByText[stripEdgeArrows($0)] == nil }
+                let hasMissingEndpoint = parts.contains { idsByText[linkKey(stripEdgeArrows($0))] == nil }
                 if hasMissingEndpoint {
                     unresolved.append(entry)
                 }
