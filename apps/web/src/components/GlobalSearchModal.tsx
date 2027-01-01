@@ -205,6 +205,8 @@ export function GlobalSearchModal({
       }
       return;
     }
+    // Somebody who looks for a row no longer wants the first hit, whatever it will be
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') pendingEnterQueryRef.current = null;
     baseKeyDown(e);
   };
 

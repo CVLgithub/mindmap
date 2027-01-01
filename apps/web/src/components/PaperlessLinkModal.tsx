@@ -31,6 +31,8 @@ export function PaperlessLinkModal({
   const [loadedQuery, setLoadedQuery] = useState<string | null>(null);
   /** Enter was pressed before the results for this query were there. */
   const pendingEnterQueryRef = useRef<string | null>(null);
+  /** A row was chosen with the arrow keys since the last letter, so Enter means what is marked. */
+  const hasChosenRef = useRef(false);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -51,9 +53,16 @@ export function PaperlessLinkModal({
     (index) => pick(results[index]),
     isLinked,
   );
+  const activeIdRef = useRef<number | undefined>(undefined);
+  activeIdRef.current = results[active]?.documentId;
 
   const handleInputKeyDown = (e: React.KeyboardEvent) => {
-    if (!isComposing(e) && e.key === 'Enter' && loadedQuery !== query) {
+    if (isComposing(e)) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      hasChosenRef.current = true;
+      pendingEnterQueryRef.current = null;
+    }
+    if (e.key === 'Enter' && loadedQuery !== query && !(hasChosenRef.current && active >= 0)) {
       // The list still shows what was found for an earlier query
       e.preventDefault();
       if (query.trim()) pendingEnterQueryRef.current = query;
@@ -90,7 +99,11 @@ export function PaperlessLinkModal({
         .then((res) => {
           if (cancelled) return;
           setResults(res.results);
-          setActive(0);
+          // What was chosen stays marked if it is still there
+          const chosen = hasChosenRef.current
+            ? res.results.findIndex((item) => item.documentId === activeIdRef.current)
+            : 0;
+          setActive(Math.max(chosen, 0));
           setLoadedQuery(query);
           setErrorMsg(res.reachable ? null : res.error ?? null);
           if (pendingEnterQueryRef.current !== query) return;
@@ -159,7 +172,10 @@ export function PaperlessLinkModal({
               type="search"
               className="mm-search-input"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {
+                hasChosenRef.current = false;
+                setQuery(e.target.value);
+              }}
               placeholder="Dokumente suchen (Titel, Fach, Typ)…"
               aria-label="Paperless-Dokumente suchen"
               role="combobox"
