@@ -392,4 +392,37 @@ describe('@mindmap/server API & FileSystemStorage', () => {
       await app.close();
     }
   });
+
+  it('answers a save briefly if the app asks for that, and only then', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mindmap-kurz-test-'));
+    const app = await buildApp({ dataDir: dir });
+    const url = '/api/maps/kurz';
+    const { map } = (await app.inject({ method: 'POST', url: '/api/maps', payload: { id: 'kurz', title: 'Kurz' } })).json() as { map: MindmapDocument };
+    const put = (prefer: string | undefined, expectedRevision: number) =>
+      app.inject({ method: 'PUT', url, headers: prefer === undefined ? {} : { prefer }, payload: { map: { ...map, extra: 'bleibt' }, expectedRevision } });
+    const load = async () => (await app.inject({ method: 'GET', url })).json().map;
+
+    let revision = 1;
+    for (const prefer of ['return=minimal', 'respond-async, Return="minimal"; foo=bar']) {
+      const res = await put(prefer, revision++);
+      expect(res.headers['preference-applied']).toBe('return=minimal');
+      const stored = await load();
+      expect(res.json()).toEqual({ saved: { id: 'kurz', revision, updatedAt: stored.updatedAt, nodeCount: 1 } });
+      // What the app makes of it is exactly what is on the server
+      expect({ ...map, extra: 'bleibt', revision, updatedAt: res.json().saved.updatedAt }).toEqual(stored);
+    }
+    for (const prefer of [undefined, '', 'return=representation', 'return=minimalist', 'xreturn=minimal']) {
+      const res = await put(prefer, revision++);
+      expect(res.headers['preference-applied'], String(prefer)).toBeUndefined();
+      expect(res.json()).toEqual({ map: await load() });
+    }
+    // Errors stay complete, the app needs the other version
+    const conflict = await put('return=minimal', 1);
+    expect([conflict.statusCode, conflict.json()]).toEqual([
+      409,
+      { error: 'conflict', serverMap: await load(), serverRevision: revision, expectedRevision: 1 },
+    ]);
+    await app.close();
+    await fs.rm(dir, { recursive: true, force: true });
+  });
 });

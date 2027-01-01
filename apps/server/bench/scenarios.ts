@@ -151,12 +151,15 @@ export class Typist {
     [this.before, this.after] = JSON.stringify({ ...doc, nodes }).split('@@TEXT@@') as [string, string];
   }
 
-  save = async (): Promise<Answer> => {
+  /** Like an app that only wants to know what the server has changed. */
+  saveBriefly = (): Promise<Answer> => this.save({ prefer: 'return=minimal' });
+
+  save = async (headers: Record<string, string> = {}): Promise<Answer> => {
     this.text = `Getippt ${++this.count}`;
     const body = Buffer.from(
       `{"map":${this.before}${this.text}${this.after},"expectedRevision":${this.revision}}`,
     );
-    const answer = await request(this.port, 'PUT', `/api/maps/${this.id}`, { body });
+    const answer = await request(this.port, 'PUT', `/api/maps/${this.id}`, { body, headers });
     if (answer.status === 200) this.revision += 1;
     return answer;
   };
@@ -185,10 +188,12 @@ async function writing(bench: Bench): Promise<void> {
     const before = historyOf(bench.dataDir, id);
     const typist = new Typist(bench.port, id, doc);
     const written = bench.server.written();
-    const result = await bench.measure(`speichern/${count}`, typist.save);
+    const result = await bench.measure(`speichern/${count}`, () => typist.save());
     const now = bench.server.written();
-    result.writtenKb = Math.round((now.all - written.all) / typist.count / 1000);
-    result.diskKb = Math.round((now.disk - written.disk) / typist.count / 1000);
+    const saves = typist.count;
+    result.writtenKb = Math.round((now.all - written.all) / saves / 1000);
+    result.diskKb = Math.round((now.disk - written.disk) / saves / 1000);
+    await bench.measure(`speichern/${count}/kurz`, typist.saveBriefly);
     const after = await bench.map(id);
     const history = historyOf(bench.dataDir, id);
     bench.check(
@@ -452,7 +457,7 @@ async function mixed(bench: Bench): Promise<void> {
   const begin = performance.now();
   const cpu = bench.server.cpuMs();
   await Promise.all([
-    loop((ms) => Math.max(0, 500 - ms), [['speichern-5000', typist.save]]),
+    loop((ms) => Math.max(0, 500 - ms), [['speichern-5000', () => typist.save()]]),
     loop(() => 40, [
       ['health', bench.get('/api/health')],
       ['karte-100', bench.get(`/api/maps/${MAP_100}`)],

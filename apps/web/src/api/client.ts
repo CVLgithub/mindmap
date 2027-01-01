@@ -238,6 +238,18 @@ export async function getMap(id: string): Promise<MindmapDocument> {
   return data.map;
 }
 
+/** What a server says that does not send the whole map back. */
+interface SavedSummary {
+  id: string;
+  revision: number;
+  updatedAt: string;
+  nodeCount: number;
+}
+
+/**
+ * Older servers always answer with the whole map, newer ones only with what they have changed. If that does
+ * not belong to this map, nobody knows what was saved, so it does not count as saved.
+ */
 export async function saveMap(
   id: string,
   map: MindmapDocument,
@@ -248,16 +260,25 @@ export async function saveMap(
     map,
     ...(expectedRevision !== undefined ? { expectedRevision } : {}),
   });
-  const data = await requestJson<{ map: MindmapDocument }>(
+  const data = await requestJson<{ map?: MindmapDocument; saved?: SavedSummary } | null>(
     `/api/maps/${encodeURIComponent(id)}`,
     {
       method: 'PUT',
       body,
+      headers: { Prefer: 'return=minimal' },
       ...keepalive(body, options),
     },
     TIMEOUT_MS + body.length / SAVE_CHARS_PER_MS,
   );
-  return data.map;
+  if (data?.map) return data.map;
+  const saved = data?.saved;
+  const isSame =
+    saved?.id === map.id &&
+    saved.nodeCount === Object.keys(map.nodes).length &&
+    Number.isInteger(saved.revision) &&
+    typeof saved.updatedAt === 'string';
+  if (!isSame) throw new ApiError(200, 'unexpected_answer', 'Die Antwort des Servers passt nicht zur Mindmap.');
+  return { ...map, revision: saved.revision, updatedAt: saved.updatedAt };
 }
 
 export async function deleteMap(id: string): Promise<TrashItem> {

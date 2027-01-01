@@ -184,6 +184,8 @@ Jeder Schreibvorgang auf `map.json`, `map.md`, `pins.json`, `.trash-meta.json` u
 
 Bei `PUT /api/maps/:id` übermittelt der Client `{ map, expectedRevision }`. Stimmt `expectedRevision` nicht mit der aktuellen `revision` auf dem Server überein, lehnt der Server das Speichern mit **HTTP 409 Conflict** ab und liefert `{ error: "conflict", serverMap, serverRevision, expectedRevision }` zurück. Der gespeicherte Stand auf der Platte wird dabei niemals stillschweigend überschrieben.
 
+Mit `Prefer: return=minimal` enthält die Antwort statt der ganzen Map nur, was der Server geändert hat: `{ "saved": { "id", "revision", "updatedAt", "nodeCount" } }`, dazu die Kopfzeile `Preference-Applied`. Fehler und Konflikte bleiben vollständig. Ältere Server antworten trotzdem mit `{ map }`, deshalb entscheiden Apps an der Form der Antwort. Passen `id` oder `nodeCount` nicht, gilt die Map nicht als gespeichert.
+
 ### Nachfragen statt neu laden (`ETag`)
 
 `GET /api/maps/:id` und Bilder tragen einen schwachen `ETag`. Er hängt an der Datei (Inode, Größe, `mtime`, `ctime`), ändert sich also bei jedem Speichern und bei jeder Änderung von außen. Mit `If-None-Match` antwortet der Server `304` ohne Inhalt, solange die Datei dieselbe ist. Direkt nach einer Änderung (100 ms) fehlt der `ETag`. Karten tragen `Cache-Control: private, no-cache`: behalten erlaubt, aber vor jeder Nutzung nachfragen.

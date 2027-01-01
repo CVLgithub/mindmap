@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMindmap } from '@mindmap/core';
 import {
   ApiConflictError,
+  ApiError,
   ApiNetworkError,
   createMap,
   getMap,
@@ -87,5 +88,49 @@ describe('time limit of requests', () => {
     );
     await expect(saveMap('m', doc, 1)).rejects.toBeInstanceOf(ApiConflictError);
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('saving a map', () => {
+  const answer = (body: unknown, status = 200) =>
+    vi.fn((_url: string, _init: RequestInit) => Promise.resolve(new Response(JSON.stringify(body), { status })));
+  const saved = { id: 'm', revision: 8, updatedAt: '2026-02-01T10:00:00.000Z', nodeCount: 1 };
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('takes its own map and what the server has changed', async () => {
+    const fetchMock = answer({ saved });
+    vi.stubGlobal('fetch', fetchMock);
+    const sent = { ...doc, extra: 'bleibt' };
+    expect(await saveMap('m', sent, 7)).toEqual({ ...sent, revision: 8, updatedAt: saved.updatedAt });
+    expect(sent.revision).toBe(1);
+    const init = fetchMock.mock.calls[0]![1];
+    expect(init.headers).toEqual({ 'Content-Type': 'application/json', Prefer: 'return=minimal' });
+    expect(JSON.parse(init.body as string)).toEqual({ map: sent, expectedRevision: 7 });
+  });
+
+  it('reads the whole map an older server sends', async () => {
+    const map = { ...doc, revision: 8, title: 'Vom Server' };
+    vi.stubGlobal('fetch', answer({ map }));
+    expect(await saveMap('m', doc, 7)).toEqual(map);
+  });
+
+  it('does not count as saved if the answer belongs to something else', async () => {
+    const wrong = [
+      { saved: { ...saved, id: 'andere' } },
+      { saved: { ...saved, nodeCount: 2 } },
+      { saved: { ...saved, nodeCount: undefined } },
+      { saved: { ...saved, revision: '8' } },
+      { saved: { ...saved, updatedAt: undefined } },
+      { saved: null },
+      {},
+      null,
+    ];
+    for (const body of wrong) {
+      vi.stubGlobal('fetch', answer(body));
+      const error = await saveMap('m', doc, 7).catch((caught: unknown) => caught);
+      expect(error, JSON.stringify(body)).toBeInstanceOf(ApiError);
+      expect((error as ApiError).code).toBe('unexpected_answer');
+    }
   });
 });

@@ -10,6 +10,8 @@ class FakeServer {
   readonly received: string[] = [];
   offline = false;
   loseNextAnswer = false;
+  /** The save works, but the answer is of no use. */
+  garbleNextAnswer = false;
   /** While set, every save fails with it. */
   error: Error | null = null;
   /** While set, answers wait until release() is called. */
@@ -41,6 +43,10 @@ class FakeServer {
     if (this.loseNextAnswer) {
       this.loseNextAnswer = false;
       throw new ApiNetworkError();
+    }
+    if (this.garbleNextAnswer) {
+      this.garbleNextAnswer = false;
+      throw new ApiError(200, 'unexpected_answer', 'not this map');
     }
     if (answer instanceof Error) throw answer;
     return answer;
@@ -376,6 +382,18 @@ describe('MapSaver: answers that got lost (S4-03)', () => {
     saver.change(write(base, 'A'));
     await settle(500);
     expect(saver.state('m').status).toBe('offline');
+    await settle(2000);
+    expect(saver.state('m').status).toBe('saved');
+    expect(server.maps.get('m')!.revision).toBe(base.revision + 1);
+    expect(store.load('m')).toBeNull();
+  });
+
+  it('keeps the changes until it knows that the right thing was saved', async () => {
+    server.garbleNextAnswer = true;
+    saver.change(write(base, 'A'));
+    await settle(500);
+    expect(saver.state('m').status).toBe('retrying');
+    expect(text(store.load('m')!.doc)).toBe('A');
     await settle(2000);
     expect(saver.state('m').status).toBe('saved');
     expect(server.maps.get('m')!.revision).toBe(base.revision + 1);

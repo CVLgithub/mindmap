@@ -58,6 +58,12 @@ function readMultipartField(
   return undefined;
 }
 
+/** `Prefer: return=minimal` (RFC 7240), possibly among others. */
+const prefersMinimal = (header: string | string[] | undefined): boolean =>
+  String(header ?? '')
+    .split(',')
+    .some((preference) => /^return\s*=\s*"?minimal"?$/i.test(preference.split(';')[0]!.trim()));
+
 /** Header for a download named after the map. The plain name is for old browsers and has no umlauts. */
 function attachment(title: string, extension: string): string {
   const name = `${title.replace(/[\\/:*?"<>|\p{Cc}\p{Cs}]/gu, '-').trim() || 'Mindmap'}.${extension}`;
@@ -241,7 +247,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   app.put<{
     Params: { id: string };
     Body?: { map?: unknown; expectedRevision?: number };
-  }>('/api/maps/:id', async (request) => {
+  }>('/api/maps/:id', async (request, reply) => {
     const body = request.body;
     if (!body || typeof body !== 'object' || body.map === undefined) {
       throw new ValidationError('Request body must contain { map, expectedRevision? }.');
@@ -253,6 +259,12 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       body.expectedRevision,
     );
     search.markChanged(map.id);
+    if (prefersMinimal(request.headers.prefer)) {
+      // Everything else is exactly as it was sent
+      const { id, revision, updatedAt, nodes } = map;
+      reply.header('Preference-Applied', 'return=minimal');
+      return { saved: { id, revision, updatedAt, nodeCount: Object.keys(nodes).length } };
+    }
     return { map };
   });
 
