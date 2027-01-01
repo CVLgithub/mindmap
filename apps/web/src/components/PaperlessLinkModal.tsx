@@ -10,6 +10,7 @@ import { paperlessAddress } from '../state/paperlessAddress';
 import { DialogShell } from './DialogShell';
 import { useActiveRow } from './useActiveRow';
 import { IconClose, IconDocument, IconSearch } from './Icons';
+import { isComposing } from '../utils/isComposing';
 
 interface PaperlessLinkModalProps {
   existingIds: number[];
@@ -26,13 +27,16 @@ export function PaperlessLinkModal({
   const [status, setStatus] = useState<PaperlessStatusResponse | null>(null);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<PaperlessSearchItem[]>([]);
+  /** What `results` were found for. */
+  const [loadedQuery, setLoadedQuery] = useState<string | null>(null);
+  /** Enter was pressed before the results for this query were there. */
+  const pendingEnterQueryRef = useRef<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const isLinked = (index: number) => existingIds.includes(results[index]?.documentId ?? -1);
-  const pick = (index: number) => {
-    const item = results[index];
+  const pick = (item: PaperlessSearchItem | undefined) => {
     if (!item) return;
     onSelectDocument({
       documentId: item.documentId,
@@ -42,7 +46,21 @@ export function PaperlessLinkModal({
     });
     onClose();
   };
-  const { active, setActive, listRef, onKeyDown } = useActiveRow(results.length, pick, isLinked);
+  const { active, setActive, listRef, onKeyDown } = useActiveRow(
+    results.length,
+    (index) => pick(results[index]),
+    isLinked,
+  );
+
+  const handleInputKeyDown = (e: React.KeyboardEvent) => {
+    if (!isComposing(e) && e.key === 'Enter' && loadedQuery !== query) {
+      // The list still shows what was found for an earlier query
+      e.preventDefault();
+      if (query.trim()) pendingEnterQueryRef.current = query;
+      return;
+    }
+    onKeyDown(e);
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -63,6 +81,7 @@ export function PaperlessLinkModal({
   }, []);
 
   useEffect(() => {
+    if (pendingEnterQueryRef.current !== query) pendingEnterQueryRef.current = null;
     if (!status?.configured || !status.reachable) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
@@ -72,10 +91,15 @@ export function PaperlessLinkModal({
           if (cancelled) return;
           setResults(res.results);
           setActive(0);
+          setLoadedQuery(query);
           setErrorMsg(res.reachable ? null : res.error ?? null);
+          if (pendingEnterQueryRef.current !== query) return;
+          pendingEnterQueryRef.current = null;
+          pick(res.results.find((item) => !existingIds.includes(item.documentId)));
         })
         .catch(() => {
           if (!cancelled) {
+            pendingEnterQueryRef.current = null;
             setErrorMsg(
               'Paperless ist gerade nicht erreichbar – alle anderen Funktionen laufen normal weiter.',
             );
@@ -142,7 +166,7 @@ export function PaperlessLinkModal({
               aria-expanded={results.length > 0}
               aria-controls="mm-paperless-list"
               aria-activedescendant={active >= 0 ? `mm-paperless-${active}` : undefined}
-              onKeyDown={onKeyDown}
+              onKeyDown={handleInputKeyDown}
             />
           </div>
 
@@ -173,7 +197,7 @@ export function PaperlessLinkModal({
                     tabIndex={-1}
                     className={`mm-modal-row${alreadyLinked ? ' is-disabled' : ''}${idx === active ? ' is-active' : ''}`}
                     disabled={alreadyLinked}
-                    onClick={() => pick(idx)}
+                    onClick={() => pick(item)}
                   >
                     <IconDocument size={18} className="mm-modal-row-icon" />
                     <span className="mm-modal-row-body">
