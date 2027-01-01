@@ -182,7 +182,7 @@ final class NodeText {
                 case .inlineMath(let latex), .displayMath(let latex):
                     if case .displayMath = segment { hasDisplayMath = true }
                     if MathSupport.validateLatex(latex) == nil {
-                        built.append(part(MathSupport.renderMathUnicode(latex), CanvasFonts.formula[key.depth], key.color))
+                        built.append(part(MathSupport.renderMath(latex) ?? segment.raw, CanvasFonts.formula[key.depth], key.color))
                     } else {
                         hasError = true
                         built.append(part(segment.raw, CanvasFonts.formula[key.depth], key.errorColor))

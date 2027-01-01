@@ -56,7 +56,7 @@ enum LegacyLayoutEngine {
             lineHeight = 23
         }
 
-        let rendered = LegacyMathSupport.displayText(for: text)
+        let rendered = MathSupport.displayText(for: text)
         // Generous reserve for checkbox (28 pt) and "3/5" progress pill (62 pt) so text never crowds them.
         let extraWidth: Double = (hasTask ? 28 : 0) + (hasProgressPill ? 62 : 0)
         let normalized = rendered.replacingOccurrences(of: "\r\n", with: "\n")
