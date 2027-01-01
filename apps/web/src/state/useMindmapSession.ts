@@ -42,6 +42,7 @@ import {
   listPendingEntries,
   loadOfflineCache,
   loadPending,
+  removeOfflineCache,
   saveOfflineCache,
   savePending,
   saveSentHashes,
@@ -73,10 +74,18 @@ export interface SessionCallbacks {
   onHide?: () => void;
 }
 
+/**
+ * Both, because a map that was deleted and created again may have the same id and revision.
+ */
+type ServerVersion = Pick<MindmapDocument, 'revision' | 'updatedAt'>;
+
+const isSameVersion = (a: ServerVersion, b: ServerVersion | undefined): boolean =>
+  a.revision === b?.revision && a.updatedAt === b.updatedAt;
+
 export interface OpenMapOptions {
   preloaded?: MindmapDocument;
-  /** Revision the server had last, as far as known. A local copy of it is shown right away. */
-  knownRevision?: number;
+  /** What the server had last, as far as known. A local copy of it is shown right away. */
+  known?: ServerVersion;
   /** The map is opened for this node, so a version without it is of no use. */
   nodeId?: string;
 }
@@ -156,6 +165,8 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
   const openEditRef = useRef<OpenEdit | null>(null);
   const typingRef = useRef<TypingStep | null>(null);
   const expectedRevisionRef = useRef<number>(1);
+  /** What the server had when the open map was loaded or saved last. The time in the document itself is ours. */
+  const serverVersionRef = useRef<ServerVersion>({ revision: 1, updatedAt: '' });
   const openTokenRef = useRef<number>(0);
   const saveStatusRef = useRef<SaveStatus>('saved');
   const callbacksRef = useRef<SessionCallbacks>(callbacks);
@@ -205,6 +216,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
 
     if (saved) {
       expectedRevisionRef.current = saved.revision;
+      serverVersionRef.current = saved;
       setLastSavedAt(saved.updatedAt);
       const next: MindmapDocument = {
         ...current,
@@ -278,6 +290,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
       latestDocRef.current = laidOut;
       openEditRef.current = null;
       expectedRevisionRef.current = loaded.revision;
+      serverVersionRef.current = loaded;
       setDoc(laidOut);
       setLastSavedAt(laidOut.updatedAt);
       syncUndoFlags();
@@ -329,7 +342,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     try {
       const serverDoc = await getMap(shown.id);
       if (!untouched()) return;
-      if (serverDoc.revision === shown.revision) {
+      if (isSameVersion(serverDoc, serverVersionRef.current)) {
         if (saver.state(shown.id).status !== 'saved') {
           saver.track(shown.id, shown.revision);
           showSaveState(saver.state(shown.id));
@@ -382,7 +395,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
 
   const openMap = useCallback(
     async (mapId: string, options: OpenMapOptions = {}): Promise<MindmapDocument | null> => {
-      const { preloaded, knownRevision, nodeId } = options;
+      const { preloaded, known, nodeId } = options;
       const token = ++openTokenRef.current;
       const shown = latestDocRef.current;
       setOpeningMapId(null);
@@ -410,8 +423,8 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
       const local = openUnsent();
       if (local) return local;
 
-      const copy = preloaded || knownRevision === undefined ? null : loadOfflineCache(mapId);
-      if (copy && copy.revision === knownRevision && usable(copy)) {
+      const copy = preloaded || !known ? null : loadOfflineCache(mapId);
+      if (copy && isSameVersion(copy, known) && usable(copy)) {
         saver.track(mapId, copy.revision);
         loadDocumentIntoSession(copy);
         void refreshOpenMap();
@@ -997,6 +1010,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
   const forgetMap = useCallback(
     (mapId: string) => {
       saver.discard(mapId);
+      removeOfflineCache(mapId);
       refreshUnsent();
     },
     [refreshUnsent, saver],

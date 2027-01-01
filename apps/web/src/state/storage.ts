@@ -210,6 +210,10 @@ export function loadOfflineCache(mapId: string): MindmapDocument | null {
   }
 }
 
+export function removeOfflineCache(mapId: string): void {
+  safeRemove(`${CACHE_PREFIX}${mapId}`);
+}
+
 /** Colors and progress of each map, which the list of the server brings along now. */
 export function removeOldEntries(): void {
   for (const id of listKeys('mindmap:meta:')) safeRemove(`mindmap:meta:${id}`);

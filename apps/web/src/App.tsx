@@ -601,7 +601,7 @@ export function App(): React.ReactElement {
 
       const loaded = await session.openMap(mapId, {
         preloaded: options?.preloaded,
-        knownRevision: maps.find((m) => m.id === mapId)?.revision,
+        known: maps.find((m) => m.id === mapId),
         nodeId: options?.selectNodeId,
       });
       if (loaded) {
