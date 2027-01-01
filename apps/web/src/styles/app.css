@@ -1190,10 +1190,12 @@ textarea:focus-visible {
   opacity: 0.9;
 }
 
-/* Invisible expanded vertical touch hit target (>= 44px) for subnodes */
+/* Invisible expanded vertical touch hit target (>= 44px) for subnodes. Behind images and documents, they are
+   clicked themselves */
 .mm-node--sub::before {
   content: '';
   position: absolute;
+  z-index: -1;
   left: 0;
   right: 0;
   top: -4px;
