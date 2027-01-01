@@ -98,48 +98,58 @@ public enum TextLines {
 /// Markdown and Freeplane (`.mm`) import/export compatible with `@mindmap/core` and `FORMAT.md`.
 public enum ImportExport {
 
-    // MARK: - Text File Decoding (UTF-8 -> UTF-16 BOM -> Windows-1252)
+    // MARK: - Text File Decoding (UTF-16 with BOM -> UTF-8 -> Windows-1252)
 
-    /// Decodes a text file trying UTF-8, UTF-16 with BOM, then Windows-1252. Rejects binary files.
+    /// The text of a file. Older programs write Windows-1252, which is no valid UTF-8 as soon as there is an umlaut.
+    /// Returns nil if it is no text at all. Same rules as `decodeText` of the web app.
     public static func decodeTextData(_ data: Data) -> String? {
-        if data.isEmpty { return "" }
+        let bytes = [UInt8](data)
+        if bytes.starts(with: [0xFE, 0xFF]) { return decodeUtf16(bytes.dropFirst(2), isBigEndian: true) }
+        if bytes.starts(with: [0xFF, 0xFE]) { return decodeUtf16(bytes.dropFirst(2), isBigEndian: false) }
+        if bytes.contains(0) { return nil }
 
-        // 1. UTF-16 with BOM (check before UTF-8 since UTF-16 fails UTF-8 anyway)
-        if data.count >= 2 {
-            let b0 = data[data.startIndex]
-            let b1 = data[data.index(after: data.startIndex)]
-            if b0 == 0xFE && b1 == 0xFF {
-                return String(data: data, encoding: .utf16BigEndian)?.strippingBOM()
-            }
-            if b0 == 0xFF && b1 == 0xFE {
-                return String(data: data, encoding: .utf16LittleEndian)?.strippingBOM()
-            }
-        }
-
-        // 2. UTF-8 (reject binary files containing NUL bytes)
-        if !data.contains(0), let utf8 = String(data: data, encoding: .utf8) {
-            return utf8.strippingBOM()
-        }
-
-        // 3. Windows-1252 fallback (reject binary files with NUL or excessive non-text control bytes)
-        if !looksLikeBinary(data), let cp1252 = String(data: data, encoding: .windowsCP1252) {
-            return cp1252.strippingBOM()
-        }
-
-        return nil
+        if let utf8 = String(data: data, encoding: .utf8) { return utf8.strippingBOM() }
+        if looksLikeBinary(bytes) { return nil }
+        let repaired = String(decoding: bytes, as: UTF8.self)
+        if isMostlyUtf8(repaired) { return repaired.strippingBOM() }
+        var text = String.UnicodeScalarView()
+        text.append(contentsOf: bytes.lazy.map { windows1252[Int($0)] })
+        return String(text)
     }
 
-    private static func looksLikeBinary(_ data: Data) -> Bool {
-        var controlCount = 0
-        let sampleCount = min(data.count, 4096)
-        for byte in data.prefix(sampleCount) {
-            if byte == 0 { return true }
-            // Allow tab (9), LF (10), VT (11), FF (12), CR (13)
-            if byte < 32 && !(byte >= 9 && byte <= 13) {
-                controlCount += 1
-            }
+    private static func decodeUtf16(_ bytes: ArraySlice<UInt8>, isBigEndian: Bool) -> String {
+        let units = stride(from: bytes.startIndex, to: bytes.endIndex - 1, by: 2).map { at -> UInt16 in
+            let (first, second) = (UInt16(bytes[at]), UInt16(bytes[at + 1]))
+            return isBigEndian ? first << 8 | second : second << 8 | first
         }
-        return controlCount * 20 > sampleCount
+        return String(decoding: units, as: UTF16.self)
+    }
+
+    /// UTF-8 in which a few characters are broken, for example because the file was cut off.
+    private static func isMostlyUtf8(_ repaired: String) -> Bool {
+        var (broken, intact) = (0, 0)
+        for scalar in repaired.unicodeScalars where scalar.value >= 0x80 {
+            if scalar == "\u{FFFD}" { broken += 1 } else { intact += 1 }
+        }
+        return intact >= broken
+    }
+
+    /// Foundation refuses the five bytes that mean nothing, browsers keep them.
+    private static let windows1252: [Unicode.Scalar] = {
+        let special: [UInt32] = [
+            0x20AC, 0x81, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x8D, 0x017D, 0x8F,
+            0x90, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x9D, 0x017E, 0x0178
+        ]
+        return (0..<256).map { byte in
+            Unicode.Scalar(0x80..<0xA0 ~= byte ? special[byte - 0x80] : UInt32(byte))!
+        }
+    }()
+
+    /// Text has tabs, line breaks and page breaks below the space, and hardly anything else.
+    private static func looksLikeBinary(_ bytes: [UInt8]) -> Bool {
+        let sample = bytes.prefix(4096)
+        let control = sample.reduce(0) { $0 + ($1 < 0x09 || (0x0E..<0x20).contains($1) ? 1 : 0) }
+        return control * 20 > sample.count
     }
 
     // MARK: - Markdown & Plain Text Import (matches packages/core/src/importMarkdown.ts)

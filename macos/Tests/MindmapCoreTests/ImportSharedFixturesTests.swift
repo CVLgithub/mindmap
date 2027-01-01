@@ -37,7 +37,8 @@ final class ImportSharedFixturesTests: XCTestCase {
         return false
     }
 
-    func testSharedMarkdownImportFixturesMatchWeb() throws {
+    /// The web app and the server run the same cases.
+    private func sharedFixture(_ name: String) throws -> Any {
         // Resolve relative to this test file (resolving symlinks for Linux container test runner).
         let testFile = URL(fileURLWithPath: #filePath).resolvingSymlinksInPath()
         let repoRoot = testFile
@@ -45,14 +46,12 @@ final class ImportSharedFixturesTests: XCTestCase {
             .deletingLastPathComponent() // Tests
             .deletingLastPathComponent() // macos
             .deletingLastPathComponent() // repo root
-        let fixtureURL = repoRoot
-            .appendingPathComponent("packages")
-            .appendingPathComponent("core")
-            .appendingPathComponent("test-fixtures")
-            .appendingPathComponent("markdown-import-cases.json")
+        let url = repoRoot.appendingPathComponent("packages/core/test-fixtures/\(name).json")
+        return try JSONSerialization.jsonObject(with: Data(contentsOf: url))
+    }
 
-        let data = try Data(contentsOf: fixtureURL)
-        let rootObj = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    func testSharedMarkdownImportFixturesMatchWeb() throws {
+        let rootObj = try XCTUnwrap(try sharedFixture("markdown-import-cases") as? [String: Any])
         let cases = try XCTUnwrap(rootObj["cases"] as? [[String: Any]])
         XCTAssertGreaterThanOrEqual(cases.count, 10)
 
@@ -108,28 +107,15 @@ final class ImportSharedFixturesTests: XCTestCase {
         XCTAssertEqual(back.crossLinks.first?.label, "A → C (Grund)")
     }
 
-    func testDecodeTextDataSupportsUTF8UTF16AndWindows1252AndRejectsBinary() {
-        // UTF-8 with BOM
-        let utf8Data = Data("\u{FEFF}Übung Kraft".utf8)
-        XCTAssertEqual(ImportExport.decodeTextData(utf8Data), "Übung Kraft")
-
-        // UTF-16LE with BOM
-        var utf16LE = Data([0xFF, 0xFE])
-        utf16LE.append("Kräfte".data(using: .utf16LittleEndian)!)
-        XCTAssertEqual(ImportExport.decodeTextData(utf16LE), "Kräfte")
-
-        // UTF-16BE with BOM
-        var utf16BE = Data([0xFE, 0xFF])
-        utf16BE.append("Wärme".data(using: .utf16BigEndian)!)
-        XCTAssertEqual(ImportExport.decodeTextData(utf16BE), "Wärme")
-
-        // Windows-1252 ("Größe – €")
-        let cp1252 = "Größe – €".data(using: .windowsCP1252)!
-        XCTAssertEqual(ImportExport.decodeTextData(cp1252), "Größe – €")
-
-        // Binary PNG header rejected
-        let pngHeader = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D])
-        XCTAssertNil(ImportExport.decodeTextData(pngHeader))
+    func testSharedTextDecodingFixturesMatchWeb() throws {
+        let cases = try XCTUnwrap(try sharedFixture("text-decoding-cases") as? [[String: Any]])
+        XCTAssertGreaterThanOrEqual(cases.count, 10)
+        for entry in cases {
+            let name = try XCTUnwrap(entry["name"] as? String)
+            let hex = Array(try XCTUnwrap(entry["hex"] as? String))
+            let bytes = stride(from: 0, to: hex.count, by: 2).map { UInt8(String(hex[$0..<$0 + 2]), radix: 16)! }
+            XCTAssertEqual(ImportExport.decodeTextData(Data(bytes)), entry["text"] as? String, name)
+        }
     }
 
     func testFreeplaneImportErrorIsGermanWithLineNumber() {

@@ -1,0 +1,82 @@
+[
+  {
+    "name": "UTF-8",
+    "hex": "23204772c3b6c39f6520e4b8ade6968720f09f9880",
+    "text": "# Größe 中文 😀"
+  },
+  {
+    "name": "UTF-8 mit Kennung am Anfang",
+    "hex": "efbbbf4772c3b6c39f65",
+    "text": "Größe"
+  },
+  {
+    "name": "Windows-1252",
+    "hex": "4772f6df650d0a80209620844d61df93",
+    "text": "Größe\r\n€ – „Maß“"
+  },
+  {
+    "name": "Windows-1252 mit Bytes ohne Bedeutung",
+    "hex": "4d61df20818d8f909d",
+    "text": "Maß \u0081\u008d\u008f\u0090\u009d"
+  },
+  {
+    "name": "UTF-8, mitten im letzten Zeichen abgeschnitten",
+    "hex": "4772c3b6c39f6520756e6420476577c3",
+    "text": "Größe und Gew\ufffd"
+  },
+  {
+    "name": "UTF-8 mit einem falschen Byte",
+    "hex": "4772c3b6c39f6520ff204d61c39f",
+    "text": "Größe \ufffd Maß"
+  },
+  {
+    "name": "UTF-8 und Kennung am Anfang, mit einem falschen Byte",
+    "hex": "efbbbf4772c3b6c39f6520e4204d61c39f",
+    "text": "Größe \ufffd Maß"
+  },
+  {
+    "name": "Windows-1252, zwei Zeichen sehen zufällig wie UTF-8 aus",
+    "hex": "dc62756e672066fc7220c39c62656e2c204772f6df652c204d61df2c204be47365",
+    "text": "Übung für Ãœben, Größe, Maß, Käse"
+  },
+  {
+    "name": "UTF-16, kleines Ende zuerst",
+    "hex": "fffef600ac20",
+    "text": "ö€"
+  },
+  {
+    "name": "UTF-16, großes Ende zuerst",
+    "hex": "feff00f620ac",
+    "text": "ö€"
+  },
+  {
+    "name": "UTF-8 mit einem Steuerzeichen",
+    "hex": "4772c3b6c39f65201b5b316d",
+    "text": "Größe \u001b[1m"
+  },
+  {
+    "name": "Windows-1252 mit einem Steuerzeichen in langem Text",
+    "hex": "4772f6df6520756e64204d61df2c2064617a752065696e205374657565727a65696368656e201b",
+    "text": "Größe und Maß, dazu ein Steuerzeichen \u001b"
+  },
+  {
+    "name": "PNG",
+    "hex": "89504e470d0a1a0a0000000d",
+    "text": null
+  },
+  {
+    "name": "JPEG ohne Nullen",
+    "hex": "ffd8ffe11045",
+    "text": null
+  },
+  {
+    "name": "Nullen am Ende",
+    "hex": "5465787400",
+    "text": null
+  },
+  {
+    "name": "leer",
+    "hex": "",
+    "text": ""
+  }
+]
