@@ -55,6 +55,8 @@ entsprechen. Dadurch sind versteckte Namen (`.trash`, `.history`), Pfadtrenner (
 
 `map.json` ist UTF-8-kodiertes, lesbar eingerücktes JSON. Halbe Zeichen (etwa `\ud83d` ohne zweite Hälfte, der Rest eines zerschnittenen Emoji) ersetzt der Server beim Speichern, Importieren und Laden durch `U+FFFD`, weil Swift sonst die ganze Datei ablehnt. Hat er beim Speichern etwas ersetzt, antwortet er auch bei `Prefer: return=minimal` mit der ganzen Karte.
 
+**Neue Felder brauchen eine Entscheidung.** Server und Web-App behalten Felder, die sie nicht kennen. Die Mac-App liest nur die hier beschriebenen und schreibt beim Speichern auch nur diese, in der ganzen Karte. Kommt ein Feld dazu, entfernt es also jede ältere Mac-App beim ersten Speichern. Vor jedem neuen Feld ist deshalb zu klären, ob dieser Verlust hinnehmbar ist, ob erst alle Mac-Apps aktualisiert werden oder ob es eine neue `formatVersion` braucht.
+
 ### Top-Level-Felder (`MindmapDocument`)
 
 | Feld | Typ | Beschreibung |
