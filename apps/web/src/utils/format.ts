@@ -1,8 +1,4 @@
-import {
-  NODE_COLOR_IDS,
-  type MindmapDocument,
-  type NodeColorId,
-} from '@mindmap/core';
+import type { MindmapDocument, NodeColorId } from '@mindmap/core';
 
 export interface BranchColorMeta {
   id: NodeColorId;
@@ -85,37 +81,6 @@ export function computeNodeDepths(doc: MindmapDocument): Map<string, number> {
 
   walk(doc.rootId, 0);
   return depths;
-}
-
-/**
- * Picks the next unused branch color (1 -> 8, cycling around when all 8 are used).
- */
-export function pickNextBranchColor(doc: MindmapDocument): NodeColorId {
-  const root = doc.nodes[doc.rootId];
-  if (!root) return NODE_COLOR_IDS[0];
-
-  const usedCounts = new Map<NodeColorId, number>();
-  for (const c of NODE_COLOR_IDS) {
-    usedCounts.set(c, 0);
-  }
-
-  for (const childId of root.childIds) {
-    const child = doc.nodes[childId];
-    if (child && child.color) {
-      usedCounts.set(child.color, (usedCounts.get(child.color) ?? 0) + 1);
-    }
-  }
-
-  let bestColor: NodeColorId = NODE_COLOR_IDS[0];
-  let bestCount = Infinity;
-  for (const c of NODE_COLOR_IDS) {
-    const count = usedCounts.get(c) ?? 0;
-    if (count < bestCount) {
-      bestCount = count;
-      bestColor = c;
-    }
-  }
-  return bestColor;
 }
 
 /** 0 for today, 1 for yesterday, however many hours that is: a day may have 23 or 25 of them. */

@@ -1,5 +1,4 @@
-import { renameNode, setMapTitle, setNodeNote, type MindmapDocument } from '@mindmap/core';
-import { retitle } from './nodeText';
+import { renameMap, renameNode, setMapTitle, setNodeNote, type MindmapDocument } from '@mindmap/core';
 import { listKeys, safeGet, safeRemove, safeSet, setMakingRoom } from './storage';
 import type { Tabs } from './tabs';
 
@@ -43,7 +42,7 @@ export function withDraft(doc: MindmapDocument, draft: OpenDraft): MindmapDocume
   // The title cannot be empty, and is stored without spaces around it
   if (current === text || (field === 'title' && current === (text.trim() || before))) return doc;
   if (current !== before) return null;
-  if (field === 'title') return retitle(doc, text);
+  if (field === 'title') return renameMap(doc, text);
   if (field === 'note') return setNodeNote(doc, nodeId!, text);
   const next = renameNode(doc, nodeId!, text, { syncRootTitle: false });
   // As openEdit does it

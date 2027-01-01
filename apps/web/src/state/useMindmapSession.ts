@@ -10,6 +10,8 @@ import {
   duplicateSubtree,
   moveNode,
   removeCrossLink,
+  pickNextBranchColor,
+  renameMap,
   renameNode,
   reorderSibling,
   resetLayout,
@@ -44,7 +46,7 @@ import {
 } from './storage';
 import { MapSaver, type ConflictState, type SavedVersion, type SaveState, type SaveStatus } from './mapSaver';
 import { newMapId, summaryOf, type WaitingMap } from './mapList';
-import { applyNodeText, continueTyping, endTyping, openEdit, retitle, type OpenEdit, type TypingStep } from './nodeText';
+import { applyNodeText, continueTyping, endTyping, openEdit, type OpenEdit, type TypingStep } from './nodeText';
 import { PendingCopies } from './pendingCopies';
 import { OpenDrafts, valueOf, withDraft, type OpenDraft } from './openDrafts';
 import { getTabs } from './tabs';
@@ -53,7 +55,7 @@ import { restoreBranch } from './restoreBranch';
 import { expandAncestors, nodeAfterDelete } from './treeSelection';
 import { contentHash } from '../utils/contentHash';
 import { errorText, UserError } from '../utils/errorText';
-import { formatDayMonth, pickNextBranchColor } from '../utils/format';
+import { formatDayMonth } from '../utils/format';
 import { insertPastedLines } from '../utils/pasteText';
 
 export type { ConflictState, SaveStatus } from './mapSaver';
@@ -721,7 +723,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
   }, [syncUndoFlags]);
 
   const renameMapTitle = useCallback(
-    (title: string) => typeInto('title', Infinity, (current) => retitle(current, title)),
+    (title: string) => typeInto('title', Infinity, (current) => renameMap(current, title)),
     [typeInto],
   );
 

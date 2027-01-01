@@ -4,12 +4,13 @@ import {
   addChild,
   createMindmap,
   moveNode,
+  renameMap,
   setNodeNote,
   toggleCollapse,
   toggleNodeTask,
   type MindmapDocument,
 } from '@mindmap/core';
-import { applyNodeText, continueTyping, endTyping, openEdit, retitle, type OpenEdit, type TypingStep } from '../nodeText';
+import { applyNodeText, continueTyping, endTyping, openEdit, type OpenEdit, type TypingStep } from '../nodeText';
 
 const start = () => {
   let doc = createMindmap({ id: 'test', title: 'Kinematik' });
@@ -31,17 +32,17 @@ const existing = (h: HistoryStack<MindmapDocument>, nodeId = 'a'): OpenEdit => o
 
 const text = (h: HistoryStack<MindmapDocument>, id = 'a') => h.present.nodes[id]?.text;
 
-describe('retitle', () => {
+describe('renameMap', () => {
   it('renames the central node with the map, unless it has a text of its own', () => {
     const doc = createMindmap({ id: 'test', title: 'Kinematik' });
-    const both = retitle(doc, ' Dynamik ');
+    const both = renameMap(doc, ' Dynamik ');
     expect([both.title, both.nodes[both.rootId]!.text]).toEqual(['Dynamik', 'Dynamik']);
 
     const own = { ...doc, title: 'Mechanik' };
-    const only = retitle(own, 'Dynamik');
+    const only = renameMap(own, 'Dynamik');
     expect([only.title, only.nodes[only.rootId]!.text]).toEqual(['Dynamik', 'Kinematik']);
-    expect(retitle(doc, '  ')).toBe(doc);
-    expect(retitle(doc, 'Kinematik')).toBe(doc);
+    expect(renameMap(doc, '  ')).toBe(doc);
+    expect(renameMap(doc, 'Kinematik')).toBe(doc);
   });
 });
 

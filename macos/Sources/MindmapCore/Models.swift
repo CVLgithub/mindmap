@@ -27,14 +27,13 @@ public enum NodeColorId: String, Codable, CaseIterable, Hashable {
         }
     }
 
-    /// Picks the next color in the 1..8 sequence, preferring one not yet used on main branches.
+    /// The color for a new main branch: the one that the fewest others have, in the order of the palette.
+    /// Same as `pickNextBranchColor` of the web core.
     public static func nextBranchColor(usedColors: [NodeColorId]) -> NodeColorId {
-        let all = NodeColorId.allCases
-        let usedSet = Set(usedColors)
-        if let unused = all.first(where: { !usedSet.contains($0) }) {
-            return unused
+        let counts = Dictionary(usedColors.map { ($0, 1) }, uniquingKeysWith: +)
+        return NodeColorId.allCases.reduce(.blue) { best, color in
+            counts[color, default: 0] < counts[best, default: 0] ? color : best
         }
-        return all[usedColors.count % all.count]
     }
 }
 

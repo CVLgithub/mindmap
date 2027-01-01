@@ -23,16 +23,6 @@ export function openEdit(base: MindmapDocument, nodeId: string, created: boolean
   return { nodeId, base, created, title: follows ? base.title : null };
 }
 
-/** Renames a map. The central node keeps following the title until it gets a text of its own. */
-export function retitle(doc: MindmapDocument, title: string): MindmapDocument {
-  const trimmed = title.trim();
-  if (!trimmed || doc.title === trimmed) return doc;
-  const next = setMapTitle(doc, trimmed);
-  return next.nodes[next.rootId]?.text === doc.title
-    ? renameNode(next, next.rootId, trimmed, { syncRootTitle: true })
-    : next;
-}
-
 /** True if a node without text still holds something worth keeping. */
 export function hasNodeContent(doc: MindmapDocument, nodeId: string): boolean {
   const node = doc.nodes[nodeId];

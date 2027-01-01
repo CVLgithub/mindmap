@@ -32,8 +32,21 @@ final class NodeRulesSharedFixturesTests: XCTestCase {
                 let id = resolveId(doc, try XCTUnwrap(step["node"] as? String))
                 doc = MindmapOperations.toggleCollapse(in: doc, nodeId: id)
             case "setMapTitle":
-                let title = step["title"] as? String ?? ""
-                doc = MindmapOperations.renameMap(in: doc, title: title)
+                doc.title = step["title"] as? String ?? ""
+            case "renameMap":
+                doc = MindmapOperations.renameMap(in: doc, title: step["title"] as? String ?? "")
+            case "addMainBranch":
+                let id = try XCTUnwrap(step["id"] as? String)
+                doc = try XCTUnwrap(MindmapOperations.addChild(
+                    in: doc, parentId: doc.rootId, text: step["text"] as? String ?? "", idGenerator: { id }
+                )).document
+            case "duplicateNode":
+                let id = try XCTUnwrap(step["node"] as? String)
+                doc = try XCTUnwrap(MindmapOperations.duplicateNode(in: doc, nodeId: id)).document
+            case "setNodePosition":
+                let id = try XCTUnwrap(step["node"] as? String)
+                let x = try XCTUnwrap(step["x"] as? Double), y = try XCTUnwrap(step["y"] as? Double)
+                doc = MindmapOperations.setNodePosition(in: doc, nodeId: id, position: CanvasPoint(x: x, y: y))
             case "renameNode":
                 let id = resolveId(doc, try XCTUnwrap(step["node"] as? String))
                 let text = step["text"] as? String ?? ""
@@ -98,6 +111,22 @@ final class NodeRulesSharedFixturesTests: XCTestCase {
                 XCTAssertEqual(doc.nodes[resolveId(doc, alias)]?.color, expectedColor, "nodeColor mismatch in \(caseName)")
             }
         }
+        for (alias, note) in expected["nodeNotes"] as? [String: Any] ?? [:] {
+            XCTAssertEqual(doc.nodes[resolveId(doc, alias)]?.note, note as? String, "nodeNote mismatch in \(caseName)")
+        }
+        let branches = try XCTUnwrap(doc.nodes[doc.rootId]).childIds.compactMap { doc.nodes[$0] }
+        if let texts = expected["mainBranches"] as? [String] {
+            XCTAssertEqual(branches.map(\.text), texts, "mainBranches mismatch in \(caseName)")
+        }
+        if let colors = expected["mainBranchColors"] as? [Any] {
+            XCTAssertEqual(branches.map { $0.color?.rawValue }, colors.map { $0 as? String }, "mainBranchColors mismatch in \(caseName)")
+        }
+        if let sides = expected["mainBranchSides"] as? [String] {
+            XCTAssertEqual(branches.map { $0.side?.rawValue }, sides, "mainBranchSides mismatch in \(caseName)")
+        }
+        if let placed = expected["placedByHand"] as? [Bool] {
+            XCTAssertEqual(branches.map { $0.manualPosition == true }, placed, "placedByHand mismatch in \(caseName)")
+        }
         if let crossLinkCount = expected["crossLinkCount"] as? Int {
             XCTAssertEqual(doc.crossLinks.count, crossLinkCount, "crossLinkCount mismatch in \(caseName)")
         }
@@ -125,7 +154,7 @@ final class NodeRulesSharedFixturesTests: XCTestCase {
         let data = try Data(contentsOf: fixtureURL)
         let rootObj = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let cases = try XCTUnwrap(rootObj["cases"] as? [[String: Any]])
-        XCTAssertEqual(cases.count, 6)
+        XCTAssertEqual(cases.count, 11)
 
         for entry in cases {
             let name = try XCTUnwrap(entry["name"] as? String)

@@ -1,6 +1,5 @@
-import { addChild, type MindmapDocument } from '@mindmap/core';
+import { addChild, pickNextBranchColor, type MindmapDocument } from '@mindmap/core';
 import { ApiConflictError, ApiError, type MapSummary } from '../api/client';
-import { pickNextBranchColor } from '../utils/format';
 import { QUICK_NOTES_ID, QUICK_NOTES_TITLE, isQuickNotesMap } from './mapList';
 
 /** A note written without connection. */

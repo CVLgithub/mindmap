@@ -7,17 +7,22 @@ import {
   addCrossLink,
   createMindmap,
   deleteNode,
+  duplicateSubtree,
   formatNodeAccessibleLabel,
   getVisibleNodeIds,
+  pickNextBranchColor,
+  renameMap,
   renameNode,
   setMapTitle,
   setNodeColor,
   setNodeNote,
+  setNodePosition,
   toggleCollapse,
   toggleNodeTask,
   toggleTaskChecked,
   type MindmapDocument,
   type NodeColorId,
+  type NodeSide,
 } from '../index.js';
 
 interface FixtureStep {
@@ -33,6 +38,8 @@ interface FixtureStep {
   from?: string;
   to?: string;
   label?: string;
+  x?: number;
+  y?: number;
   expectSuccess?: boolean;
 }
 
@@ -42,6 +49,11 @@ interface FixtureExpect {
   mapTitle?: string;
   nodeTexts?: Record<string, string>;
   nodeColors?: Record<string, NodeColorId | null>;
+  nodeNotes?: Record<string, string | null>;
+  mainBranches?: string[];
+  mainBranchColors?: Array<NodeColorId | null>;
+  mainBranchSides?: NodeSide[];
+  placedByHand?: boolean[];
   crossLinkCount?: number;
   accessibleLabels?: Record<string, string>;
 }
@@ -76,6 +88,21 @@ function runSteps(doc: MindmapDocument, steps: FixtureStep[]): MindmapDocument {
         current = res.doc;
         break;
       }
+      case 'addMainBranch':
+        current = addChild(current, current.rootId, step.text ?? '', {
+          id: step.id,
+          color: pickNextBranchColor(current),
+        }).doc;
+        break;
+      case 'duplicateNode':
+        current = duplicateSubtree(current, step.node!).doc;
+        break;
+      case 'setNodePosition':
+        current = setNodePosition(current, step.node!, { x: step.x!, y: step.y! });
+        break;
+      case 'renameMap':
+        current = renameMap(current, step.title ?? '');
+        break;
       case 'setCollapsed':
         current = toggleCollapse(current, resolveId(current, step.node!), step.collapsed);
         break;
@@ -154,6 +181,14 @@ function assertExpectations(doc: MindmapDocument, expected: FixtureExpect): void
       expect(doc.nodes[resolveId(doc, alias)]?.color ?? null).toBe(color);
     }
   }
+  for (const [alias, note] of Object.entries(expected.nodeNotes ?? {})) {
+    expect(doc.nodes[resolveId(doc, alias)]?.note ?? null).toBe(note);
+  }
+  const branches = doc.nodes[doc.rootId]!.childIds.map((id) => doc.nodes[id]!);
+  if (expected.mainBranches) expect(branches.map((n) => n.text)).toEqual(expected.mainBranches);
+  if (expected.mainBranchColors) expect(branches.map((n) => n.color)).toEqual(expected.mainBranchColors);
+  if (expected.mainBranchSides) expect(branches.map((n) => n.side)).toEqual(expected.mainBranchSides);
+  if (expected.placedByHand) expect(branches.map((n) => n.manualPosition === true)).toEqual(expected.placedByHand);
   if (expected.crossLinkCount !== undefined) {
     expect(doc.crossLinks.length).toBe(expected.crossLinkCount);
   }

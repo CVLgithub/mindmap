@@ -293,6 +293,7 @@ enum LegacyMindmapOperations {
         now: String = MindmapIdentifiers.isoTimestamp()
     ) -> MindmapDocument {
         guard var node = doc.nodes[nodeId] else { return doc }
+        let oldTitle = TextLines.trimmed(node.text)
         let oldSingle = node.text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
         var updated = doc
         node.text = text
@@ -308,8 +309,8 @@ enum LegacyMindmapOperations {
             paperlessLinkCount: node.paperlessLinks.count
         )
         updated.nodes[nodeId] = node
-        if nodeId == doc.rootId && (doc.title == oldSingle || doc.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
-            let single = text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        if nodeId == doc.rootId && (doc.title == oldTitle || doc.title == oldSingle || doc.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+            let single = TextLines.trimmed(text)
             if !single.isEmpty {
                 updated.title = single
             }

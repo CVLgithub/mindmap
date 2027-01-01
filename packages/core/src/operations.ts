@@ -4,6 +4,7 @@ import { computeLayout, estimateNodeSize } from './layout.js';
 import {
   DEFAULT_LAYOUT,
   FORMAT_VERSION,
+  NODE_COLOR_IDS,
   type CrossLink,
   type LayoutSettings,
   type MindmapDocument,
@@ -407,6 +408,22 @@ export function setMapTitle(
   };
 }
 
+/** Renames a map. The central node keeps following the title until it gets a text of its own. */
+export function renameMap(doc: MindmapDocument, title: string, now?: string): MindmapDocument {
+  const trimmed = title.trim();
+  if (!trimmed || doc.title === trimmed) return doc;
+  return doc.nodes[doc.rootId]?.text === doc.title
+    ? renameNode(doc, doc.rootId, trimmed, { now })
+    : setMapTitle(doc, trimmed, now);
+}
+
+/** The color for a new main branch: the one that the fewest others have, in the order of the palette. */
+export function pickNextBranchColor(doc: MindmapDocument): NodeColorId {
+  const used = doc.nodes[doc.rootId]?.childIds.map((id) => doc.nodes[id]?.color) ?? [];
+  const count = (color: NodeColorId) => used.filter((other) => other === color).length;
+  return NODE_COLOR_IDS.reduce((best, color) => (count(color) < count(best) ? color : best));
+}
+
 export function setLayoutOptions(
   doc: MindmapDocument,
   patch: Partial<LayoutSettings>,
@@ -503,6 +520,8 @@ export function duplicateSubtree(
       createdAt: timestamp,
       updatedAt: timestamp,
     };
+    // At the same place the copy would cover the original
+    delete nodes[newId].manualPosition;
   }
 
   const copyId = newIds.get(nodeId)!;

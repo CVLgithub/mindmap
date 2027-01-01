@@ -12,6 +12,7 @@ import {
   getVisibleNodeIds,
   hasManualPositions,
   parseTextLines,
+  renameMap,
   type CrossLink,
   type MindmapDocument,
   type NodeAttachment,
@@ -70,7 +71,6 @@ import {
 } from './state/mapList';
 import { DraftTimer } from './state/draftTimer';
 import { isOnDevice } from './state/pendingCopies';
-import { retitle } from './state/nodeText';
 import { useQuickNotes } from './state/useQuickNotes';
 import { addAttachment, replaceAttachment } from './state/attachments';
 import { useImageUploads } from './state/useImageUploads';
@@ -904,7 +904,7 @@ export function App(): React.ReactElement {
     setRenamedMap(null);
     if (title === map.title) return;
     try {
-      await session.changeMap(map.id, (current) => retitle(current, title));
+      await session.changeMap(map.id, (current) => renameMap(current, title));
     } catch {
       showToast('Umbenennen geht nur mit Verbindung.');
     }

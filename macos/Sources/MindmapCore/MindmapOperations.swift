@@ -401,7 +401,10 @@ public enum MindmapOperations {
         now: String = MindmapIdentifiers.isoTimestamp()
     ) -> MindmapDocument {
         guard var node = doc.nodes[nodeId] else { return doc }
-        let oldSingle = node.text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        // Earlier versions of this app wrote a text with several lines as one into the title
+        let oldTitle = TextLines.trimmed(node.text)
+        let titleFollows = nodeId == doc.rootId
+            && [oldTitle, oldTitle.replacingOccurrences(of: "\n", with: " "), ""].contains(TextLines.trimmed(doc.title))
         var updated = doc
         node.text = text
         node.updatedAt = now
@@ -409,24 +412,24 @@ public enum MindmapOperations {
         let oldSize = node.size
         node.size = estimatedSize(of: node, depth: depth, hasProgressPill: hasTaskDescendant(in: doc, for: nodeId))
         updated.nodes[nodeId] = node
-        if nodeId == doc.rootId && (doc.title == oldSingle || doc.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
-            let single = text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-            if !single.isEmpty {
-                updated.title = single
-            }
-        }
+        let title = TextLines.trimmed(text)
+        if titleFollows && !title.isEmpty { updated.title = title }
         updated.updatedAt = now
         if node.size != oldSize { LayoutEngine.computeLayout(in: &updated) }
         return updated
     }
 
+    /// Renames a map, and the central node with it as long as both are the same. Same as `renameMap` of the web core.
     public static func renameMap(
         in doc: MindmapDocument,
         title: String,
         now: String = MindmapIdentifiers.isoTimestamp()
     ) -> MindmapDocument {
-        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return doc }
+        let trimmed = TextLines.trimmed(title)
+        guard !trimmed.isEmpty, trimmed != doc.title else { return doc }
+        if doc.nodes[doc.rootId]?.text == doc.title {
+            return renameNode(in: doc, nodeId: doc.rootId, text: trimmed, now: now)
+        }
         var updated = doc
         updated.title = trimmed
         updated.updatedAt = now
@@ -782,9 +785,8 @@ public enum MindmapOperations {
         now: String = MindmapIdentifiers.isoTimestamp()
     ) -> MindmapDocument {
         guard var node = doc.nodes[nodeId] else { return doc }
-        let cleaned = note?.trimmingCharacters(in: .whitespacesAndNewlines)
         var updated = doc
-        node.note = (cleaned?.isEmpty == false) ? note : nil
+        node.note = note?.isEmpty == false ? note : nil
         node.updatedAt = now
         updated.nodes[nodeId] = node
         updated.updatedAt = now
@@ -1436,7 +1438,8 @@ public enum MindmapOperations {
         return SubtreeClipboard(root: rootEntry, crossLinks: internalLinks)
     }
 
-    /// Pastes a copied subtree as a child of `parentId` (or right after `afterSiblingId` if specified).
+    /// Pastes a copied subtree as a child of `parentId`, or right after `afterSiblingId` if specified. Then it is a
+    /// duplicate, with the side and the color of the original, whether that has one or not.
     public static func pasteSubtree(
         into doc: MindmapDocument,
         parentId: String,
@@ -1451,7 +1454,10 @@ public enum MindmapOperations {
 
         let targetSide: NodeSide?
         let topBranchColor: NodeColorId?
-        if parentId == doc.rootId {
+        if let original = afterSiblingId.flatMap({ doc.nodes[$0] }) {
+            targetSide = original.side
+            topBranchColor = clipboard.root.color
+        } else if parentId == doc.rootId {
             let rightCount = parent.childIds.filter { doc.nodes[$0]?.side != .left }.count
             let leftCount = parent.childIds.count - rightCount
             targetSide = (doc.layout.direction == .right || rightCount <= leftCount) ? .right : .left

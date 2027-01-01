@@ -102,6 +102,91 @@
           "empty": "Leerer Knoten"
         }
       }
+    },
+    {
+      "name": "central_node_follows_the_title_of_the_map",
+      "initialTitle": "Kinematik",
+      "steps": [
+        { "op": "renameMap", "title": " Dynamik " }
+      ],
+      "expect": { "mapTitle": "Dynamik", "nodeTexts": { "root": "Dynamik" } },
+      "after": [
+        { "op": "renameMap", "title": "  " },
+        { "op": "setMapTitle", "title": "Mechanik" },
+        { "op": "renameMap", "title": "Physik" }
+      ],
+      "expectAfter": { "mapTitle": "Physik", "nodeTexts": { "root": "Dynamik" } }
+    },
+    {
+      "name": "title_follows_a_central_node_with_several_lines",
+      "initialTitle": "Kinematik",
+      "steps": [
+        { "op": "renameNode", "node": "root", "text": "Lehre von\nder Bewegung " }
+      ],
+      "expect": { "mapTitle": "Lehre von\nder Bewegung" },
+      "after": [
+        { "op": "renameNode", "node": "root", "text": "" }
+      ],
+      "expectAfter": { "mapTitle": "Lehre von\nder Bewegung", "nodeTexts": { "root": "" } }
+    },
+    {
+      "name": "main_branches_get_the_color_that_the_fewest_others_have",
+      "initialTitle": "Farben",
+      "steps": [
+        { "op": "addMainBranch", "id": "a" },
+        { "op": "addMainBranch", "id": "b" },
+        { "op": "addMainBranch", "id": "c" },
+        { "op": "addMainBranch", "id": "d" },
+        { "op": "addMainBranch", "id": "e" },
+        { "op": "addMainBranch", "id": "f" },
+        { "op": "addMainBranch", "id": "g" },
+        { "op": "addMainBranch", "id": "h" },
+        { "op": "addMainBranch", "id": "i" }
+      ],
+      "expect": {
+        "mainBranchColors": ["blue", "teal", "green", "amber", "orange", "red", "purple", "slate", "blue"]
+      },
+      "after": [
+        { "op": "setNodeColor", "node": "a", "color": "teal" },
+        { "op": "setNodeColor", "node": "b", "color": null },
+        { "op": "addMainBranch", "id": "j" },
+        { "op": "addMainBranch", "id": "k" }
+      ],
+      "expectAfter": {
+        "mainBranchColors": ["teal", null, "green", "amber", "orange", "red", "purple", "slate", "blue", "blue", "teal"]
+      }
+    },
+    {
+      "name": "duplicate_keeps_side_and_color_of_a_main_branch",
+      "initialTitle": "Duplikat",
+      "steps": [
+        { "op": "addMainBranch", "id": "a", "text": "Rechts" },
+        { "op": "addMainBranch", "id": "b", "text": "Links" },
+        { "op": "addChild", "parent": "a", "id": "a1", "text": "Kind" },
+        { "op": "setNodeColor", "node": "a", "color": null },
+        { "op": "setNodeColor", "node": "b", "color": "red" },
+        { "op": "setNodePosition", "node": "a", "x": 700, "y": 300 },
+        { "op": "duplicateNode", "node": "a" },
+        { "op": "duplicateNode", "node": "b" }
+      ],
+      "expect": {
+        "mainBranches": ["Rechts", "Rechts", "Links", "Links"],
+        "mainBranchColors": [null, null, "red", "red"],
+        "mainBranchSides": ["right", "right", "left", "left"],
+        "placedByHand": [true, false, false, false]
+      }
+    },
+    {
+      "name": "note_of_spaces_is_kept_and_an_empty_one_removed",
+      "initialTitle": "Notiz",
+      "steps": [
+        { "op": "setNodeNote", "node": "root", "note": " \n" }
+      ],
+      "expect": { "nodeNotes": { "root": " \n" } },
+      "after": [
+        { "op": "setNodeNote", "node": "root", "note": "" }
+      ],
+      "expectAfter": { "nodeNotes": { "root": null } }
     }
   ]
 }
