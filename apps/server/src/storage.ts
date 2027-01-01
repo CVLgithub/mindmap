@@ -323,6 +323,26 @@ export class FileSystemStorage {
     return run;
   }
 
+  /**
+   * Everything that changes the folder of a map, or something in it. Within `trash:`, never the other way round.
+   * Only for short work: whatever arrives or is large is written before, next to where it belongs.
+   */
+  private withMapLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
+    return this.withLock(`map:${id}`, fn);
+  }
+
+  /** Runs `fn` with the lock of an id no map has: `base`, or else with a number. */
+  private async withFreeMapId<T>(base: string, fn: (id: string) => Promise<T>): Promise<T> {
+    for (;;) {
+      const id = await this.pickUniqueMapId(base);
+      const done = await this.withMapLock(id, async () =>
+        // Somebody may have taken it while this was waiting
+        (await pathExists(this.resolveMapDir(id))) ? null : { result: await fn(id) },
+      );
+      if (done) return done.result;
+    }
+  }
+
   private resolveMapDir(id: string): string {
     assertValidEntityId(id, 'map id');
     const target = path.resolve(this.dataDir, id);
@@ -629,7 +649,7 @@ export class FileSystemStorage {
       id = await this.pickUniqueMapId(baseSlug);
     }
 
-    return this.withLock(`map:${id}`, async () => {
+    return this.withMapLock(id, async () => {
       const mapDir = this.resolveMapDir(id);
       if (await pathExists(mapDir)) {
         throw new AlreadyExistsError(`Map "${id}" already exists.`);
@@ -740,7 +760,7 @@ export class FileSystemStorage {
       );
     }
 
-    return this.withLock(`map:${id}`, () =>
+    return this.withMapLock(id, () =>
       this.replaceMap(id, (current) => {
         if (expectedRevision !== undefined && expectedRevision !== current.revision) {
           throw new ConflictError(current, expectedRevision);
@@ -758,7 +778,7 @@ export class FileSystemStorage {
   async moveToTrash(id: string): Promise<TrashItem> {
     assertValidEntityId(id, 'map id');
 
-    return this.withLock(`map:${id}`, async () => {
+    return this.withMapLock(id, async () => {
       await this.init();
       const mapDir = this.resolveMapDir(id);
       const current = await this.readMapJson(path.join(mapDir, MAP_JSON_FILE));
@@ -884,29 +904,30 @@ export class FileSystemStorage {
         }
       }
 
-      const targetId = await this.pickUniqueMapId(originalId);
-      const targetDir = this.resolveMapDir(targetId);
+      return this.withFreeMapId(originalId, async (targetId) => {
+        const targetDir = this.resolveMapDir(targetId);
 
-      await fs.rename(sourceDir, targetDir);
-      await fs.unlink(path.join(targetDir, TRASH_META_FILE)).catch(() => {});
+        await fs.rename(sourceDir, targetDir);
+        await fs.unlink(path.join(targetDir, TRASH_META_FILE)).catch(() => {});
 
-      const restoredDoc: MindmapDocument = {
-        ...doc,
-        id: targetId,
-        updatedAt: new Date().toISOString(),
-      };
+        const restoredDoc: MindmapDocument = {
+          ...doc,
+          id: targetId,
+          updatedAt: new Date().toISOString(),
+        };
 
-      await this.writeMapFiles(targetDir, restoredDoc);
-      await syncFolder(this.dataDir);
-      await syncFolder(this.trashDir);
-      // The map is back in any case, the pin is not worth an error
-      if (wasPinned) await this.setPinned(targetId, true).catch(() => {});
+        await this.writeMapFiles(targetDir, restoredDoc);
+        await syncFolder(this.dataDir);
+        await syncFolder(this.trashDir);
+        // The map is back in any case, the pin is not worth an error
+        if (wasPinned) await this.setPinned(targetId, true).catch(() => {});
 
-      return {
-        map: restoredDoc,
-        restoredFrom: trashId,
-        renamed: targetId !== originalId,
-      };
+        return {
+          map: restoredDoc,
+          restoredFrom: trashId,
+          renamed: targetId !== originalId,
+        };
+      });
     });
   }
 
@@ -956,7 +977,7 @@ export class FileSystemStorage {
     assertValidEntityId(id, 'map id');
     assertValidEntityId(versionId, 'version id');
 
-    return this.withLock(`map:${id}`, () =>
+    return this.withMapLock(id, () =>
       this.replaceMap(id, async (current) => ({
         ...(await this.readMapJson(this.resolveHistoryFile(this.resolveMapDir(id), versionId))),
         id,
@@ -999,14 +1020,29 @@ export class FileSystemStorage {
       const content = Buffer.concat(chunks);
       return { size: content.length, content };
     }
-    const assetsDir = mime in MIME_TO_EXT && isValidId(mapId) ? await this.assetsDirOf(mapId) : null;
-    if (assetsDir) {
-      const content = await StagedFile.receive(assetsDir, source);
-      return { size: content.size, content };
-    }
     let size = 0;
-    for await (const chunk of source) size += chunk.length;
-    return { size, content: null };
+    const counted = (async function* () {
+      for await (const chunk of source) {
+        size += chunk.length;
+        yield chunk;
+      }
+    })();
+    const content = mime in MIME_TO_EXT && isValidId(mapId) ? await this.stage(mapId, counted) : null;
+    for await (const _ of counted);
+    return { size, content };
+  }
+
+  /** Writes what will be an image next to the others. Null if there is no such map, `source` may not have been read then. */
+  private async stage(mapId: string, source: AsyncIterable<Uint8Array> | Uint8Array[]): Promise<StagedFile | null> {
+    const assetsDir = await this.assetsDirOf(mapId);
+    // The folder may be gone in the next moment
+    return assetsDir === null ? null : StagedFile.receive(assetsDir, source).catch(unlessMissing);
+  }
+
+  /** Call with the lock of the map. */
+  private async moveStaged(staged: StagedFile, mapDir: string, filename: string): Promise<void> {
+    // The map was deleted while the file was written, and another one has its name now
+    if (!(await staged.moveTo(this.resolveAssetFile(mapDir, filename)))) throw new NotFoundError('Map not found.');
   }
 
   /** Null if there is no such map. Never creates the folder of the map. */
@@ -1066,25 +1102,21 @@ export class FileSystemStorage {
       assertValidSvgBuffer(content);
     }
 
-    return this.withLock(`asset:${mapId}`, async () => {
+    const staged = content instanceof Uint8Array ? await this.stage(mapId, [content]) : content;
+    // If the map has come back while the file was arriving, there is no file
+    if (!staged) throw new NotFoundError('Map not found.');
+    const work = this.withMapLock(mapId, async () => {
       const mapDir = this.resolveMapDir(mapId);
       await this.requireMap(mapDir);
 
-      const assetsDir = path.join(mapDir, ASSETS_DIR_NAME);
-      await makeFolder(assetsDir);
-
       const safeFilename = await this.pickUniqueAssetFilename(
-        assetsDir,
+        path.join(mapDir, ASSETS_DIR_NAME),
         input.filename,
         input.type === 'sketch' ? 'sketch' : 'img',
         ext,
       );
 
-      const targetPath = this.resolveAssetFile(mapDir, safeFilename);
-      if (content instanceof StagedFile) await content.moveTo(targetPath);
-      else if (content) await writeFileAtomic(targetPath, content);
-      // The map has come back while the file was arriving
-      else throw new NotFoundError('Map not found.');
+      await this.moveStaged(staged, mapDir, safeFilename);
 
       const attachment: NodeAttachment = {
         id: generateId('att'),
@@ -1108,6 +1140,7 @@ export class FileSystemStorage {
         url: `/api/maps/${mapId}/assets/${safeFilename}`,
       };
     });
+    return work.finally(() => staged.discard());
   }
 
   async updateAsset(
@@ -1132,16 +1165,17 @@ export class FileSystemStorage {
 
     assertValidSvgBuffer(buffer);
 
-    return this.withLock(`asset:${mapId}`, async () => {
+    const staged = await this.stage(mapId, [buffer]);
+    if (!staged) throw new NotFoundError('Map not found.');
+    const work = this.withMapLock(mapId, async () => {
       const mapDir = this.resolveMapDir(mapId);
       await this.requireMap(mapDir);
 
-      const targetPath = this.resolveAssetFile(mapDir, filename);
-      if (!(await pathExists(targetPath))) {
+      if (!(await pathExists(this.resolveAssetFile(mapDir, filename)))) {
         throw new NotFoundError(`Asset "${filename}" not found.`);
       }
 
-      await writeFileAtomic(targetPath, buffer);
+      await this.moveStaged(staged, mapDir, filename);
       return {
         filename,
         mimeType: 'image/svg+xml',
@@ -1149,6 +1183,7 @@ export class FileSystemStorage {
         url: `/api/maps/${mapId}/assets/${filename}`,
       };
     });
+    return work.finally(() => staged.discard());
   }
 
   async openAsset(mapId: string, filename: string): Promise<OpenAsset> {
@@ -1183,12 +1218,16 @@ export class FileSystemStorage {
     assertValidEntityId(mapId, 'map id');
     assertValidAssetFilename(filename);
 
-    return this.withLock(`asset:${mapId}`, async () => {
-      const mapDir = this.resolveMapDir(mapId);
+    const mapDir = this.resolveMapDir(mapId);
+    await this.requireMap(mapDir);
+    // Takes seconds for large maps. With the lock, only what was saved meanwhile is left to read
+    const searched = new Set<string>();
+    const isInHistory = await this.historyUses(mapDir, filename, searched);
+    return this.withMapLock(mapId, async () => {
       const current = await this.readMapJson(path.join(mapDir, MAP_JSON_FILE));
 
       const targetPath = this.resolveAssetFile(mapDir, filename);
-      if (referencedAssets(current).has(filename) || (await this.historyUses(mapDir, filename))) {
+      if (isInHistory || referencedAssets(current).has(filename) || (await this.historyUses(mapDir, filename, searched))) {
         return false;
       }
       try {
@@ -1203,11 +1242,13 @@ export class FileSystemStorage {
     });
   }
 
-  private async historyUses(mapDir: string, filename: string): Promise<boolean> {
+  /** Skips the versions in `searched` and adds all it has looked into. */
+  private async historyUses(mapDir: string, filename: string, searched: Set<string>): Promise<boolean> {
     const historyDir = path.join(mapDir, HISTORY_DIR_NAME);
     if (!(await pathExists(historyDir))) return false;
     for (const name of await fs.readdir(historyDir)) {
-      if (!name.endsWith('.json') || name.startsWith('.')) continue;
+      if (!name.endsWith('.json') || name.startsWith('.') || searched.has(name)) continue;
+      searched.add(name);
       try {
         const doc = await this.readMapJson(path.join(historyDir, name));
         if (referencedAssets(doc).has(filename)) return true;
@@ -1234,7 +1275,7 @@ export class FileSystemStorage {
     for (const id of ids) {
       const mapDir = this.resolveMapDir(id);
       // Not in the middle of saving, so that both show the same
-      const files = await this.withLock(`map:${id}`, async () => [
+      const files = await this.withMapLock(id, async () => [
         [MAP_JSON_FILE, await readIfFile(path.join(mapDir, MAP_JSON_FILE))] as const,
         [MAP_MD_FILE, await readIfFile(path.join(mapDir, MAP_MD_FILE))] as const,
       ]);

@@ -79,18 +79,14 @@ export async function writeFileAtomic(filePath: string, content: string | Uint8A
 
 /** A file that arrives piece by piece, before it is clear whether it is wanted and what its name will be. */
 export class StagedFile {
-  private constructor(
-    private readonly tmpPath: string,
-    readonly size: number,
-  ) {}
+  private constructor(private readonly tmpPath: string) {}
 
   /**
    * Writes everything into a temporary file in `dir` and waits until it is on disk. Reads `source` to its end
    * even if writing fails, so that whoever sends it can receive the error.
    */
-  static async receive(dir: string, source: AsyncIterable<Uint8Array>): Promise<StagedFile> {
+  static async receive(dir: string, source: AsyncIterable<Uint8Array> | Uint8Array[]): Promise<StagedFile> {
     const tmpPath = path.join(dir, temporaryName('upload'));
-    let size = 0;
     let failure: { error: unknown } | null = null;
     const attempt = async (run: () => Promise<unknown>): Promise<void> => {
       if (!failure) await run().catch((error: unknown) => void (failure = { error }));
@@ -100,7 +96,6 @@ export class StagedFile {
     await attempt(async () => (handle = await fs.open(tmpPath, 'wx', 0o644)));
     try {
       for await (const chunk of source) {
-        size += chunk.length;
         await attempt(() => handle!.writeFile(chunk));
       }
       await attempt(() => handle!.sync());
@@ -108,16 +103,25 @@ export class StagedFile {
       failure = { error };
     }
     await handle?.close().catch((error: unknown) => void (failure ??= { error }));
-    const staged = new StagedFile(tmpPath, size);
+    const staged = new StagedFile(tmpPath);
     if (!failure) return staged;
     await staged.discard();
     throw (failure as { error: unknown }).error;
   }
 
-  /** Gives the file its name in the same folder and waits until that is on disk as well. */
-  async moveTo(filePath: string): Promise<void> {
-    await fs.rename(this.tmpPath, filePath);
+  /**
+   * Gives the file its name in the same folder and waits until that is on disk as well. Returns false if it is
+   * no longer there, because the folder was moved.
+   */
+  async moveTo(filePath: string): Promise<boolean> {
+    try {
+      await fs.rename(this.tmpPath, filePath);
+    } catch (error) {
+      if (codeOf(error) === 'ENOENT') return false;
+      throw error;
+    }
     await syncFolder(path.dirname(filePath));
+    return true;
   }
 
   /** Does nothing if it was moved. */
