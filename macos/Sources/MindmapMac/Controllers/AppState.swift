@@ -63,7 +63,8 @@ final class AppState {
     private lazy var uploads = makeUploads()
     /// Images without connection, reported together once nothing is on its way any more.
     private var unsentImages = 0
-    /// Counts how often waiting uploads were given up. Whoever still reads images for them can stop, see `attachImages`.
+    /// Counts how often waiting uploads were given up, also by changing the server. Whoever still reads images for them
+    /// can stop, see `attachImages`.
     private(set) var uploadRound = 0
     /// Of all images that wait for their upload or are on their way.
     private var uploadBytes = 0
@@ -274,8 +275,10 @@ final class AppState {
         images.onChange = nil
         images = makeImages()
         // The new server does not wait for the old one. What is on its way there goes on, the rest ends as soon as the
-        // change is complete.
+        // change is complete. Counted right now: what fails there later says nothing about images for the new server.
         let oldUploads = uploads
+        oldUploads.onGiveUp = nil
+        uploadRound += 1
         uploads = makeUploads()
         DispatchQueue.main.async { oldUploads.giveUpWaiting() }
         serverMaps = []

@@ -718,6 +718,8 @@ final class ImageSelfCheck {
         toasts = []
         controller.attachImages(urls, to: root)
         wait { uploads() == before + 2 && state.uploadingNodeCounts[root] == 5 }
+        // The last one may still be read, and everything counts as on its way only after that.
+        _ = inBackground { true }
         state.createNewMap(title: "Andere")
         wait { state.uploadingNodeCounts[root] == nil }
         expect(uploads() == before + 2, "\(uploads() - before) images were uploaded although their map was left")
@@ -734,11 +736,15 @@ final class ImageSelfCheck {
         toasts = []
         controller.attachImages(urls, to: root)
         wait { uploads() == before + 2 && state.uploadingNodeCounts[root] == 5 }
+        _ = inBackground { true }
         state.activateDemoModeForScreenshots()
+        let round = state.uploadRound
         wait(1.5) { state.uploadingNodeCounts[root] == 2 }
         expect(toasts == Array(repeating: "Nicht angehängt: Die Mindmap wurde gewechselt.", count: 3), "another server: \(toasts)")
+        FakeAssetServer.isAway = true
         wait { state.uploadingNodeCounts.isEmpty }
         expect(uploads() == before + 2, "the old server gets \(uploads() - before) images after the change")
+        expect(state.uploadRound == round, "the old server stops images for the new one")
     }
 
     /// Import and export through the background, there and back.
