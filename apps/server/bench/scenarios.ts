@@ -196,6 +196,15 @@ async function writing(bench: Bench): Promise<void> {
       fs.readFileSync(path.join(bench.dataDir, id, 'map.md'), 'utf8').includes(typist.text),
       typist.text,
     );
+    if (count === 5000) {
+      // Work that saving leaves to the next search must not make both together slower
+      await bench.measure('speichern/5000-dann-suchen', async () => {
+        const saved = await typist.save();
+        const found = await request(bench.port, 'GET', `/api/search?q=${encodeURIComponent(typist.text)}`, { keep: true });
+        if (!found.body.includes(id)) throw new Error('Suche findet das Gespeicherte nicht');
+        return { ...saved, ms: saved.ms + found.ms };
+      });
+    }
     bench.check(`PUT ${id}: Verlauf bleibt voll`, before >= FULL && history >= FULL - 10, `${before} → ${history}`);
   }
 }
@@ -462,27 +471,55 @@ export const GROUP_NAMES = ['start', ...GROUPS.map((group) => group.name)];
 
 const STARTS = 5;
 
+/** The first search waits until the server knows all maps, whenever it does that. */
+const ready = (server: Server) => json<{ results: unknown[] }>(server.port, 'GET', `/api/search?q=${RARE_TERM}`);
+
+async function starting(run: Run, build: Build, stock: StockName, options: RunOptions): Promise<void> {
+  const dataDir = path.join(options.stocks, stock);
+  const mean = (values: number[]) =>
+    Math.round((values.reduce((sum, value) => sum + value, 0) / values.length) * 100) / 100;
+  const first: Server[] = [];
+  const all: Array<{ ms: number; cpuMs: number; ghz: number; rss: number; peak: number }> = [];
+  for (let i = 0; i < STARTS; i++) {
+    const clock = new ClockRate();
+    const server = await Server.start(build, dataDir, options);
+    const begin = performance.now();
+    const { results } = await ready(server);
+    const ms = server.startMs + performance.now() - begin;
+    first.push(server);
+    all.push({ ms, cpuMs: server.cpuMs(), ghz: clock.stop() ?? NaN, ...server.memory() });
+    const bench = new Bench(run, server, dataDir, options);
+    if (i === STARTS - 1) {
+      bench.check(`Start ${stock}: Suche findet`, results.length === RARE_COUNT, results.length);
+      if (stock !== 'gross') await bench.measure(`liste/${stock}`, bench.get('/api/maps'));
+    }
+    await server.stop();
+  }
+  const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
+  run.results[`start/${stock}`] = {
+    ...summarize(first.map((server) => server.startMs)),
+    ...cpuCost(sum(first.map((server) => server.startCpuMs)), STARTS, mean(first.map((server) => server.startGhz ?? NaN)) || undefined),
+    rssMb: mean(first.map((server) => server.startRssMb)),
+    peakMb: mean(first.map((server) => server.startPeakMb)),
+  };
+  run.results[`start/${stock}/bis-suche`] = {
+    ...summarize(all.map(({ ms }) => ms)),
+    ...cpuCost(sum(all.map(({ cpuMs }) => cpuMs)), STARTS, mean(all.map(({ ghz }) => ghz)) || undefined),
+    rssMb: mean(all.map(({ rss }) => rss)),
+    peakMb: mean(all.map(({ peak }) => peak)),
+  };
+}
+
 /** Runs all groups once. Every group gets a fresh server, so no group sees the memory of another one. */
 export async function runAll(build: Build, options: RunOptions): Promise<Run> {
   const run: Run = { results: {}, checks: [] };
   const wanted = (name: string) => options.only.length === 0 || options.only.includes(name);
-  const starts: Record<StockName, Server[]> = { klein: [], mittel: [], gross: [] };
 
   if (wanted('start')) {
+    options.log(`${build.label}: start`);
     // The very first start also reads node and all modules from disk
     await (await Server.start(build, path.join(options.stocks, 'klein'), options)).stop();
-    for (const stock of ['klein', 'mittel'] as const) {
-      const dataDir = path.join(options.stocks, stock);
-      for (let i = 0; i < STARTS; i++) {
-        const server = await Server.start(build, dataDir, options);
-        starts[stock].push(server);
-        if (i === STARTS - 1) {
-          const bench = new Bench(run, server, dataDir, options);
-          await bench.measure(`liste/${stock}`, bench.get('/api/maps'));
-        }
-        await server.stop();
-      }
-    }
+    for (const stock of ['klein', 'mittel', 'gross'] as const) await starting(run, build, stock, options);
   }
 
   const copy = path.join(options.work, 'kopie');
@@ -497,32 +534,12 @@ export async function runAll(build: Build, options: RunOptions): Promise<Run> {
     }
     const server = await Server.start(build, dataDir, options);
     try {
-      starts.gross.push(server);
+      await ready(server);
       await group.run(new Bench(run, server, dataDir, options), build);
     } finally {
       await server.stop();
     }
   }
-  while (wanted('start') && starts.gross.length < STARTS) {
-    const server = await Server.start(build, path.join(options.stocks, 'gross'), options);
-    starts.gross.push(server);
-    await server.stop();
-  }
   fs.rmSync(copy, { recursive: true, force: true });
-
-  for (const [stock, servers] of Object.entries(starts)) {
-    if (servers.length < STARTS) continue;
-    const mean = (values: number[]) => Math.round((values.reduce((sum, value) => sum + value, 0) / values.length) * 100) / 100;
-    run.results[`start/${stock}`] = {
-      ...summarize(servers.map((server) => server.startMs)),
-      ...cpuCost(
-        servers.reduce((sum, server) => sum + server.startCpuMs, 0),
-        servers.length,
-        mean(servers.map((server) => server.startGhz ?? NaN)) || undefined,
-      ),
-      rssMb: mean(servers.map((server) => server.startRssMb)),
-      peakMb: mean(servers.map((server) => server.startPeakMb)),
-    };
-  }
   return run;
 }

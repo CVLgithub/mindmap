@@ -41,6 +41,7 @@ Notizen, Aufgaben, Links, Querverbindungen, Formeln, Umlaute und Emoji sind gemi
 - **Takt**: Mittel während der Messung. Zeiten zweier Läufe sind nur bei ähnlichem Takt vergleichbar.
 - **Antwort**: Bytes auf der Leitung, also komprimiert, wenn der Server das tut.
 - **RSS / Spitze**: Speicher nach der Messung und der höchste Wert während der Messung. Er enthält, was frühere Messungen derselben Gruppe hinterlassen haben.
+- **start/…/bis-suche**: vom Start bis zur ersten Antwort der Suche, der Speicher ist der danach. `start/…` selbst endet mit der ersten Antwort von `/api/health`.
 - **laengste-blockade**: die längste Wartezeit auf `/api/health`, während die Sicherung entsteht.
 - **gemischt/…**: Eine Person speichert alle 500 ms eine Karte mit 5.000 Knoten, daneben lesen und suchen andere.
 
