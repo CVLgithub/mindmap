@@ -103,6 +103,7 @@ export {
 export { parseMarkdownToMindmap, type ImportOptions } from './importMarkdown.js';
 export { summarizeDocument, type DocumentSummary } from './summary.js';
 export { parseTextLines, type TextLine } from './textLines.js';
+export { withWholeCharacters, withWholeCharactersInside } from './wholeCharacters.js';
 export {
   formatNodeAccessibleLabel,
   getNodeSiblingPosition,

@@ -11,6 +11,7 @@ import {
   importFromFreeplaneXml,
   parseMarkdownToMindmap,
   slugifyTitle,
+  type MindmapDocument,
 } from '@mindmap/core';
 import {
   AlreadyExistsError,
@@ -33,7 +34,7 @@ import { zipStream } from './zip.js';
 export const MAX_BODY_BYTES = 16 * 1024 * 1024;
 const ASSET_POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox";
 /** Part of every ETag of a map. Count it up if the answer ever looks different for the same file. */
-const MAP_ANSWER = 'map2';
+const MAP_ANSWER = 'map3';
 const BODY_TOO_LARGE_MESSAGE = 'Das ist zu groß. Der Server nimmt höchstens 16 MB an.';
 
 export interface BuildAppOptions {
@@ -75,6 +76,12 @@ const prefersMinimal = (header: string | string[] | undefined): boolean =>
   String(header ?? '')
     .split(',')
     .some((preference) => /^return\s*=\s*"?minimal"?$/i.test(preference.split(';')[0]!.trim()));
+
+/** Whether the only differences are the ones the short answer names. Whatever else was kept is still the same object. */
+const isAsSent = (saved: MindmapDocument, sent: unknown): boolean =>
+  Object.entries(sent as MindmapDocument).every(
+    ([key, value]) => key === 'revision' || key === 'updatedAt' || saved[key as keyof MindmapDocument] === value,
+  );
 
 /** Header for a download named after the map. The plain name is for old browsers and has no umlauts. */
 function attachment(title: string, extension: string): string {
@@ -363,8 +370,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       body.expectedCreatedAt,
     );
     search.markChanged(map.id);
-    if (prefersMinimal(request.headers.prefer)) {
-      // Everything else is exactly as it was sent
+    // Half characters are replaced, and then the app has to know
+    if (prefersMinimal(request.headers.prefer) && isAsSent(map, body.map)) {
       const { id, revision, updatedAt, nodes } = map;
       reply.header('Preference-Applied', 'return=minimal');
       return { saved: { id, revision, updatedAt, nodeCount: Object.keys(nodes).length } };

@@ -70,15 +70,22 @@ function breadcrumbOf(map: IndexedMap, entry: IndexedEntry): string[] {
   return path.reverse();
 }
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+/** Where the character begins that `at` is in, as somebody sees it. An emoji can be made of a dozen. */
+function startOfCharacter(text: string, at: number): number {
+  return graphemes.segment(text).containing(at)?.index ?? text.length;
+}
+
 function buildSnippet(text: string, firstToken: string): string {
   const cleaned = cleanSingleLine(text);
   if (cleaned.length <= SNIPPET_LENGTH) return cleaned;
 
   const idx = cleaned.toLowerCase().indexOf(firstToken);
-  if (idx === -1) return `${cleaned.slice(0, SNIPPET_LENGTH - 1)}…`;
+  if (idx === -1) return `${cleaned.slice(0, startOfCharacter(cleaned, SNIPPET_LENGTH - 1))}…`;
 
-  const start = Math.max(0, idx - SNIPPET_LENGTH / 2);
-  const end = Math.min(cleaned.length, start + SNIPPET_LENGTH);
+  const start = startOfCharacter(cleaned, Math.max(0, idx - SNIPPET_LENGTH / 2));
+  const end = startOfCharacter(cleaned, start + SNIPPET_LENGTH);
   return `${start > 0 ? '…' : ''}${cleaned.slice(start, end)}${end < cleaned.length ? '…' : ''}`;
 }
 

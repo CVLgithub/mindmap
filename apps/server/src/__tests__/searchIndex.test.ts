@@ -51,6 +51,31 @@ function oddMap(random: () => number, id: string): MindmapDocument {
   return map;
 }
 
+/** What somebody sees as one character: family, flag, letter with a separate accent. */
+const WHOLE = ['👩‍👩‍👧', '🇩🇪', 'u\u0308', '🚀'];
+
+describe('snippet', () => {
+  it('never begins or ends in the middle of a character', () => {
+    const graphemes = new Intl.Segmenter('de', { granularity: 'grapheme' });
+    for (const emoji of WHOLE) {
+      for (let before = 0; before < 14; before++) {
+        const index = new SearchIndex();
+        const map = makeMap(seeded(1), 'karte', 1, 0);
+        const note = `${'x'.repeat(before)}${emoji.repeat(60)} wort ${emoji.repeat(60)}`;
+        map.nodes[map.rootId]!.note = note;
+        index.upsertMap(map);
+        for (const term of ['wort', `wort ${emoji}`]) {
+          const { snippet } = index.search(term)[0]!;
+          const inside = snippet.replace(/^…|…$/g, '');
+          expect(inside.length).toBeLessThan(160);
+          expect([...new Set([...graphemes.segment(inside)].map(({ segment }) => segment))].filter((c) => c !== emoji && !/[x wort]/.test(c))).toEqual([]);
+          if (term === 'wort') expect(inside).toContain('wort');
+        }
+      }
+    }
+  });
+});
+
 describe('search', () => {
   // Only calculates, which takes twice as long on a hot laptop
   it('finds exactly what it found before, in the same order', () => {

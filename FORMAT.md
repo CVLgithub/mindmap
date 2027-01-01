@@ -53,7 +53,7 @@ entsprechen. Dadurch sind versteckte Namen (`.trash`, `.history`), Pfadtrenner (
 
 ## 2. `map.json` (Formatversion 1)
 
-`map.json` ist UTF-8-kodiertes, lesbar eingerücktes JSON.
+`map.json` ist UTF-8-kodiertes, lesbar eingerücktes JSON. Halbe Zeichen (etwa `\ud83d` ohne zweite Hälfte, der Rest eines zerschnittenen Emoji) ersetzt der Server beim Speichern, Importieren und Laden durch `U+FFFD`, weil Swift sonst die ganze Datei ablehnt. Hat er beim Speichern etwas ersetzt, antwortet er auch bei `Prefer: return=minimal` mit der ganzen Karte.
 
 ### Top-Level-Felder (`MindmapDocument`)
 

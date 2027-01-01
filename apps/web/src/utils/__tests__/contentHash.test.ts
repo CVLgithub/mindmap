@@ -17,6 +17,11 @@ describe('contentHash', () => {
     expect(contentHash(reversed)).toBe(contentHash(doc));
   });
 
+  it('is the same after the server has replaced half characters', () => {
+    const cut = renameNode(doc, doc.rootId, 'Optik \ud83d');
+    expect(contentHash(renameNode(doc, doc.rootId, 'Optik \ufffd', { now: cut.updatedAt }))).toBe(contentHash(cut));
+  });
+
   it('differs for any change of the content', () => {
     const hashes = [
       doc,

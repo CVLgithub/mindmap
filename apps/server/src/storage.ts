@@ -12,6 +12,8 @@ import {
   slugifyTitle,
   summarizeDocument,
   validateDocument,
+  withWholeCharacters,
+  withWholeCharactersInside,
   type DocumentSummary,
   type MindmapDocument,
   type NodeAttachment,
@@ -241,10 +243,14 @@ function mapNotFound(err: unknown): never {
   throw err;
 }
 
+/** May also be half of a whole one, or text that looks like that. */
+const HALF_CHARACTER_IN_JSON = /\\u[dD][89a-fA-F]/;
+
 function parseMap(raw: Buffer, filePath: string): MindmapDocument {
   let parsed: unknown;
+  const json = raw.toString('utf8');
   try {
-    parsed = JSON.parse(raw.toString('utf8'));
+    parsed = JSON.parse(json);
   } catch {
     throw new ValidationError(`Corrupted JSON in "${path.basename(filePath)}".`);
   }
@@ -252,7 +258,8 @@ function parseMap(raw: Buffer, filePath: string): MindmapDocument {
   if (!validation.valid) {
     throw new ValidationError('Stored map failed validation.', validation.errors);
   }
-  return parsed as MindmapDocument;
+  // From before they were replaced when saving. There is no other way to write them into a file
+  return (HALF_CHARACTER_IN_JSON.test(json) ? withWholeCharactersInside(parsed) : parsed) as MindmapDocument;
 }
 
 /**
@@ -882,14 +889,15 @@ export class FileSystemStorage {
   /** Call with the lock of the id, and only if nothing has it. `newDir` becomes the folder of the map. */
   private async createMapAt(id: string, input: CreateMapInput, newDir: string): Promise<MindmapDocument> {
     const mapDir = this.resolveMapDir(id);
+    const title = input.title && withWholeCharacters(input.title);
     let doc: MindmapDocument;
     if (input.map !== undefined) {
-      const supplied = input.map as MindmapDocument;
+      const supplied = withWholeCharactersInside(input.map as MindmapDocument);
       const now = new Date().toISOString();
       doc = computeLayout({
         ...supplied,
         id,
-        title: input.title ?? supplied.title,
+        title: title ?? supplied.title,
         revision: 1,
         // With an id chosen here it is a map of its own, and that is how to tell, see saveMap
         createdAt: (input.id !== undefined && supplied.createdAt) || now,
@@ -898,7 +906,7 @@ export class FileSystemStorage {
     } else {
       doc = createMindmap({
         id,
-        title: input.title,
+        title,
       });
     }
     // A new title and new places may have made it one that could not be read again
@@ -997,7 +1005,7 @@ export class FileSystemStorage {
     if (!validation.valid) {
       throw new ValidationError('Invalid map document.', validation.errors);
     }
-    const candidate = incoming as MindmapDocument;
+    const candidate = withWholeCharactersInside(incoming as MindmapDocument);
     assertNotTooDeep(candidate);
     if (candidate.id !== id) {
       throw new ValidationError(
@@ -1080,7 +1088,7 @@ export class FileSystemStorage {
             meta = {
               id: entry.name,
               originalId: typeof parsed.originalId === 'string' ? parsed.originalId : entry.name,
-              title: parsed.title,
+              title: withWholeCharacters(parsed.title),
               deletedAt: parsed.deletedAt,
               revision: typeof parsed.revision === 'number' ? parsed.revision : 1,
               nodeCount: typeof parsed.nodeCount === 'number' ? parsed.nodeCount : 0,
@@ -1392,7 +1400,7 @@ export class FileSystemStorage {
         attachment.alt = input.alt;
       } else if (/[^a-zA-Z0-9._-]/.test(name)) {
         // The file cannot be called like that, so this is where the user finds it
-        attachment.alt = path.basename(name, path.extname(name)).normalize('NFC').slice(0, 200);
+        attachment.alt = withWholeCharacters(path.basename(name, path.extname(name)).normalize('NFC').slice(0, 200));
       }
 
       return {

@@ -1,16 +1,18 @@
-import type { MindmapDocument } from '@mindmap/core';
+import { withWholeCharacters, type MindmapDocument } from '@mindmap/core';
 
 /**
  * Fingerprint of what the user wrote and arranged. Leaves out `revision` and `updatedAt`, the only two
- * fields the server changes when saving, so a document and its saved version have the same fingerprint.
+ * fields the server changes when saving, so a document and its saved version have the same fingerprint. It also
+ * replaces half characters, which must not look like the work of another device.
  */
 export function contentHash(doc: MindmapDocument): string {
   const { revision: _revision, updatedAt: _updatedAt, ...content } = doc;
-  const json = JSON.stringify(content, (_key, value: unknown) =>
-    value && typeof value === 'object' && !Array.isArray(value)
+  const json = JSON.stringify(content, (_key, value: unknown) => {
+    if (typeof value === 'string') return withWholeCharacters(value);
+    return value && typeof value === 'object' && !Array.isArray(value)
       ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)))
-      : value,
-  );
+      : value;
+  });
   // cyrb53: 53 bits, two mixed 32-bit halves
   let h1 = 0xdeadbeef;
   let h2 = 0x41c6ce57;

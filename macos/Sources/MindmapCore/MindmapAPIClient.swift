@@ -177,9 +177,9 @@ public final class MindmapAPIClient {
     }
 
     public func listMaps(completion: @escaping (Result<[MapSummary], MindmapAPIError>) -> Void) {
-        struct ListResponse: Decodable { let maps: [MapSummary] }
+        struct ListResponse: Decodable { let maps: ReadableItems<MapSummary> }
         performRequest(method: "GET", path: "/api/maps", bodyData: nil) { (result: Result<ListResponse, MindmapAPIError>) in
-            completion(result.map { $0.maps })
+            completion(result.map { $0.maps.items })
         }
     }
 
@@ -252,9 +252,9 @@ public final class MindmapAPIClient {
     }
 
     public func listTrash(completion: @escaping (Result<[TrashItem], MindmapAPIError>) -> Void) {
-        struct TrashListResponse: Decodable { let items: [TrashItem] }
+        struct TrashListResponse: Decodable { let items: ReadableItems<TrashItem> }
         performRequest(method: "GET", path: "/api/trash", bodyData: nil) { (result: Result<TrashListResponse, MindmapAPIError>) in
-            completion(result.map { $0.items })
+            completion(result.map { $0.items.items })
         }
     }
 
@@ -425,11 +425,11 @@ public final class MindmapAPIClient {
     ) {
         struct SearchResponse: Decodable {
             let query: String
-            let results: [SearchResultItem]
+            let results: ReadableItems<SearchResultItem>
         }
         let encoded = Self.encodeQueryValue(query)
         performRequest(method: "GET", path: "/api/search?q=\(encoded)&limit=\(limit)", bodyData: nil) { (result: Result<SearchResponse, MindmapAPIError>) in
-            completion(result.map { $0.results })
+            completion(result.map { $0.results.items })
         }
     }
 
@@ -441,9 +441,9 @@ public final class MindmapAPIClient {
             completion(.failure(.invalidURL(mapId)))
             return
         }
-        struct HistoryListEnvelope: Decodable { let versions: [HistoryVersionInfo] }
+        struct HistoryListEnvelope: Decodable { let versions: ReadableItems<HistoryVersionInfo> }
         performRequest(method: "GET", path: "/api/maps/\(encodedMap)/history", bodyData: nil) { (result: Result<HistoryListEnvelope, MindmapAPIError>) in
-            completion(result.map { $0.versions })
+            completion(result.map { $0.versions.items })
         }
     }
 
@@ -507,8 +507,6 @@ public final class MindmapAPIClient {
     // MARK: - Conflict Payload Parsing (exposed for unit tests)
 
     public static func parseErrorResponse(statusCode: Int, data: Data) -> MindmapAPIError {
-        let decoder = JSONDecoder()
-
         if statusCode == 409 {
             struct ConflictPayload: Decodable {
                 let error: String?
@@ -517,7 +515,7 @@ public final class MindmapAPIClient {
                 let expectedRevision: Int?
                 let message: String?
             }
-            if let payload = try? decoder.decode(ConflictPayload.self, from: data),
+            if let payload = try? JSONAnswer.decode(ConflictPayload.self, from: data).value,
                let serverMap = payload.serverMap {
                 return .conflict(
                     ConflictDetails(
@@ -533,7 +531,7 @@ public final class MindmapAPIClient {
             let error: String?
             let message: String?
         }
-        let envelope = try? decoder.decode(ErrorEnvelope.self, from: data)
+        let envelope = try? JSONDecoder().decode(ErrorEnvelope.self, from: data)
         let message = envelope?.message ?? ""
         if statusCode == 404 && envelope?.error == "not_found" {
             return .notFound(message)
@@ -648,7 +646,7 @@ public final class MindmapAPIClient {
 
     /// Answers arrive on several threads at once, and a decoder must not be shared between them.
     private static func decode<T: Decodable>(_ data: Data) throws -> T {
-        return try JSONDecoder().decode(T.self, from: data)
+        return try JSONAnswer.decode(T.self, from: data).value
     }
 
     private func performRequest<T>(

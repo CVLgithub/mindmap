@@ -118,8 +118,8 @@ public final class EncodedMap {
 
     /// Reads `{"map":{…}}`.
     convenience init(answer: Data) throws {
-        let content = try JSONDecoder().decode(Answer.self, from: answer)
-        self.init(content.map, json: content.isAlone ? Self.map(in: answer) : nil)
+        let (content, json) = try JSONAnswer.decode(Answer.self, from: answer)
+        self.init(content.map, json: content.isAlone ? Self.map(in: json) : nil)
     }
 
     /// Cuts the map out of an answer that holds nothing else. Nil if it does not look exactly as the server writes it.
