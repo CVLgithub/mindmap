@@ -177,6 +177,17 @@ describe('parseMarkdownToMindmap', () => {
     expect((process.cpuUsage().user - start) / 1e6).toBeLessThan(5);
   });
 
+  it('refuses Freeplane files where something is missing, like macOS', () => {
+    const path = resolve(dirname(fileURLToPath(import.meta.url)), '../../test-fixtures/freeplane-import-cases.json');
+    const { damaged } = JSON.parse(readFileSync(path, 'utf8')) as {
+      damaged: Array<{ name: string; xml: string; line?: number }>;
+    };
+    expect(damaged.length).toBeGreaterThanOrEqual(9);
+    for (const { name, xml, line } of damaged) {
+      expect(() => importFromFreeplaneXml(xml), name).toThrow(line ? `(line ${line})` : 'Invalid Freeplane XML');
+    }
+  });
+
   it.each(['markdown', 'freeplane'])('matches all shared %s import fixtures used by Web and macOS', (kind) => {
     const here = dirname(fileURLToPath(import.meta.url));
     const fixturePath = resolve(here, `../../test-fixtures/${kind}-import-cases.json`);
@@ -192,7 +203,7 @@ describe('parseMarkdownToMindmap', () => {
         expectedColors?: string[];
       }>;
     };
-    expect(data.cases.length).toBeGreaterThanOrEqual(kind === 'markdown' ? 20 : 22);
+    expect(data.cases.length).toBeGreaterThanOrEqual(kind === 'markdown' ? 20 : 23);
     for (const testCase of data.cases) {
       const options = { title: testCase.title };
       const doc = testCase.xml

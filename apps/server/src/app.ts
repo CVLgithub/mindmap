@@ -660,7 +660,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       } catch (err) {
         if (err instanceof TooDeepError) throw err;
         const reason = err instanceof Error ? err.message : String(err);
-        throw new ValidationError('Das ist keine Freeplane-Datei (.mm).', [reason], 'not_freeplane');
+        throw new ValidationError('Die Datei ist beschädigt oder keine Freeplane-Karte.', [reason], 'not_freeplane');
       }
 
       const map = await storage.createMap({

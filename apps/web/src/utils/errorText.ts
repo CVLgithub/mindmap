@@ -15,7 +15,7 @@ const BY_CODE: Record<string, string> = {
   body_too_large: 'Das ist zu groß. Der Server nimmt höchstens 16 MB an.',
   too_large_for_memory: 'Das ist zu groß für den Speicher, den der Server hat.',
   too_deep: 'Das sind zu viele Ebenen. Möglich sind höchstens 1000.',
-  not_freeplane: 'Das ist keine Freeplane-Datei (.mm).',
+  not_freeplane: 'Die Datei ist beschädigt oder keine Freeplane-Karte.',
 };
 
 /**

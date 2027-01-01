@@ -363,6 +363,16 @@ extension ImportExport {
         return TextLines.trimmed(lines.lines.joined(separator: "\n"))
     }
 
+    /// Where the links in a text lead to, because only their words are in `richText`.
+    private static func linkTargets(in element: Int, of tree: XMLTree, depth: Int = 0) -> [String] {
+        guard depth <= 200 else { return [] }
+        return tree.elements[element].children.flatMap { child -> [String] in
+            guard case .element(let index) = child, !skippedTags.contains(tree.elements[index].tag) else { return [] }
+            let own = tree.elements[index].tag == "a" ? [tree.elements[index].attribute("HREF") ?? ""] : []
+            return own + linkTargets(in: index, of: tree, depth: depth + 1)
+        }
+    }
+
     // MARK: - Map
 
     public static func importFromFreeplaneXml(
@@ -463,12 +473,15 @@ extension ImportExport {
                 }
             }
 
-            let link = TextLines.trimmed(attribute("LINK", of: element))
-            if link.hasPrefix("#"), idByRawId[String(link.dropFirst())] != nil {
-                outgoing.append((nodeId, String(link.dropFirst()), "", nil))
-            } else if !link.isEmpty, text.range(of: link, options: .literal) == nil,
-                      !notes.contains(where: { $0.range(of: link, options: .literal) != nil }) {
-                notes.append(link)
+            let targets = inner.filter { ["NODE", "NOTE", "DETAILS"].contains(type($0)) }.flatMap { linkTargets(in: $0, of: tree) }
+            for target in targets + [attribute("LINK", of: element)] {
+                let link = TextLines.trimmed(target)
+                if link.hasPrefix("#"), idByRawId[String(link.dropFirst())] != nil {
+                    outgoing.append((nodeId, String(link.dropFirst()), "", nil))
+                } else if !link.isEmpty, text.range(of: link, options: .literal) == nil,
+                          !notes.contains(where: { $0.range(of: link, options: .literal) != nil }) {
+                    notes.append(link)
+                }
             }
             if !outgoing.isEmpty { arrows[element] = outgoing }
 

@@ -294,6 +294,31 @@
       "expectedTitle": "T",
       "expectedTree": { "T": ["A", "B"] },
       "expectedLinks": [["A", "B", ""]]
+    },
+    {
+      "name": "links_in_rich_text",
+      "xml": "<map version=\"freeplane 1.9.0\"><node TEXT=\"T\"><node TEXT=\"a\"><richcontent TYPE=\"NOTE\"><html><body><p>Siehe <a href=\"https://example.org/x?a=1&amp;b=2\"><b>hier</b></a> und <a href=\" https://example.org/y \">da</a></p><p><a href=\"https://example.org/y\">nochmal</a> <a name=\"anker\">x</a><img src=\"bild.png\"/></p></body></html></richcontent></node><node><richcontent TYPE=\"NODE\"><html><body><p>Mit <A HREF=\"mailto:a@example.org\">Link</A></p></body></html></richcontent></node><node ID=\"ID_3\" TEXT=\"c\" LINK=\"https://example.org/z\"><richcontent TYPE=\"DETAILS\"><html><body><p><a href=\"https://example.org/d\">https://example.org/d</a> <a href=\"#ID_4\">dort</a></p></body></html></richcontent></node><node ID=\"ID_4\" TEXT=\"d\"/></node></map>",
+      "expectedTitle": "T",
+      "expectedTree": {
+        "T": [
+          "a | Siehe hier und da\nnochmal x\nhttps://example.org/x?a=1&b=2\nhttps://example.org/y",
+          "Mit Link | mailto:a@example.org",
+          "c | https://example.org/d dort\nhttps://example.org/z",
+          "d"
+        ]
+      },
+      "expectedLinks": [["c", "d", ""]]
     }
+  ],
+  "damaged": [
+    { "name": "ends_in_a_node", "xml": "<map>\n<node TEXT=\"T\">\n<node TEXT=\"A\"/>\n", "line": 4 },
+    { "name": "ends_in_a_tag", "xml": "<map>\n<node TEXT=\"T\">\n<node TEXT=\"A", "line": 3 },
+    { "name": "ends_in_a_comment", "xml": "<map><node TEXT=\"T\"><!-- a\nb", "line": 2 },
+    { "name": "ends_in_cdata", "xml": "<map><node TEXT=\"T\"><richcontent TYPE=\"NOTE\"><![CDATA[a\n\nb", "line": 3 },
+    { "name": "ends_in_rich_text", "xml": "<map><node TEXT=\"T\"><richcontent TYPE=\"NOTE\"><html><body><p>a", "line": 1 },
+    { "name": "a_node_is_not_closed", "xml": "<map>\n<node TEXT=\"T\">\n<node TEXT=\"A\">\n</map>", "line": 4 },
+    { "name": "no_map", "xml": "<html><body>Anmelden</body></html>" },
+    { "name": "no_xml", "xml": "Kein XML" },
+    { "name": "empty", "xml": "" }
   ]
 }

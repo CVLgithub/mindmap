@@ -54,7 +54,7 @@ final class ImportSharedFixturesTests: XCTestCase {
     }
 
     func testSharedImportFixturesMatchWeb() throws {
-        for (kind, count) in [("markdown", 20), ("freeplane", 22)] {
+        for (kind, count) in [("markdown", 20), ("freeplane", 23)] {
             let rootObj = try XCTUnwrap(try sharedFixture("\(kind)-import-cases") as? [String: Any])
             let cases = try XCTUnwrap(rootObj["cases"] as? [[String: Any]])
             XCTAssertGreaterThanOrEqual(cases.count, count)
@@ -152,6 +152,19 @@ final class ImportSharedFixturesTests: XCTestCase {
             let hex = Array(try XCTUnwrap(entry["hex"] as? String))
             let bytes = stride(from: 0, to: hex.count, by: 2).map { UInt8(String(hex[$0..<$0 + 2]), radix: 16)! }
             XCTAssertEqual(ImportExport.decodeTextData(Data(bytes)), entry["text"] as? String, name)
+        }
+    }
+
+    func testDamagedFreeplaneFilesAreRefusedLikeOnTheWeb() throws {
+        let fixture = try XCTUnwrap(try sharedFixture("freeplane-import-cases") as? [String: Any])
+        let damaged = try XCTUnwrap(fixture["damaged"] as? [[String: Any]])
+        XCTAssertGreaterThanOrEqual(damaged.count, 9)
+        for entry in damaged {
+            let name = entry["name"] as? String ?? ""
+            let expected = (entry["line"] as? Int).map { ImportExport.ImportError.invalidXml(line: $0) } ?? .missingRootNode
+            XCTAssertThrowsError(try ImportExport.importFromFreeplaneXml(try XCTUnwrap(entry["xml"] as? String)), name) { error in
+                XCTAssertEqual(error as? ImportExport.ImportError, expected, name)
+            }
         }
     }
 

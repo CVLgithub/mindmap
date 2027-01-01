@@ -185,12 +185,16 @@ function parseAttributes(raw: string): Record<string, string> {
   return attrs;
 }
 
+/** Takes what it gets, except for a file that ends in the middle or nodes that are not closed: something is missing there. */
 function parseXmlTree(source: string): XmlElement[] {
   const xml = source.replace(/\r\n?/g, '\n');
   const roots: XmlElement[] = [];
   const stack: XmlElement[] = [];
   const len = xml.length;
   let pos = 0;
+
+  const damagedAt = (index: number): Error =>
+    new Error(`Invalid Freeplane XML: damaged or incomplete (line ${xml.slice(0, index).split('\n').length}).`);
 
   const pushChild = (item: XmlElement | string): void => {
     if (stack.length > 0) {
@@ -220,7 +224,7 @@ function parseXmlTree(source: string): XmlElement[] {
     // Comment <!-- ... -->
     if (xml.startsWith('<!--', lt)) {
       const end = xml.indexOf('-->', lt + 4);
-      if (end === -1) break;
+      if (end === -1) throw damagedAt(len);
       pos = end + 3;
       continue;
     }
@@ -228,7 +232,7 @@ function parseXmlTree(source: string): XmlElement[] {
     // CDATA <![CDATA[ ... ]]>
     if (xml.startsWith('<![CDATA[', lt)) {
       const end = xml.indexOf(']]>', lt + 9);
-      if (end === -1) break;
+      if (end === -1) throw damagedAt(len);
       pushChild(withoutForbiddenCharacters(xml.slice(lt + 9, end)));
       pos = end + 3;
       continue;
@@ -237,7 +241,7 @@ function parseXmlTree(source: string): XmlElement[] {
     // Processing instruction <? ... ?>
     if (xml.startsWith('<?', lt)) {
       const end = xml.indexOf('?>', lt + 2);
-      if (end === -1) break;
+      if (end === -1) throw damagedAt(len);
       pos = end + 2;
       continue;
     }
@@ -245,7 +249,7 @@ function parseXmlTree(source: string): XmlElement[] {
     // DOCTYPE / declaration <! ... >
     if (xml.startsWith('<!', lt)) {
       const end = xml.indexOf('>', lt + 2);
-      if (end === -1) break;
+      if (end === -1) throw damagedAt(len);
       pos = end + 1;
       continue;
     }
@@ -265,9 +269,7 @@ function parseXmlTree(source: string): XmlElement[] {
       }
     }
 
-    if (gt === -1) {
-      break;
-    }
+    if (gt === -1) throw damagedAt(lt);
 
     const inner = xml.slice(lt + 1, gt).trim();
     pos = gt + 1;
@@ -279,6 +281,8 @@ function parseXmlTree(source: string): XmlElement[] {
       const closeTag = inner.slice(1).trim().toLowerCase();
       for (let s = stack.length - 1; s >= 0; s--) {
         if (stack[s]!.tag === closeTag) {
+          // HTML is not always tidy, but the map itself has to be
+          if (stack.slice(s + 1).some(({ tag }) => tag === 'node')) throw damagedAt(lt);
           stack.length = s;
           break;
         }
@@ -306,6 +310,7 @@ function parseXmlTree(source: string): XmlElement[] {
     }
   }
 
+  if (stack.length > 0) throw damagedAt(len);
   return roots;
 }
 
@@ -414,6 +419,14 @@ function extractRichText(el: XmlElement): string {
   return collector.lines.join('\n').trim();
 }
 
+/** Where the links in a text lead to, because only their words are in `extractRichText`. */
+function linkTargets(el: XmlElement): string[] {
+  return el.children.flatMap((child) => {
+    if (typeof child === 'string' || SKIPPED_TAGS.has(child.tag)) return [];
+    return [...(child.tag === 'a' ? [getAttrCI(child, 'HREF') ?? ''] : []), ...linkTargets(child)];
+  });
+}
+
 function mapHexToColor(hex: string | undefined): NodeColorId | null {
   if (!hex) return null;
   return HEX_TO_COLOR[hex.trim().toLowerCase()] ?? null;
@@ -500,8 +513,12 @@ export function importFromFreeplaneXml(
       (getAttrCI(el, 'FOLDED') ?? '').toLowerCase() === 'true' &&
       el.children.some((child) => typeof child !== 'string' && child.tag === 'node');
 
+    const targets: string[] = [];
     for (const child of el.children) {
       if (typeof child === 'string') continue;
+      if (child.tag === 'richcontent' && /^(?:NODE|NOTE|DETAILS)$/i.test(getAttrCI(child, 'TYPE') ?? '')) {
+        targets.push(...linkTargets(child));
+      }
 
       if (child.tag === 'icon') {
         const builtin = (getAttrCI(child, 'BUILTIN') ?? '').toLowerCase();
@@ -530,11 +547,13 @@ export function importFromFreeplaneXml(
       }
     }
 
-    const link = (getAttrCI(el, 'LINK') ?? '').trim();
-    if (link.startsWith('#') && rawIds.has(link.slice(1))) {
-      arrows.push({ fromId: node.id, destination: link.slice(1), label: '', color: null });
-    } else if (link !== '' && !node.text.includes(link) && !node.note?.includes(link)) {
-      node.note = node.note ? `${node.note}\n${link}` : link;
+    for (const target of [...targets, getAttrCI(el, 'LINK') ?? '']) {
+      const link = target.trim();
+      if (link.startsWith('#') && rawIds.has(link.slice(1))) {
+        arrows.push({ fromId: node.id, destination: link.slice(1), label: '', color: null });
+      } else if (link !== '' && !node.text.includes(link) && !node.note?.includes(link)) {
+        node.note = node.note ? `${node.note}\n${link}` : link;
+      }
     }
   };
 

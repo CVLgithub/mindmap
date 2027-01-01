@@ -190,7 +190,7 @@ describe('Etappe 3–5 Server Features (Assets, Paperless, Search, ZIP, History 
       expect(await post('/api/import/freeplane', { xml: '<html></html>' })).toEqual([
         400,
         'not_freeplane',
-        'Das ist keine Freeplane-Datei (.mm).',
+        'Die Datei ist beschädigt oder keine Freeplane-Karte.',
       ]);
     } finally {
       await app.close();
