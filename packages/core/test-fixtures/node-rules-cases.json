@@ -177,6 +177,22 @@
       }
     },
     {
+      "name": "main_branch_goes_to_the_side_with_fewer_nodes_if_both_have_the_same_branches",
+      "initialTitle": "Seiten",
+      "steps": [
+        { "op": "addMainBranch", "id": "a" },
+        { "op": "addMainBranch", "id": "b" },
+        { "op": "addChild", "parent": "a", "id": "a1", "text": "Kind" },
+        { "op": "addMainBranch", "id": "c" }
+      ],
+      "expect": { "mainBranchSides": ["right", "left", "left"] },
+      "after": [
+        { "op": "addMainBranch", "id": "d" },
+        { "op": "addMainBranch", "id": "e" }
+      ],
+      "expectAfter": { "mainBranchSides": ["right", "left", "left", "right", "left"] }
+    },
+    {
       "name": "note_of_spaces_is_kept_and_an_empty_one_removed",
       "initialTitle": "Notiz",
       "steps": [

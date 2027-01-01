@@ -154,7 +154,7 @@ final class NodeRulesSharedFixturesTests: XCTestCase {
         let data = try Data(contentsOf: fixtureURL)
         let rootObj = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let cases = try XCTUnwrap(rootObj["cases"] as? [[String: Any]])
-        XCTAssertEqual(cases.count, 11)
+        XCTAssertEqual(cases.count, 12)
 
         for entry in cases {
             let name = try XCTUnwrap(entry["name"] as? String)

@@ -280,6 +280,33 @@ public enum MindmapOperations {
 
     // MARK: - Mutations
 
+    /// Where the next main branch goes: to the side with fewer of them, then to the one with fewer nodes. Same as `chooseBalancedRootSide`.
+    private struct BranchSides {
+        private let isRightOnly: Bool
+        private var left = (count: 0, size: 0), right = (count: 0, size: 0)
+
+        init(of doc: MindmapDocument) {
+            isRightOnly = doc.layout.direction == .right
+            guard !isRightOnly else { return }
+            for branch in doc.nodes[doc.rootId]?.childIds ?? [] {
+                let toTheLeft = doc.nodes[branch]?.side == .left
+                add(toTheLeft: toTheLeft, isMainBranch: true)
+                var open = doc.nodes[branch]?.childIds ?? []
+                while let next = open.popLast() {
+                    add(toTheLeft: toTheLeft, isMainBranch: false)
+                    open.append(contentsOf: doc.nodes[next]?.childIds ?? [])
+                }
+            }
+        }
+
+        mutating func add(toTheLeft: Bool, isMainBranch: Bool) {
+            let count = isMainBranch ? 1 : 0
+            if toTheLeft { left = (left.count + count, left.size + 1) } else { right = (right.count + count, right.size + 1) }
+        }
+
+        var next: NodeSide { isRightOnly ? .right : ImportExport.lighterSide(left: left, right: right) }
+    }
+
     public static func addChild(
         in doc: MindmapDocument,
         parentId: String,
@@ -299,13 +326,7 @@ public enum MindmapOperations {
         if parentId == doc.rootId {
             let usedColors = parent.childIds.compactMap { doc.nodes[$0]?.color }
             branchColor = NodeColorId.nextBranchColor(usedColors: usedColors)
-            if doc.layout.direction == .right {
-                childSide = .right
-            } else {
-                let rightCount = parent.childIds.filter { doc.nodes[$0]?.side != .left }.count
-                let leftCount = parent.childIds.count - rightCount
-                childSide = rightCount <= leftCount ? .right : .left
-            }
+            childSide = BranchSides(of: doc).next
         }
 
         let newNode = MindmapNode(
@@ -1458,9 +1479,7 @@ public enum MindmapOperations {
             targetSide = original.side
             topBranchColor = clipboard.root.color
         } else if parentId == doc.rootId {
-            let rightCount = parent.childIds.filter { doc.nodes[$0]?.side != .left }.count
-            let leftCount = parent.childIds.count - rightCount
-            targetSide = (doc.layout.direction == .right || rightCount <= leftCount) ? .right : .left
+            targetSide = BranchSides(of: doc).next
             let usedColors = parent.childIds.compactMap { doc.nodes[$0]?.color }
             topBranchColor = clipboard.root.color ?? NodeColorId.nextBranchColor(usedColors: usedColors)
         } else {
@@ -1572,12 +1591,9 @@ public enum MindmapOperations {
 
         // Colors and sides on the root, counted once and then kept up to date
         var usedColors: [NodeColorId] = []
-        var rightCount = 0
-        var leftCount = 0
+        var sides = BranchSides(of: doc)
         if parentId == doc.rootId, let root = doc.nodes[doc.rootId] {
             usedColors = root.childIds.compactMap { doc.nodes[$0]?.color }
-            rightCount = root.childIds.filter { doc.nodes[$0]?.side != .left }.count
-            leftCount = root.childIds.count - rightCount
         }
 
         for entry in parsed {
@@ -1591,10 +1607,9 @@ public enum MindmapOperations {
                 let color = NodeColorId.nextBranchColor(usedColors: usedColors)
                 branchColor = color
                 usedColors.append(color)
-                let toTheRight = updated.layout.direction == .right || rightCount <= leftCount
-                side = toTheRight ? .right : .left
-                if toTheRight { rightCount += 1 } else { leftCount += 1 }
+                side = sides.next
             }
+            sides.add(toTheLeft: side == .left, isMainBranch: pid == updated.rootId)
 
             let node = MindmapNode(
                 id: newId,
