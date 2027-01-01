@@ -31,6 +31,9 @@ protocol OutlineViewDelegate: AnyObject {
 /// another node. The one text box for editing does not belong to a row, so typing survives scrolling.
 final class OutlineView: NSView {
     weak var delegate: OutlineViewDelegate?
+    /// True while a map switch is waiting on the server: no keystrokes must land in the old map (F6-02).
+    var isAwaitingMapSwitch = false
+    var onPendingKey: ((NSEvent) -> Bool)?
 
     static let rowHeight: CGFloat = 40
     static let rowDistance: CGFloat = 44
@@ -266,6 +269,11 @@ final class OutlineView: NSView {
     // MARK: - Keyboard Navigation & Editing (S5-10 / DESIGN.md §6.4)
 
     override func keyDown(with event: NSEvent) {
+        guard !isHidden else { return }
+        if isAwaitingMapSwitch {
+            _ = onPendingKey?(event)
+            return
+        }
         let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
 
         if event.keyCode == 53 { // Escape

@@ -45,6 +45,9 @@ protocol MindmapCanvasDelegate: AnyObject {
 final class MindmapCanvasView: NSView, NSTextViewDelegate {
     weak var delegate: MindmapCanvasDelegate?
     var assetImageProvider: ((String, NodeAttachment) -> NSImage?)?
+    /// True while a map switch is waiting on the server: no keystrokes must land in the old map (F6-02).
+    var isAwaitingMapSwitch = false
+    var onPendingKey: ((NSEvent) -> Bool)?
 
     private(set) var document: MindmapDocument
     /// Visible nodes with everything needed to draw and hit them. Belongs to `document`.
@@ -1214,6 +1217,11 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     // MARK: - Keyboard Shortcuts (DESIGN.md §6.4 & S5-08)
 
     override func keyDown(with event: NSEvent) {
+        guard !isHidden else { return }
+        if isAwaitingMapSwitch {
+            _ = onPendingKey?(event)
+            return
+        }
         let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
 
         if event.keyCode == 53 { // Escape
@@ -1371,7 +1379,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
 
     // MARK: - Inline Node Text Editor (S5-08)
 
-    func beginInlineEditing(nodeId: String, replaceWithEvent initialEvent: NSEvent? = nil) {
+    func beginInlineEditing(nodeId: String, replaceWithEvent initialEvent: NSEvent? = nil, initialText: String? = nil) {
         guard let node = document.nodes[nodeId] else { return }
         finishInlineEditing(commit: true)
 
@@ -1379,8 +1387,10 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         editingOriginalText = node.text
         let depth = nodeDepth(nodeId)
         let palette = MindmapTheme.palette(for: effectiveAppearance)
+        let buffered = (initialEvent == nil && initialText?.isEmpty == false) ? initialText : nil
+        let startText = initialEvent != nil ? "" : (buffered ?? node.text)
 
-        let editorFrame = computeEditorFrame(for: node, text: initialEvent != nil ? "" : node.text)
+        let editorFrame = computeEditorFrame(for: node, text: startText)
         let container = NSView(frame: editorFrame)
         container.wantsLayer = true
         container.layer?.cornerRadius = min((depth == 0 ? 18 : (depth == 1 ? 14 : 10)) * max(0.8, zoomScale), editorFrame.height / 2)
@@ -1408,7 +1418,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         tv.isRichText = false
         tv.isAutomaticQuoteSubstitutionEnabled = false
         tv.isAutomaticDashSubstitutionEnabled = false
-        tv.string = initialEvent != nil ? "" : node.text
+        tv.string = startText
         tv.textContainerInset = NSSize(width: 2, height: 2)
         editorUndoManager.removeAllActions()
         tv.allowsUndo = true
@@ -1429,6 +1439,9 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         window?.makeFirstResponder(tv)
         if let evt = initialEvent {
             tv.keyDown(with: evt)
+        } else if let buffered = buffered {
+            tv.setSelectedRange(NSRange(location: (buffered as NSString).length, length: 0))
+            repositionInlineEditorIfNeeded()
         } else {
             tv.selectAll(nil)
         }

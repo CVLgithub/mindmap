@@ -732,8 +732,8 @@ final class AppState {
     }
 
     func createQuickNote(completion: ((String) -> Void)? = nil) {
-        let quickTitle = "Schnellnotizen"
-        if let existing = mapSummaries.first(where: { $0.title == quickTitle }) {
+        let quickTitle = MapList.quickNotesTitle
+        if let existing = mapSummaries.first(where: { MapList.isQuickNotes($0) }) {
             openMap(id: existing.id) { [weak self] in
                 guard let self = self else { return }
                 if let added = self.addChild(to: self.currentDocument.rootId, text: "", markFresh: true) {

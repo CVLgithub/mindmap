@@ -78,6 +78,9 @@ final class MainWindowController: NSWindowController,
     /// The canvas is hidden behind the outline and has not seen the last changes.
     private var isCanvasOutdated = false
     private var topbarContent: TopbarContent?
+    /// Text typed right after ⇧⌘N while the quick-notes map is still loading from the server (F6-02).
+    private var pendingQuickNoteText: String?
+    private var pendingQuickNoteTargetId: String?
     /// Where the images on the canvas came from.
     private var imageSource: AttachmentImages?
     private var checkTimer: Timer?
@@ -176,12 +179,14 @@ final class MainWindowController: NSWindowController,
         root.wantsLayer = true
 
         canvasView.delegate = self
+        canvasView.onPendingKey = { [weak self] event in self?.handlePendingSwitchKey(event) ?? false }
         canvasView.assetImageProvider = { [weak self] mapId, att in
             self?.state.images.image(mapId: mapId, attachment: att)
         }
         canvasView.translatesAutoresizingMaskIntoConstraints = false
 
         outlineView.delegate = self
+        outlineView.onPendingKey = { [weak self] event in self?.handlePendingSwitchKey(event) ?? false }
         outlineView.isHidden = true
         outlineView.translatesAutoresizingMaskIntoConstraints = false
 
@@ -661,13 +666,22 @@ final class MainWindowController: NSWindowController,
         modeMindmapButton.isActive = (displayMode == .mindmap)
         modeOutlineButton.isActive = (displayMode == .outline)
         let isMapOpen = state.isMapOpen
+        let isAwaitingSwitch = state.openingMapId != nil
+        canvasView.isAwaitingMapSwitch = isAwaitingSwitch
+        outlineView.isAwaitingMapSwitch = isAwaitingSwitch
+        if let targetId = pendingQuickNoteTargetId,
+           state.openingMapId != targetId,
+           state.currentDocument.id != targetId {
+            pendingQuickNoteText = nil
+            pendingQuickNoteTargetId = nil
+        }
         canvasView.isHidden = displayMode != .mindmap || !isMapOpen
         outlineView.isHidden = displayMode != .outline || !isMapOpen
         bottomToolbar.isHidden = displayMode != .mindmap || !isMapOpen
         inspectorView.isHidden = !isInspectorVisible || !isMapOpen
         inspectorToggleButton.isActive = isInspectorVisible && isMapOpen
         saveStatusView.isHidden = !isMapOpen
-        mapTitleField.isEditable = isMapOpen
+        mapTitleField.isEditable = isMapOpen && !isAwaitingSwitch
         for button in [modeMindmapButton, modeOutlineButton, historyButton, inspectorToggleButton] {
             button.isEnabled = isMapOpen
         }
@@ -991,10 +1005,38 @@ final class MainWindowController: NSWindowController,
 
     @objc func createQuickNote() {
         commitPendingEdits()
+        pendingQuickNoteText = ""
+        pendingQuickNoteTargetId = nil
         state.createQuickNote { [weak self] newId in
-            self?.setDisplayMode(.mindmap)
-            self?.canvasView.beginInlineEditing(nodeId: newId)
+            guard let self = self else { return }
+            let buffered = self.pendingQuickNoteText
+            self.pendingQuickNoteText = nil
+            self.pendingQuickNoteTargetId = nil
+            self.setDisplayMode(.mindmap)
+            self.canvasView.beginInlineEditing(nodeId: newId, initialText: buffered)
         }
+        if let opening = state.openingMapId {
+            pendingQuickNoteTargetId = opening
+        } else {
+            pendingQuickNoteText = nil
+        }
+    }
+
+    private func handlePendingSwitchKey(_ event: NSEvent) -> Bool {
+        guard pendingQuickNoteText != nil else { return false }
+        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        guard !flags.contains(.command), !flags.contains(.control) else { return false }
+        if event.keyCode == 51 {
+            if pendingQuickNoteText?.isEmpty == false { pendingQuickNoteText?.removeLast() }
+            return true
+        }
+        guard let chars = event.characters, !chars.isEmpty else { return false }
+        for scalar in chars.unicodeScalars {
+            if scalar.value < 0x20 || scalar.value == 0x7F { return false }
+            if scalar.value >= 0xF700 && scalar.value <= 0xF8FF { return false }
+        }
+        pendingQuickNoteText?.append(chars)
+        return true
     }
 
     /// While text is being typed, undo means the text, even if there is nothing left to undo in it.
