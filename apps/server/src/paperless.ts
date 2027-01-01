@@ -3,6 +3,8 @@ export interface PaperlessConfig {
   token?: string;
   timeoutMs?: number;
   taxonomyTtlMs?: number;
+  /** How soon to ask again for names that could not be loaded. */
+  taxonomyRetryMs?: number;
   fetchFn?: typeof fetch;
 }
 
@@ -30,12 +32,6 @@ export interface PaperlessSearchResponse {
   error?: string;
 }
 
-interface TaxonomyCache {
-  correspondents: Map<number, string>;
-  documentTypes: Map<number, string>;
-  fetchedAt: number;
-}
-
 interface PaperlessListPayload<T> {
   results?: T[];
 }
@@ -57,6 +53,45 @@ interface PaperlessNamedDto {
 const DEFAULT_PAPERLESS_URL = 'https://paperless.pi';
 const DEFAULT_TIMEOUT_MS = 4000;
 const DEFAULT_TAXONOMY_TTL_MS = 5 * 60 * 1000;
+const DEFAULT_TAXONOMY_RETRY_MS = 5 * 1000;
+
+/** Names by their id. Whoever asks meanwhile shares one request, and an outage does not lose what was known. */
+class NameList {
+  private names: ReadonlyMap<number, string> | null = null;
+  private nextLoadAt = 0;
+  private loading: Promise<void> | null = null;
+
+  constructor(
+    private readonly load: () => Promise<PaperlessListPayload<PaperlessNamedDto>>,
+    private readonly ttlMs: number,
+    private readonly retryMs: number,
+  ) {}
+
+  /** Only waits if there are no names at all. Older ones are used and renewed for the next time. */
+  async get(): Promise<ReadonlyMap<number, string>> {
+    if (Date.now() >= this.nextLoadAt) {
+      this.loading ??= this.renew().finally(() => (this.loading = null));
+    }
+    if (!this.names) await this.loading;
+    return this.names ?? new Map();
+  }
+
+  /** Never fails. */
+  private async renew(): Promise<void> {
+    try {
+      const { results } = await this.load();
+      if (!Array.isArray(results)) throw new Error('No list');
+      const names = new Map<number, string>();
+      for (const item of results) {
+        if (typeof item?.id === 'number' && typeof item.name === 'string') names.set(item.id, item.name);
+      }
+      this.names = names;
+      this.nextLoadAt = Date.now() + this.ttlMs;
+    } catch {
+      this.nextLoadAt = Date.now() + this.retryMs;
+    }
+  }
+}
 
 function normalizeBaseUrl(raw?: string): string {
   const trimmed = (raw ?? DEFAULT_PAPERLESS_URL).trim();
@@ -98,16 +133,23 @@ export class PaperlessClient {
   readonly baseUrl: string;
   private readonly token: string;
   private readonly timeoutMs: number;
-  private readonly taxonomyTtlMs: number;
   private readonly fetchFn: typeof fetch;
-  private taxonomyCache: TaxonomyCache | null = null;
+  private readonly correspondents: NameList;
+  private readonly documentTypes: NameList;
 
   constructor(config: PaperlessConfig = {}) {
     this.baseUrl = normalizeBaseUrl(config.baseUrl);
     this.token = (config.token ?? '').trim();
     this.timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    this.taxonomyTtlMs = config.taxonomyTtlMs ?? DEFAULT_TAXONOMY_TTL_MS;
     this.fetchFn = config.fetchFn ?? globalThis.fetch.bind(globalThis);
+    const namesFrom = (path: string) =>
+      new NameList(
+        () => this.fetchGetJson(path),
+        config.taxonomyTtlMs ?? DEFAULT_TAXONOMY_TTL_MS,
+        config.taxonomyRetryMs ?? DEFAULT_TAXONOMY_RETRY_MS,
+      );
+    this.correspondents = namesFrom('/api/correspondents/?page_size=500');
+    this.documentTypes = namesFrom('/api/document_types/?page_size=500');
   }
 
   get isConfigured(): boolean {
@@ -139,51 +181,6 @@ export class PaperlessClient {
     } finally {
       clearTimeout(timer);
     }
-  }
-
-  private async getTaxonomies(): Promise<TaxonomyCache> {
-    const now = Date.now();
-    if (
-      this.taxonomyCache &&
-      now - this.taxonomyCache.fetchedAt < this.taxonomyTtlMs
-    ) {
-      return this.taxonomyCache;
-    }
-
-    const correspondents = new Map<number, string>();
-    const documentTypes = new Map<number, string>();
-
-    const [corrRes, typeRes] = await Promise.allSettled([
-      this.fetchGetJson<PaperlessListPayload<PaperlessNamedDto>>(
-        '/api/correspondents/?page_size=500',
-      ),
-      this.fetchGetJson<PaperlessListPayload<PaperlessNamedDto>>(
-        '/api/document_types/?page_size=500',
-      ),
-    ]);
-
-    if (corrRes.status === 'fulfilled' && Array.isArray(corrRes.value.results)) {
-      for (const item of corrRes.value.results) {
-        if (typeof item.id === 'number' && typeof item.name === 'string') {
-          correspondents.set(item.id, item.name);
-        }
-      }
-    }
-
-    if (typeRes.status === 'fulfilled' && Array.isArray(typeRes.value.results)) {
-      for (const item of typeRes.value.results) {
-        if (typeof item.id === 'number' && typeof item.name === 'string') {
-          documentTypes.set(item.id, item.name);
-        }
-      }
-    }
-
-    this.taxonomyCache = {
-      correspondents,
-      documentTypes,
-      fetchedAt: now,
-    };
-    return this.taxonomyCache;
   }
 
   async getStatus(): Promise<PaperlessStatusResponse> {
@@ -236,9 +233,10 @@ export class PaperlessClient {
         : '/api/documents/?ordering=-created&page_size=25';
 
     try {
-      const [docsPayload, taxonomies] = await Promise.all([
+      const [docsPayload, correspondents, documentTypes] = await Promise.all([
         this.fetchGetJson<PaperlessListPayload<PaperlessDocumentDto>>(pathAndQuery),
-        this.getTaxonomies(),
+        this.correspondents.get(),
+        this.documentTypes.get(),
       ]);
 
       const rawResults = Array.isArray(docsPayload.results) ? docsPayload.results : [];
@@ -248,11 +246,11 @@ export class PaperlessClient {
         if (typeof doc.id !== 'number') continue;
         const correspondent =
           typeof doc.correspondent === 'number'
-            ? (taxonomies.correspondents.get(doc.correspondent) ?? null)
+            ? (correspondents.get(doc.correspondent) ?? null)
             : null;
         const documentType =
           typeof doc.document_type === 'number'
-            ? (taxonomies.documentTypes.get(doc.document_type) ?? null)
+            ? (documentTypes.get(doc.document_type) ?? null)
             : null;
 
         results.push({
