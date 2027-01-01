@@ -1634,6 +1634,12 @@ final class AppState {
                     }
                     return end()
                 }
+                // It may have waited for a while. The server need not get a file that belongs to nothing.
+                guard isStillOpen() else {
+                    sayMapIsGone()
+                    done(.answered)
+                    return end()
+                }
                 client.uploadImageAsset(
                     mapId: mapId,
                     data: data,

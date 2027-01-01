@@ -712,8 +712,24 @@ final class ImageSelfCheck {
         wait { found != nil }
         expect(found?.loaded == names.count && found?.missing == 0, "back again: \(found.map { "\($0)" } ?? "no answer")")
 
-        // Another server: what waits ends at once, and only what is on its way reaches the old one
+        // Another map: the server gets no more files for the one that was left
         FakeAssetServer.delay = 2
+        before = uploads()
+        toasts = []
+        controller.attachImages(urls, to: root)
+        wait { uploads() == before + 2 && state.uploadingNodeCounts[root] == 5 }
+        state.createNewMap(title: "Andere")
+        wait { state.uploadingNodeCounts[root] == nil }
+        expect(uploads() == before + 2, "\(uploads() - before) images were uploaded although their map was left")
+        expect(
+            toasts.filter { $0 == "Nicht angehängt: Die Mindmap wurde gewechselt." }.count == 3
+                && toasts.filter { $0 == "Hochgeladen, aber nicht angehängt: Die Mindmap wurde gewechselt." }.count == 2,
+            "another map: \(toasts)"
+        )
+        state.openMap(id: map.id)
+        wait { state.currentDocument.id == map.id }
+
+        // Another server: what waits ends at once, and only what is on its way reaches the old one
         before = uploads()
         toasts = []
         controller.attachImages(urls, to: root)
