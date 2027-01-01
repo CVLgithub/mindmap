@@ -10,6 +10,7 @@ const BY_CODE: Record<string, string> = {
   invalid_filename: 'Dieser Dateiname geht nicht. Er darf „/“, „\\“ und „..“ nicht enthalten.',
   not_svg: 'Das ist keine SVG-Datei.',
   empty_file: 'Die Datei ist leer.',
+  foreign_page: 'Der Server hält diese Seite für eine fremde. Der Proxy davor muss die Adresse im „Host“ weitergeben.',
   file_too_large: 'Die Datei ist größer als 15 MB.',
   body_too_large: 'Das ist zu groß. Der Server nimmt höchstens 16 MB an.',
   too_large_for_memory: 'Das ist zu groß für den Speicher, den der Server hat.',

@@ -13,7 +13,6 @@
     "bench": "tsx bench/run.ts"
   },
   "dependencies": {
-    "@fastify/cors": "^10.0.2",
     "@fastify/multipart": "^10.1.10",
     "@fastify/static": "^11.0.0",
     "@mindmap/core": "*",

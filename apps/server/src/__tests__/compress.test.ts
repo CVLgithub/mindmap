@@ -72,14 +72,14 @@ describe('large answers', () => {
   it('are the same with and without compression', async () => {
     const plain = await get('/api/maps/gross');
     expect(plain.headers['content-encoding']).toBeUndefined();
-    expect(plain.headers.vary).toBe('Origin, Accept-Encoding');
+    expect(plain.headers.vary).toBe('Accept-Encoding');
     for (const encoding of ['br', 'gzip'] as const) {
       const res = await get('/api/maps/gross', encoding);
       expect(res.headers).toMatchObject({
         'content-encoding': encoding,
         'content-type': 'application/json; charset=utf-8',
         'content-length': String(res.rawPayload.length),
-        vary: 'Origin, Accept-Encoding',
+        vary: 'Accept-Encoding',
       });
       expect(open[encoding]!(res.rawPayload).equals(plain.rawPayload)).toBe(true);
       expect(res.rawPayload.length).toBeLessThan(plain.rawPayload.length / 3);
@@ -119,7 +119,7 @@ describe('large answers', () => {
     for (const encoding of ['br', 'gzip', undefined]) {
       const res = await get('/api/maps/gross', encoding, { 'if-none-match': String(etag) });
       expect([res.statusCode, res.body, res.headers['content-encoding']]).toEqual([304, '', undefined]);
-      expect(res.headers.vary).toBe('Origin, Accept-Encoding');
+      expect(res.headers.vary).toBe('Accept-Encoding');
     }
   });
 

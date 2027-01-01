@@ -1,6 +1,5 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import cors from '@fastify/cors';
 import multipart, { type Multipart, type MultipartValue } from '@fastify/multipart';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
@@ -23,6 +22,7 @@ import {
 } from './errors.js';
 import { compressJson, varyByEncoding } from './compress.js';
 import { etagOf, isKnown } from './etag.js';
+import { keepOutForeignPages } from './foreignPages.js';
 import { COPIES_OF_SKETCH, HeapRoom, SMALL_BODY_BYTES, heapNeededFor, heapNeededForImport } from './heapRoom.js';
 import { LiveSearch } from './liveSearch.js';
 import { PaperlessClient, type PaperlessConfig } from './paperless.js';
@@ -31,6 +31,7 @@ import { zipStream } from './zip.js';
 
 /** For large mindmaps and SVG sketches. */
 export const MAX_BODY_BYTES = 16 * 1024 * 1024;
+const ASSET_POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox";
 /** Part of every ETag of a map. Count it up if the answer ever looks different for the same file. */
 const MAP_ANSWER = 'map2';
 const BODY_TOO_LARGE_MESSAGE = 'Das ist zu groß. Der Server nimmt höchstens 16 MB an.';
@@ -161,10 +162,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   const paperless = new PaperlessClient(options.paperless);
 
-  await app.register(cors, {
-    origin: true,
-    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-  });
+  keepOutForeignPages(app);
 
   compressJson(app);
 
@@ -549,6 +547,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       const cacheControl =
         mimeType === 'image/svg+xml' ? 'no-cache' : 'private, max-age=60';
       const etag = key && etagOf('asset1', key);
+      // An SVG opened on its own is a page of this server, and its scripts could do everything
+      reply.header('Content-Security-Policy', ASSET_POLICY);
       if (etag) reply.header('ETag', etag);
       if (etag && isKnown(etag, request.headers['if-none-match'])) {
         stream.destroy();
@@ -695,7 +695,6 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   const hasStaticDir = Boolean(staticDir && fs.existsSync(staticDir));
 
   if (hasStaticDir && staticDir) {
-    // Not in `setHeaders`, because CORS sets its own `Vary` over that
     app.addHook('onSend', async (request, reply) => {
       if (!request.url.startsWith('/api/')) varyByEncoding(reply);
     });
