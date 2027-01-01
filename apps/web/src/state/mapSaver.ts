@@ -58,7 +58,11 @@ export interface PendingStore {
   /** True if another tab has a copy for this map, open or not. */
   hasOthers(mapId: string): boolean;
   /** Makes what closed tabs have left behind copies of this tab, at most one for each map. */
-  takeOver(wants: (mapId: string) => boolean, onTaken: (mapId: string) => void): Promise<void>;
+  takeOver(
+    wants: (mapId: string) => boolean,
+    onTaken: (mapId: string) => void,
+    onNoRoom: (mapId: string) => void,
+  ): Promise<void>;
   /** True if another tab took this copy, because this one did not seem to be open any more. */
   wasTaken(mapId: string, stamp: string | null): boolean;
 }
@@ -142,6 +146,8 @@ export class MapSaver {
   private takingOver: Promise<void> | null = null;
   /** A closed tab has left behind something that had to wait. */
   private hasLeftovers = false;
+  /** Maps for which a closed tab has left behind something that does not fit into the storage. */
+  private readonly withoutRoom = new Set<string>();
 
   constructor(private readonly options: MapSaverOptions) {}
 
@@ -235,6 +241,11 @@ export class MapSaver {
     return this.options.store.hasOthers(mapId);
   }
 
+  /** True if `takeOver` has found changes for this map and had to leave them where they are. */
+  hasNoRoomFor(mapId: string): boolean {
+    return this.withoutRoom.has(mapId);
+  }
+
   /** True if something a closed tab has left behind is still waiting for a map to be free, see `takeOver`. */
   get isHoldingBack(): boolean {
     return this.hasLeftovers;
@@ -247,6 +258,7 @@ export class MapSaver {
   takeOver(): Promise<void> {
     if (this.takingOver) return this.takingOver;
     this.hasLeftovers = false;
+    this.withoutRoom.clear();
     this.takingOver = this.options.store
       .takeOver(
         (mapId) => {
@@ -265,6 +277,7 @@ export class MapSaver {
           this.notify(entry);
           this.send(entry);
         },
+        (mapId) => this.withoutRoom.add(mapId),
       )
       .finally(() => (this.takingOver = null));
     return this.takingOver;
@@ -536,6 +549,11 @@ export class MapSaver {
 
   /** Until the newest version has arrived, an attempt fails or what is left can wait. */
   private async sendVersions(entry: Entry): Promise<void> {
+    if (isDirty(entry) && !entry.stored && !canSend(entry)) {
+      // It stays here for now, and there may be room again. Otherwise `fail` takes care of that
+      this.persist(entry);
+      this.notify(entry);
+    }
     while (entry.doc && isDirty(entry) && canSend(entry)) {
       if (entry.sendTimer !== null) clearTimeout(entry.sendTimer);
       entry.sendTimer = null;

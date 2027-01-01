@@ -224,6 +224,30 @@ describe('two tabs with the same map', () => {
     expect(server.text()).toBe('v1');
   });
 
+  it('says so if what a closed tab has left behind does not fit, and takes it over later', async () => {
+    const a = open('a');
+    a.offline = true;
+    a.saver.track(base);
+    a.type('A');
+    await settle(500);
+    a.close();
+    const set = storage.setItem.bind(storage);
+    const full = vi.spyOn(storage, 'setItem').mockImplementation((key, value) => {
+      if (key === 'mindmap:pending:m:b') throw new DOMException('full', 'QuotaExceededError');
+      set(key, value);
+    });
+    const b = open('b');
+    await settle(500);
+    expect(b.saver.unsent('m')).toBeNull();
+    expect(b.saver.hasNoRoomFor('m')).toBe(true);
+    expect(copies()).toEqual(['A']);
+    full.mockRestore();
+    b.saver.resume();
+    await settle(500);
+    expect(b.saver.hasNoRoomFor('m')).toBe(false);
+    expect([server.text(), copies()]).toEqual(['A', []]);
+  });
+
   it('takes over with a full storage as well, and forgets old notes', async () => {
     const a = open('a');
     a.offline = true;

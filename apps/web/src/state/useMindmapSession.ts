@@ -75,6 +75,8 @@ export interface SessionCallbacks {
    * false if it could not be kept elsewhere, it is offered again then.
    */
   onDraftWithoutPlace?: (text: string) => boolean;
+  /** A closed tab has changes for the opened map that do not fit into the full browser storage a second time. */
+  onLeftBehind?: () => void;
 }
 
 /** Both, because a map that was deleted and created again may have the same id and revision. */
@@ -463,6 +465,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
         const left = openUnsent();
         if (left) return left;
         setOpeningMapId(null);
+        if (saver.hasNoRoomFor(mapId)) callbacksRef.current.onLeftBehind?.();
       }
 
       const copy = preloaded || !known ? null : loadOfflineCache(mapId);

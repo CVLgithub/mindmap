@@ -106,7 +106,11 @@ export class PendingCopies implements PendingStore {
     );
   }
 
-  async takeOver(wants: (mapId: string) => boolean, onTaken: (mapId: string) => void): Promise<void> {
+  async takeOver(
+    wants: (mapId: string) => boolean,
+    onTaken: (mapId: string) => void,
+    onNoRoom: (mapId: string) => void,
+  ): Promise<void> {
     for (const ending of listKeys(SENT_PREFIX)) {
       // A tab that was asleep may have written these after its copy was taken over
       const copy = safeGet(`${PENDING_PREFIX}${ending}`);
@@ -124,7 +128,10 @@ export class PendingCopies implements PendingStore {
     abandoned.sort((a, b) => a.savedAt.localeCompare(b.savedAt));
     await this.tabs.exclusively(() => {
       for (const { place } of abandoned) {
-        if (wants(place.mapId) && this.take(place)) onTaken(place.mapId);
+        if (!wants(place.mapId)) continue;
+        const result = this.take(place);
+        if (result === 'taken') onTaken(place.mapId);
+        if (result === 'no room') onNoRoom(place.mapId);
       }
     });
   }
@@ -146,20 +153,20 @@ export class PendingCopies implements PendingStore {
     return null;
   }
 
-  /** Returns false if this tab has a copy itself, or if there is no room. Then everything stays as it was. */
-  private take(place: Place): boolean {
+  /** Everything stays as it was if there is no room, or nothing to do because this tab has a copy itself. */
+  private take(place: Place): 'taken' | 'no room' | null {
     const from = `${PENDING_PREFIX}${endingOf(place)}`;
     const sentFrom = `${SENT_PREFIX}${endingOf(place)}`;
     const to = `${PENDING_PREFIX}${this.own(place.mapId)}`;
     const raw = safeGet(from);
     // Another tab may have been faster
-    if (raw === null || !isEntry(read(place)) || this.load(place.mapId)) return false;
+    if (raw === null || !isEntry(read(place)) || this.load(place.mapId)) return null;
     if (!safeSet(to, raw)) {
       // Only one of them fits
       safeRemove(from);
       if (!setMakingRoom(to, raw)) {
         safeSet(from, raw);
-        return false;
+        return 'no room';
       }
     }
     const sent = safeGet(sentFrom);
@@ -171,7 +178,7 @@ export class PendingCopies implements PendingStore {
       const note: TakenNote = { taken: this.load(place.mapId)?.stamp ?? null, at: new Date().toISOString() };
       safeSet(from, JSON.stringify(note));
     }
-    return true;
+    return 'taken';
   }
 
   private loadSent(mapId: string): string[] {

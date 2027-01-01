@@ -467,6 +467,23 @@ describe('MapSaver: changes that cannot arrive (S4-06)', () => {
     expect(server.text()).toBe('A');
   });
 
+  it.each(['conflict', 'deleted'])('stores what did not fit as soon as there is room, also with the status %s', async (status) => {
+    store.full = true;
+    if (status === 'conflict') await server.save('m', write(base, 'Vom Mac'), 1);
+    else server.error = new ApiError(404, 'not_found', 'gone');
+    saver.change(write(base, 'A'));
+    await settle(5000);
+    expect([saver.state('m').status, saver.hasUnsecured()]).toEqual([status, true]);
+    saver.resume(); // still full
+    await settle(5000);
+    expect([saver.state('m').status, saver.hasUnsecured()]).toEqual([status, true]);
+    store.full = false;
+    saver.resume();
+    await settle(5000);
+    expect([saver.state('m').status, saver.hasUnsecured()]).toEqual([status, false]);
+    expect(text(store.load('m')!.doc)).toBe('A');
+  });
+
   it.each(['after the answer', 'before the answer'])('an old local copy never replaces newer changes, closed %s (F1-02)', async (when) => {
     server.offline = true;
     saver.change(write(base, 'A')); // fits

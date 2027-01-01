@@ -402,6 +402,12 @@ export function App(): React.ReactElement {
       }
       return isStored;
     },
+    onLeftBehind: () => {
+      showToast(
+        'Ein geschlossener Tab hat noch ungesicherte Änderungen an dieser Mindmap. Sie bleiben erhalten, fehlen hier aber, weil der Browserspeicher voll ist.',
+        { persistent: true },
+      );
+    },
   });
   finishDraftRef.current = session.finishDraft;
 
