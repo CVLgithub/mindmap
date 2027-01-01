@@ -39,7 +39,9 @@ export function readPasted(data: Pick<DataTransfer, 'items' | 'getData'>): Paste
     const file = item.type.startsWith('image/') ? item.getAsFile() : null;
     return file ? [file] : [];
   });
-  const isText = text.trim() && !isOnlyImage(data.getData('text/html')) && !areNamesOf(text, files);
+  const html = data.getData('text/html');
+  // File managers copy no tables, so a name in there is the text of a cell
+  const isText = text.trim() && !isOnlyImage(html) && (/<table\b/i.test(html) || !areNamesOf(text, files));
   if (files.length === 0 || isText) return { images: [], text };
   return { images: isOnePicture(files) ? files.slice(0, 1) : files, text: '' };
 }

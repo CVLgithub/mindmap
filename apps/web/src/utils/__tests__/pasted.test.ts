@@ -18,6 +18,9 @@ describe('readPasted', () => {
     const html = '<table><tr><td>eins</td></tr><tr><td>zwei</td></tr></table>';
     expect(read({ text: 'eins\nzwei', html, files: [image('image.png')] })).toBe('eins\nzwei');
     expect(read({ text: 'eins\nzwei', files: [image('image.png')] })).toBe('eins\nzwei');
+    // Also a cell with the name of an image
+    const cell = '<table><tr><td>logo.png</td></tr></table>';
+    expect(read({ text: 'logo.png', html: cell, files: [image('image.png')] })).toBe('logo.png');
   });
 
   it('takes the picture if a browser has copied nothing else', () => {
