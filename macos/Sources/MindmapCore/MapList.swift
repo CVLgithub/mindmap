@@ -48,6 +48,12 @@ public enum MapList {
         return sortedByUpdated(maps.filter { !localIds.contains($0.id) } + local)
     }
 
+    /// Whether the server has exactly this version, according to its list. Then there is no need to load the map.
+    /// A lower revision is a different version, too: somebody may have restored the data of the server.
+    public static func isCurrent(mapId: String, revision: Int, in maps: [MapSummary]) -> Bool {
+        maps.first { $0.id == mapId }?.revision == revision
+    }
+
     /// Takes over a version that has just arrived on the server, preserving its `pinned` flag.
     public static func updating(_ maps: [MapSummary], with saved: MindmapDocument) -> [MapSummary] {
         let wasPinned = maps.first(where: { $0.id == saved.id })?.pinned ?? false

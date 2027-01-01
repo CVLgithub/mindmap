@@ -497,7 +497,7 @@ final class AppState {
 
     private func compareOpenMap(with maps: [MapSummary]) {
         guard let known = untouchedRevision(of: currentDocument.id) else { return }
-        if maps.first(where: { $0.id == currentDocument.id })?.revision == known {
+        if MapList.isCurrent(mapId: currentDocument.id, revision: known, in: maps) {
             trackOpenMap(problem: nil)
         } else {
             loadNewerVersion()
@@ -639,12 +639,13 @@ final class AppState {
         session.cache.load(mapId: id) { [weak self] copy in
             isRead = true
             guard let self = self, self.openRequest == request else { return }
-            if let copy = copy, self.serverMaps.first(where: { $0.id == id })?.revision == copy.revision {
+            if let copy = copy, MapList.isCurrent(mapId: id, revision: copy.revision, in: self.serverMaps) {
                 self.openingMapId = nil
                 if openUnsent() { return }
                 self.showCopy(copy, problem: self.listProblem)
                 shown()
-                self.loadNewerVersion()
+                // The list is enough to find out. The map itself only comes if it has changed.
+                self.refreshMapList(isTrashAsked: false)
                 return
             }
             askServer(orShow: copy)

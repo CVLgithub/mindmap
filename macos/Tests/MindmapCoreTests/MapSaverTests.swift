@@ -1123,6 +1123,20 @@ final class MapListTests: XCTestCase {
         XCTAssertEqual(list[0].title, "Neu")
     }
 
+    /// What decides, for a map that is open from its copy, whether it has to be loaded.
+    func testOnlyTheSameVersionNeedsNoLoading() {
+        func list(_ revisions: [(String, Int)]) -> [MapSummary] {
+            revisions.map { MapSummary(id: $0.0, title: "T", createdAt: "", updatedAt: "", revision: $0.1, nodeCount: 1) }
+        }
+        let server = list([("a", 3), ("b", 7)])
+        XCTAssertTrue(MapList.isCurrent(mapId: "a", revision: 3, in: server))
+        XCTAssertFalse(MapList.isCurrent(mapId: "a", revision: 2, in: server), "newer on the server")
+        XCTAssertFalse(MapList.isCurrent(mapId: "a", revision: 4, in: server), "the server has an older backup")
+        XCTAssertFalse(MapList.isCurrent(mapId: "a", revision: 7, in: server), "the version of another map")
+        XCTAssertFalse(MapList.isCurrent(mapId: "weg", revision: 1, in: server), "deleted on the server")
+        XCTAssertFalse(MapList.isCurrent(mapId: "a", revision: 3, in: []))
+    }
+
     func testDemoStoreKnowsWhatWouldBeLost() {
         let store = DemoStore()
         XCTAssertTrue(store.changedMaps.isEmpty)

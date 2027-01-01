@@ -22,6 +22,7 @@ final class ImageSelfCheck {
         check.checkRecovery()
         check.checkRegularChecks()
         check.checkTrashAfterDeletingElsewhere()
+        check.checkOpeningWithACopy()
         check.checkAttaching()
         check.checkLimits()
         check.checkFiles()
@@ -527,6 +528,123 @@ final class ImageSelfCheck {
         controller.checkShowTrash()
         wait { !isShown() }
         expect(requests() == before + 2, "asking again loads the trash \(requests() - before - 1) times")
+    }
+
+    /// A map that is on this Mac already: the list says whether the server has something newer, and only then the map
+    /// itself is loaded.
+    private func checkOpeningWithACopy() {
+        let address = "https://mindmap.invalid"
+        func makeMap(_ id: String, _ title: String, revision: Int) -> MindmapDocument {
+            var map = MindmapOperations.createMindmap(id: id, title: title)
+            map.revision = revision
+            return map
+        }
+        func list(_ maps: [MindmapDocument]) -> Data? { try? JSONEncoder().encode(["maps": maps.map { MapSummary($0) }]) }
+        func answer(_ map: MindmapDocument) -> Data? { try? JSONEncoder().encode(["map": map]) }
+        let start = makeMap("kopie-start", "Anfang", revision: 1)
+        let first = makeMap("kopie-a", "Erste", revision: 3), second = makeMap("kopie-b", "Zweite", revision: 5)
+        let newer = makeMap("kopie-a", "Erste, neuer", revision: 4)
+        let all = [start, first, second]
+        guard let client = FakeAssetServer.client(address), let same = list(all), let changed = list([start, newer, second]),
+              let deleted = list([start, second]) else { return fail("nothing to open") }
+
+        let cache = MapCache(directoryURL: folder.appendingPathComponent("copy-maps"), server: address)
+        all.forEach { cache.save(EncodedMap($0)) }
+        let saver = MapSaver(
+            transport: SilentTransport(), store: DraftCache(directoryURL: folder.appendingPathComponent("copy-drafts"), server: address)
+        )
+        let state = AppState(benchmarkDocument: start, session: ServerSession(
+            address: address, client: client, saver: saver, cache: cache
+        ))
+        defer {
+            state.teardownForBenchmark()
+            for name in ["maps", "trash"] + all.map({ $0.id }) { FakeAssetServer.files[name] = nil }
+            FakeAssetServer.gone = []
+            FakeAssetServer.delay = 0
+            FakeAssetServer.isAway = false
+        }
+        func requests(_ name: String) -> Int { FakeAssetServer.requests[name] ?? 0 }
+        /// Returns once the app has seen everything it has asked for, and what it has asked for because of that.
+        func settle() {
+            for _ in 1...2 {
+                var isAnswered = false
+                client.checkHealth { _ in DispatchQueue.main.async { isAnswered = true } }
+                wait { isAnswered }
+            }
+        }
+        func isSaved() -> Bool {
+            if case .server(.saved, _, nil) = state.saveStatus { return true }
+            return false
+        }
+        func open(_ map: MindmapDocument) {
+            state.openMap(id: map.id)
+            wait { state.currentDocument.id == map.id }
+        }
+
+        FakeAssetServer.files["maps"] = same
+        FakeAssetServer.files["trash"] = Data(#"{"items":[]}"#.utf8)
+        all.forEach { FakeAssetServer.files[$0.id] = answer($0) }
+        state.retryLoading()
+        wait { state.mapSummaries.count == all.count }
+        settle()
+
+        var lists = requests("maps"), maps = requests(first.id)
+        open(first)
+        wait { requests("maps") > lists }
+        settle()
+        expect(requests("maps") == lists + 1, "opening a map asks for the list \(requests("maps") - lists) times")
+        expect(requests(first.id) == maps, "a map that has not changed is loaded again")
+        expect(isSaved(), "a map that has not changed says \(state.saveStatus)")
+
+        // Two maps in quick succession: the answers belong to the one that is open now
+        open(second)
+        settle()
+        FakeAssetServer.delay = 0.3
+        lists = requests("maps")
+        open(first)
+        open(second)
+        wait { requests("maps") == lists + 2 }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.6))
+        FakeAssetServer.delay = 0
+        settle()
+        expect(state.currentDocument.id == second.id, "the map from before is back")
+        expect(requests(first.id) == maps && requests(second.id) == 0, "changing between maps loads them again")
+
+        // Without connection the copy stays, but nobody knows whether it is the newest version
+        FakeAssetServer.isAway = true
+        open(first)
+        wait { state.listProblem != nil }
+        expect(state.currentDocument == first, "the copy is not shown without connection")
+        expect(!isSaved(), "without connection the copy counts as saved")
+        FakeAssetServer.isAway = false
+        open(second)
+        wait { state.listProblem == nil }
+        settle()
+        expect(isSaved(), "with the connection back it says \(state.saveStatus)")
+
+        // Somebody else has changed the map, and this Mac has not noticed yet
+        FakeAssetServer.files["maps"] = changed
+        FakeAssetServer.files[first.id] = answer(newer)
+        maps = requests(first.id)
+        open(first)
+        wait { state.currentDocument == newer }
+        settle()
+        expect(requests(first.id) == maps + 1, "the newer version was loaded \(requests(first.id) - maps) times")
+
+        // Somebody else has deleted it
+        open(second)
+        settle()
+        FakeAssetServer.files["maps"] = deleted
+        FakeAssetServer.files[first.id] = nil
+        FakeAssetServer.gone = [first.id]
+        open(first)
+        wait { state.placeholder == .gone }
+        expect(!state.isMapOpen, "a deleted map is still open")
+        var copy: MindmapDocument?
+        var isRead = false
+        cache.load(mapId: first.id) { copy = $0; isRead = true }
+        wait { isRead }
+        expect(copy == nil, "the copy of a deleted map is still there")
     }
 
     /// The way from "Bild anhängen" to the small picture on the canvas.
