@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { MindmapNode, NodeColorId } from '@mindmap/core';
 import { BRANCH_COLORS, getBranchDotVar, kuerzel } from '../utils/format';
 import { closeOnClickOrEscape } from '../utils/closeMenu';
@@ -226,6 +226,9 @@ export function DesktopContextBar({
 }
 
 /* ================= Right-click Context Menu ================= */
+/** Between the menu and the edge of the window. */
+const MENU_MARGIN = 12;
+
 export interface NodeContextMenuProps {
   x: number;
   y: number;
@@ -278,7 +281,11 @@ export function NodeContextMenu({
 }: NodeContextMenuProps): React.ReactElement {
   // Clamp position inside viewport
   const clampedX = Math.min(x, Math.max(12, window.innerWidth - 236));
-  const clampedY = Math.min(y, Math.max(12, window.innerHeight - 460));
+  const menuRef = useRef<HTMLDivElement>(null);
+  // How high it is depends on the node and on how many lines break, so it is measured before it is shown
+  const [height, setHeight] = useState(0);
+  useLayoutEffect(() => setHeight(menuRef.current!.offsetHeight), []);
+  const clampedY = Math.max(MENU_MARGIN, Math.min(y, window.innerHeight - MENU_MARGIN - height));
 
   return (
     <Menu
@@ -286,8 +293,13 @@ export function NodeContextMenu({
       style={
         above
           ? { left: `${clampedX}px`, bottom: `${window.innerHeight - y}px`, maxHeight: `${y - 12}px` }
-          : { left: `${clampedX}px`, top: `${clampedY}px` }
+          : {
+              left: `${clampedX}px`,
+              top: `${clampedY}px`,
+              maxHeight: `${window.innerHeight - 2 * MENU_MARGIN}px`,
+            }
       }
+      frameRef={menuRef}
       onClose={onClose}
     >
       <MenuItem icon={<IconEdit size={15} />} label="Bearbeiten" shortcut="F2" onSelect={onEdit} />

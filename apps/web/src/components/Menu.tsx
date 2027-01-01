@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useLayoutEffect, useRef } from 'react';
+import React, { createContext, useContext, useImperativeHandle, useLayoutEffect, useRef } from 'react';
 import { backStack } from '../utils/backStack';
 import { closeOnClickOrEscape } from '../utils/closeMenu';
 
@@ -10,6 +10,8 @@ let closeOpenMenu: (() => void) | null = null;
 interface MenuProps {
   className: string;
   style?: React.CSSProperties;
+  /** The menu itself, to place it once its size is known. */
+  frameRef?: React.Ref<HTMLDivElement>;
   onClose: () => void;
   children: React.ReactNode;
 }
@@ -18,8 +20,9 @@ interface MenuProps {
  * A menu (DESIGN.md §8.5): the first entry has the focus, arrows, Home and End move it, Escape, Tab and a
  * click anywhere close it. Render it only while it is open. The click that opens it must not bubble.
  */
-export function Menu({ className, style, onClose, children }: MenuProps): React.ReactElement {
+export function Menu({ className, style, frameRef, onClose, children }: MenuProps): React.ReactElement {
   const menuRef = useRef<HTMLDivElement>(null);
+  useImperativeHandle(frameRef, () => menuRef.current!, []);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
