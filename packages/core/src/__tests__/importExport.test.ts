@@ -178,4 +178,26 @@ describe('Import / Export Roundtrip (Markdown & Freeplane .mm)', () => {
     expect(doc.nodes.ID_1!.note).toBe('Notiz mit <Tags> & Formel');
     expect(doc.nodes.ID_2!.text).toBe('Rich Node');
   });
+
+  it('writes Freeplane files every program can read, whatever is in a text', () => {
+    const parts = ['a', 'ü', '😀', ' ', '\t', '\n', '\r\n', '\v', '\f', '\0', '\x01', '\x1f', '\ufffe', '\uffff', '\ud83d', '\ude00', '&', '<', '>', '"', "'", ']]>'];
+    // Any order that is not the same everywhere
+    const pick = (seed: number) => Array.from({ length: 12 }, (_, i) => parts[(seed * (i + 3) * 7919 + i * i) % parts.length]!).join('');
+    for (let seed = 1; seed < 400; seed++) {
+      const text = `x${pick(seed)}x`;
+      const note = `x${pick(seed + 1000)}x`;
+      let doc = addChild(createMindmap({ id: 'm', title: 'T' }), 'root', text, { id: 'a' }).doc;
+      doc = setNodeNote(doc, 'a', note);
+      doc = addCrossLink(doc, 'a', 'root', text).doc;
+      const xml = exportToFreeplaneXml(doc);
+      expect(xml).not.toMatch(/[\0-\x08\x0b-\x1f\ufffe\uffff]|\p{Surrogate}/u);
+
+      const back = importFromFreeplaneXml(xml);
+      const allowed = (value: string) => value.replace(/[\0\x01\x1f\ufffe\uffff]/g, '').replace(/\p{Surrogate}/gu, '\ufffd');
+      const expected = allowed(text).replace(/[\v\f]/g, '\n');
+      expect(back.nodes.a!.text).toBe(expected);
+      expect(back.crossLinks[0]!.label).toBe(expected);
+      expect(back.nodes.a!.note).toBe(allowed(note).replace(/\r\n|[\r\v\f]/g, '\n'));
+    }
+  });
 });

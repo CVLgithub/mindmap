@@ -1,5 +1,8 @@
 import Foundation
 import XCTest
+#if canImport(FoundationXML)
+import FoundationXML
+#endif
 @testable import MindmapCore
 
 final class ImportSharedFixturesTests: XCTestCase {
@@ -51,7 +54,7 @@ final class ImportSharedFixturesTests: XCTestCase {
     }
 
     func testSharedImportFixturesMatchWeb() throws {
-        for (kind, count) in [("markdown", 17), ("freeplane", 4)] {
+        for (kind, count) in [("markdown", 17), ("freeplane", 22)] {
             let rootObj = try XCTUnwrap(try sharedFixture("\(kind)-import-cases") as? [String: Any])
             let cases = try XCTUnwrap(rootObj["cases"] as? [[String: Any]])
             XCTAssertGreaterThanOrEqual(cases.count, count)
@@ -163,3 +166,39 @@ final class ImportSharedFixturesTests: XCTestCase {
         }
     }
 }
+
+    /// Same as the test of the web core, and the strict parser of Foundation reads them as well.
+    func testFreeplaneFilesCanBeReadWhateverIsInAText() throws {
+        let parts = ["a", "ü", "😀", " ", "\t", "\n", "\r\n", "\u{0B}", "\u{0C}", "\0", "\u{01}", "\u{1F}", "\u{FFFE}", "\u{301}", "&", "<", ">", "\"", "'", "]]>"]
+        func text(_ seed: Int) -> String {
+            var rng = SeededGenerator(seed: UInt64(seed))
+            var text = "x"
+            for _ in 0..<12 { text += rng.pick(parts) }
+            return text + "x"
+        }
+        func allowed(_ text: String) -> String {
+            var scalars = String.UnicodeScalarView()
+            for scalar in text.unicodeScalars where !["\0", "\u{01}", "\u{1F}", "\u{FFFE}"].contains(scalar) {
+                scalars.append(["\u{0B}", "\u{0C}"].contains(scalar) ? "\n" : scalar)
+            }
+            return String(scalars)
+        }
+        for seed in 1..<200 {
+            var doc = MindmapOperations.createMindmap(id: "m", title: "T")
+            doc.nodes[doc.rootId]?.text = text(seed)
+            doc.nodes[doc.rootId]?.note = text(seed + 1000)
+            let xml = ImportExport.exportToFreeplaneXml(doc)
+            XCTAssertTrue(XMLParser(data: Data(xml.utf8)).parse(), xml)
+            let back = try ImportExport.importFromFreeplaneXml(xml)
+            XCTAssertEqual(back.nodes[back.rootId]?.text, allowed(text(seed)))
+            XCTAssertEqual(back.nodes[back.rootId]?.note, allowed(text(seed + 1000)).replacingOccurrences(of: "\r\n", with: "\n", options: .literal))
+        }
+    }
+
+    func testFreeplaneFileThatEndsInTheMiddleIsRefused() {
+        let whole = "<map>\n<node TEXT=\"A\">\n<node TEXT=\"B\"/>\n</node>\n</map>"
+        XCTAssertNoThrow(try ImportExport.importFromFreeplaneXml(whole))
+        for length in [5, 20, 40, whole.count - 8, whole.count - 1] {
+            XCTAssertThrowsError(try ImportExport.importFromFreeplaneXml(String(whole.prefix(length))), "\(length)")
+        }
+    }

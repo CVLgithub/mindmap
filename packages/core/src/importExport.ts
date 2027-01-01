@@ -3,7 +3,9 @@ import { generateId, isValidId, slugifyTitle } from './ids.js';
 import { computeLayout, estimateNodeSize } from './layout.js';
 import { createMindmap } from './operations.js';
 import { lighterSide, type ImportOptions } from './importMarkdown.js';
+import { HTML_ENTITIES } from './htmlEntities.js';
 import { LinkCollector } from './linkCollector.js';
+import { withWholeCharacters } from './wholeCharacters.js';
 import type { MindmapDocument, MindmapNode, NodeColorId, NodeSide } from './types.js';
 
 function singleLineText(text: string): string {
@@ -27,53 +29,38 @@ const HEX_TO_COLOR: Record<string, NodeColorId> = Object.fromEntries(
   Object.entries(COLOR_TO_HEX).map(([k, v]) => [v.toLowerCase(), k as NodeColorId]),
 ) as Record<string, NodeColorId>;
 
-function escapeXmlAttr(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;')
-    .replace(/\r/g, '&#xd;')
-    .replace(/\n/g, '&#xa;');
+const LINE_BREAK = /\r\n|[\r\n\v\f]/;
+
+/** Without what XML does not allow, not even as a number. One of these and no program reads the file any more. */
+function withoutForbiddenCharacters(value: string): string {
+  return withWholeCharacters(value.replace(/[\0-\x08\x0e-\x1f\ufffe\uffff]/g, ''));
 }
 
 function escapeXmlText(value: string): string {
-  return value
+  return withoutForbiddenCharacters(value)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
 }
 
+function escapeXmlAttr(value: string): string {
+  return escapeXmlText(value)
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;')
+    .replace(/\t/g, '&#x9;')
+    .replace(/\r/g, '&#xd;')
+    .replace(/[\n\v\f]/g, '&#xa;');
+}
+
+/** Names of entities that the file defines itself stay as they are, nothing is ever loaded for them. */
 function decodeXmlEntities(value: string): string {
-  return value.replace(
-    /&(#x[0-9a-fA-F]+|#[0-9]+|amp|lt|gt|quot|apos);/g,
-    (_full, entity: string) => {
-      switch (entity) {
-        case 'amp':
-          return '&';
-        case 'lt':
-          return '<';
-        case 'gt':
-          return '>';
-        case 'quot':
-          return '"';
-        case 'apos':
-          return "'";
-        default: {
-          if (entity.startsWith('#x') || entity.startsWith('#X')) {
-            const cp = Number.parseInt(entity.slice(2), 16);
-            return Number.isFinite(cp) ? String.fromCodePoint(cp) : _full;
-          }
-          if (entity.startsWith('#')) {
-            const cp = Number.parseInt(entity.slice(1), 10);
-            return Number.isFinite(cp) ? String.fromCodePoint(cp) : _full;
-          }
-          return _full;
-        }
-      }
-    },
-  );
+  if (!value.includes('&')) return value;
+  return value.replace(/&(?:#x([0-9a-f]+)|#([0-9]+)|([a-z][a-z0-9]*));/gi, (full, hex?: string, decimal?: string, name?: string) => {
+    if (name !== undefined) return HTML_ENTITIES.get(name) ?? full;
+    const code = hex !== undefined ? Number.parseInt(hex, 16) : Number.parseInt(decimal!, 10);
+    // May be half an emoji, and the other half comes next: that is how FreeMind writes them
+    return code <= 0x10ffff ? String.fromCodePoint(code) : '\ufffd';
+  });
 }
 
 /**
@@ -104,6 +91,7 @@ export function exportToFreeplaneXml(doc: MindmapDocument): string {
     visited.add(node.id);
 
     const indent = '  '.repeat(depth);
+    const hasChildren = node.childIds.some((cid) => Boolean(doc.nodes[cid]));
     const attrs: string[] = [
       `ID="${escapeXmlAttr(node.id)}"`,
       `TEXT="${escapeXmlAttr(node.text)}"`,
@@ -112,7 +100,7 @@ export function exportToFreeplaneXml(doc: MindmapDocument): string {
     if (isDirectRootChild && (node.side === 'left' || node.side === 'right')) {
       attrs.push(`POSITION="${node.side}"`);
     }
-    if (node.collapsed) {
+    if (node.collapsed && hasChildren) {
       attrs.push('FOLDED="true"');
     }
     if (node.color !== null) {
@@ -122,7 +110,6 @@ export function exportToFreeplaneXml(doc: MindmapDocument): string {
     const outgoingLinks = linksByFrom.get(node.id) ?? [];
     const hasNote = Boolean(node.note && node.note.trim().length > 0);
     const hasTask = node.task !== null;
-    const hasChildren = node.childIds.some((cid) => Boolean(doc.nodes[cid]));
     const hasInner = hasTask || hasNote || outgoingLinks.length > 0 || hasChildren;
 
     if (!hasInner) {
@@ -140,8 +127,7 @@ export function exportToFreeplaneXml(doc: MindmapDocument): string {
 
     if (hasNote && node.note) {
       const noteParagraphs = node.note
-        .replace(/\r\n/g, '\n')
-        .split('\n')
+        .split(LINE_BREAK)
         .map((line) => `<p>${escapeXmlText(line)}</p>`)
         .join('');
       lines.push(
@@ -194,12 +180,13 @@ function parseAttributes(raw: string): Record<string, string> {
     const name = match[1]!;
     const rawVal = match[2] ?? match[3];
     if (rawVal === undefined) continue;
-    attrs[name] = decodeXmlEntities(rawVal);
+    attrs[name] = withoutForbiddenCharacters(decodeXmlEntities(rawVal)).replace(/[\v\f]/g, '\n');
   }
   return attrs;
 }
 
-function parseXmlTree(xml: string): XmlElement[] {
+function parseXmlTree(source: string): XmlElement[] {
+  const xml = source.replace(/\r\n?/g, '\n');
   const roots: XmlElement[] = [];
   const stack: XmlElement[] = [];
   const len = xml.length;
@@ -218,7 +205,7 @@ function parseXmlTree(xml: string): XmlElement[] {
     if (lt === -1) {
       const text = xml.slice(pos);
       if (text.length > 0) {
-        pushChild(decodeXmlEntities(text));
+        pushChild(withoutForbiddenCharacters(decodeXmlEntities(text)));
       }
       break;
     }
@@ -226,7 +213,7 @@ function parseXmlTree(xml: string): XmlElement[] {
     if (lt > pos) {
       const text = xml.slice(pos, lt);
       if (text.length > 0) {
-        pushChild(decodeXmlEntities(text));
+        pushChild(withoutForbiddenCharacters(decodeXmlEntities(text)));
       }
     }
 
@@ -242,7 +229,7 @@ function parseXmlTree(xml: string): XmlElement[] {
     if (xml.startsWith('<![CDATA[', lt)) {
       const end = xml.indexOf(']]>', lt + 9);
       if (end === -1) break;
-      pushChild(xml.slice(lt + 9, end));
+      pushChild(withoutForbiddenCharacters(xml.slice(lt + 9, end)));
       pos = end + 3;
       continue;
     }
@@ -331,32 +318,100 @@ function getAttrCI(el: XmlElement, name: string): string | undefined {
   return undefined;
 }
 
-function extractRichText(el: XmlElement): string {
-  const paragraphs: string[] = [];
+/** Begin and end a line. Without anything inside they are an empty one, which is how we write those ourselves. */
+const PARAGRAPH_TAGS = new Set(['p', 'div', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'pre']);
+/** Only begin and end a line. */
+const BLOCK_TAGS = new Set(['ul', 'ol', 'dl', 'dt', 'dd', 'table', 'caption', 'tr', 'blockquote', 'hr', 'body']);
+const SKIPPED_TAGS = new Set(['head', 'style', 'script']);
 
-  const collectText = (node: XmlElement | string): string => {
-    if (typeof node === 'string') return node;
-    if (node.tag === 'br') return '\n';
-    return node.children.map(collectText).join('');
-  };
+/** The lines of a text while it is read. */
+class TextCollector {
+  lines: string[] = [];
+  private line: string | null = null;
+  /** Spaces before the first letter of a line. Only count if there is one, or if they are all there is in a paragraph. */
+  private lead = '';
+  /** Line breaks in the file are only there to make it readable, and mean a space at most. */
+  private hasBreak = false;
 
-  const walk = (node: XmlElement): void => {
-    if (node.tag === 'p' || node.tag === 'li' || node.tag === 'div') {
-      paragraphs.push(collectText(node));
-      return;
-    }
-    for (const child of node.children) {
-      if (typeof child !== 'string') {
-        walk(child);
+  add(text: string): void {
+    for (const [i, part] of text.split(/[\v\f]/).entries()) {
+      if (i > 0) this.breakLine();
+      for (const [j, piece] of part.split(/[ \t]*\n[ \t\n]*/).entries()) {
+        if (j > 0) this.hasBreak = true;
+        // The spaces after a break belong to it, also if there is a tag in between
+        const words = this.hasBreak ? piece.replace(/^[ \t]+/, '') : piece;
+        if (words === '') continue;
+        if (this.hasBreak && this.line !== null && !/[ \t]$/.test(this.line)) this.line += ' ';
+        this.hasBreak = false;
+        if (this.line !== null) this.line += words;
+        else if (/^[ \t]*$/.test(words)) this.lead += words;
+        else this.line = this.lead + words;
       }
     }
-  };
-
-  walk(el);
-  if (paragraphs.length > 0) {
-    return paragraphs.join('\n').trim();
   }
-  return collectText(el).trim();
+
+  breakLine(): void {
+    this.lines.push(this.line ?? this.lead);
+    this.reset();
+  }
+
+  /** Nothing happens at the beginning of a line. */
+  endLine(): void {
+    if (this.line !== null) this.lines.push(this.line);
+    this.reset();
+  }
+
+  private reset(): void {
+    this.line = null;
+    this.lead = '';
+    this.hasBreak = false;
+  }
+
+  /** `start` is the number of lines before the paragraph. */
+  endParagraph(start: number): void {
+    if (this.line === null && this.lines.length === start) this.breakLine();
+    else this.endLine();
+  }
+}
+
+/** The text of HTML with its lines. The cells of a table are next to each other with a line between them. */
+function extractRichText(el: XmlElement): string {
+  const walk = (node: XmlElement, into: TextCollector, isLiteral: boolean): void => {
+    for (const child of node.children) {
+      if (typeof child === 'string') {
+        into.add(isLiteral ? child.replace(/\n/g, '\v') : child);
+        continue;
+      }
+      const { tag } = child;
+      if (SKIPPED_TAGS.has(tag)) continue;
+      if (tag === 'br') {
+        into.breakLine();
+        continue;
+      }
+      const isParagraph = PARAGRAPH_TAGS.has(tag);
+      if (isParagraph || BLOCK_TAGS.has(tag)) into.endLine();
+      const start = into.lines.length;
+      if (tag === 'tr') {
+        const cells = child.children.map((cell) => {
+          const inside = new TextCollector();
+          walk({ tag, attrs: {}, children: [cell] }, inside, false);
+          inside.endLine();
+          return { isCell: typeof cell !== 'string', text: inside.lines.join(' ').trim() };
+        });
+        const row = cells.filter(({ isCell, text }) => isCell || text !== '').map(({ text }) => text);
+        if (row.some((text) => text !== '')) into.add(row.join(' | '));
+      } else {
+        // Newer versions of Freeplane have <text> for notes without HTML
+        walk(child, into, isLiteral || tag === 'pre' || tag === 'text');
+      }
+      if (isParagraph) into.endParagraph(start);
+      else if (BLOCK_TAGS.has(tag)) into.endLine();
+    }
+  };
+  const collector = new TextCollector();
+  walk(el, collector, el.children.every((child) => typeof child === 'string'));
+  collector.endLine();
+  return collector.lines.join('\n').trim();
 }
 
 function mapHexToColor(hex: string | undefined): NodeColorId | null {
@@ -390,19 +445,26 @@ export function importFromFreeplaneXml(
   }
 
   const getNodeText = (el: XmlElement): string => {
-    const attrText = getAttrCI(el, 'TEXT');
-    if (attrText !== undefined) return attrText;
+    const attrText = getAttrCI(el, 'TEXT') ?? '';
+    if (attrText.trim() !== '') return attrText;
     const richNode = el.children.find(
       (c): c is XmlElement =>
         typeof c !== 'string' &&
         c.tag === 'richcontent' &&
         (getAttrCI(c, 'TYPE') ?? '').toUpperCase() === 'NODE',
     );
-    if (richNode) {
-      return extractRichText(richNode);
-    }
-    return '';
+    return richNode ? extractRichText(richNode) : attrText;
   };
+
+  const rawIds = new Set<string>();
+  const collectIds = (el: XmlElement): void => {
+    const rawId = (getAttrCI(el, 'ID') ?? '').trim();
+    if (rawId !== '') rawIds.add(rawId);
+    for (const child of el.children) {
+      if (typeof child !== 'string' && child.tag === 'node') collectIds(child);
+    }
+  };
+  collectIds(rootNodeEl);
 
   const usedIds = new Set<string>();
   const origIdToMappedId = new Map<string, string>();
@@ -434,7 +496,9 @@ export function importFromFreeplaneXml(
 
   const readMetadata = (el: XmlElement, node: MindmapNode): void => {
     node.color = mapHexToColor(getAttrCI(el, 'COLOR'));
-    node.collapsed = (getAttrCI(el, 'FOLDED') ?? '').toLowerCase() === 'true';
+    node.collapsed =
+      (getAttrCI(el, 'FOLDED') ?? '').toLowerCase() === 'true' &&
+      el.children.some((child) => typeof child !== 'string' && child.tag === 'node');
 
     for (const child of el.children) {
       if (typeof child === 'string') continue;
@@ -464,6 +528,13 @@ export function importFromFreeplaneXml(
           });
         }
       }
+    }
+
+    const link = (getAttrCI(el, 'LINK') ?? '').trim();
+    if (link.startsWith('#') && rawIds.has(link.slice(1))) {
+      arrows.push({ fromId: node.id, destination: link.slice(1), label: '', color: null });
+    } else if (link !== '' && !node.text.includes(link) && !node.note?.includes(link)) {
+      node.note = node.note ? `${node.note}\n${link}` : link;
     }
   };
 

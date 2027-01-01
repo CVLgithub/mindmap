@@ -1,7 +1,4 @@
 import Foundation
-#if canImport(FoundationXML)
-import FoundationXML
-#endif
 
 /// Plain-text line parsed into a hierarchy level and optional task checkbox, matching `packages/core/src/textLines.ts`.
 public struct ParsedTextLine: Equatable {
@@ -539,9 +536,15 @@ public enum ImportExport {
         return ParsedMarkdown(root: root, title: nil, links: [])
     }
 
+    /// Same choice as adding a new main branch by hand.
+    static func lighterSide(left: (count: Int, size: Int), right: (count: Int, size: Int)) -> NodeSide {
+        if left.count != right.count { return right.count < left.count ? .right : .left }
+        return right.size <= left.size ? .right : .left
+    }
+
     /// Cross links of a map that is being imported, at most one between two nodes, as when drawing them. Other
     /// programs allow more, and so did our own earlier versions: those are left out. Same as `linkCollector.ts`.
-    private struct LinkCollector {
+    struct LinkCollector {
         private(set) var links: [CrossLink] = []
         private var pairs: Set<Set<String>> = []
 
@@ -639,15 +642,7 @@ public enum ImportExport {
         }
 
         func register(_ nodeId: String, text: String) {
-            let key = singleLine(text)
-            idsByText[key, default: []].append(nodeId)
-        }
-
-        func lighterSide(left: (count: Int, size: Int), right: (count: Int, size: Int)) -> NodeSide {
-            if left.count != right.count {
-                return right.count < left.count ? .right : .left
-            }
-            return right.size <= left.size ? .right : .left
+            idsByText[singleLine(text), default: []].append(nodeId)
         }
 
         @discardableResult
@@ -829,7 +824,7 @@ public enum ImportExport {
             if depth == 1, let side = node.side, side == .left || side == .right {
                 attrs += " POSITION=\"\(side.rawValue)\""
             }
-            if node.collapsed && !node.childIds.isEmpty {
+            if node.collapsed && node.childIds.contains(where: { doc.nodes[$0] != nil }) {
                 attrs += " FOLDED=\"true\""
             }
             if let color = node.color {
@@ -855,7 +850,7 @@ public enum ImportExport {
 
             if let note = node.note, !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 lines.append("\(innerIndent)<richcontent TYPE=\"NOTE\"><html><body>")
-                for noteLine in note.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n") {
+                for noteLine in noteLines(note) {
                     lines.append("\(innerIndent)  <p>\(escapeXmlText(noteLine))</p>")
                 }
                 lines.append("\(innerIndent)</body></html></richcontent>")
@@ -886,7 +881,7 @@ public enum ImportExport {
         return lines.joined(separator: "\n") + "\n"
     }
 
-    // MARK: - Freeplane XML Import (`.mm`, Foundation.XMLParser)
+    // MARK: - Freeplane XML Import (`.mm`, see FreeplaneImport.swift)
 
     public enum ImportError: Error, LocalizedError, Equatable {
         case unreadableText
@@ -918,105 +913,45 @@ public enum ImportExport {
         }
     }
 
-    public static func importFromFreeplaneXml(
-        _ xml: String,
-        id: String = MindmapIdentifiers.generateId(prefix: "map"),
-        title: String? = nil,
-        now: String = MindmapIdentifiers.isoTimestamp()
-    ) throws -> MindmapDocument {
-        try importFromFreeplaneXmlWithReport(xml, id: id, title: title, now: now).document
-    }
-
-    public static func importFromFreeplaneXmlWithReport(
-        _ xml: String,
-        id: String = MindmapIdentifiers.generateId(prefix: "map"),
-        title: String? = nil,
-        now: String = MindmapIdentifiers.isoTimestamp()
-    ) throws -> FreeplaneImportResult {
-        guard let data = xml.data(using: .utf8) else {
-            throw ImportError.unreadableText
-        }
-        let delegate = FreeplaneXMLDelegate(now: now)
-        let parser = XMLParser(data: data)
-        parser.delegate = delegate
-        let ok = parser.parse()
-        if !ok || parser.parserError != nil || delegate.hadParseError {
-            throw ImportError.invalidXml(line: delegate.errorLine > 0 ? delegate.errorLine : parser.lineNumber)
-        }
-        guard let rootId = delegate.rootId, !delegate.nodes.isEmpty else {
-            throw ImportError.missingRootNode
-        }
-
-        var nodes = delegate.nodes
-        var crossLinks = LinkCollector()
-        var skippedLinks = 0
-        for raw in delegate.pendingLinks {
-            let fromId = raw.fromRawId
-            let toId = delegate.idMap[raw.toRawId] ?? raw.toRawId
-            if fromId == toId || nodes[fromId] == nil || nodes[toId] == nil
-                || !crossLinks.add(from: fromId, to: toId, label: raw.label, color: raw.color) {
-                skippedLinks += 1
-            }
-        }
-
-        let fallbackTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-        let rootTextTrimmed = nodes[rootId]?.text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-        let effectiveTitle = fallbackTitle ?? rootTextTrimmed ?? "Importierte Mindmap"
-
-        if var root = nodes[rootId] {
-            root.side = .center
-            if rootTextTrimmed == nil {
-                root.text = effectiveTitle
-            }
-            nodes[rootId] = root
-        }
-
-        var doc = MindmapDocument(
-            formatVersion: mindmapFormatVersion,
-            id: id,
-            title: effectiveTitle,
-            createdAt: now,
-            updatedAt: now,
-            revision: 1,
-            rootId: rootId,
-            layout: .default,
-            nodes: nodes,
-            crossLinks: crossLinks.links
-        )
-        MindmapOperations.recalculateAllSizes(in: &doc)
-        LayoutEngine.computeLayout(in: &doc)
-        return FreeplaneImportResult(document: doc, skippedLinks: skippedLinks)
-    }
-
     // MARK: - XML & Size Helpers
 
-    /// True if `s` contains one of the ASCII characters `special`.
-    private static func contains(_ s: String, anyOf special: StaticString) -> Bool {
-        special.withUTF8Buffer { bytes in s.utf8.contains { bytes.contains($0) } }
+    private static func escapeXmlText(_ s: String) -> String {
+        replacing(withoutForbiddenCharacters(s)) { scalar in
+            switch scalar {
+            case "&": return "&amp;"
+            case "<": return "&lt;"
+            case ">": return "&gt;"
+            default: return nil
+            }
+        }
     }
 
     private static func escapeXmlAttr(_ s: String) -> String {
-        guard contains(s, anyOf: "&<>\"'\n") else { return s }
-        return s.replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
-            .replacingOccurrences(of: "\"", with: "&quot;")
-            .replacingOccurrences(of: "'", with: "&apos;")
-            .replacingOccurrences(of: "\r\n", with: "&#xa;")
-            .replacingOccurrences(of: "\n", with: "&#xa;")
+        replacing(escapeXmlText(s)) { scalar in
+            switch scalar {
+            case "\"": return "&quot;"
+            case "'": return "&apos;"
+            case "\t": return "&#x9;"
+            case "\r": return "&#xd;"
+            case "\n", "\u{0B}", "\u{0C}": return "&#xa;"
+            default: return nil
+            }
+        }
     }
 
-    private static func escapeXmlText(_ s: String) -> String {
-        guard contains(s, anyOf: "&<>") else { return s }
-        return s.replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
+    /// At every kind of line break somebody can have in a note.
+    private static func noteLines(_ note: String) -> [String] {
+        withLineFeeds(note).unicodeScalars
+            .split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\u{0B}" || $0 == "\u{0C}" }
+            .map { String($0) }
     }
 
-    private static func singleLine(_ text: String) -> String {
-        text.replacingOccurrences(of: "\r\n", with: " ")
-            .replacingOccurrences(of: "\n", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+    static func singleLine(_ text: String) -> String {
+        // Literal, otherwise a line break with an accent behind it is not found
+        TextLines.trimmed(
+            text.replacingOccurrences(of: "\r\n", with: " ", options: .literal)
+                .replacingOccurrences(of: "\n", with: " ", options: .literal)
+        )
     }
 
     /// Same hex values as `COLOR_TO_HEX` in `@mindmap/core`, so `.mm` files keep their colors between web and Mac.
@@ -1033,7 +968,7 @@ public enum ImportExport {
         }
     }
 
-    fileprivate static func nodeColor(fromFreeplaneHex hex: String?) -> NodeColorId? {
+    static func nodeColor(fromFreeplaneHex hex: String?) -> NodeColorId? {
         guard let raw = hex?.lowercased().trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
             return nil
         }
@@ -1043,185 +978,6 @@ public enum ImportExport {
     private static let colorByFreeplaneHex: [String: NodeColorId] = Dictionary(
         uniqueKeysWithValues: NodeColorId.allCases.map { (freeplaneHex(for: $0).lowercased(), $0) }
     )
-}
-
-private final class FreeplaneXMLDelegate: NSObject, XMLParserDelegate {
-    let now: String
-    var rootId: String?
-    var nodes: [String: MindmapNode] = [:]
-    var idMap: [String: String] = [:]
-    var pendingLinks: [(fromRawId: String, toRawId: String, label: String, color: NodeColorId?)] = []
-    var hadParseError = false
-    var errorLine = 0
-
-    private var nodeStack: [String] = []
-    private var idCounter = 0
-    private var inNoteRichContent = false
-    private var richContentIsNodeText = false
-    private var inParagraph = false
-    private var currentParagraph = ""
-    private var noteLines: [String] = []
-
-    init(now: String) {
-        self.now = now
-    }
-
-    private func sanitizeId(_ raw: String?) -> String {
-        if let raw = raw, MindmapIdentifiers.isValidId(raw), nodes[raw] == nil {
-            return raw
-        }
-        idCounter += 1
-        var candidate = "fp_\(idCounter)"
-        while nodes[candidate] != nil {
-            idCounter += 1
-            candidate = "fp_\(idCounter)"
-        }
-        return candidate
-    }
-
-    func parser(
-        _ parser: XMLParser,
-        didStartElement elementName: String,
-        namespaceURI: String?,
-        qualifiedName qName: String?,
-        attributes attributeDict: [String: String] = [:]
-    ) {
-        let lower = elementName.lowercased()
-        switch lower {
-        case "node":
-            let rawId = attributeDict["ID"] ?? ""
-            let nodeId = sanitizeId(rawId.isEmpty ? nil : rawId)
-            if !rawId.isEmpty { idMap[rawId] = nodeId }
-
-            let parentId = nodeStack.last
-            if parentId == nil { rootId = nodeId }
-
-            let text = attributeDict["TEXT"] ?? ""
-            let collapsed = (attributeDict["FOLDED"]?.lowercased() == "true")
-            let side: NodeSide?
-            switch attributeDict["POSITION"]?.lowercased() {
-            case "left": side = .left
-            case "right": side = .right
-            default: side = (parentId == nil) ? .center : nil
-            }
-            let color = ImportExport.nodeColor(fromFreeplaneHex: attributeDict["COLOR"])
-
-            let node = MindmapNode(
-                id: nodeId,
-                parentId: parentId,
-                childIds: [],
-                text: text,
-                color: color,
-                collapsed: collapsed,
-                side: side,
-                task: nil,
-                position: .zero,
-                size: CanvasSize(width: 140, height: 42),
-                attachments: [],
-                paperlessLinks: [],
-                note: nil,
-                createdAt: now,
-                updatedAt: now
-            )
-            nodes[nodeId] = node
-            // In place: a copy of the parent would copy its whole list of children every time
-            if let pid = parentId { nodes[pid]?.childIds.append(nodeId) }
-            nodeStack.append(nodeId)
-
-        case "icon":
-            guard let currentId = nodeStack.last, var node = nodes[currentId] else { return }
-            let builtin = attributeDict["BUILTIN"]?.lowercased() ?? ""
-            if builtin == "button_ok" || builtin == "checked" {
-                node.task = NodeTask(checked: true)
-                nodes[currentId] = node
-            } else if builtin == "unchecked" || builtin == "button_cancel" {
-                node.task = NodeTask(checked: false)
-                nodes[currentId] = node
-            }
-
-        case "arrowlink":
-            guard let currentId = nodeStack.last,
-                  let dest = attributeDict["DESTINATION"], !dest.isEmpty else { return }
-            let label = attributeDict["MIDDLE_LABEL"] ?? ""
-            let color = ImportExport.nodeColor(fromFreeplaneHex: attributeDict["COLOR"])
-            pendingLinks.append((fromRawId: currentId, toRawId: dest, label: label, color: color))
-
-        case "richcontent":
-            let type = attributeDict["TYPE"]?.uppercased()
-            if type == "NOTE" || type == "NODE" {
-                richContentIsNodeText = (type == "NODE")
-                inNoteRichContent = true
-                noteLines = []
-                currentParagraph = ""
-            }
-
-        case "p":
-            if inNoteRichContent {
-                inParagraph = true
-                currentParagraph = ""
-            }
-
-        default:
-            break
-        }
-    }
-
-    func parser(_ parser: XMLParser, parseErrorOccurred parseError: Error) {
-        hadParseError = true
-        if errorLine == 0 { errorLine = parser.lineNumber }
-    }
-
-    func parser(_ parser: XMLParser, foundCharacters string: String) {
-        if inNoteRichContent {
-            if inParagraph {
-                currentParagraph += string
-            } else {
-                let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty { currentParagraph += string }
-            }
-        }
-    }
-
-    func parser(
-        _ parser: XMLParser,
-        didEndElement elementName: String,
-        namespaceURI: String?,
-        qualifiedName qName: String?
-    ) {
-        let lower = elementName.lowercased()
-        switch lower {
-        case "node":
-            _ = nodeStack.popLast()
-
-        case "p":
-            if inNoteRichContent && inParagraph {
-                noteLines.append(currentParagraph.trimmingCharacters(in: .newlines))
-                currentParagraph = ""
-                inParagraph = false
-            }
-
-        case "richcontent":
-            if inNoteRichContent {
-                if !currentParagraph.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    noteLines.append(currentParagraph.trimmingCharacters(in: .whitespacesAndNewlines))
-                }
-                if let currentId = nodeStack.last, var node = nodes[currentId] {
-                    let combined = noteLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !combined.isEmpty {
-                        if richContentIsNodeText { node.text = combined } else { node.note = combined }
-                        nodes[currentId] = node
-                    }
-                }
-                inNoteRichContent = false
-                inParagraph = false
-                currentParagraph = ""
-                noteLines = []
-            }
-
-        default:
-            break
-        }
-    }
 }
 
 private extension String {

@@ -4,38 +4,296 @@
       "name": "arrow_in_both_directions",
       "xml": "<map version=\"freeplane 1.9.0\"><node ID=\"ID_0\" TEXT=\"T\"><node ID=\"ID_1\" TEXT=\"A\"><arrowlink DESTINATION=\"ID_2\" MIDDLE_LABEL=\"hin\"/></node><node ID=\"ID_2\" TEXT=\"B\"><arrowlink DESTINATION=\"ID_1\" MIDDLE_LABEL=\"her\"/></node></node></map>",
       "expectedTitle": "T",
-      "expectedTree": {"T": ["A", "B"]},
+      "expectedTree": {
+        "T": [
+          "A",
+          "B"
+        ]
+      },
       "expectedLinks": [
-        ["A", "B", "hin"]
+        [
+          "A",
+          "B",
+          "hin"
+        ]
       ]
     },
     {
       "name": "two_arrows_to_the_same_node",
       "xml": "<map version=\"freeplane 1.9.0\"><node ID=\"ID_0\" TEXT=\"T\"><node ID=\"ID_1\" TEXT=\"A\"><arrowlink DESTINATION=\"ID_2\"/><arrowlink DESTINATION=\"ID_2\" MIDDLE_LABEL=\"doppelt\"/><arrowlink DESTINATION=\"ID_3\"/></node><node ID=\"ID_2\" TEXT=\"B\"/><node ID=\"ID_3\" TEXT=\"C\"/></node></map>",
       "expectedTitle": "T",
-      "expectedTree": {"T": ["A", "B", "C"]},
+      "expectedTree": {
+        "T": [
+          "A",
+          "B",
+          "C"
+        ]
+      },
       "expectedLinks": [
-        ["A", "B", ""],
-        ["A", "C", ""]
+        [
+          "A",
+          "B",
+          ""
+        ],
+        [
+          "A",
+          "C",
+          ""
+        ]
       ]
     },
     {
       "name": "arrows_to_itself_or_nowhere",
       "xml": "<map version=\"freeplane 1.9.0\"><node ID=\"ID_0\" TEXT=\"T\"><node ID=\"ID_1\" TEXT=\"A\"><arrowlink DESTINATION=\"ID_1\"/><arrowlink DESTINATION=\"ID_9\"/><arrowlink DESTINATION=\"ID_0\"/></node></node></map>",
       "expectedTitle": "T",
-      "expectedTree": {"T": ["A"]},
+      "expectedTree": {
+        "T": [
+          "A"
+        ]
+      },
       "expectedLinks": [
-        ["A", "T", ""]
+        [
+          "A",
+          "T",
+          ""
+        ]
       ]
     },
     {
       "name": "task_note_and_children",
       "xml": "<map version=\"freeplane 1.9.0\"><node ID=\"ID_0\" TEXT=\"T\"><node ID=\"ID_1\" TEXT=\"A\"><icon BUILTIN=\"unchecked\"/><richcontent TYPE=\"NOTE\"><html><body><p>Eins</p></body></html></richcontent><richcontent TYPE=\"DETAILS\"><html><body><p>Zwei</p></body></html></richcontent><node TEXT=\"A1\"><icon BUILTIN=\"button_ok\"/></node></node><node ID=\"ID_2\" TEXT=\"B\"><arrowlink DESTINATION=\"ID_1\" MIDDLE_LABEL=\"weil\"/></node></node></map>",
       "expectedTitle": "T",
-      "expectedTree": {"T": [{"[ ] A | Eins\nZwei": ["[x] A1"]}, "B"]},
+      "expectedTree": {
+        "T": [
+          {
+            "[ ] A | Eins\nZwei": [
+              "[x] A1"
+            ]
+          },
+          "B"
+        ]
+      },
       "expectedLinks": [
-        ["B", "A", "weil"]
+        [
+          "B",
+          "A",
+          "weil"
+        ]
       ]
+    },
+    {
+      "name": "details_and_several_notes",
+      "xml": "<map version=\"freeplane 1.9.0\"><node TEXT=\"T\"><node TEXT=\"A\"><richcontent TYPE=\"DETAILS\"><html><head><style>p { margin: 0 }</style></head><body><p>Eins</p></body></html></richcontent><richcontent TYPE=\"NOTE\"><html><head><style>p { margin: 0 }</style></head><body><p>Zwei</p></body></html></richcontent><richcontent TYPE=\"NOTE\"><html><head><style>p { margin: 0 }</style></head><body><p>Drei</p></body></html></richcontent></node></node></map>",
+      "expectedTitle": "T",
+      "expectedTree": {
+        "T": [
+          "A | Eins\nZwei\nDrei"
+        ]
+      },
+      "expectedLinks": []
+    },
+    {
+      "name": "lines_of_rich_text",
+      "xml": "<map version=\"freeplane 1.9.0\"><node TEXT=\"T\"><node><richcontent TYPE=\"NODE\"><html><head><style>p { margin: 0 }</style></head><body><h1>Kopf</h1><ul><li>eins</li><li><p>zwei</p></li></ul><div>drei<br/>vier</div></body></html></richcontent></node></node></map>",
+      "expectedTitle": "T",
+      "expectedTree": {
+        "T": [
+          "Kopf\neins\nzwei\ndrei\nvier"
+        ]
+      },
+      "expectedLinks": []
+    },
+    {
+      "name": "text_next_to_paragraphs",
+      "xml": "<map version=\"freeplane 1.9.0\"><node TEXT=\"T\"><node TEXT=\"A\"><richcontent TYPE=\"NOTE\"><html><head><style>p { margin: 0 }</style></head><body>lose<p>Absatz</p>noch <b>mehr</b> Text<table><tr><td>a</td><td><p>b</p><p>c</p></td></tr><tr><td></td><td>d</td></tr></table>Ende</body></html></richcontent></node></node></map>",
+      "expectedTitle": "T",
+      "expectedTree": {
+        "T": [
+          "A | lose\nAbsatz\nnoch mehr Text\na | b c\n | d\nEnde"
+        ]
+      },
+      "expectedLinks": []
+    },
+    {
+      "name": "line_breaks_of_the_file_mean_nothing",
+      "xml": "<map version=\"freeplane 1.9.0\"><node TEXT=\"T\"><node TEXT=\"A\"><richcontent TYPE=\"NOTE\"><html><head><style>p { margin: 0 }</style></head><body>\n    <p>\n      Ein langer\n      Satz <i>mit</i>\n      <b>Betonung</b>\n    </p>\r\n    <p>\n      \n    </p>\n    <p>  eingerückt  und weit</p>\n  </body></html></richcontent></node></node></map>",
+      "expectedTitle": "T",
+      "expectedTree": {
+        "T": [
+          "A | Ein langer Satz mit Betonung\n\n  eingerückt  und weit"
+        ]
+      },
+      "expectedLinks": []
+    },
+    {
+      "name": "empty_lines",
+      "xml": "<map version=\"freeplane 1.9.0\"><node TEXT=\"T\"><node TEXT=\"A\"><richcontent TYPE=\"NOTE\"><html><head><style>p { margin: 0 }</style></head><body><p>a</p><p></p><p/><p><br/></p><p>b<br/><br/>c</p></body></html></richcontent></node></node></map>",
+      "expectedTitle": "T",
+      "expectedTree": {
+        "T": [
+          "A | a\n\n\n\nb\n\nc"
+        ]
+      },
+      "expectedLinks": []
+    },
+    {
+      "name": "notes_without_html",
+      "xml": "<map version=\"freeplane 1.9.0\"><node TEXT=\"T\"><node TEXT=\"A\"><richcontent TYPE=\"NOTE\" CONTENT-TYPE=\"plain/auto\"><text>eins\n  zwei\n\ndrei</text></richcontent></node><node TEXT=\"B\"><richcontent TYPE=\"NOTE\"><![CDATA[x < y\nz]]></richcontent></node></node></map>",
+      "expectedTitle": "T",
+      "expectedTree": {
+        "T": [
+          "A | eins\n  zwei\n\ndrei",
+          "B | x < y\nz"
+        ]
+      },
+      "expectedLinks": []
+    },
+    {
+      "name": "cdata",
+      "xml": "<map version=\"freeplane 1.9.0\"><node TEXT=\"T\"><node><richcontent TYPE=\"NODE\"><html><head><style>p { margin: 0 }</style></head><body><p><![CDATA[a < b && c]]> und</p></body></html></richcontent></node></node></map>",
+      "expectedTitle": "T",
+      "expectedTree": {
+        "T": [
+          "a < b && c und"
+        ]
+      },
+      "expectedLinks": []
+    },
+    {
+      "name": "entities",
+      "xml": "<map version=\"freeplane 1.9.0\"><node TEXT=\"T\"><node TEXT=\"&Uuml;ber &euro; &amp;uuml; &apos;x&apos; &unbekannt; &copy\"/><node><richcontent TYPE=\"NODE\"><html><head><style>p { margin: 0 }</style></head><body><p>a&nbsp;b &hellip; &#8364; &#X20AC;</p></body></html></richcontent></node></node></map>",
+      "expectedTitle": "T",
+      "expectedTree": {
+        "T": [
+          "Über € &uuml; 'x' &unbekannt; &copy",
+          "a b … € €"
+        ]
+      },
+      "expectedLinks": []
+    },
+    {
+      "name": "no_entities_of_the_file",
+      "xml": "<!DOCTYPE map [<!ENTITY geheim SYSTEM \"file:///etc/hostname\"><!ENTITY kurz \"lang\">]><map version=\"freeplane 1.9.0\"><node TEXT=\"T\"><node TEXT=\"&geheim; &kurz;\"/></node></map>",
+      "expectedTitle": "T",
+      "expectedTree": {
+        "T": [
+          "&geheim; &kurz;"
+        ]
+      },
+      "expectedLinks": []
+    },
+    {
+      "name": "emoji_in_two_halves",
+      "xml": "<map version=\"freeplane 1.9.0\"><node TEXT=\"T\"><node TEXT=\"a &#xd83d;&#xde00; &#55357;&#56832;\"/><node TEXT=\"b &#xd83d; &#xde00;\"/><node TEXT=\"c &#x110000;\"/></node></map>",
+      "expectedTitle": "T",
+      "expectedTree": {
+        "T": [
+          "a 😀 😀",
+          "b � �",
+          "c �"
+        ]
+      },
+      "expectedLinks": []
+    },
+    {
+      "name": "characters_xml_does_not_allow",
+      "xml": "<map version=\"freeplane 1.9.0\"><node TEXT=\"T\"><node TEXT=\"a\u0001b&#x2;c&#0;d\u000be&#xc;f￾\"/><node TEXT=\"N\"><richcontent TYPE=\"NOTE\"><html><head><style>p { margin: 0 }</style></head><body><p>eins\u000bzwei\u0007</p></body></html></richcontent></node></node></map>",
+      "expectedTitle": "T",
+      "expectedTree": {
+        "T": [
+          "abcd\ne\nf",
+          "N | eins\nzwei"
+        ]
+      },
+      "expectedLinks": []
+    },
+    {
+      "name": "white_space_in_attributes",
+      "xml": "<map version=\"freeplane 1.9.0\"><node TEXT=\"T\"><node TEXT=\"a&#x9;b&#xa;c\nd\te\"/></node></map>",
+      "expectedTitle": "T",
+      "expectedTree": {
+        "T": [
+          "a\tb\nc\nd\te"
+        ]
+      },
+      "expectedLinks": []
+    },
+    {
+      "name": "icons",
+      "xml": "<map version=\"freeplane 1.9.0\"><node TEXT=\"T\"><node TEXT=\"a\"><icon BUILTIN=\"button_cancel\"/></node><node TEXT=\"b\"><icon BUILTIN=\"yes\"/></node><node TEXT=\"c\"><icon BUILTIN=\"checkbox\"/></node><node TEXT=\"d\"><icon BUILTIN=\"idea\"/><icon BUILTIN=\"checked\"/></node></node></map>",
+      "expectedTitle": "T",
+      "expectedTree": {
+        "T": [
+          "a",
+          "[x] b",
+          "[ ] c",
+          "[x] d"
+        ]
+      },
+      "expectedLinks": []
+    },
+    {
+      "name": "link_of_a_node",
+      "xml": "<map version=\"freeplane 1.9.0\"><node TEXT=\"T\"><node TEXT=\"a\" LINK=\"https://example.org/x?a=1&amp;b=2\"/><node TEXT=\"siehe https://example.org/y\" LINK=\"https://example.org/y\"/><node TEXT=\"c\" LINK=\"file:/Ordner/Datei.pdf\"><richcontent TYPE=\"NOTE\"><html><head><style>p { margin: 0 }</style></head><body><p>Notiz</p></body></html></richcontent></node><node TEXT=\"d\" LINK=\"https://example.org/z\"><richcontent TYPE=\"NOTE\"><html><head><style>p { margin: 0 }</style></head><body><p>Quelle: https://example.org/z</p></body></html></richcontent></node><node TEXT=\"e\" LINK=\" \"/></node></map>",
+      "expectedTitle": "T",
+      "expectedTree": {
+        "T": [
+          "a | https://example.org/x?a=1&b=2",
+          "siehe https://example.org/y",
+          "c | Notiz\nfile:/Ordner/Datei.pdf",
+          "d | Quelle: https://example.org/z",
+          "e"
+        ]
+      },
+      "expectedLinks": []
+    },
+    {
+      "name": "link_to_another_node",
+      "xml": "<map version=\"freeplane 1.9.0\"><node TEXT=\"T\"><node ID=\"ID_1\" TEXT=\"A\" LINK=\"#ID_2\"/><node ID=\"ID_2\" TEXT=\"B\" LINK=\"#ID_9\"/></node></map>",
+      "expectedTitle": "T",
+      "expectedTree": {
+        "T": [
+          "A",
+          "B | #ID_9"
+        ]
+      },
+      "expectedLinks": [
+        [
+          "A",
+          "B",
+          ""
+        ]
+      ]
+    },
+    {
+      "name": "rich_text_if_the_attribute_is_empty",
+      "xml": "<map version=\"freeplane 1.9.0\"><node TEXT=\"T\"><node TEXT=\"\"><richcontent TYPE=\"NODE\"><html><head><style>p { margin: 0 }</style></head><body><p>reich</p></body></html></richcontent></node><node TEXT=\"kurz\"><richcontent TYPE=\"NODE\"><html><head><style>p { margin: 0 }</style></head><body><p>reich</p></body></html></richcontent></node></node></map>",
+      "expectedTitle": "T",
+      "expectedTree": {
+        "T": [
+          "reich",
+          "kurz"
+        ]
+      },
+      "expectedLinks": []
+    },
+    {
+      "name": "attributes_in_small_letters",
+      "xml": "<MAP><NODE Text='T &quot;1&quot;'><node text = 'A'/></NODE></MAP>",
+      "expectedTitle": "T \"1\"",
+      "expectedTree": {
+        "T \"1\"": [
+          "A"
+        ]
+      },
+      "expectedLinks": []
+    },
+    {
+      "name": "ids_that_mean_something_in_javascript",
+      "xml": "<map><node ID=\"toString\" TEXT=\"T\"><node ID=\"constructor\" TEXT=\"A\"><arrowlink DESTINATION=\"__proto__\"/></node><node ID=\"__proto__\" TEXT=\"B\"/></node></map>",
+      "expectedTitle": "T",
+      "expectedTree": { "T": ["A", "B"] },
+      "expectedLinks": [["A", "B", ""]]
     }
   ]
 }
