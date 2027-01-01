@@ -640,56 +640,51 @@ export class FileSystemStorage {
   async createMap(input: CreateMapInput = {}): Promise<MindmapDocument> {
     await this.init();
 
-    let id: string;
-    if (input.id !== undefined) {
-      assertValidEntityId(input.id, 'map id');
-      id = input.id;
+    const { id } = input;
+    if (id === undefined) return this.withFreeMapId(slugifyTitle(input.title ?? 'neue-mindmap'), (free) => this.createMapAt(free, input));
+    return this.withMapLock(id, async () => {
+      if (await pathExists(this.resolveMapDir(id))) throw new AlreadyExistsError(`Map "${id}" already exists.`);
+      return this.createMapAt(id, input);
+    });
+  }
+
+  /** Call with the lock of the id, and only if nothing has it. */
+  private async createMapAt(id: string, input: CreateMapInput): Promise<MindmapDocument> {
+    const mapDir = this.resolveMapDir(id);
+    let doc: MindmapDocument;
+    let copiedFrom: string | null = null;
+    if (input.map !== undefined) {
+      const validation = validateDocument(input.map);
+      if (!validation.valid) {
+        throw new ValidationError('Invalid map payload.', validation.errors);
+      }
+      const supplied = input.map as MindmapDocument;
+      copiedFrom = supplied.id;
+      const now = new Date().toISOString();
+      doc = computeLayout({
+        ...supplied,
+        id,
+        title: input.title ?? supplied.title,
+        revision: 1,
+        createdAt: supplied.createdAt || now,
+        updatedAt: now,
+      });
     } else {
-      const baseSlug = slugifyTitle(input.title ?? 'neue-mindmap');
-      id = await this.pickUniqueMapId(baseSlug);
+      doc = createMindmap({
+        id,
+        title: input.title,
+      });
     }
 
-    return this.withMapLock(id, async () => {
-      const mapDir = this.resolveMapDir(id);
-      if (await pathExists(mapDir)) {
-        throw new AlreadyExistsError(`Map "${id}" already exists.`);
-      }
-
-      let doc: MindmapDocument;
-      let copiedFrom: string | null = null;
-      if (input.map !== undefined) {
-        const validation = validateDocument(input.map);
-        if (!validation.valid) {
-          throw new ValidationError('Invalid map payload.', validation.errors);
-        }
-        const supplied = input.map as MindmapDocument;
-        copiedFrom = supplied.id;
-        const now = new Date().toISOString();
-        doc = computeLayout({
-          ...supplied,
-          id,
-          title: input.title ?? supplied.title,
-          revision: 1,
-          createdAt: supplied.createdAt || now,
-          updatedAt: now,
-        });
-      } else {
-        doc = createMindmap({
-          id,
-          title: input.title,
-        });
-      }
-
-      try {
-        if (copiedFrom) await this.copyAssets(copiedFrom, mapDir, doc);
-        await this.writeMapFiles(mapDir, doc);
-        await syncFolder(this.dataDir);
-      } catch (err) {
-        await fs.rm(mapDir, { recursive: true, force: true });
-        throw err;
-      }
-      return doc;
-    });
+    try {
+      if (copiedFrom) await this.copyAssets(copiedFrom, mapDir, doc);
+      await this.writeMapFiles(mapDir, doc);
+      await syncFolder(this.dataDir);
+    } catch (err) {
+      await fs.rm(mapDir, { recursive: true, force: true });
+      throw err;
+    }
+    return doc;
   }
 
   /**

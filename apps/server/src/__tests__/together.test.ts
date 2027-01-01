@@ -234,3 +234,15 @@ describe('saving does not wait', () => {
     expect(await deleting).toBe(false);
   });
 });
+
+describe('creating maps with the same title at once', () => {
+  it('gives each of them a name of its own', async () => {
+    const maps = await Promise.all(Array.from({ length: 12 }, () => storage.createMap({ title: 'Gleich' })));
+    expect(maps.map((map) => map.id).sort()).toEqual(['gleich', ...Array.from({ length: 11 }, (_, i) => `gleich-${i + 2}`)].sort());
+  });
+
+  it('still refuses a name somebody asked for', async () => {
+    const results = await Promise.all([1, 2].map(() => outcomeOf(storage.createMap({ id: 'fest' }))));
+    expect(results.map((result) => (result.ok ? 'ok' : result.code)).sort()).toEqual(['already_exists', 'ok']);
+  });
+});
