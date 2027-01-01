@@ -80,9 +80,10 @@ describe('pages of others', () => {
     expect(response.statusCode).toBe(415);
   });
 
-  it('cannot show the app inside of them', async () => {
+  it('can show the app inside of them, for example in a dashboard', async () => {
     for (const url of ['/', '/api/maps', '/m/unterseite']) {
-      expect((await app.inject({ method: 'GET', url })).headers['content-security-policy'], url).toBe("frame-ancestors 'self'");
+      const { headers } = await app.inject({ method: 'GET', url });
+      expect([headers['content-security-policy'], headers['x-frame-options']], url).toEqual([undefined, undefined]);
     }
   });
 

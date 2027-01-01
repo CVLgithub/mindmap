@@ -35,10 +35,9 @@ export function isFromForeignPage({ headers }: Pick<FastifyRequest, 'headers'>):
 
 const IS_READING = new Set(['GET', 'HEAD', 'OPTIONS']);
 
-/** Other pages must neither change anything nor show the app inside of them. What they load, browsers do not let them read. */
+/** Other pages must not change anything. What they load, browsers do not let them read. */
 export function keepOutForeignPages(app: FastifyInstance): void {
   app.addHook('onRequest', async (request, reply) => {
-    reply.header('Content-Security-Policy', "frame-ancestors 'self'");
     if (IS_READING.has(request.method) || !isFromForeignPage(request)) return;
     return reply.code(403).send({ error: 'foreign_page', message: 'Other web pages must not change anything here.' });
   });

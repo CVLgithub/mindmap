@@ -70,7 +70,7 @@ mindmap.pi {
 }
 ```
 
-Der Server nimmt Änderungen nur von seiner eigenen Seite an und vergleicht dafür die Adresse im Browser mit dem `Host`, der bei ihm ankommt. Caddy gibt ihn von sich aus weiter. Ein anderer Proxy muss `Host` oder `X-Forwarded-Host` setzen, sonst lehnt der Server das Speichern mit `403 foreign_page` ab. In andere Seiten einbetten (`iframe`) lässt sich die App nicht.
+Der Server nimmt Änderungen nur von seiner eigenen Seite an und vergleicht dafür die Adresse im Browser mit dem `Host`, der bei ihm ankommt. Caddy gibt ihn von sich aus weiter. Ein anderer Proxy muss `Host` oder `X-Forwarded-Host` setzen, sonst lehnt der Server das Speichern mit `403 foreign_page` ab.
 
 Danach prüfen und ausrollen:
 
