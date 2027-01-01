@@ -1200,6 +1200,12 @@ export function App(): React.ReactElement {
     };
   }, [connectFromId, isMobile]);
 
+  // Deleting, undo or a newer version from the server may take the node away
+  const connectFromIsGone = connectFromId !== null && !activeDoc?.nodes[connectFromId];
+  useEffect(() => {
+    if (connectFromIsGone) setConnectFromId(null);
+  }, [connectFromIsGone]);
+
   const handleCompleteConnect = useCallback(
     (targetNodeId: string) => {
       if (!connectFromId) return;
