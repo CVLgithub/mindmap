@@ -19,6 +19,7 @@ import {
   NotFoundError,
   ValidationError,
 } from './errors.js';
+import { compressJson, varyByEncoding } from './compress.js';
 import { etagOf, isKnown } from './etag.js';
 import { LiveSearch } from './liveSearch.js';
 import { PaperlessClient, type PaperlessConfig } from './paperless.js';
@@ -108,6 +109,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     origin: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   });
+
+  compressJson(app);
 
   await app.register(multipart, {
     limits: {
@@ -231,6 +234,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     if (etag) reply.header('ETag', etag);
     // Browsers may keep it, but have to ask before they use it
     reply.header('Cache-Control', 'private, no-cache');
+    varyByEncoding(reply);
     return loaded ? { map: loaded.doc } : reply.code(304).send();
   });
 

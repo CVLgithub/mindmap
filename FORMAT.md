@@ -188,6 +188,8 @@ Bei `PUT /api/maps/:id` übermittelt der Client `{ map, expectedRevision }`. Sti
 
 `GET /api/maps/:id` und Bilder tragen einen schwachen `ETag`. Er hängt an der Datei (Inode, Größe, `mtime`, `ctime`), ändert sich also bei jedem Speichern und bei jeder Änderung von außen. Mit `If-None-Match` antwortet der Server `304` ohne Inhalt, solange die Datei dieselbe ist. Direkt nach einer Änderung (100 ms) fehlt der `ETag`. Karten tragen `Cache-Control: private, no-cache`: behalten erlaubt, aber vor jeder Nutzung nachfragen.
 
+JSON-Antworten ab 8 kB schickt der Server komprimiert, wenn der Client `br` oder `gzip` anbietet.
+
 ---
 
 ## 5. Versionsverlauf (`.history/`)
