@@ -131,6 +131,20 @@ describe('Layout engine', () => {
     }
   });
 
+  it('keeps the side of every branch while the central node is collapsed', () => {
+    let map = parseMarkdownToMindmap(`# Karte\n\n${'## Ast\n\n- a\n  - b\n'.repeat(5)}`, { id: 'karte' });
+    // Not where the layout would put them on its own
+    const branches = map.nodes[map.rootId]!.childIds;
+    for (const [i, id] of branches.entries()) map.nodes[id] = { ...map.nodes[id]!, side: i < 3 ? 'left' : 'right' };
+    map = computeLayout(map);
+    const collapsed = toggleCollapse(map, map.rootId);
+    expect(collapsed.nodes[branches[0]!]!.position).toEqual({ x: 0, y: 0 });
+    const again = toggleCollapse(collapsed, map.rootId);
+    expect(Object.values(again.nodes).map(({ side, position }) => ({ side, position }))).toEqual(
+      Object.values(map.nodes).map(({ side, position }) => ({ side, position })),
+    );
+  });
+
   it('takes over the sizes of an imported map with 3000 nodes in a moment', () => {
     const lines = Array.from({ length: 3000 }, (_, i) => `${i % 10 ? '  ' : ''}- Knoten ${i}`);
     const doc = parseMarkdownToMindmap(`# Groß\n\n${lines.join('\n')}`);

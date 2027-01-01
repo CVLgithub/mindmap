@@ -257,9 +257,11 @@ export function computeLayout(doc: MindmapDocument): MindmapDocument {
     for (const childId of node.childIds) {
       const child = doc.nodes[childId];
       if (!child) continue;
+      // Below the central node every branch has its own side, and it has to be there again when it opens
+      const isAssigned = child.side === 'left' || child.side === 'right';
       nextNodes[childId] = {
         ...child,
-        side,
+        side: side === 'center' && isAssigned ? child.side : side,
         size: sizes.get(childId)!,
         position: child.manualPosition ? child.position : { x: anchorX, y: anchorY },
       };
