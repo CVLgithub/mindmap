@@ -20,8 +20,8 @@ import {
   NotFoundError,
   ValidationError,
 } from './errors.js';
+import { LiveSearch } from './liveSearch.js';
 import { PaperlessClient, type PaperlessConfig } from './paperless.js';
-import { SearchIndex } from './searchIndex.js';
 import { ASSET_TOO_LARGE_MESSAGE, FileSystemStorage, MAX_ASSET_BYTES } from './storage.js';
 
 /** For large mindmaps and SVG sketches. */
@@ -81,8 +81,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   const storage = new FileSystemStorage(options.dataDir);
   await storage.init();
 
-  const searchIndex = new SearchIndex();
-  await searchIndex.rebuild(storage);
+  const search = new LiveSearch(storage, (error) => app.log.error(error, 'Search index'));
+  // The server answers right away, only a search waits for the index
+  app.addHook('onListen', async () => search.buildInBackground());
+  app.addHook('onClose', () => search.close());
 
   const paperless = new PaperlessClient(options.paperless);
 
@@ -183,6 +185,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   // Maps CRUD
   app.get('/api/maps', async () => {
+    await search.firstBuild();
     const maps = await storage.listMaps();
     return { maps };
   });
@@ -196,7 +199,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
         title: body.title,
         map: body.map,
       });
-      searchIndex.upsertMap(map);
+      search.markChanged(map.id);
       return reply.code(201).send({ map });
     },
   );
@@ -220,7 +223,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       body.map,
       body.expectedRevision,
     );
-    searchIndex.upsertMap(map);
+    search.markChanged(map.id);
     return { map };
   });
 
@@ -238,7 +241,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   app.delete<{ Params: { id: string } }>('/api/maps/:id', async (request) => {
     const trashed = await storage.moveToTrash(request.params.id);
-    searchIndex.removeMap(request.params.id);
+    search.markChanged(request.params.id);
     return { trashed };
   });
 
@@ -256,7 +259,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     '/api/trash/:id/restore',
     async (request) => {
       const result = await storage.restoreFromTrash(request.params.id);
-      searchIndex.upsertMap(result.map);
+      search.markChanged(result.map.id);
       return result;
     },
   );
@@ -293,7 +296,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
         request.params.id,
         request.params.versionId,
       );
-      searchIndex.upsertMap(map);
+      search.markChanged(map.id);
       return { map };
     },
   );
@@ -432,13 +435,13 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       const limit = Number.isFinite(rawLimit)
         ? Math.max(1, Math.min(200, Math.round(rawLimit)))
         : 50;
-      const results = searchIndex.search(query, limit);
+      const results = await search.search(query, limit);
       return { query, results };
     },
   );
 
   app.post('/api/search/rebuild', async () => {
-    return searchIndex.rebuild(storage);
+    return search.rebuild();
   });
 
   // Etappe 5: ZIP Backup Export
@@ -470,7 +473,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
         title: body.title ?? parsed.title,
         map: parsed,
       });
-      searchIndex.upsertMap(map);
+      search.markChanged(map.id);
       return reply.code(201).send({ map });
     },
   );
@@ -498,7 +501,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
         title: body.title ?? parsed.title,
         map: parsed,
       });
-      searchIndex.upsertMap(map);
+      search.markChanged(map.id);
       return reply.code(201).send({ map });
     },
   );

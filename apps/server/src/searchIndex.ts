@@ -1,5 +1,4 @@
 import type { MindmapDocument } from '@mindmap/core';
-import type { FileSystemStorage } from './storage.js';
 
 export type SearchMatchType = 'title' | 'node' | 'note' | 'crossLink' | 'paperless';
 
@@ -41,6 +40,7 @@ interface IndexedEntry {
 interface IndexedMap {
   id: string;
   title: string;
+  updatedAt: string;
   nodeCount: number;
   entries: IndexedEntry[];
 }
@@ -106,27 +106,12 @@ class BestMatches {
 
 /**
  * Pure in-memory global search index across all mindmaps.
- * No database — built from `daten/*\/map.json` and rebuildable at any time.
+ * No database — LiveSearch builds it from `daten/*\/map.json` and keeps it up to date.
  */
 export class SearchIndex {
   private readonly maps = new Map<string, IndexedMap>();
   /** Position of every title in alphabetical order, null if titles have changed since. */
   private titleRanks: Map<string, number> | null = null;
-
-  async rebuild(storage: FileSystemStorage): Promise<SearchRebuildStats> {
-    this.maps.clear();
-    this.titleRanks = null;
-
-    for (const summary of await storage.listMaps()) {
-      try {
-        this.upsertMap(await storage.getMap(summary.id));
-      } catch {
-        // Skip unreadable maps during rebuild
-      }
-    }
-
-    return this.getStats();
-  }
 
   upsertMap(doc: MindmapDocument): void {
     const nodes = Object.values(doc.nodes);
@@ -166,11 +151,18 @@ export class SearchIndex {
     }
 
     if (this.maps.get(doc.id)?.title !== doc.title) this.titleRanks = null;
-    this.maps.set(doc.id, { id: doc.id, title: doc.title, nodeCount: nodes.length, entries });
+    this.maps.set(doc.id, { id: doc.id, title: doc.title, updatedAt: doc.updatedAt, nodeCount: nodes.length, entries });
   }
 
   removeMap(mapId: string): void {
     this.maps.delete(mapId);
+  }
+
+  /** Newest first, like the list. Of equally good results from maps with the same title, the newest wins. */
+  sortByDate(): void {
+    const sorted = [...this.maps.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    this.maps.clear();
+    for (const map of sorted) this.maps.set(map.id, map);
   }
 
   getStats(): SearchRebuildStats {
