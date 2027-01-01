@@ -70,48 +70,50 @@ public final class EncodedMap {
         }
     }
 
-    /// What the server changes when it saves a map, and enough of the rest to see that it is the same one.
+    /// What the server changes when it saves a map, and enough of the rest to see that it is the same one. Servers that know
+    /// `Prefer: return=minimal` send just that as `saved`, older ones the whole `map`.
     private struct SavedAnswer: Decodable {
-        struct Head: Decodable {
-            let id: String
-            let revision: Int
-            let updatedAt: String
-            let nodeCount: Int
-
-            private enum Keys: String, CodingKey { case id, revision, updatedAt, nodes }
-
-            init(from decoder: Decoder) throws {
-                let content = try decoder.container(keyedBy: Keys.self)
-                id = try content.decode(String.self, forKey: .id)
-                revision = try content.decode(Int.self, forKey: .revision)
-                updatedAt = try content.decode(String.self, forKey: .updatedAt)
-                nodeCount = try content.nestedContainer(keyedBy: AnyKey.self, forKey: .nodes).allKeys.count
-            }
-        }
-
-        let head: Head
+        let id: String
+        let revision: Int
+        let updatedAt: String
+        let nodeCount: Int
+        let isBrief: Bool
         let isAlone: Bool
 
         init(from decoder: Decoder) throws {
             let content = try decoder.container(keyedBy: AnyKey.self)
-            head = try content.decode(Head.self, forKey: AnyKey("map"))
             isAlone = content.allKeys.count == 1
+            isBrief = content.contains(AnyKey("saved"))
+            let saved = try content.nestedContainer(keyedBy: AnyKey.self, forKey: AnyKey(isBrief ? "saved" : "map"))
+            id = try saved.decode(String.self, forKey: AnyKey("id"))
+            revision = try saved.decode(Int.self, forKey: AnyKey("revision"))
+            updatedAt = try saved.decode(String.self, forKey: AnyKey("updatedAt"))
+            nodeCount = isBrief
+                ? try saved.decode(Int.self, forKey: AnyKey("nodeCount"))
+                : try saved.nestedContainer(keyedBy: AnyKey.self, forKey: AnyKey("nodes")).allKeys.count
         }
     }
 
     /// Reads the answer to saving `sent`. The server only sets `revision` and `updatedAt`, so everything else is taken
-    /// from `sent`, whose nodes are in memory anyway. Any doubt leads to the whole answer.
+    /// from `sent`, whose nodes are in memory anyway. Any doubt leads to the whole answer. If that has no map either, this
+    /// was no successful save: sending it again shows what the server has.
     convenience init(answer: Data, to sent: EncodedMap) throws {
         guard let saved = try? JSONDecoder().decode(SavedAnswer.self, from: answer),
-              saved.head.id == sent.document.id, saved.head.nodeCount == sent.document.nodes.count
+              saved.id == sent.document.id, saved.nodeCount == sent.document.nodes.count
         else {
             try self.init(answer: answer)
             return
         }
         var document = sent.document
-        document.revision = saved.head.revision
-        document.updatedAt = saved.head.updatedAt
-        self.init(document, json: saved.isAlone ? Self.map(in: answer) : nil)
+        document.revision = saved.revision
+        document.updatedAt = saved.updatedAt
+        let json: Data?
+        if saved.isBrief {
+            json = MapJSON.data(of: document, from: try sent.json(), of: sent.document)
+        } else {
+            json = saved.isAlone ? Self.map(in: answer) : nil
+        }
+        self.init(document, json: json)
     }
 
     /// Reads `{"map":{…}}`.

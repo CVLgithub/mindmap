@@ -44,7 +44,7 @@ Notizen, Aufgaben, Links, Querverbindungen, Formeln, Umlaute und Emoji sind gemi
 - **RSS / Spitze**: Speicher nach der Messung und der höchste Wert während der Messung. Er enthält, was frühere Messungen derselben Gruppe hinterlassen haben.
 - **start/…/bis-suche**: vom Start bis zur ersten Antwort der Suche, der Speicher ist der danach. `start/…` selbst endet mit der ersten Antwort von `/api/health`.
 - **…/unveraendert**: fragt mit `If-None-Match` nach, wie ein Browser, der die Antwort noch hat.
-- **speichern/…/kurz**: mit `Prefer: return=minimal`, wie die Web-App. Ein alter Server schickt trotzdem die ganze Karte.
+- **speichern/…/kurz**: mit `Prefer: return=minimal`, wie die Apps. Ein alter Server schickt trotzdem die ganze Karte.
 - **laengste-blockade**: die längste Wartezeit auf `/api/health`, während die Sicherung oder die Versionsliste entsteht.
 - **verlauf/erstes-oeffnen/…**: Der Server kennt die Versionen noch nicht, ein Wert je Serverstart. `verlauf/liste/…` ist jedes weitere Öffnen, `verlauf/nach-speichern/…` das Öffnen direkt nach einem Speichern (nur die Liste zählt, bei der CPU auch das Speichern).
 - **gemischt/…**: Eine Person speichert alle 500 ms eine Karte mit 5.000 Knoten, daneben lesen und suchen andere.

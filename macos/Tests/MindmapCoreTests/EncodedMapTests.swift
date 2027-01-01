@@ -70,6 +70,72 @@ final class EncodedMapTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(MindmapDocument.self, from: framed.json()), saved)
     }
 
+    private func brief(_ map: MindmapDocument, nodeCount: Int? = nil, more: String = "") -> Data {
+        Data((#"{"saved":{"id":"\#(map.id)","revision":\#(map.revision),"updatedAt":"\#(map.updatedAt)","#
+            + #""nodeCount":\#(nodeCount ?? map.nodes.count)}\#(more)}"#).utf8)
+    }
+
+    /// `Prefer: return=minimal`: the copy for reading gets exactly this version, and the map is not encoded again for it.
+    func testShortAnswerGivesTheSentVersionWithWhatTheServerSets() throws {
+        for (before, after) in [(7, 8), (9, 10), (1, 12), (100, 2)] {
+            var document = map()
+            document.revision = before
+            let sent = EncodedMap(document), sentJSON = try sent.json()
+            var saved = document
+            saved.revision = after
+            saved.updatedAt = "2026-12-31T10:00:00.000Z"
+            for more in ["", #","weiteres":{"a":1}"#] {
+                let answer = try EncodedMap(answer: brief(saved, more: more), to: sent)
+                XCTAssertEqual(answer.document, saved)
+                XCTAssertEqual(try JSONDecoder().decode(MindmapDocument.self, from: answer.json()), saved)
+                // The order of the nodes would change if it was encoded again
+                let rest = #""rootId":"#
+                let sentRest = try XCTUnwrap(sentJSON.range(of: Data(rest.utf8))).lowerBound
+                let savedRest = try XCTUnwrap(answer.json().range(of: Data(rest.utf8))).lowerBound
+                XCTAssertEqual(try answer.json().suffix(from: savedRest), sentJSON.suffix(from: sentRest))
+            }
+            XCTAssertEqual(try sent.json(), sentJSON)
+            XCTAssertEqual(sent.document, document)
+        }
+    }
+
+    /// The map that is sent can itself come from an answer: another order, and a field this app does not know.
+    func testShortAnswerToJSONThatWasNotWrittenHereIsEncoded() throws {
+        let document = map(), json = Data(try serverJSON(document).utf8)
+        let sent = EncodedMap(document, json: json)
+        var saved = document
+        saved.revision = 8
+        saved.updatedAt = "2026-12-31T10:00:00.000Z"
+        let answer = try EncodedMap(answer: brief(saved), to: sent)
+        XCTAssertEqual(answer.document, saved)
+        XCTAssertEqual(try JSONDecoder().decode(MindmapDocument.self, from: answer.json()), saved)
+    }
+
+    func testShortAnswerOnlyCountsForTheSentMap() throws {
+        let sent = EncodedMap(map())
+        var saved = sent.document
+        saved.revision = 8
+        var other = saved
+        other.id = "andere"
+        for wrong in [brief(other), brief(saved, nodeCount: saved.nodes.count - 1)] {
+            XCTAssertThrowsError(try EncodedMap(answer: wrong, to: sent))
+        }
+        let id = sent.document.id, count = sent.document.nodes.count
+        for broken in [
+            #"{"saved":{}}"#, #"{"saved":null}"#, #"{"saved":{"id":"\#(id)","revision":8,"nodeCount":\#(count)}}"#,
+            #"{"saved":{"id":"\#(id)","revision":"8","updatedAt":"","nodeCount":\#(count)}}"#,
+            #"{"saved":{"id":"\#(id)","revision":8,"updatedAt":""}}"#
+        ] {
+            XCTAssertThrowsError(try EncodedMap(answer: Data(broken.utf8), to: sent), broken)
+        }
+        // With a whole map next to it there is something to read
+        saved.title = "Vom Server"
+        let whole = #","map":\#(try serverJSON(saved))"#
+        XCTAssertEqual(try EncodedMap(answer: brief(other, more: whole), to: sent).document, saved)
+        // A short answer says nothing to anybody who has not sent a map
+        XCTAssertThrowsError(try EncodedMap(answer: brief(saved)))
+    }
+
     func testAnAnswerWithAnotherMapIsReadCompletely() throws {
         let sent = EncodedMap(map())
         var other = sent.document

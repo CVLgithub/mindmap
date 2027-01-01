@@ -124,6 +124,56 @@ final class MindmapAPIClientTests: XCTestCase {
         SlowServer.waiting?.answer(#"{"maps":[]}"#)
         wait(for: [answered, ended], timeout: 10)
     }
+
+    /// This app with new and old servers: what comes back decides, not the version.
+    func testSavingAsksForAShortAnswerAndTakesALongOne() throws {
+        let configuration = MindmapAPIClient.makeConfiguration()
+        configuration.protocolClasses = [SlowServer.self]
+        let client = MindmapAPIClient(
+            baseURL: try XCTUnwrap(URL(string: "https://mindmap.example")), session: URLSession(configuration: configuration)
+        )
+        defer { SlowServer.onStart = nil; SlowServer.waiting = nil }
+
+        func save(_ map: MindmapDocument, status: Int = 200, answer: String) throws -> Result<EncodedMap, MindmapAPIError> {
+            let started = expectation(description: "request started"), answered = expectation(description: "answer arrived")
+            SlowServer.onStart = { started.fulfill() }
+            var result: Result<EncodedMap, MindmapAPIError>?
+            client.saveMap(EncodedMap(map), expectedRevision: map.revision) {
+                result = $0
+                answered.fulfill()
+            }
+            wait(for: [started], timeout: 10)
+            XCTAssertEqual(SlowServer.waiting?.request.httpMethod, "PUT")
+            XCTAssertEqual(SlowServer.waiting?.request.value(forHTTPHeaderField: "Prefer"), "return=minimal")
+            XCTAssertEqual(SlowServer.waiting?.request.value(forHTTPHeaderField: "Content-Type"), "application/json; charset=utf-8")
+            SlowServer.waiting?.answer(answer, status: status)
+            wait(for: [answered], timeout: 10)
+            return try XCTUnwrap(result)
+        }
+
+        var map = MindmapOperations.createMindmap(id: "m", title: "Erfunden")
+        map.revision = 4
+        var saved = map
+        saved.revision = 5
+        saved.updatedAt = "2026-12-31T10:00:00.000Z"
+        let whole = String(decoding: try JSONEncoder().encode(saved), as: UTF8.self)
+        let short = #"{"saved":{"id":"m","revision":5,"updatedAt":"2026-12-31T10:00:00.000Z","nodeCount":1}}"#
+        for answer in [short, #"{"map":\#(whole)}"#] {
+            let result = try save(map, answer: answer).get()
+            XCTAssertEqual(result.document, saved)
+            XCTAssertEqual(try JSONDecoder().decode(MindmapDocument.self, from: result.json()), saved)
+        }
+        // Nobody knows what was saved there, so it is sent again
+        guard case .failure(let error) = try save(map, answer: short.replacingOccurrences(of: #""nodeCount":1"#, with: #""nodeCount":2"#)),
+              case .decoding = error else { return XCTFail("a wrong answer counts as saved") }
+        XCTAssertEqual(MapSaver.problem(of: error), .retrying)
+        // A conflict still brings the whole map of the server
+        let conflict = #"{"error":"conflict","serverRevision":5,"expectedRevision":4,"serverMap":\#(whole)}"#
+        XCTAssertEqual(
+            try save(map, status: 409, answer: conflict).map { $0.document },
+            .failure(.conflict(ConflictDetails(serverMap: saved, serverRevision: 5, expectedRevision: 4)))
+        )
+    }
 }
 
 private final class EndWatcher: NSObject, URLSessionDelegate {
@@ -148,9 +198,9 @@ private final class SlowServer: URLProtocol {
         Self.onStart?()
     }
 
-    func answer(_ text: String) {
+    func answer(_ text: String, status: Int = 200) {
         guard let url = request.url,
-              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil) else { return }
+              let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil) else { return }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(text.utf8))
         client?.urlProtocolDidFinishLoading(self)

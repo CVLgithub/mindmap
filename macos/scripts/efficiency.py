@@ -7,6 +7,8 @@ maps and photos, and a small server on 127.0.0.1 hands them out. Nothing else is
     efficiency.py --app dist/MindmapMac.app --zip dist/….zip --out folder --group memory|cpu|idle [--repeat 3] [--only 'note-*,edits']
 
 With --only, the tools vmmap, heap and leaks look only at the scenarios named with +tools, for example dialogs+tools.
+Scenarios named with +full, for example 'save-*+full', run in turn with short answers to saving and with whole maps as an
+older server sends them. The same program on the same computer, so nothing else differs.
 
 The measured app is a copy with another bundle id, so its settings do not mix with those of an installed app.
 """
@@ -70,13 +72,18 @@ IDLE = [
 # Started a second time with the same server, so that everything is already on the disk
 AGAIN = {"photos": "photos-again", "photo-times": "photo-times-again"}
 WITH_TOOLS = ["map-5000", "photos", "outline", "dialogs"]
+# Scenarios that save, for +full, and how often each of the two runs then
+SAVING = ["edits", "edit-and-switch", "note-1000", "note-5000", "save-1000", "save-5000"]
+COMPARED_ROUNDS = 8
 BACKUP_BYTES = 200 * 1024 * 1024
 
 
 class Server:
-    """Answers one process of the app like the real server, only from memory."""
+    """Answers one process of the app like the real server, only from memory. Without `is_brief` like an older one, which
+    does not know `Prefer: return=minimal`."""
 
-    def __init__(self, files, map_ids, deleted_sign, offline_sign):
+    def __init__(self, files, map_ids, deleted_sign, offline_sign, is_brief=True):
+        self.is_brief = is_brief
         summaries = {item["id"]: item for item in json.loads((files / "list.json").read_text(encoding="utf-8"))}
         self.maps = {id: json.loads((files / f"{id}.json").read_text(encoding="utf-8")) for id in map_ids}
         self.summaries = {}
@@ -152,7 +159,8 @@ class Server:
             self.requests.append((time.time(), method, path))
             if path == "/api/export/zip":
                 return self.send_backup(request)
-            status, kind, data = self.result(method, path, body)
+            wants_brief = "return=minimal" in (request.headers.get("Prefer") or "")
+            status, kind, data = self.result(method, path, body, wants_brief and self.is_brief)
         request.send_response(status)
         request.send_header("Content-Type", kind)
         request.send_header("Content-Length", str(len(data)))
@@ -170,7 +178,7 @@ class Server:
         for _ in range(BACKUP_BYTES // len(part) - 1):
             request.wfile.write(part)
 
-    def result(self, method, path, body):
+    def result(self, method, path, body, is_brief=False):
         def answer(value, status=200):
             # Without spaces, as the real server
             return status, "application/json", json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
@@ -194,6 +202,10 @@ class Server:
                 self.summaries[map_id].update(
                     revision=saved["revision"], updatedAt=saved["updatedAt"], title=saved["title"], nodeCount=len(saved["nodes"])
                 )
+                if is_brief:
+                    return answer({"saved": {
+                        "id": map_id, "revision": saved["revision"], "updatedAt": saved["updatedAt"], "nodeCount": len(saved["nodes"]),
+                    }})
                 return answer({"map": saved})
             if rest == ["history"]:
                 return answer({"versions": [
@@ -286,12 +298,12 @@ def run_app(binary, scenario, address, output, files, seconds, tools):
     return {"scenario": scenario, "samples": [], "problems": [reason]}
 
 
-def run(binary, scenario, map_ids, seconds, files, raw, number, tools=False):
+def run(binary, scenario, map_ids, seconds, files, raw, number, tools=False, is_brief=True):
     """One or two processes, each with its report."""
     output = raw / f"{scenario}-{number}.json"
     sign = pathlib.Path(f"{output}.deleted")
     offline_sign = pathlib.Path(f"{output}.offline")
-    server = Server(files, map_ids, sign, offline_sign) if map_ids else None
+    server = Server(files, map_ids, sign, offline_sign, is_brief) if map_ids else None
     address = server.address if server else closed_address()
     reports = []
     try:
@@ -309,6 +321,8 @@ def run(binary, scenario, map_ids, seconds, files, raw, number, tools=False):
                 counts[f"{method} {path}"] = counts.get(f"{method} {path}", 0) + 1
             report["requests"] = counts
             report["run"] = number
+            if not is_brief:
+                name = report["scenario"] = f"{name}+full"
             reports.append(report)
             target.unlink(missing_ok=True)
             print(f"[efficiency] {name} #{number}: {time.time() - started:.0f} s {report.get('problems') or ''}", flush=True)
@@ -432,19 +446,27 @@ def main():
     with_tools = [pattern[:-len("+tools")] for pattern in patterns if pattern.endswith("+tools")] if patterns else WITH_TOOLS
     if not set(with_tools) <= set(WITH_TOOLS):
         parser.error("the tools only look at " + ", ".join(WITH_TOOLS))
-    only_tools = bool(patterns) and len(with_tools) == len(patterns)
-    patterns = [pattern for pattern in patterns if not pattern.endswith("+tools")]
+    full_patterns = [pattern[:-len("+full")] for pattern in patterns if pattern.endswith("+full")]
+    for pattern in full_patterns:
+        if not fnmatch.filter(SAVING, pattern):
+            parser.error("+full is only for " + ", ".join(SAVING))
+    compared = [
+        item for item in groups[options.group]
+        if item[0] in SAVING and any(fnmatch.fnmatchcase(item[0], pattern) for pattern in full_patterns)
+    ]
+    is_everything = not patterns
+    patterns = [pattern for pattern in patterns if not pattern.endswith(("+tools", "+full"))]
     for pattern in patterns:
         if not any(fnmatch.fnmatchcase(item[0], pattern) for group in groups.values() for item in group):
             parser.error(f"no scenario is called {pattern}")
     scenarios = [
         item for item in groups[options.group]
-        if not only_tools and (not patterns or any(fnmatch.fnmatchcase(item[0], pattern) for pattern in patterns))
+        if item not in compared and (is_everything or any(fnmatch.fnmatchcase(item[0], pattern) for pattern in patterns))
     ]
     tool_scenarios = [item for item in MEMORY if item[0] in with_tools] if options.group == "memory" else []
 
     out = options.out.resolve()
-    if not scenarios and not tool_scenarios:
+    if not scenarios and not compared and not tool_scenarios:
         out.mkdir(parents=True, exist_ok=True)
         empty = {"schemaVersion": 1, "group": options.group, "gitSha": os.environ.get("GITHUB_SHA"), "summary": [], "reports": []}
         (out / f"efficiency-{options.group}.json").write_text(json.dumps(empty, indent=1) + "\n", encoding="utf-8")
@@ -475,9 +497,13 @@ def main():
         return text
 
     # One round after the other, so that a slow phase of the computer does not hit a single scenario
-    for number in range(1, options.repeat + 1):
-        for scenario, map_ids, seconds in scenarios:
-            reports += run(binary, scenario, map_ids, seconds, files, raw, number)
+    for number in range(1, max(options.repeat if scenarios else 0, COMPARED_ROUNDS if compared else 0) + 1):
+        jobs = [(item, True) for item in scenarios if number <= options.repeat]
+        if number <= COMPARED_ROUNDS:
+            # Every other round the other way around, so that a slow phase hits both alike
+            jobs += [(item, is_brief) for item in compared for is_brief in ([True, False] if number % 2 else [False, True])]
+        for (scenario, map_ids, seconds), is_brief in jobs:
+            reports += run(binary, scenario, map_ids, seconds, files, raw, number, is_brief=is_brief)
             write()
     failed = [report for report in reports if report.get("problems")]
 

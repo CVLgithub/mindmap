@@ -118,6 +118,13 @@ final class MapJSONTests: XCTestCase {
         let data = try MapJSON.data(of: map)
         XCTAssertEqual(try JSONDecoder().decode(MindmapDocument.self, from: data), asStored(map), name, line: line)
         XCTAssertEqual(try object(data), try object(JSONEncoder().encode(map)), name, line: line)
+
+        // After saving: not one byte may differ from writing the whole map again. Copies of a map keep the order of its nodes.
+        var saved = map
+        saved.revision = map.revision &+ 1
+        saved.updatedAt = "2027-01-01T10:00:00.000Z"
+        XCTAssertEqual(MapJSON.data(of: saved, from: data, of: map), try MapJSON.data(of: saved), name, line: line)
+        XCTAssertNil(MapJSON.data(of: saved, from: data, of: saved), "JSON of another version, \(name)", line: line)
     }
 
     func testSaysTheSameAsJSONEncoderForRandomMaps() throws {

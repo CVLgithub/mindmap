@@ -21,7 +21,7 @@ on:
         default: false
         type: boolean
       efficiency_only:
-        description: 'Nur diese Szenarien messen, mit Kommas getrennt, * erlaubt (z. B. note-*,edits, mit Speicherwerkzeugen dialogs+tools). Leer: alle'
+        description: 'Nur diese Szenarien messen, mit Kommas getrennt, * erlaubt (z. B. note-*,edits, mit Speicherwerkzeugen dialogs+tools, abwechselnd mit kurzer und ganzer Antwort beim Speichern save-*+full). Leer: alle'
         required: false
         default: ''
         type: string

@@ -217,8 +217,9 @@ public final class MindmapAPIClient {
             return
         }
         struct Rest: Encodable { let expectedRevision: Int }
+        // The answer need not repeat the map. Servers that do not know this send it anyway.
         performRequest(
-            method: "PUT", path: "/api/maps/\(encodedId)", body: { try map.json(with: Rest(expectedRevision: expectedRevision)) },
+            method: "PUT", path: "/api/maps/\(encodedId)", headers: ["Prefer": "return=minimal"], body: { try map.json(with: Rest(expectedRevision: expectedRevision)) },
             decode: { try EncodedMap(answer: $0, to: map) }, completion: completion
         )
     }
@@ -616,6 +617,7 @@ public final class MindmapAPIClient {
     private func performRequest<T>(
         method: String,
         path: String,
+        headers: [String: String] = [:],
         body: @escaping () throws -> Data,
         decode: @escaping (Data) throws -> T,
         completion: @escaping (Result<T, MindmapAPIError>) -> Void
@@ -623,7 +625,9 @@ public final class MindmapAPIClient {
         Self.encodeQueue.async {
             do {
                 let data = try body()
-                self.performRequest(method: method, path: path, bodyData: data, decode: decode, completion: completion)
+                self.performRequest(
+                    method: method, path: path, headers: headers, bodyData: data, decode: decode, completion: completion
+                )
             } catch {
                 completion(.failure(.decoding(error.localizedDescription)))
             }
@@ -650,6 +654,7 @@ public final class MindmapAPIClient {
     private func performRequest<T>(
         method: String,
         path: String,
+        headers: [String: String] = [:],
         bodyData: Data?,
         contentType: String = "application/json; charset=utf-8",
         decode: @escaping (Data) throws -> T,
@@ -667,6 +672,7 @@ public final class MindmapAPIClient {
             request.httpBody = bodyData
             request.setValue(contentType, forHTTPHeaderField: "Content-Type")
         }
+        headers.forEach { request.setValue($1, forHTTPHeaderField: $0) }
 
         let host = baseURL.host ?? baseURL.absoluteString
 

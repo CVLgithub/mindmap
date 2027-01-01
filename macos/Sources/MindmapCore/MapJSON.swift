@@ -18,7 +18,25 @@ enum MapJSON {
         return out.data()
     }
 
-    private static func write(_ map: MindmapDocument, to out: inout Output) throws {
+    /// The JSON of `map`, made from `json`, the one of `sent`. Both are the same except for `revision` and `updatedAt`, which
+    /// stand before the nodes, so the rest is only copied. Nil if `json` does not begin exactly as it would be written here.
+    static func data(of map: MindmapDocument, from json: Data, of sent: MindmapDocument) -> Data? {
+        let old = head(of: sent), new = head(of: map)
+        guard json.starts(with: old) else { return nil }
+        var data = Data(capacity: json.count - old.count + new.count)
+        data.append(new)
+        data.append(json.dropFirst(old.count))
+        return data
+    }
+
+    private static func head(of map: MindmapDocument) -> Data {
+        var out = Output(capacity: 1024)
+        writeHead(map, to: &out)
+        return out.data()
+    }
+
+    /// Ends after the name of the next field, so that one revision is never taken for the beginning of a longer one.
+    private static func writeHead(_ map: MindmapDocument, to out: inout Output) {
         out.raw("{\"formatVersion\":")
         out.number(map.formatVersion)
         out.raw(",\"id\":")
@@ -32,6 +50,10 @@ enum MapJSON {
         out.raw(",\"revision\":")
         out.number(map.revision)
         out.raw(",\"rootId\":")
+    }
+
+    private static func write(_ map: MindmapDocument, to out: inout Output) throws {
+        writeHead(map, to: &out)
         out.text(map.rootId)
         out.raw(",\"layout\":{\"direction\":")
         out.text(map.layout.direction.rawValue)
