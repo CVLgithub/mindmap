@@ -90,3 +90,77 @@ describe('names of correspondents and document types', () => {
     });
   });
 });
+
+/** Made up as well, with more names than fit on a page. */
+describe('many names', () => {
+  let server: http.Server;
+  let pages: string[];
+  let count: number;
+  let perPage: number;
+  /** Answers for these pages. */
+  let special: Map<number, (res: http.ServerResponse) => void>;
+  const clientFor = (timeoutMs = 2000) =>
+    new PaperlessClient({
+      baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, token: 'x', timeoutMs, taxonomyRetryMs: 0,
+    });
+  const nameOf = async (client: PaperlessClient) => (await client.search('a')).results[0]!.correspondent;
+
+  beforeEach(async () => {
+    pages = [];
+    count = 1200;
+    perPage = 500;
+    special = new Map();
+    server = http.createServer((req, res) => {
+      const url = new URL(req.url!, 'http://x');
+      if (url.pathname === '/api/documents/') return void res.end(JSON.stringify({ results: [{ id: 1, title: 'A', correspondent: count }] }));
+      if (url.pathname !== '/api/correspondents/') return void res.end(JSON.stringify({ results: [] }));
+      const page = Number(url.searchParams.get('page') ?? 1);
+      pages.push(`${url.searchParams.get('page_size')}/${page}`);
+      const answer = special.get(page);
+      if (answer) return answer(res);
+      const results = Array.from({ length: perPage }, (_, i) => (page - 1) * perPage + i + 1)
+        .filter((id) => id <= count)
+        .map((id) => ({ id, name: `Name ${id}` }));
+      // Paperless behind a proxy often says the wrong address, and nobody may send our token elsewhere
+      const next = page * perPage < count ? 'http://192.0.2.1/boese?page=99' : null;
+      res.end(JSON.stringify({ count, next, results }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  });
+  afterEach(async () => {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  it('are loaded page by page, only from the address that is set', async () => {
+    expect(await nameOf(clientFor())).toBe('Name 1200');
+    expect(pages).toEqual(['500/1', '500/2', '500/3']);
+  });
+
+  it('end somewhere, even if Paperless always has another page', async () => {
+    count = 1_000_000;
+    expect(await nameOf(clientFor())).toBe(null);
+    expect(pages).toHaveLength(20);
+  });
+
+  it('are kept as far as they came if a later page is missing, and asked for again', async () => {
+    special.set(2, (res) => void res.writeHead(503).end());
+    count = 501;
+    const client = clientFor();
+    expect(await nameOf(client)).toBe(null);
+    special.clear();
+    await vi.waitFor(async () => expect(await nameOf(client)).toBe('Name 501'));
+  });
+
+  it('do not hold up the search when a page does not come', async () => {
+    const waiting: http.ServerResponse[] = [];
+    special.set(3, (res) => void waiting.push(res));
+    count = 1;
+    perPage = 0;
+    special.set(1, (res) => void res.end(JSON.stringify({ next: 'x', results: [{ id: 1, name: 'Eins' }] })));
+    special.set(2, (res) => void setTimeout(() => res.end(JSON.stringify({ next: 'x', results: [{ id: 2, name: 'Zwei' }] })), 250));
+    const began = performance.now();
+    expect(await nameOf(clientFor(400))).toBe('Eins');
+    expect(performance.now() - began).toBeLessThan(600);
+  });
+});

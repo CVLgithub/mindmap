@@ -33,6 +33,8 @@ export interface PaperlessSearchResponse {
 }
 
 interface PaperlessListPayload<T> {
+  /** Address of the next page. Only whether there is one matters, we never go where it points. */
+  next?: string | null;
   results?: T[];
 }
 
@@ -54,40 +56,64 @@ const DEFAULT_PAPERLESS_URL = 'https://paperless.pi';
 const DEFAULT_TIMEOUT_MS = 4000;
 const DEFAULT_TAXONOMY_TTL_MS = 5 * 60 * 1000;
 const DEFAULT_TAXONOMY_RETRY_MS = 5 * 1000;
+/** Names per request and at most so many requests. That is enough for 10.000 names. */
+const NAMES_PER_PAGE = 500;
+const MAX_NAME_PAGES = 20;
+/** For all pages together. */
+const MAX_NAMES_MS = 30 * 1000;
 
 /** Names by their id. Whoever asks meanwhile shares one request, and an outage does not lose what was known. */
 class NameList {
   private names: ReadonlyMap<number, string> | null = null;
+  /** What the pages so far have brought. */
+  private found: ReadonlyMap<number, string> = new Map();
   private nextLoadAt = 0;
   private loading: Promise<void> | null = null;
 
   constructor(
-    private readonly load: () => Promise<PaperlessListPayload<PaperlessNamedDto>>,
+    private readonly loadPage: (page: number) => Promise<PaperlessListPayload<PaperlessNamedDto>>,
     private readonly ttlMs: number,
     private readonly retryMs: number,
+    private readonly maxWaitMs: number,
   ) {}
 
-  /** Only waits if there are no names at all. Older ones are used and renewed for the next time. */
+  /**
+   * Only waits if there are no names at all, and then not forever: with many pages the first search may have
+   * to do without some of them. Older names are used and renewed for the next time.
+   */
   async get(): Promise<ReadonlyMap<number, string>> {
     if (Date.now() >= this.nextLoadAt) {
       this.loading ??= this.renew().finally(() => (this.loading = null));
     }
-    if (!this.names) await this.loading;
-    return this.names ?? new Map();
+    if (!this.names && this.loading) {
+      let timer: NodeJS.Timeout | undefined;
+      const timeout = new Promise<void>((resolve) => (timer = setTimeout(resolve, this.maxWaitMs)));
+      await Promise.race([this.loading, timeout]);
+      clearTimeout(timer);
+    }
+    return this.names ?? this.found;
   }
 
   /** Never fails. */
   private async renew(): Promise<void> {
+    const found = new Map<number, string>();
+    this.found = found;
+    const began = performance.now();
     try {
-      const { results } = await this.load();
-      if (!Array.isArray(results)) throw new Error('No list');
-      const names = new Map<number, string>();
-      for (const item of results) {
-        if (typeof item?.id === 'number' && typeof item.name === 'string') names.set(item.id, item.name);
+      for (let page = 1; page <= MAX_NAME_PAGES; page++) {
+        if (performance.now() - began > MAX_NAMES_MS) throw new Error('Too slow');
+        const { results, next } = await this.loadPage(page);
+        if (!Array.isArray(results)) throw new Error('No list');
+        for (const item of results) {
+          if (typeof item?.id === 'number' && typeof item.name === 'string') found.set(item.id, item.name);
+        }
+        if (!next || results.length === 0) break;
       }
-      this.names = names;
+      this.names = found;
       this.nextLoadAt = Date.now() + this.ttlMs;
     } catch {
+      // A part of the new names is better than none
+      if (found.size > 0) this.names = new Map([...(this.names ?? []), ...found]);
       this.nextLoadAt = Date.now() + this.retryMs;
     }
   }
@@ -144,12 +170,13 @@ export class PaperlessClient {
     this.fetchFn = config.fetchFn ?? globalThis.fetch.bind(globalThis);
     const namesFrom = (path: string) =>
       new NameList(
-        () => this.fetchGetJson(path),
+        (page) => this.fetchGetJson(`${path}?page_size=${NAMES_PER_PAGE}${page > 1 ? `&page=${page}` : ''}`),
         config.taxonomyTtlMs ?? DEFAULT_TAXONOMY_TTL_MS,
         config.taxonomyRetryMs ?? DEFAULT_TAXONOMY_RETRY_MS,
+        this.timeoutMs,
       );
-    this.correspondents = namesFrom('/api/correspondents/?page_size=500');
-    this.documentTypes = namesFrom('/api/document_types/?page_size=500');
+    this.correspondents = namesFrom('/api/correspondents/');
+    this.documentTypes = namesFrom('/api/document_types/');
   }
 
   get isConfigured(): boolean {
