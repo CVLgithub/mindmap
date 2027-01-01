@@ -795,6 +795,20 @@ final class AppState {
                 guard let self = self, self.session === session else { return }
                 switch result {
                 case .success(let trashed):
+                    // Commit any open text field first so late typing during delete is never dropped (F6-05).
+                    if self.isMapOpen, self.currentDocument.id == id {
+                        self.willReplaceDocument?()
+                    }
+                    if session.saver.unsent(mapId: id) != nil {
+                        session.saver.markDeleted(mapId: id)
+                        session.cache.remove(mapId: id)
+                        self.serverMaps.removeAll { $0.id == id }
+                        self.updateMapList()
+                        self.loadLists()
+                        self.refreshSaveStatus()
+                        self.notifyChange()
+                        return
+                    }
                     self.forgetMap(id: id)
                     if self.currentDocument.id == id {
                         self.closeMap(showing: .loading)

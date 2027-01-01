@@ -459,6 +459,18 @@ public final class MapSaver {
         store.clear(mapId: mapId)
     }
 
+    /// The map was deleted on the server while newer local changes arrived. Keep the draft and ask the user.
+    public func markDeleted(mapId: String) {
+        guard let entry = self.entry(mapId), entry.isDirty else { return }
+        entry.stopTimers()
+        entry.isNew = false
+        entry.sourceMapId = nil
+        entry.conflict = nil
+        entry.problem = .deleted
+        entry.error = .notFound("Gelöscht")
+        notify(entry)
+    }
+
     // MARK: - Internals
 
     /// From memory, otherwise from a local copy of an earlier session.

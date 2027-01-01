@@ -863,6 +863,20 @@ final class MapSaverTests: XCTestCase {
         XCTAssertEqual(stored(), "Noch wichtiger")
     }
 
+    func testMarkDeletedKeepsLateChangesTypedDuringDelete() {
+        saver.change(write(base, "Spät getippt"))
+        // Delete finishes on the server before the debounced save goes out
+        server.maps["m"] = nil
+        saver.markDeleted(mapId: "m")
+        XCTAssertEqual(status(), .deleted)
+        XCTAssertEqual(saver.unsent(mapId: "m").map(text), "Spät getippt")
+        XCTAssertEqual(stored(), "Spät getippt")
+        // Debounced timer was cancelled; nothing is sent until user decides or map is restored
+        clock.advance(10)
+        XCTAssertTrue(server.received.isEmpty)
+        XCTAssertEqual(status(), .deleted)
+    }
+
     func testDoesNotRepeatARejectedVersion() {
         for code in [400, 413, 422] {
             server.received = []
