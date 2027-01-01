@@ -282,9 +282,10 @@ export function NodeContextMenu({
   // Clamp position inside viewport
   const clampedX = Math.min(x, Math.max(12, window.innerWidth - 236));
   const menuRef = useRef<HTMLDivElement>(null);
-  // How high it is depends on the node and on how many lines break, so it is measured before it is shown
+  // How high it is depends on the node and on how many lines break, so it is measured before it is shown.
+  // Every time: a right-click on another node keeps the menu and changes what is in it
   const [height, setHeight] = useState(0);
-  useLayoutEffect(() => setHeight(menuRef.current!.offsetHeight), []);
+  useLayoutEffect(() => setHeight(menuRef.current!.offsetHeight));
   const clampedY = Math.max(MENU_MARGIN, Math.min(y, window.innerHeight - MENU_MARGIN - height));
 
   return (
