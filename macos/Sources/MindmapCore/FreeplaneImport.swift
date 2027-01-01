@@ -254,31 +254,42 @@ extension ImportExport {
 
         mutating func add(_ text: String, isLiteral: Bool) {
             func isBlank(_ scalar: Unicode.Scalar) -> Bool { scalar == " " || scalar == "\t" }
-            var words = String.UnicodeScalarView()
-            var blanks = String.UnicodeScalarView()
+            // Arrays of scalars append in amortized O(1); `String.UnicodeScalarView.append(contentsOf:)` is quadratic in Swift 5.9 (F9-02).
+            var words: [Unicode.Scalar] = []
+            var blanks: [Unicode.Scalar] = []
+            func flushWords() {
+                guard !words.isEmpty else { return }
+                add(words: String(String.UnicodeScalarView(words)))
+                words.removeAll(keepingCapacity: true)
+            }
             for scalar in text.unicodeScalars {
                 if scalar == "\u{0B}" || scalar == "\u{0C}" || (isLiteral && scalar == "\n") {
-                    words.append(contentsOf: blanks)
-                    add(words: String(words))
+                    if !blanks.isEmpty {
+                        words.append(contentsOf: blanks)
+                        blanks.removeAll(keepingCapacity: true)
+                    }
+                    flushWords()
                     breakLine()
-                    words = .init()
-                    blanks = .init()
                 } else if scalar == "\n" {
-                    add(words: String(words))
+                    flushWords()
                     hasBreak = true
-                    words = .init()
-                    blanks = .init()
+                    blanks.removeAll(keepingCapacity: true)
                 } else if isBlank(scalar) {
                     // Those after a line break belong to it, those before one as well
                     if !(hasBreak && words.isEmpty) { blanks.append(scalar) }
                 } else {
-                    words.append(contentsOf: blanks)
+                    if !blanks.isEmpty {
+                        words.append(contentsOf: blanks)
+                        blanks.removeAll(keepingCapacity: true)
+                    }
                     words.append(scalar)
-                    blanks = .init()
                 }
             }
-            words.append(contentsOf: blanks)
-            add(words: String(words))
+            if !blanks.isEmpty {
+                words.append(contentsOf: blanks)
+                blanks.removeAll(keepingCapacity: true)
+            }
+            flushWords()
         }
 
         private mutating func add(words: String) {

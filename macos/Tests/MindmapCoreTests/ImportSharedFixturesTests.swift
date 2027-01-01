@@ -228,4 +228,37 @@ final class ImportSharedFixturesTests: XCTestCase {
             XCTAssertThrowsError(try ImportExport.importFromFreeplaneXml(String(whole.prefix(length))), "\(length)")
         }
     }
+
+    /// F9-02: long Freeplane rich-text notes must import in linear time, not O(n^2).
+    func testFreeplaneLongNoteImportsInLinearTime() throws {
+        let text = String(repeating: "wort ", count: 20_000) + "ende" // ~100 KB
+        let xml = "<map version=\"1.0.1\"><node ID=\"root\" TEXT=\"Wurzel\"><richcontent TYPE=\"NOTE\"><html><body><p>\(text)</p></body></html></richcontent></node></map>"
+        let start = Date()
+        let doc = try ImportExport.importFromFreeplaneXml(xml)
+        let elapsed = Date().timeIntervalSince(start)
+        XCTAssertEqual(doc.nodes[doc.rootId]?.note?.count, text.count)
+        XCTAssertLessThan(elapsed, 2.0, "Freeplane long note took \(elapsed)s (quadratic?)")
+    }
+
+    /// F9-03: deep Markdown import (>= 1,000 levels) must not overflow a 512 KB stack.
+    func testDeepMarkdownImportsOnSmallStack() {
+        let depth = 1200
+        var lines: [String] = ["# Tief"]
+        lines.reserveCapacity(depth + 1)
+        for level in 0..<depth {
+            lines.append("\(String(repeating: "  ", count: level))- k\(level)")
+        }
+        let markdown = lines.joined(separator: "\n")
+        let done = expectation(description: "deep markdown finished")
+        var nodeCount = 0
+        let thread = Thread {
+            let doc = ImportExport.parseMarkdownToMindmap(markdown)
+            nodeCount = doc.nodes.count
+            done.fulfill()
+        }
+        thread.stackSize = 512 * 1024
+        thread.start()
+        wait(for: [done], timeout: 15)
+        XCTAssertEqual(nodeCount, depth + 1)
+    }
 }

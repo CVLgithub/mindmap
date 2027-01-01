@@ -244,6 +244,18 @@ public enum ImportExport {
             self.note = []
             self.children = []
         }
+
+        /// Iterative teardown prevents stack overflow when releasing deep parsed trees (F9-03).
+        deinit {
+            var stack = children
+            children.removeAll()
+            while let next = stack.popLast() {
+                if !next.children.isEmpty {
+                    stack.append(contentsOf: next.children)
+                    next.children.removeAll()
+                }
+            }
+        }
     }
 
     private struct OpenItem {
@@ -664,60 +676,84 @@ public enum ImportExport {
             idsByText[linkKey(text), default: []].append(nodeId)
         }
 
-        @discardableResult
-        func build(_ item: ParsedItem, nodeId: String, parentId: String?, side: NodeSide, color: NodeColorId?) -> Int {
-            // Before the children: of several nodes with the same text a link means the first one from above
-            register(nodeId, text: item.text)
+        // Iterative pre-order build avoids stack overflow on deep trees even on 512 KB background queues (F9-03).
+        struct BuildFrame {
+            let item: ParsedItem
+            let nodeId: String
+            let parentId: String?
+            let side: NodeSide
+            let color: NodeColorId?
             var childIds: [String] = []
-            var totalSize = 1
+            var nextChildIndex = 0
             var leftWeight = (count: 0, size: 0)
             var rightWeight = (count: 0, size: 0)
-
-            for (idx, child) in item.children.enumerated() {
-                let childSide: NodeSide
-                if side == .left || side == .right {
-                    childSide = side
-                } else {
-                    childSide = lighterSide(left: leftWeight, right: rightWeight)
-                }
-                let childColor: NodeColorId? = (parentId == nil)
-                    ? NodeColorId.allCases[idx % NodeColorId.allCases.count]
-                    : nil
-                let childId = nextNodeId()
-                childIds.append(childId)
-                let childSize = build(child, nodeId: childId, parentId: nodeId, side: childSide, color: childColor)
-                if childSide == .left {
-                    leftWeight.count += 1
-                    leftWeight.size += childSize
-                } else {
-                    rightWeight.count += 1
-                    rightWeight.size += childSize
-                }
-                totalSize += childSize
-            }
-
-            let noteText = item.note.isEmpty ? nil : item.note.joined(separator: "\n")
-            nodes[nodeId] = MindmapNode(
-                id: nodeId,
-                parentId: parentId,
-                childIds: childIds,
-                text: item.text,
-                color: color,
-                collapsed: false,
-                side: side,
-                task: item.task,
-                position: .zero,
-                size: CanvasSize(width: 140, height: 42),
-                attachments: [],
-                paperlessLinks: [],
-                note: noteText,
-                createdAt: now,
-                updatedAt: now
-            )
-            return totalSize
+            var totalSize = 1
+            var lastChildSide: NodeSide?
         }
 
-        build(parsed.root, nodeId: rootId, parentId: nil, side: .center, color: nil)
+        register(rootId, text: parsed.root.text)
+        var stack: [BuildFrame] = [
+            BuildFrame(item: parsed.root, nodeId: rootId, parentId: nil, side: .center, color: nil)
+        ]
+        while !stack.isEmpty {
+            let topIdx = stack.count - 1
+            let childIdx = stack[topIdx].nextChildIndex
+            if childIdx < stack[topIdx].item.children.count {
+                let child = stack[topIdx].item.children[childIdx]
+                stack[topIdx].nextChildIndex = childIdx + 1
+                let parentSide = stack[topIdx].side
+                let childSide: NodeSide = (parentSide == .left || parentSide == .right)
+                    ? parentSide
+                    : lighterSide(left: stack[topIdx].leftWeight, right: stack[topIdx].rightWeight)
+                let childColor: NodeColorId? = (stack[topIdx].parentId == nil)
+                    ? NodeColorId.allCases[childIdx % NodeColorId.allCases.count]
+                    : nil
+                let childId = nextNodeId()
+                stack[topIdx].childIds.append(childId)
+                stack[topIdx].lastChildSide = childSide
+                // Before the children: of several nodes with the same text a link means the first one from above
+                register(childId, text: child.text)
+                stack.append(BuildFrame(
+                    item: child,
+                    nodeId: childId,
+                    parentId: stack[topIdx].nodeId,
+                    side: childSide,
+                    color: childColor
+                ))
+            } else {
+                let done = stack.removeLast()
+                let noteText = done.item.note.isEmpty ? nil : done.item.note.joined(separator: "\n")
+                nodes[done.nodeId] = MindmapNode(
+                    id: done.nodeId,
+                    parentId: done.parentId,
+                    childIds: done.childIds,
+                    text: done.item.text,
+                    color: done.color,
+                    collapsed: false,
+                    side: done.side,
+                    task: done.item.task,
+                    position: .zero,
+                    size: CanvasSize(width: 140, height: 42),
+                    attachments: [],
+                    paperlessLinks: [],
+                    note: noteText,
+                    createdAt: now,
+                    updatedAt: now
+                )
+                done.item.children.removeAll()
+                if !stack.isEmpty {
+                    let parentIdx = stack.count - 1
+                    if stack[parentIdx].lastChildSide == .left {
+                        stack[parentIdx].leftWeight.count += 1
+                        stack[parentIdx].leftWeight.size += done.totalSize
+                    } else {
+                        stack[parentIdx].rightWeight.count += 1
+                        stack[parentIdx].rightWeight.size += done.totalSize
+                    }
+                    stack[parentIdx].totalSize += done.totalSize
+                }
+            }
+        }
 
         var crossLinks = LinkCollector()
         var unresolved: [String] = []
