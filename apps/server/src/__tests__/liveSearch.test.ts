@@ -186,7 +186,11 @@ describe('search in the running server', () => {
     (await get(`/api/search?q=${term}`)).results.map((item: { mapId: string }) => item.mapId);
   const file = (id: string) => path.join(dataDir, id, 'map.json');
   const write = (id: string, text: string) =>
-    fs.writeFile(file(id), JSON.stringify({ ...renameNode(createMindmap({ id }), 'root', text), title: 'T' }));
+    fs.writeFile(
+      file(id),
+      // The same time for all of them, otherwise the newest one comes first
+      JSON.stringify({ ...renameNode(createMindmap({ id }), 'root', text), title: 'T', updatedAt: '2026-01-01T00:00:00.000Z' }),
+    );
 
   beforeEach(async () => {
     dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mindmap-search-test-'));
