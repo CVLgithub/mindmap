@@ -1,0 +1,355 @@
+import { execFileSync, spawnSync } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { parseArgs } from 'node:util';
+import { MAP_100, MAP_1000, MAP_5000, addMoreImages, describeStock, writeStock, type StockInfo, type StockName } from './data.js';
+import { json, request } from './http.js';
+import { topFunctions, type Profile } from './profile.js';
+import { comparisonTable, failed, table, type Meta, type Report } from './report.js';
+import { GROUP_NAMES, Typist, runAll, type RunOptions } from './scenarios.js';
+import { Server, copyStock, fileSystem, freePort, openBuild, settle, type Build } from './server.js';
+import { MIN_ROUNDS, compare, median, type Comparison, type Result } from './stats.js';
+import { measureTyping } from './typing.js';
+import type { MindmapDocument } from '@mindmap/core';
+
+const USAGE = `Aufruf: npm run bench -w @mindmap/server -- <Befehl> [Optionen]
+  run <Build>              alles einmal messen
+  compare <alt> <neu>      abwechselnd messen (A B A B …) und vergleichen
+  io <Build>               fsync und geschriebene Bytes je Speichern (strace)
+  profile <Build>          CPU-Profile: die teuersten Funktionen
+  typing <Build>           wie oft die Web-App beim Tippen speichert
+  container <Image>        großer Bestand mit 256 MB RAM in Docker
+  table <json> [<json>]    Ergebnisse von run als Markdown-Tabelle
+<Build> ist ein Checkout, in dem npm run build gelaufen ist.
+  --work <Ordner>   für Testdaten, nicht auf tmpfs (Standard ~/.cache/mindmap-bench/work)
+  --out <Datei>     Ergebnis als JSON
+  --only <Gruppen>  mit Kommas getrennt: ${GROUP_NAMES.join(', ')}
+  --budget <ms>     Messzeit je Szenario (run 2000, compare 800). Ein voller Lauf dauert rund 5 Minuten,
+                    ein voller Vergleich rund 30: für compare am besten --only benutzen
+  --rounds <n>      Runden von compare (Standard ${MIN_ROUNDS})
+  --node <Datei>    Node für den Server, im Betrieb läuft Version 22`;
+
+const { positionals, values } = parseArgs({
+  allowPositionals: true,
+  options: {
+    work: { type: 'string', default: path.join(os.homedir(), '.cache/mindmap-bench/work') },
+    out: { type: 'string' },
+    only: { type: 'string', default: '' },
+    budget: { type: 'string' },
+    rounds: { type: 'string', default: String(MIN_ROUNDS) },
+    node: { type: 'string', default: process.execPath },
+  },
+});
+const [command, ...args] = positionals;
+// npm starts this in apps/server, paths are meant from where the user is
+const from = (file: string) => path.resolve(process.env.INIT_CWD ?? '.', file);
+const work = from(values.work);
+const log = (line: string) => console.error(line);
+
+/** Starts this script again on two cores of its own choice, with low priority. Servers inherit both. */
+function pin(): void {
+  if (process.env.BENCH_CORES) return;
+  const cores = os.cpus().length;
+  const shared = (core: number) =>
+    fs.readFileSync(`/sys/devices/system/cpu/cpu${core}/topology/thread_siblings_list`, 'utf8').trim();
+  const first = Math.floor(Math.random() * cores);
+  const others = Array.from({ length: cores }, (_, i) => i).filter((core) => shared(core) !== shared(first));
+  const pair = `${first},${others[Math.floor(Math.random() * others.length)] ?? first}`;
+  const result = spawnSync(
+    'taskset',
+    ['-c', pair, 'nice', '-n', '10', process.execPath, ...process.execArgv, ...process.argv.slice(1)],
+    { stdio: 'inherit', env: { ...process.env, BENCH_CORES: pair } },
+  );
+  process.exit(result.status ?? 1);
+}
+
+function prepareStocks(names: StockName[]): { dir: string; info: Record<string, StockInfo> } {
+  const dir = path.join(work, 'bestaende');
+  fs.rmSync(dir, { recursive: true, force: true });
+  const info: Record<string, StockInfo> = {};
+  for (const name of names) {
+    writeStock(path.join(dir, name), name);
+    info[name] = describeStock(path.join(dir, name));
+    log(`Bestand ${name}: ${JSON.stringify(info[name])}`);
+  }
+  settle(dir);
+  return { dir, info };
+}
+
+function metaOf(build: Build, budgetMs: number): Meta {
+  return {
+    build: build.label,
+    date: new Date().toISOString(),
+    node: execFileSync(values.node, ['--version'], { encoding: 'utf8' }).trim(),
+    cpu: os.cpus()[0]!.model,
+    cores: process.env.BENCH_CORES ?? '',
+    fileSystem: fileSystem(work),
+    budgetMs,
+    loadBefore: Math.round(os.loadavg()[0]! * 100) / 100,
+  };
+}
+
+function save(result: unknown): void {
+  if (values.out) fs.writeFileSync(from(values.out), `${JSON.stringify(result, null, 2)}\n`);
+}
+
+/** A comparison repeats everything once per round anyway. */
+const optionsFor = (stocks: string, budgetMs: number, [minSamples, minSlow]: [number, number]): RunOptions => {
+  const only = values.only.split(',').filter(Boolean);
+  const unknown = only.filter((name) => !GROUP_NAMES.includes(name));
+  if (unknown.length > 0) throw new Error(`Unbekannte Gruppe: ${unknown.join(', ')}`);
+  return { stocks, work, budgetMs, minSamples, minSlow, only, log, node: values.node };
+};
+
+async function runOnce(build: Build): Promise<void> {
+  const budget = Number(values.budget ?? 2000);
+  const meta = metaOf(build, budget);
+  const { dir, info } = prepareStocks(['klein', 'mittel', 'gross']);
+  const report: Report = { meta, stocks: info, ...(await runAll(build, optionsFor(dir, budget, [10, 3]))) };
+  save(report);
+  console.log(table([report]));
+  const wrong = failed(report.checks);
+  console.log(`\n${report.checks.length - wrong.length} von ${report.checks.length} Prüfungen in Ordnung`);
+  if (wrong.length > 0) process.exitCode = 1;
+}
+
+/** What is compared, and the difference below which it does not matter to anybody. */
+const COMPARED: Array<[keyof Result & string, string, number]> = [
+  ['p50', 'ms', 0.1],
+  ['cycles', 'Mio. Takte', 0.3],
+  ['bytes', 'Byte', 1],
+  ['peakMb', 'Spitze MB', 3],
+  ['writtenKb', 'geschrieben kB', 1],
+  ['diskKb', 'auf die Platte kB', 1],
+];
+
+async function compareBuilds(before: Build, after: Build): Promise<void> {
+  const rounds = Number(values.rounds);
+  const budget = Number(values.budget ?? 800);
+  if (rounds < MIN_ROUNDS) log(`Unter ${MIN_ROUNDS} Runden ist kein Unterschied belegt.`);
+  const meta = { before: metaOf(before, budget), after: metaOf(after, budget), rounds };
+  const { dir } = prepareStocks(['klein', 'mittel', 'gross']);
+  const options = { ...optionsFor(dir, budget, [5, 1]), log: () => {} };
+  const measured: [Report['results'][], Report['results'][]] = [[], []];
+  const groups = options.only.length > 0 ? options.only : GROUP_NAMES;
+  let wrong = 0;
+  for (let round = 0; round < rounds; round++) {
+    const results: [Report['results'], Report['results']] = [{}, {}];
+    log(`Runde ${round + 1}/${rounds}`);
+    // Old and new take turns after every group, so both meet about the same heat and the same disk
+    for (const group of groups) {
+      for (const [side, build] of [before, after].entries()) {
+        const run = await runAll(build, { ...options, only: [group] });
+        for (const check of failed(run.checks)) {
+          wrong += 1;
+          log(`  PRÜFUNG FEHLGESCHLAGEN (${side === 0 ? 'alt' : 'neu'}): ${check.name}: ${check.found}`);
+        }
+        Object.assign(results[side]!, run.results);
+      }
+    }
+    results.forEach((result, side) => measured[side]!.push(result));
+  }
+  const comparisons: Record<string, Comparison> = {};
+  for (const id of Object.keys(measured[0][0]!)) {
+    for (const [key, unit, floor] of COMPARED) {
+      const [a, b] = measured.map((runs) => runs.map((results) => results[id]?.[key]));
+      const isNumber = (value: unknown): value is number => typeof value === 'number';
+      if (a!.every(isNumber) && b!.every(isNumber)) comparisons[`${id} (${unit})`] = compare(a as number[], b as number[], floor);
+    }
+  }
+  save({ meta, comparisons, measured });
+  console.log(comparisonTable(comparisons));
+  if (wrong > 0) process.exitCode = 1;
+}
+
+/** Counts fsync in a run of its own, because strace makes everything slower. */
+async function measureIo(build: Build): Promise<void> {
+  const saves = 20;
+  const { dir } = prepareStocks(['gross']);
+  const copy = path.join(work, 'kopie');
+  copyStock(path.join(dir, 'gross'), copy);
+  const trace = path.join(work, 'strace.txt');
+  const wrapper = ['strace', '-f', '-T', '--seccomp-bpf', '-e', 'trace=fsync,fdatasync,rename,renameat,renameat2', '-o', trace];
+  const server = await Server.start(build, copy, { node: values.node, wrapper });
+  const result: Record<string, object> = {};
+  try {
+    for (const [id, count] of [[MAP_100, 100], [MAP_1000, 1000], [MAP_5000, 5000]] as const) {
+      const { map } = await json<{ map: MindmapDocument }>(server.port, 'GET', `/api/maps/${id}`);
+      const typist = new Typist(server.port, id, map);
+      await typist.save();
+      const before = server.written();
+      const start = fs.statSync(trace).size;
+      for (let i = 0; i < saves; i++) {
+        const { status } = await typist.save();
+        if (status !== 200) throw new Error(`PUT ${id}: ${status}`);
+      }
+      const after = server.written();
+      // strace writes with a delay
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const lines = fs.readFileSync(trace).subarray(start).toString().split('\n');
+      const syncs = lines.filter((line) => /(fsync|fdatasync)\b.*<[\d.]+>$/.test(line));
+      const times = syncs.map((line) => Number(/<([\d.]+)>$/.exec(line)![1]) * 1000);
+      result[count] = {
+        fsyncPerSave: syncs.length / saves,
+        fsyncMsMedian: median(times),
+        fsyncMsMax: Math.max(...times),
+        fsyncMsPerSave: Math.round((times.reduce((sum, ms) => sum + ms, 0) / saves) * 100) / 100,
+        renamesPerSave: lines.filter((line) => /rename\w*\b.*<[\d.]+>$/.test(line)).length / saves,
+        // Includes the answer, which also goes through write
+        writtenKbPerSave: Math.round((after.all - before.all) / saves / 1000),
+        diskKbPerSave: Math.round((after.disk - before.disk) / saves / 1000),
+      };
+    }
+  } finally {
+    await server.stop();
+    fs.rmSync(copy, { recursive: true, force: true });
+  }
+  save(result);
+  console.log(JSON.stringify(result, null, 2));
+}
+
+async function profile(build: Build): Promise<void> {
+  const { dir } = prepareStocks(['gross']);
+  const copy = path.join(work, 'kopie');
+  copyStock(path.join(dir, 'gross'), copy);
+  const profiles = path.join(work, 'profile');
+  const now = () => Number(process.hrtime.bigint() / 1000n);
+  const result: Record<string, object> = {};
+  const scenarios: Array<[string, number, (server: Server) => Promise<() => Promise<{ status: number }>>]> = [
+    ['start', 0, async () => async () => ({ status: 200 })],
+    ['liste', 6, async (server) => () => request(server.port, 'GET', '/api/maps')],
+    ['karte-5000', 60, async (server) => () => request(server.port, 'GET', `/api/maps/${MAP_5000}`)],
+    ['speichern-5000', 25, async (server) => {
+      const { map } = await json<{ map: MindmapDocument }>(server.port, 'GET', `/api/maps/${MAP_5000}`);
+      return new Typist(server.port, MAP_5000, map).save;
+    }],
+  ];
+  for (const [name, count, prepare] of scenarios) {
+    fs.rmSync(profiles, { recursive: true, force: true });
+    const begin = now();
+    const server = await Server.start(build, copy, {
+      node: values.node,
+      nodeArgs: ['--cpu-prof', `--cpu-prof-dir=${profiles}`],
+    });
+    let from = begin;
+    let to = now();
+    try {
+      const once = await prepare(server);
+      if (count > 0) {
+        for (let i = 0; i < 3; i++) await once();
+        from = now();
+        for (let i = 0; i < count; i++) {
+          const { status } = await once();
+          if (status !== 200) throw new Error(`${name}: ${status}`);
+        }
+        to = now();
+      }
+    } finally {
+      await server.stop();
+    }
+    const file = fs.readdirSync(profiles).find((entry) => entry.endsWith('.cpuprofile'))!;
+    const recorded = JSON.parse(fs.readFileSync(path.join(profiles, file), 'utf8')) as Profile;
+    result[name] = topFunctions(recorded, from, to, build.root);
+  }
+  fs.rmSync(copy, { recursive: true, force: true });
+  save(result);
+  console.log(JSON.stringify(result, null, 2));
+}
+
+async function typing(build: Build): Promise<void> {
+  const results = [];
+  for (const answerMs of [50, 300, 1500]) results.push(await measureTyping(build.root, answerMs));
+  save(results);
+  console.table(results);
+}
+
+const CONTAINER = 'mindmap-bench';
+
+/** Does the server get along with the memory it has in real use (docker-compose.yml)? */
+async function container(image: string): Promise<void> {
+  const docker = (...options: string[]) => execFileSync('docker', options, { encoding: 'utf8' }).trim();
+  const { dir } = prepareStocks(['gross']);
+  const copy = path.join(work, 'kopie');
+  const steps: Array<Record<string, unknown>> = [];
+  const state = () => JSON.parse(docker('inspect', CONTAINER, '--format', '{{json .State}}')) as Record<string, unknown>;
+  const memory = () => {
+    try {
+      const read = (name: string) => Math.round(Number(docker('exec', CONTAINER, 'cat', `/sys/fs/cgroup/${name}`)) / 1e5) / 10;
+      return { mb: read('memory.current'), peakMb: read('memory.peak'), swapMb: read('memory.swap.current') };
+    } catch {
+      return null;
+    }
+  };
+  /** A server that runs out of memory ends, then the next step needs a new one. */
+  const step = async (name: string, prepare: () => void, once: (port: number) => Promise<number>) => {
+    copyStock(path.join(dir, 'gross'), copy);
+    fs.chmodSync(copy, 0o777);
+    prepare();
+    settle(copy);
+    const port = await freePort();
+    docker(
+      'run', '-d', '--init', '--name', CONTAINER, '--cpus=2', '--memory=256m',
+      '-p', `127.0.0.1:${port}:8109`, '-v', `${copy}:/data`, image,
+    );
+    try {
+      const begin = performance.now();
+      let healthy = false;
+      while (!healthy && performance.now() - begin < 60_000 && state().Running === true) {
+        healthy = await request(port, 'GET', '/api/health').then(({ status }) => status === 200, () => false);
+        if (!healthy) await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      const startMs = Math.round(performance.now() - begin);
+      const afterStart = memory();
+      const requested = performance.now();
+      const bytes = healthy ? await once(port).catch((error: Error) => error.message) : 'nicht gestartet';
+      const ms = Math.round(performance.now() - requested);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      const { Running, OOMKilled, ExitCode } = state();
+      const logs = spawnSync('docker', ['logs', '--tail', '40', CONTAINER], { encoding: 'utf8' });
+      const error = /FATAL ERROR.*|.*out of memory.*/i.exec(logs.stderr + logs.stdout)?.[0];
+      steps.push({ name, healthy, startMs, afterStart, ms, bytes, memory: memory(), Running, OOMKilled, ExitCode, error });
+      log(JSON.stringify(steps.at(-1)));
+    } finally {
+      docker('rm', '-f', CONTAINER);
+      fs.rmSync(copy, { recursive: true, force: true });
+    }
+  };
+  const get = (url: string) => async (port: number) => {
+    const { status, bytes } = await request(port, 'GET', url);
+    if (status !== 200) throw new Error(`Status ${status}`);
+    return bytes;
+  };
+  await step('Start und Liste', () => {}, get('/api/maps'));
+  await step('Voller Verlauf zu 5.000 Knoten', () => {}, get(`/api/maps/${MAP_5000}/history`));
+  await step('ZIP mit 50 MB Bildern', () => {}, get('/api/export/zip'));
+  await step('ZIP mit 200 MB Bildern', () => addMoreImages(copy, 150), get('/api/export/zip'));
+  save(steps);
+  console.log(JSON.stringify(steps, null, 2));
+}
+
+async function main(): Promise<void> {
+  const needed = { run: 1, compare: 2, io: 1, profile: 1, typing: 1, container: 1, table: 1 }[command ?? ''];
+  if (needed === undefined || args.length < needed) {
+    console.error(USAGE);
+    process.exitCode = 2;
+    return;
+  }
+  if (command === 'table') {
+    return console.log(table(args.map((file) => JSON.parse(fs.readFileSync(from(file), 'utf8')) as Report)));
+  }
+  pin();
+  fs.mkdirSync(work, { recursive: true });
+  log(`Dateisystem ${fileSystem(work)}, Kerne ${process.env.BENCH_CORES}`);
+  if (command === 'container') return container(args[0]!);
+  const builds = args.map((root) => openBuild(from(root)));
+  if (command === 'run') return runOnce(builds[0]!);
+  if (command === 'compare') return compareBuilds(builds[0]!, builds[1]!);
+  if (command === 'io') return measureIo(builds[0]!);
+  if (command === 'profile') return profile(builds[0]!);
+  return typing(builds[0]!);
+}
+
+await main();
+// Kept connections would hold the process
+process.exit();
