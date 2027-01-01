@@ -280,6 +280,13 @@ export function validateDocument(input: unknown): ValidationResult {
   }
 
   // Verify bidirectional parentId <-> childIds consistency
+  const listedByParent = new Set<string>();
+  for (const [id, node] of validatedNodes) {
+    if (!Array.isArray(node.childIds)) continue;
+    for (const childId of node.childIds) {
+      if (validatedNodes.get(childId)?.parentId === id) listedByParent.add(childId);
+    }
+  }
   for (const [id, node] of validatedNodes) {
     if (Array.isArray(node.childIds)) {
       for (const childId of node.childIds) {
@@ -294,7 +301,7 @@ export function validateDocument(input: unknown): ValidationResult {
 
     if (node.parentId !== null) {
       const parent = validatedNodes.get(node.parentId);
-      if (parent && Array.isArray(parent.childIds) && !parent.childIds.includes(id)) {
+      if (parent && Array.isArray(parent.childIds) && !listedByParent.has(id)) {
         errors.push(
           `Inconsistent parent/child link: "${id}" has parentId "${node.parentId}", but parent.childIds does not include "${id}".`,
         );
