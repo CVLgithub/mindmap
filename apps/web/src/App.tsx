@@ -1352,8 +1352,17 @@ export function App(): React.ReactElement {
         handlePasteText(pasteNodeId, text);
       }
     };
+    // On Linux the middle button pastes whatever text is marked somewhere. Here it only moves the canvas
+    const onMouseUp = (e: MouseEvent) => {
+      if (e.button !== 1 || !(e.target instanceof Element)) return;
+      if (!e.target.closest('input, textarea, [contenteditable="true"]')) e.preventDefault();
+    };
     window.addEventListener('paste', onPaste);
-    return () => window.removeEventListener('paste', onPaste);
+    window.addEventListener('mouseup', onMouseUp);
+    return () => {
+      window.removeEventListener('paste', onPaste);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
   }, [
     activeDoc,
     contextMenu,

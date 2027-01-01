@@ -1569,6 +1569,8 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
           e.stopPropagation();
           return;
         }
+        // The middle button moves the canvas, also from here
+        if (e.button !== 0) return;
 
         // If a second finger touches down on a node, allow pinch-to-zoom on canvas!
         if (pointersRef.current.size >= 1) {

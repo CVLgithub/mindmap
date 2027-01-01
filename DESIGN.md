@@ -444,7 +444,7 @@ Herleitung (für spätere Farben gleich anwenden): Hell Fill = 9 % Farbe über W
 
 - Grund `--mm-canvas`, darauf ein Punktraster: Punkt Ø 1,2 px, Abstand 24 Canvas-px, als `radial-gradient` auf einem Hintergrund-Layer, der mit dem Zoom mitskaliert. Unter Zoom 0,5 Raster ausblenden (Deckkraft linear 0,5 → 0,35 auf 0). Jeder 5. Punkt (`--mm-canvas-dot-major`) erst ab Zoom ≥ 0,75.
 - Zoom von Hand: 0,25 – 3,0. Stufen für Knöpfe: 25, 50, 75, 100, 125, 150, 200, 300 %. „Einpassen“ darf bis 0,10 herausgehen und lässt 48 px Rand zu allen schwebenden Leisten. Unter 0,25 ist „−“ ausgegraut, „+“ springt auf 0,25. Beim ersten Öffnen am Desktop nie unter 0,60 (sonst 0,60 mit Zentralknoten mittig).
-- Pan: ein Finger auf leerer Fläche / Leertaste halten + Ziehen (auch über Knoten, der Editor bleibt zu) / Trackpad-Scroll. Zoom: zwei Finger / ⌘ + Scroll / Pinch auf dem Trackpad. `touch-action: none` auf dem Canvas, der Rest der Seite scrollt nicht.
+- Pan: ein Finger auf leerer Fläche / Leertaste halten + Ziehen (auch über Knoten, der Editor bleibt zu) / mittlere Maustaste (auch über Knoten, die Auswahl wird dabei nicht eingefügt) / Trackpad-Scroll. Zoom: zwei Finger / ⌘ + Scroll / Pinch auf dem Trackpad. `touch-action: none` auf dem Canvas, der Rest der Seite scrollt nicht.
 - Startlayout: Zentralknoten in der Mitte, Hauptäste abwechselnd rechts und links (rechts zuerst), Kinder rechts bzw. links des Elternknotens; vertikaler Abstand zwischen Geschwistern 12 px, horizontaler Abstand Eltern-Rand → Kind-Rand 56 px (Hauptäste 72 px).
 
 ### 4.2 Knoten-Geometrie
