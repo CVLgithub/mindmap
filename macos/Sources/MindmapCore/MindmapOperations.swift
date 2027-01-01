@@ -519,6 +519,17 @@ public enum MindmapOperations {
             return nil
         }
 
+        let reparented = (oldParentId != newParentId)
+        let targetSide: NodeSide?
+        if let explicitSide = side {
+            targetSide = explicitSide
+        } else if newParentId == doc.rootId {
+            targetSide = node.side ?? .right
+        } else {
+            targetSide = doc.nodes[newParentId]?.side
+        }
+
+        let originalChildIds = oldParent.childIds
         var updated = doc
         oldParent.childIds.removeAll { $0 == nodeId }
         oldParent.updatedAt = now
@@ -527,22 +538,22 @@ public enum MindmapOperations {
         guard var newParent = updated.nodes[newParentId] else { return nil }
         let insertIndex = max(0, min(index ?? newParent.childIds.count, newParent.childIds.count))
         newParent.childIds.insert(nodeId, at: insertIndex)
+        // Moving to the exact same place without clearing a manual position or changing side is a no-op (F1-06 / A-2 #11).
+        if !reparented,
+           newParent.childIds == originalChildIds,
+           node.manualPosition != true,
+           node.side == targetSide {
+            return nil
+        }
         newParent.collapsed = false
         newParent.updatedAt = now
         updated.nodes[newParentId] = newParent
 
-        let reparented = (oldParentId != newParentId)
         let oldPosition = node.position
 
         node.parentId = newParentId
         node.manualPosition = nil
-        if let explicitSide = side {
-            node.side = explicitSide
-        } else if newParentId == doc.rootId {
-            node.side = node.side ?? .right
-        } else {
-            node.side = newParent.side
-        }
+        node.side = targetSide
         node.updatedAt = now
         updated.nodes[nodeId] = node
 
@@ -806,8 +817,10 @@ public enum MindmapOperations {
         now: String = MindmapIdentifiers.isoTimestamp()
     ) -> MindmapDocument {
         guard var node = doc.nodes[nodeId] else { return doc }
+        let normalized = note?.isEmpty == false ? note : nil
+        guard node.note != normalized else { return doc }
         var updated = doc
-        node.note = note?.isEmpty == false ? note : nil
+        node.note = normalized
         node.updatedAt = now
         updated.nodes[nodeId] = node
         updated.updatedAt = now
@@ -1200,9 +1213,17 @@ public enum MindmapOperations {
 
         for key in localKeys.intersection(serverKeys) {
             if let l = local.nodes[key], let s = server.nodes[key] {
+                let sharedOrderChanged: Bool
+                if l.childIds == s.childIds {
+                    sharedOrderChanged = false
+                } else {
+                    let inS = Set(s.childIds)
+                    let inL = Set(l.childIds)
+                    sharedOrderChanged = l.childIds.filter { inS.contains($0) } != s.childIds.filter { inL.contains($0) }
+                }
                 if l.text != s.text || l.task != s.task || l.color != s.color
                     || l.parentId != s.parentId || (l.note ?? "") != (s.note ?? "")
-                    || l.childIds != s.childIds && Set(l.childIds) == Set(s.childIds)
+                    || sharedOrderChanged
                     || l.attachments.map({ $0.filename }) != s.attachments.map({ $0.filename })
                     || l.paperlessLinks.map({ $0.documentId }) != s.paperlessLinks.map({ $0.documentId }) {
                     changed.insert(key)
@@ -1404,8 +1425,15 @@ public enum MindmapOperations {
             public let color: NodeColorId?
         }
 
+        public let sourceMapId: String?
         public let root: Entry
         public let crossLinks: [Link]
+
+        public init(sourceMapId: String? = nil, root: Entry, crossLinks: [Link]) {
+            self.sourceMapId = sourceMapId
+            self.root = root
+            self.crossLinks = crossLinks
+        }
     }
 
     /// Serializes a node and its subtree as tab-indented plain text for clipboard interoperability.
@@ -1456,7 +1484,7 @@ public enum MindmapOperations {
                 color: link.color
             )
         }
-        return SubtreeClipboard(root: rootEntry, crossLinks: internalLinks)
+        return SubtreeClipboard(sourceMapId: doc.id, root: rootEntry, crossLinks: internalLinks)
     }
 
     /// Pastes a copied subtree as a child of `parentId`, or right after `afterSiblingId` if specified. Then it is a

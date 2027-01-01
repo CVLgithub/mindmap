@@ -160,6 +160,37 @@ public enum LayoutEngine {
         return CanvasRect(left: minX, top: minY, right: maxX, bottom: maxY)
     }
 
+    /// Bounding box covering all visible nodes AND all visible cross-link arches and label pills (F6-11).
+    public static func boundingBoxIncludingCrossLinks(of doc: MindmapDocument) -> CanvasRect {
+        var box = boundingBox(of: doc)
+        guard !doc.crossLinks.isEmpty else { return box }
+
+        var visible: Set<String> = []
+        visible.reserveCapacity(doc.nodes.count)
+        var stack: [String] = [doc.rootId]
+        while let id = stack.popLast() {
+            guard let node = doc.nodes[id], visible.insert(id).inserted else { continue }
+            if !node.collapsed { stack.append(contentsOf: node.childIds) }
+        }
+        let rootRect = doc.nodes[doc.rootId].map { nodeRect(for: $0) }
+        for link in doc.crossLinks where visible.contains(link.fromId) && visible.contains(link.toId) {
+            guard let from = doc.nodes[link.fromId], let to = doc.nodes[link.toId] else { continue }
+            let arch = CrossLinkArch.compute(
+                from: nodeRect(for: from),
+                to: nodeRect(for: to),
+                rootRect: rootRect,
+                label: link.label
+            )
+            box = CanvasRect(
+                left: min(box.left, arch.bounds.left),
+                top: min(box.top, arch.bounds.top),
+                right: max(box.right, arch.bounds.right),
+                bottom: max(box.bottom, arch.bounds.bottom)
+            )
+        }
+        return box
+    }
+
     /// Recomputes `position` (center) and `side` for every node in `doc` without overlap.
     /// Existing `node.size` values are preserved (only clamped to positive minimums).
     public static func computeLayout(_ doc: MindmapDocument) -> MindmapDocument {
@@ -346,7 +377,9 @@ public enum LayoutEngine {
                 text: node.text,
                 depth: metrics[id]?.depth ?? 0,
                 hasTask: node.task != nil,
-                hasProgressPill: (metrics[id]?.progress.total ?? 0) > 0
+                hasProgressPill: (metrics[id]?.progress.total ?? 0) > 0,
+                attachmentCount: node.attachments.count,
+                paperlessLinkCount: node.paperlessLinks.count
             )
         }
     }

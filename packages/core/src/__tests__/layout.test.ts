@@ -217,4 +217,51 @@ describe('Layout engine', () => {
     // Target is < 5 ms; allow modest headroom in CI while keeping strict performance check
     expect(elapsedMs).toBeLessThan(15);
   });
+
+  it('includes attachments and paperless links when estimating missing node sizes', () => {
+    let doc = createMindmap({ id: 'fallback-size', title: 'Start' });
+    doc = setLayoutOptions(doc, { direction: 'right' });
+    const a = addChild(doc, doc.rootId, 'Mit Anhang', { id: 'a' });
+    doc = a.doc;
+    const b = addChild(doc, doc.rootId, 'Darunter', { id: 'b' });
+    doc = b.doc;
+
+    const nodeA = doc.nodes['a']!;
+    const nodeB = doc.nodes['b']!;
+    const withZeroSize: MindmapDocument = {
+      ...doc,
+      nodes: {
+        ...doc.nodes,
+        a: {
+          ...nodeA,
+          size: { width: 0, height: 0 },
+          attachments: [
+            {
+              id: 'att1',
+              type: 'image',
+              filename: 'bild.png',
+              mimeType: 'image/png',
+              width: 300,
+              height: 200,
+              createdAt: nodeA.createdAt,
+            },
+          ],
+          paperlessLinks: [{ documentId: 42, title: 'Beleg 42' }],
+        },
+        b: {
+          ...nodeB,
+          size: { width: 0, height: 0 },
+        },
+      },
+    };
+
+    const laidOut = computeLayout(withZeroSize);
+    const expectedA = estimateNodeSize(withZeroSize.nodes['a']!);
+    const plainA = estimateNodeSize({ ...withZeroSize.nodes['a']!, attachments: [], paperlessLinks: [] });
+    expect(expectedA.height).toBeGreaterThan(plainA.height);
+    // Spacing between a and b uses the larger estimated height including attachment/link badges
+    expect(Math.abs(laidOut.nodes['b']!.position.y - laidOut.nodes['a']!.position.y)).toBeGreaterThanOrEqual(
+      (expectedA.height + estimateNodeSize(withZeroSize.nodes['b']!).height) / 2,
+    );
+  });
 });

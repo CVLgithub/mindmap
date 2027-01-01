@@ -381,6 +381,12 @@ final class MindmapCoreTests: XCTestCase {
         let restored = try XCTUnwrap(store.restoreTrash(id: trashed.id))
         XCTAssertEqual(restored.map.title, "Analysis I – Überblick")
         XCTAssertNotNil(store.getMap(id: restored.map.id))
+
+        // Demo history order is newest-first (A-2 #7)
+        let hist = store.listHistory(mapId: "demo-mechanik-1")
+        XCTAssertGreaterThanOrEqual(hist.count, 2)
+        XCTAssertGreaterThan(hist[0].revision, hist[1].revision)
+        XCTAssertGreaterThan(hist[0].savedAt, hist[1].savedAt)
     }
 
     func testDesignTokensMeetWCAGContrast() {
@@ -389,6 +395,7 @@ final class MindmapCoreTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(p.text.contrast(to: p.canvas), 4.5)
             XCTAssertGreaterThanOrEqual(p.nodeText.contrast(to: p.nodeBg), 4.5)
             XCTAssertGreaterThanOrEqual(p.nodeRootText.contrast(to: p.nodeRootBg), 4.5)
+            XCTAssertGreaterThanOrEqual(p.pillDoneRootText.contrast(to: p.pillDoneRootBg), 4.5, "Root done pill contrast (F6-15)")
             XCTAssertGreaterThanOrEqual(p.link.contrast(to: p.canvas), 3.0)
 
             for color in NodeColorId.allCases {

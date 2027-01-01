@@ -63,4 +63,58 @@ final class SearchAndExportTests: XCTestCase {
         let conflict = VersionCompare.buildTreePreview(for: version, comparingWith: current, mode: .conflict)
         XCTAssertEqual(conflict.rows.map { $0.marker }, [.unchanged, .added, .added, .changed, .unchanged])
     }
+
+    /// F6-07: lost branches past row 400 still appear with gap rows and accurate missing count.
+    func testHistoryPreviewIncludesLostBranchesBeyond400Rows() {
+        var version = MindmapOperations.createMindmap(id: "lang", title: "Lang", now: now)
+        for i in 1...450 {
+            version = MindmapOperations.addChild(in: version, parentId: "root", text: "Ast \(i)", now: now, idGenerator: { "b\(i)" })!.document
+        }
+        let current = MindmapOperations.deleteNode(in: version, nodeId: "b431", now: now).document
+        let preview = VersionCompare.buildTreePreview(for: version, comparingWith: current, mode: .history)
+        XCTAssertEqual(preview.totalMissingCount, 1)
+        XCTAssertTrue(preview.rows.contains { $0.nodeId == "b431" && $0.marker == .removed && $0.isMissingTop })
+        XCTAssertTrue(preview.rows.contains { $0.isGap })
+        XCTAssertNotNil(preview.firstMissingRowIndex)
+    }
+
+    /// A-2 #3, #4, #11 & F6-11: diffDocuments reorder+add, layout fallback with attachments, no-op move/note, cross-link arch bounds.
+    func testDiffReorderWithAddLayoutFallbackNoOpEditsAndCrossLinkBounds() {
+        // A-2 #3: reorder together with adding a new child under the same parent
+        var base = MindmapOperations.createMindmap(id: "m", title: "M", now: now)
+        base = MindmapOperations.addChild(in: base, parentId: "root", text: "A", now: now, idGenerator: { "a" })!.document
+        base = MindmapOperations.addChild(in: base, parentId: "root", text: "B", now: now, idGenerator: { "b" })!.document
+        var local = MindmapOperations.moveNode(in: base, nodeId: "b", toParentId: "root", index: 0, side: .right, now: now)!
+        local = MindmapOperations.addChild(in: local, parentId: "root", text: "C", now: now, idGenerator: { "c" })!.document
+        let diff = MindmapOperations.diffDocuments(local: local, server: base)
+        XCTAssertTrue(diff.changedIds.contains("root"))
+        XCTAssertTrue(diff.addedIds.contains("c"))
+
+        // A-2 #11 (F1-06): moving to same place and empty note -> empty note are no-ops
+        XCTAssertNil(MindmapOperations.moveNode(in: base, nodeId: "a", toParentId: "root", index: 0, side: base.nodes["a"]?.side, now: now))
+        let unchangedNote = MindmapOperations.setNodeNote(in: base, nodeId: "a", note: "", now: "2099-01-01T00:00:00.000Z")
+        XCTAssertEqual(unchangedNote, base)
+
+        // A-2 #4: layout fallback for zero-sized node includes attachments & paperless links
+        var withAtt = base
+        withAtt.nodes["a"]?.size = CanvasSize(width: 0, height: 0)
+        withAtt.nodes["a"]?.attachments = [NodeAttachment(id: "att1", type: .image, filename: "x.png", mimeType: "image/png", createdAt: now)]
+        withAtt.nodes["a"]?.paperlessLinks = [PaperlessLink(documentId: 1, title: "Doc")]
+        let laidOut = LayoutEngine.computeLayout(withAtt)
+        let expected = LayoutEngine.estimateNodeSize(text: "A", depth: 1, attachmentCount: 1, paperlessLinkCount: 1)
+        XCTAssertEqual(laidOut.nodes["a"]?.size, expected)
+
+        // F6-11: tall cross-link arch expands boundingBoxIncludingCrossLinks beyond node-only boundingBox
+        var wide = MindmapOperations.createMindmap(id: "w", title: "W", now: now)
+        wide = MindmapOperations.addChild(in: wide, parentId: "root", text: "L", now: now, idGenerator: { "l" })!.document
+        wide = MindmapOperations.addChild(in: wide, parentId: "root", text: "R", now: now, idGenerator: { "r" })!.document
+        wide.nodes["l"]?.position = CanvasPoint(x: -1000, y: 0)
+        wide.nodes["l"]?.manualPosition = true
+        wide.nodes["r"]?.position = CanvasPoint(x: 1000, y: 0)
+        wide.nodes["r"]?.manualPosition = true
+        wide = MindmapOperations.addCrossLink(in: wide, fromId: "l", toId: "r", label: "Weit", now: now)!.document
+        let nodesOnly = LayoutEngine.boundingBox(of: wide)
+        let withArches = LayoutEngine.boundingBoxIncludingCrossLinks(of: wide)
+        XCTAssertLessThan(withArches.top, nodesOnly.top - 200)
+    }
 }

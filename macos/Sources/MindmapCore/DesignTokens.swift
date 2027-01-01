@@ -321,6 +321,9 @@ public struct MindmapPalette: Equatable {
     public let successCheckmark: RGBAColor
     public let successSoft: RGBAColor
     public let successText: RGBAColor
+    /// Opaque done progress pill ("1/1") on the inverted-brightness central root node, light and dark (F6-15).
+    public let pillDoneRootBg: RGBAColor
+    public let pillDoneRootText: RGBAColor
     public let warn: RGBAColor
     public let warnSoft: RGBAColor
     public let danger: RGBAColor
@@ -375,6 +378,8 @@ public struct MindmapPalette: Equatable {
         successCheckmark: RGBAColor(0xFFFFFF),
         successSoft: RGBAColor(0x16803F, 0.12),
         successText: RGBAColor(0x15703A),
+        pillDoneRootBg: RGBAColor(0xE3F0E8),
+        pillDoneRootText: RGBAColor(0x15703A),
         warn: RGBAColor(0xB45309),
         warnSoft: RGBAColor(0xF59E0B, 0.16),
         danger: RGBAColor(0xC4302B),
@@ -427,6 +432,8 @@ public struct MindmapPalette: Equatable {
         successCheckmark: RGBAColor(0x151517),
         successSoft: RGBAColor(0x4CC27A, 0.16),
         successText: RGBAColor(0x4ADE80),
+        pillDoneRootBg: RGBAColor(0xE3F0E8),
+        pillDoneRootText: RGBAColor(0x15703A),
         warn: RGBAColor(0xFBBF24),
         warnSoft: RGBAColor(0xFBBF24, 0.16),
         danger: RGBAColor(0xFF6B70),

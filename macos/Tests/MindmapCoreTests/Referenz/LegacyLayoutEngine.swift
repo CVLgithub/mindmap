@@ -144,7 +144,9 @@ enum LegacyLayoutEngine {
                     text: node.text,
                     depth: depth,
                     hasTask: node.task != nil,
-                    hasProgressPill: progress.total > 0
+                    hasProgressPill: progress.total > 0,
+                    attachmentCount: node.attachments.count,
+                    paperlessLinkCount: node.paperlessLinks.count
                 )
                 nodes[id] = node
             }

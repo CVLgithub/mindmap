@@ -54,4 +54,24 @@ final class PixelSizeTests: XCTestCase {
         XCTAssertEqual(PixelSize.longSide(width: 4032, height: 3024, covering: (0, 0), atLeast: 3200, atMost: 3200), 3200)
         XCTAssertEqual(PixelSize.longSide(width: 0, height: 0, covering: (1, 1), atLeast: 10, atMost: 10), 1)
     }
+
+    func testAspectFitPreservesRatioAndCenters() {
+        let box = CanvasRect(left: 10, top: 20, right: 154, bottom: 94) // 144 x 74
+        // Portrait 100 x 200 -> height fills 74, width is 37, centered horizontally
+        let portrait = PixelSize.aspectFit(imageWidth: 100, imageHeight: 200, in: box)
+        XCTAssertEqual(portrait.height, 74, accuracy: 0.001)
+        XCTAssertEqual(portrait.width, 37, accuracy: 0.001)
+        XCTAssertEqual(portrait.left, 10 + (144 - 37) / 2, accuracy: 0.001)
+        XCTAssertEqual(portrait.top, 20, accuracy: 0.001)
+
+        // Wide panorama 400 x 100 -> width fills 144, height is 36, centered vertically
+        let wide = PixelSize.aspectFit(imageWidth: 400, imageHeight: 100, in: box)
+        XCTAssertEqual(wide.width, 144, accuracy: 0.001)
+        XCTAssertEqual(wide.height, 36, accuracy: 0.001)
+        XCTAssertEqual(wide.left, 10, accuracy: 0.001)
+        XCTAssertEqual(wide.top, 20 + (74 - 36) / 2, accuracy: 0.001)
+
+        // Invalid dimensions fall back safely to box
+        XCTAssertEqual(PixelSize.aspectFit(imageWidth: 0, imageHeight: 100, in: box), box)
+    }
 }

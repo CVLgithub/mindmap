@@ -261,6 +261,10 @@ public final class DraftCache: PendingStore {
     private var waitingJobs: [String: Job] = [:]
     /// Results that still have to be reported on the main queue. Guarded by `lock`.
     private var results: [() -> Void] = []
+    /// Number of damaged draft files moved aside instead of being silently overwritten (A-4 #9).
+    public private(set) var damagedDraftCount: Int = 0
+    /// Called once on the main queue whenever damaged draft files were quarantined.
+    public var onDamagedDraft: ((Int) -> Void)?
 
     /// Without `server`, drafts lie directly in `directoryURL`, as versions up to 1.0.2 wrote them.
     public init(directoryURL: URL? = nil, server: String? = nil, fileManager: FileManager = .default) {
@@ -446,7 +450,32 @@ public final class DraftCache: PendingStore {
 
     private func read(_ url: URL) -> PendingDraft? {
         guard let data = try? Data(contentsOf: url) else { return nil }
-        return try? decoder.decode(PendingDraft.self, from: data)
+        if let decoded = try? decoder.decode(PendingDraft.self, from: data) { return decoded }
+        quarantineDamaged(url)
+        return nil
+    }
+
+    /// Moves a corrupt draft file aside so the next save does not silently overwrite it (A-4 #9).
+    private func quarantineDamaged(_ url: URL) {
+        let base = url.lastPathComponent.hasSuffix(Self.draftSuffix)
+            ? String(url.lastPathComponent.dropLast(Self.draftSuffix.count))
+            : url.deletingPathExtension().lastPathComponent
+        let stamp = Int(Date().timeIntervalSince1970)
+        var target = directoryURL.appendingPathComponent("\(base).damaged-\(stamp).json", isDirectory: false)
+        var n = 2
+        while fileManager.fileExists(atPath: target.path) {
+            target = directoryURL.appendingPathComponent("\(base).damaged-\(stamp)-\(n).json", isDirectory: false)
+            n += 1
+        }
+        guard (try? fileManager.moveItem(at: url, to: target)) != nil else { return }
+        lock.lock()
+        damagedDraftCount += 1
+        let total = damagedDraftCount
+        let callback = onDamagedDraft
+        lock.unlock()
+        if let callback = callback {
+            DispatchQueue.main.async { callback(total) }
+        }
     }
 
     private func readStamp(_ url: URL) -> String? {

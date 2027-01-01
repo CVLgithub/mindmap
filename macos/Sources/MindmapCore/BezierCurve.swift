@@ -104,3 +104,94 @@ public struct BezierCurve: Equatable {
         ((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)).squareRoot()
     }
 }
+
+/// Shared geometry for a cross-link arch between two nodes so canvas drawing, export, print and fit
+/// all agree on the exact curve and bounding box (F6-11).
+public struct CrossLinkArch: Equatable {
+    public let curve: BezierCurve
+    public let midpoint: CanvasPoint
+    /// Tight bounds of the arch curve (plus room for arrowhead and optional label pill).
+    public let bounds: CanvasRect
+
+    public static func compute(
+        from fromRect: CanvasRect,
+        to toRect: CanvasRect,
+        rootRect: CanvasRect?,
+        label: String = ""
+    ) -> CrossLinkArch {
+        let rootMidY = rootRect?.midY ?? 0
+        let archDownward = (fromRect.midY > rootMidY + 32) && (toRect.midY > rootMidY + 32)
+
+        let p0 = CanvasPoint(x: fromRect.midX, y: archDownward ? fromRect.bottom : fromRect.top)
+        let p3 = CanvasPoint(x: toRect.midX, y: archDownward ? toRect.bottom : toRect.top)
+        let dist = hypot(p3.x - p0.x, p3.y - p0.y)
+        var lift = max(64.0, dist * 0.22)
+
+        if let rr = rootRect {
+            let minX = min(p0.x, p3.x)
+            let maxX = max(p0.x, p3.x)
+            if minX < rr.midX && maxX > rr.midX {
+                let neededY = archDownward ? (rr.bottom + 42) : (rr.top - 42)
+                let baseMidY = (p0.y + p3.y) / 2
+                let clearance = archDownward ? max(0, neededY - baseMidY) : max(0, baseMidY - neededY)
+                lift = max(lift, clearance + 28)
+            }
+        }
+
+        let sign: Double = archDownward ? 1.0 : -1.0
+        let p1 = CanvasPoint(x: p0.x, y: p0.y + sign * lift)
+        let p2 = CanvasPoint(x: p3.x, y: p3.y + sign * lift)
+        let curve = BezierCurve(start: p0, control1: p1, control2: p2, end: p3)
+        let mid = curve.point(at: 0.5)
+
+        // Exact cubic y-extremum for the arch (samples + analytic extrema on y(t))
+        var minX = min(p0.x, p3.x)
+        var maxX = max(p0.x, p3.x)
+        var minY = min(p0.y, p3.y)
+        var maxY = max(p0.y, p3.y)
+        func include(_ pt: CanvasPoint) {
+            minX = min(minX, pt.x); maxX = max(maxX, pt.x)
+            minY = min(minY, pt.y); maxY = max(maxY, pt.y)
+        }
+        include(mid)
+        // Derivative of y(t) = 3(1-t)^2(p1-p0) + 6(1-t)t(p2-p1) + 3t^2(p3-p2) = at^2 + bt + c
+        let a = 3 * (-p0.y + 3 * p1.y - 3 * p2.y + p3.y)
+        let b = 6 * (p0.y - 2 * p1.y + p2.y)
+        let c = 3 * (p1.y - p0.y)
+        if abs(a) < 1e-9 {
+            if abs(b) > 1e-9 {
+                let t = -c / b
+                if t > 0 && t < 1 { include(curve.point(at: t)) }
+            }
+        } else {
+            let disc = b * b - 4 * a * c
+            if disc >= 0 {
+                let s = disc.squareRoot()
+                for t in [(-b - s) / (2 * a), (-b + s) / (2 * a)] where t > 0 && t < 1 {
+                    include(curve.point(at: t))
+                }
+            }
+        }
+
+        // Room for arrowhead (10 pt) and optional label pill at midpoint
+        let arrowPad = 10.0
+        minX -= arrowPad; maxX += arrowPad
+        minY -= arrowPad; maxY += arrowPad
+
+        let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            let pillHalfW = max(24.0, Double(trimmed.count) * 4.2 + 12.0)
+            let pillHalfH = 14.0
+            minX = min(minX, mid.x - pillHalfW)
+            maxX = max(maxX, mid.x + pillHalfW)
+            minY = min(minY, mid.y - pillHalfH)
+            maxY = max(maxY, mid.y + pillHalfH)
+        }
+
+        return CrossLinkArch(
+            curve: curve,
+            midpoint: mid,
+            bounds: CanvasRect(left: minX, top: minY, right: maxX, bottom: maxY)
+        )
+    }
+}

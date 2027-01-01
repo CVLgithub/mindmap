@@ -28,4 +28,15 @@ public enum PixelSize {
         }
         return (max(1, Int(width * factor)), max(1, Int(height * factor)), true)
     }
+
+    /// Fits an image of `imageWidth` x `imageHeight` centered inside `box` while preserving its aspect ratio (`object-fit: contain`).
+    public static func aspectFit(imageWidth: Double, imageHeight: Double, in box: CanvasRect) -> CanvasRect {
+        guard imageWidth > 0, imageHeight > 0, box.width > 0, box.height > 0 else { return box }
+        let scale = min(box.width / imageWidth, box.height / imageHeight)
+        let w = imageWidth * scale
+        let h = imageHeight * scale
+        let x = box.left + (box.width - w) / 2
+        let y = box.top + (box.height - h) / 2
+        return CanvasRect(left: x, top: y, right: x + w, bottom: y + h)
+    }
 }

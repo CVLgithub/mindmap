@@ -43,6 +43,9 @@ public struct TreePreviewRow: Equatable {
     public let taskChecked: Bool?
     public let marker: DiffMarker
     public let isMissingTop: Bool
+    /// Non-zero for placeholder gap rows replacing omitted unchanged nodes (F6-07).
+    public let gapCount: Int
+    public var isGap: Bool { gapCount > 0 }
 
     public init(
         nodeId: String,
@@ -50,7 +53,8 @@ public struct TreePreviewRow: Equatable {
         depth: Int,
         taskChecked: Bool?,
         marker: DiffMarker,
-        isMissingTop: Bool
+        isMissingTop: Bool,
+        gapCount: Int = 0
     ) {
         self.nodeId = nodeId
         self.text = text
@@ -58,6 +62,7 @@ public struct TreePreviewRow: Equatable {
         self.taskChecked = taskChecked
         self.marker = marker
         self.isMissingTop = isMissingTop
+        self.gapCount = gapCount
     }
 
     public var markerSymbol: String {
@@ -74,11 +79,14 @@ public struct TreePreviewData: Equatable {
     public let rows: [TreePreviewRow]
     public let omittedCount: Int
     public let firstMissingRowIndex: Int?
+    /// Total missing nodes across the whole map, including any beyond `maxPreviewRows` (F6-07).
+    public let totalMissingCount: Int
 
-    public init(rows: [TreePreviewRow], omittedCount: Int, firstMissingRowIndex: Int?) {
+    public init(rows: [TreePreviewRow], omittedCount: Int, firstMissingRowIndex: Int?, totalMissingCount: Int? = nil) {
         self.rows = rows
         self.omittedCount = omittedCount
         self.firstMissingRowIndex = firstMissingRowIndex
+        self.totalMissingCount = totalMissingCount ?? rows.filter { $0.marker == .removed }.count
     }
 }
 
@@ -289,23 +297,77 @@ public enum VersionCompare {
 
     /// Builds a readable indented text list for History preview (comparing `version` against `current`),
     /// Conflict preview (`doc` vs `other`), or Trash preview (`other == nil`).
+    /// In `.history` mode, every lost branch beyond `maxPreviewRows` is still included (with its ancestors)
+    /// and unchanged ranges in between are collapsed into gap rows, matching web `previewRows.ts` (F6-07).
     public static func buildTreePreview(
         for doc: MindmapDocument,
         comparingWith other: MindmapDocument? = nil,
-        mode: PreviewMode = .plain
+        mode: PreviewMode = .plain,
+        maxRows: Int = maxPreviewRows
     ) -> TreePreviewData {
-        // Only the rows that are shown are compared, not the whole map
-        func isMissing(_ id: String, in other: MindmapDocument) -> Bool {
-            id != doc.rootId && doc.nodes[id] != nil && other.nodes[id] == nil
+        var ordered: [(id: String, depth: Int)] = []
+        ordered.reserveCapacity(doc.nodes.count)
+        var visited: Set<String> = []
+        visited.reserveCapacity(doc.nodes.count)
+        var stack: [(id: String, depth: Int)] = [(doc.rootId, 0)]
+        while let (id, depth) = stack.popLast() {
+            guard visited.insert(id).inserted, let node = doc.nodes[id] else { continue }
+            ordered.append((id, depth))
+            for cid in node.childIds.reversed() {
+                stack.append((cid, depth + 1))
+            }
+        }
+
+        let missing: MissingNodesInfo? = (mode == .history && other != nil)
+            ? missingNodes(in: doc, comparedTo: other!)
+            : nil
+
+        var shown: Set<String> = Set(ordered.prefix(maxRows).map { $0.id })
+        if let missing = missing {
+            for top in missing.tops {
+                var current: String? = top
+                while let id = current, !shown.contains(id) {
+                    shown.insert(id)
+                    current = doc.nodes[id]?.parentId
+                }
+            }
+            var room = maxRows
+            for (id, _) in ordered where room > 0 && missing.all.contains(id) && !shown.contains(id) {
+                shown.insert(id)
+                room -= 1
+            }
         }
 
         var rows: [TreePreviewRow] = []
-        var visited: Set<String> = []
         var firstMissingIdx: Int? = nil
+        var omitted = 0
+        var pendingGap = 0
+        var gapCounter = 0
 
-        func walk(_ id: String, depth: Int) {
-            guard !visited.contains(id), let node = doc.nodes[id], rows.count < maxPreviewRows else { return }
-            visited.insert(id)
+        func flushGap() {
+            guard pendingGap > 0 else { return }
+            gapCounter += 1
+            let n = pendingGap
+            rows.append(TreePreviewRow(
+                nodeId: "__gap_\(gapCounter)",
+                text: n == 1 ? "… 1 weiterer Knoten" : "… \(n) weitere Knoten",
+                depth: 0,
+                taskChecked: nil,
+                marker: .unchanged,
+                isMissingTop: false,
+                gapCount: n
+            ))
+            pendingGap = 0
+        }
+
+        for (id, depth) in ordered {
+            guard let node = doc.nodes[id] else { continue }
+            guard shown.contains(id) else {
+                omitted += 1
+                pendingGap += 1
+                continue
+            }
+            flushGap()
 
             let marker: TreePreviewRow.DiffMarker
             let isTop: Bool
@@ -314,9 +376,9 @@ public enum VersionCompare {
                 marker = .unchanged
                 isTop = false
             case .history:
-                if let other = other, isMissing(id, in: other) {
+                if let missing = missing, missing.all.contains(id) {
                     marker = .removed
-                    isTop = node.parentId.map { !isMissing($0, in: other) } ?? true
+                    isTop = missing.tops.contains(id)
                 } else {
                     marker = other?.nodes[id].map { sameNode(node, $0) } == false ? .changed : .unchanged
                     isTop = false
@@ -344,14 +406,17 @@ public enum VersionCompare {
                 marker: marker,
                 isMissingTop: isTop
             ))
-            for cid in node.childIds {
-                walk(cid, depth: depth + 1)
-            }
         }
-        walk(doc.rootId, depth: 0)
+        if missing != nil {
+            flushGap()
+        }
 
-        let omitted = max(0, doc.nodes.count - rows.count)
-        return TreePreviewData(rows: rows, omittedCount: omitted, firstMissingRowIndex: firstMissingIdx)
+        return TreePreviewData(
+            rows: rows,
+            omittedCount: omitted,
+            firstMissingRowIndex: firstMissingIdx,
+            totalMissingCount: missing?.all.count ?? rows.filter { $0.marker == .removed }.count
+        )
     }
 
     public enum PreviewMode {

@@ -298,15 +298,15 @@ public final class DemoStore {
         maps[analysis.id] = analysis
         maps[uebungsblatt.id] = uebungsblatt
 
-        // Seed initial history snapshots for DemoStore so "Ältere Stände" is immediately inspectable.
-        var earlierMechanik = mechanik
-        earlierMechanik.revision = 3
-        earlierMechanik.updatedAt = "2026-12-27T17:45:00.000Z"
-        recordHistorySnapshot(earlierMechanik)
+        // Seed initial history snapshots oldest-first so `recordHistorySnapshot` leaves newest at index 0 (A-2 #7).
         var initialMechanik = mechanik
         initialMechanik.revision = 2
         initialMechanik.updatedAt = "2026-12-22T14:10:00.000Z"
         recordHistorySnapshot(initialMechanik)
+        var earlierMechanik = mechanik
+        earlierMechanik.revision = 3
+        earlierMechanik.updatedAt = "2026-12-27T17:45:00.000Z"
+        recordHistorySnapshot(earlierMechanik)
 
         // One sample trashed map so the Trash UI can be demonstrated directly.
         let oldDraft = MindmapOperations.createMindmap(
