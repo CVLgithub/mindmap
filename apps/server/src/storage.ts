@@ -510,8 +510,13 @@ export class FileSystemStorage {
     let mayBeReplaced = false;
     try {
       // The old version is already on disk, and the map is never written in place: a second name is enough
-      const isLinked = await linkFile(mapFile, versionFile);
-      if (isLinked && !(await isUnchanged(versionFile))) return false;
+      let isLinked = await linkFile(mapFile, versionFile);
+      if (isLinked && !(await isUnchanged(versionFile))) {
+        if (!(await isUnchanged(mapFile))) return false;
+        // Some network drives give every name its own number, so this link may be to anything. What was read is certain
+        await fs.unlink(versionFile);
+        isLinked = false;
+      }
       // Takes its time, like writing the new files, so both at once
       const versionSaved = isLinked ? syncFolder(historyDir) : writeFileAtomic(versionFile, before.raw);
       versionSaved.catch(() => {});

@@ -19,6 +19,8 @@ const disk = vi.hoisted(() => ({
   steps: [] as Array<{ name: string; file: string }>,
   /** Called before a step. May throw, then the step does not happen. */
   before: (async () => {}) as (name: string, file: string) => Promise<void>,
+  /** Some network drives give every name of a file its own number. */
+  hasOwnNumbers: false,
 }));
 
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -43,6 +45,11 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     rename: (from: string, to: string) => step('rename', to, () => fs.rename(from, to)),
     copyFile: (from: string, to: string) => step('copyFile', to, () => fs.copyFile(from, to)),
     unlink: (file: string) => step('unlink', file, () => fs.unlink(file)),
+    stat: async (file: string, options: { bigint: true }) => {
+      const stat = await fs.stat(file, options);
+      if (disk.hasOwnNumbers && typeof stat.ino === 'bigint' && file.includes('.history')) stat.ino += 1_000_000n;
+      return stat;
+    },
   };
 });
 
@@ -68,6 +75,7 @@ const leftovers = () =>
 beforeEach(async () => {
   dir = realFs.mkdtempSync(path.join(os.tmpdir(), 'mindmap-durability-test-'));
   disk.before = async () => {};
+  disk.hasOwnNumbers = false;
   storage = new FileSystemStorage(dir);
   await storage.init();
   await storage.createMap({ id: 'm', title: 'Eins' });
@@ -77,11 +85,14 @@ beforeEach(async () => {
 afterEach(() => realFs.rmSync(dir, { recursive: true, force: true }));
 
 describe('saving a map', () => {
-  it('keeps exactly the old file as the version', async () => {
+  it.each([false, true])('keeps exactly the old file as the version (own numbers: %s)', async (hasOwnNumbers) => {
+    disk.hasOwnNumbers = hasOwnNumbers;
+    const count = history().length;
     // Written by somebody else, in another style. The version keeps these bytes
     const foreign = JSON.stringify({ ...readMap(), title: 'Von Hand' });
     realFs.writeFileSync(mapFile(), foreign);
     await save('Drei');
+    expect(history().length).toBe(count + 1);
     const newest = realFs.readdirSync(historyDir()).sort().at(-1)!;
     expect(realFs.readFileSync(path.join(historyDir(), newest), 'utf8')).toBe(foreign);
     expect(textOf(readMap())).toBe('Drei');
@@ -94,8 +105,10 @@ describe('saving a map', () => {
     if (name === 'link') throw errorWith('EPERM');
   };
 
-  for (const canLink of [true, false]) {
-    it(`survives an error at any step (${canLink ? 'link' : 'copy'})`, async () => {
+  for (const way of ['link', 'copy', 'link with its own number']) {
+    it(`survives an error at any step (${way})`, async () => {
+      const canLink = way !== 'copy';
+      disk.hasOwnNumbers = way === 'link with its own number';
       if (!canLink) disk.before = withoutLinks;
       await save('Drei');
       const count = disk.steps.length + (canLink ? 0 : 1);
@@ -108,12 +121,17 @@ describe('saving a map', () => {
           const next = `${code} ${failing}`;
           let step = 0;
           let failed = '';
+          let previous = '';
+          let isClearingUp = false;
           disk.before = async (name, file) => {
             step += 1;
             if (step === failing) {
               failed = `${name} ${path.relative(dir, file)}`;
+              // Right after the link it is the link that is of no use
+              isClearingUp = name === 'unlink' && previous !== 'link';
               throw errorWith(code);
             }
+            previous = name;
             if (!canLink) await withoutLinks(name);
           };
           const result = await save(next, before.revision).then(
@@ -126,7 +144,7 @@ describe('saving a map', () => {
           const where = `${failed} → ${result}`;
           expect(validateDocument(after).valid, where).toBe(true);
           // Only clearing up afterwards may fail without anybody hearing of it
-          expect(result, where).toBe(failed.startsWith('unlink') ? 'saved' : code);
+          expect(result, where).toBe(isClearingUp ? 'saved' : code);
           if (textOf(after) === next) {
             expect(history().at(-1), where).toEqual(before);
           } else {
@@ -174,10 +192,19 @@ describe('saving a map', () => {
       'in place': (content: string) => realFs.writeFileSync(mapFile(), content),
     };
     /** Right before this step the other one writes, once. */
-    const moments: Array<[string, (name: string, file: string) => boolean]> = [
+    type Moment = [when: string, isMoment: (name: string, file: string) => boolean];
+    const moments: Moment[] = [
       ['before the version is kept', (name) => name === 'link'],
       ['while the new files are written', (name, file) => name === 'write' && file.includes('map.json')],
       ['when the last file is synced', (name, file) => name === 'sync' && file.includes('map.md')],
+    ];
+    const onlyWithOwnNumbers: Moment[] = [
+      ['before the link is removed again', (name) => name === 'unlink'],
+      ['before the version is copied', (name, file) => name === 'write' && file.includes('.history')],
+    ];
+    const cases = [
+      ...moments.map(([when, isMoment]) => [when, isMoment, false] as const),
+      ...[...moments, ...onlyWithOwnNumbers].map(([when, isMoment]) => [`${when}, own numbers`, isMoment, true] as const),
     ];
     const during = (isMoment: (name: string, file: string) => boolean, run: () => void) => {
       let done = false;
@@ -190,8 +217,9 @@ describe('saving a map', () => {
     };
 
     for (const [how, write] of Object.entries(edit)) {
-      for (const [when, isMoment] of moments) {
+      for (const [when, isMoment, hasOwnNumbers] of cases) {
         it(`${how}, ${when}: nothing is lost`, async () => {
+          disk.hasOwnNumbers = hasOwnNumbers;
           const mine = renameNode(readMap(), 'root', 'Meins');
           const foreign = renameNode(readMap(), 'root', 'Fremd');
           const happened = during(isMoment, () => write(JSON.stringify(foreign)));
@@ -199,10 +227,12 @@ describe('saving a map', () => {
           happened();
           expect(textOf(readMap())).toBe('Meins');
           expect(textOf(history().at(-1)!)).toBe('Fremd');
+          expect(realFs.statSync(mapFile()).nlink).toBe(1);
           expect(leftovers()).toEqual([]);
         });
 
         it(`${how}, ${when}: another revision is a conflict`, async () => {
+          disk.hasOwnNumbers = hasOwnNumbers;
           const mine = renameNode(readMap(), 'root', 'Meins');
           const foreign = { ...renameNode(readMap(), 'root', 'Fremd'), revision: mine.revision + 5 };
           const versions = history().length;
@@ -210,6 +240,7 @@ describe('saving a map', () => {
           await expect(storage.saveMap('m', mine, mine.revision)).rejects.toBeInstanceOf(ConflictError);
           happened();
           expect(readMap()).toEqual(foreign);
+          expect(realFs.statSync(mapFile()).nlink).toBe(1);
           expect(history().length).toBe(versions);
           expect(leftovers()).toEqual([]);
         });
