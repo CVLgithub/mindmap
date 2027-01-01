@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { needsDecision, type SaveStatus } from '../state/mapSaver';
 import { SAVE_STATUS_LABEL, saveStatusHint } from '../state/saveStatusText';
 import type { MapViewMode, ThemePreference } from '../state/storage';
+import { isComposing } from '../utils/isComposing';
 import { softDisabled } from '../utils/softDisabled';
 import { Sheet } from './Sheet';
 import { Menu, MenuItem } from './Menu';
@@ -229,7 +230,7 @@ export function Topbar({
                 onChange={typeTitle}
                 onBlur={commitTitle}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === 'Escape') {
+                  if (!isComposing(e) && (e.key === 'Enter' || e.key === 'Escape')) {
                     e.preventDefault();
                     commitTitle();
                   }
@@ -480,7 +481,7 @@ export function Topbar({
             onChange={typeTitle}
             onBlur={commitTitle}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === 'Escape') {
+              if (!isComposing(e) && (e.key === 'Enter' || e.key === 'Escape')) {
                 e.preventDefault();
                 commitTitle();
               }

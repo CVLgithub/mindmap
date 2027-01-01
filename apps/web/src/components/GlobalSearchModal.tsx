@@ -6,6 +6,7 @@ import {
   type MapSummary,
 } from '../api/client';
 import { mapsByTitle, recentMapsForSwitcher } from '../state/mapList';
+import { isComposing } from '../utils/isComposing';
 import { errorText } from '../utils/errorText';
 import { formatRelativeTime, getBranchDotVar } from '../utils/format';
 import { DialogShell } from './DialogShell';
@@ -191,6 +192,7 @@ export function GlobalSearchModal({
   }, [trimmed]);
 
   const handleInputKeyDown = (e: React.KeyboardEvent) => {
+    if (isComposing(e)) return;
     if (e.key === 'Enter') {
       e.preventDefault();
       if (entries.length > 0 && active >= 0 && entries[active]) {

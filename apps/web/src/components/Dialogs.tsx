@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { DialogShell } from './DialogShell';
 import { IconClose, IconSearch, IconTrash } from './Icons';
+import { isComposing } from '../utils/isComposing';
 import { isMacPlatform } from '../utils/format';
 
 /* ================= Confirm Delete Dialog ================= */
@@ -246,7 +247,7 @@ export function CrossLinkDialog({
           value={label}
           onChange={(e) => setLabel(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Escape') {
+            if (!isComposing(e) && e.key === 'Escape') {
               e.preventDefault();
               e.stopPropagation();
               commitIfChanged();
@@ -382,6 +383,7 @@ export function CanvasSearchBar({
         placeholder="In Mindmap suchen"
         aria-label="In Mindmap suchen"
         onKeyDown={(e) => {
+          if (isComposing(e)) return;
           if (e.key === 'Escape') {
             e.preventDefault();
             onClose();

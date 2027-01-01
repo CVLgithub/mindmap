@@ -1,6 +1,7 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { MapSummary } from '../api/client';
 import type { ThemePreference } from '../state/storage';
+import { isComposing } from '../utils/isComposing';
 import { formatRelativeTime, getBranchDotVar, isTouchDevice, kuerzel } from '../utils/format';
 import { keepInPlace } from '../utils/keepInPlace';
 import {
@@ -320,6 +321,7 @@ export function StartScreen({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
+              if (isComposing(e)) return;
               if (e.key === 'Enter' && query.trim().length > 0) {
                 e.preventDefault();
                 if (hits.length > 0) {

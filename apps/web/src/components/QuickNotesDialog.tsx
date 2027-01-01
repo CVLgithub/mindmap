@@ -2,6 +2,7 @@ import React, { useLayoutEffect, useRef } from 'react';
 import type { NoteDraft } from '../state/useQuickNotes';
 import { DialogShell } from './DialogShell';
 import { IconTrash } from './Icons';
+import { isComposing } from '../utils/isComposing';
 
 interface QuickNotesDialogProps {
   /** The newest first. */
@@ -59,7 +60,7 @@ export function QuickNotesDialog({
               aria-label={i === 0 ? 'Notiz' : `Wartende Notiz ${i}`}
               onChange={(e) => onWrite(note.id, e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) onClose();
+                if (!isComposing(e) && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) onClose();
               }}
             />
             <button

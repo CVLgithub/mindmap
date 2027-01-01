@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { MapSummary } from '../api/client';
 import { mapSections, mapsByTitle } from '../state/mapList';
+import { isComposing } from '../utils/isComposing';
 import { getBranchDotVar, isTouchDevice, kuerzel } from '../utils/format';
 import { keepInPlace } from '../utils/keepInPlace';
 import { mapActions, type MapActionHandlers } from './mapActions';
@@ -193,6 +194,7 @@ export function Sidebar({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
+            if (isComposing(e)) return;
             if (e.key === 'Enter' && query.trim().length > 0) {
               e.preventDefault();
               if (hits.length > 0) {

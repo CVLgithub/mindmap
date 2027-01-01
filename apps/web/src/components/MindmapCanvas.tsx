@@ -26,6 +26,7 @@ import {
   type TaskProgress,
 } from '@mindmap/core';
 import { assetUrl } from '../api/client';
+import { isComposing } from '../utils/isComposing';
 import {
   computeEffectiveColors,
   computeNodeDepths,
@@ -563,6 +564,7 @@ const NodeCard = React.memo(function NodeCard({
                 }}
                 onKeyDown={(e) => {
                   e.stopPropagation();
+                  if (isComposing(e)) return;
                   if (e.key === 'Tab' && !e.shiftKey) {
                     e.preventDefault();
                     onAddChild(node.id); // commits this text first

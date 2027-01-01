@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { isComposing } from '../utils/isComposing';
 
 /** Arrow keys and Enter in a search field choose a row of the list below it; the focus stays in the field. */
 export function useActiveRow(
@@ -30,7 +31,7 @@ export function useActiveRow(
   }, [active]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (active === -1 || !['ArrowDown', 'ArrowUp', 'Enter'].includes(e.key)) return;
+    if (isComposing(e) || active === -1 || !['ArrowDown', 'ArrowUp', 'Enter'].includes(e.key)) return;
     e.preventDefault();
     if (e.key === 'Enter') onPick(active);
     else setActive(e.key === 'ArrowDown' ? usable(active + 1, 1) : usable(active - 1, -1));

@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef } from 'react';
+import { isComposing } from '../utils/isComposing';
 import { backStack } from '../utils/backStack';
 import { nextTabStop, pushDialog } from '../utils/dialogStack';
 import { focusActiveMapView } from '../utils/landmarks';
@@ -61,7 +62,7 @@ export function DialogShell(props: DialogShellProps): React.ReactElement {
     (propsRef.current.initialFocus?.current ?? dialog).focus({ preventScroll: true });
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!isTop() || e.isComposing) return;
+      if (!isTop() || isComposing(e)) return;
       const { onClose, onEnter, canClose = true } = propsRef.current;
       const early = performance.now() < readyAt.current;
       const onButton = e.target instanceof HTMLElement && e.target.closest('button') !== null;

@@ -15,6 +15,7 @@ import {
   type MindmapNode,
   type NodeAttachment,
 } from '@mindmap/core';
+import { isComposing } from '../utils/isComposing';
 import {
   computeEffectiveColors,
   extractNoteLinks,
@@ -475,6 +476,7 @@ export const OutlineView = forwardRef<OutlineViewHandle, OutlineViewProps>(funct
                         }}
                         onKeyDown={(e) => {
                           e.stopPropagation();
+                          if (isComposing(e)) return;
                           if (e.key === 'Escape') {
                             e.preventDefault();
                             commit(node.id, draftRef.current);
