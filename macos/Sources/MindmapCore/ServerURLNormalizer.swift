@@ -26,6 +26,10 @@ public enum ServerURLNormalizer {
         guard !trimmed.isEmpty else { return .failure(.empty) }
         guard !trimmed.contains(where: { $0.isWhitespace }) else { return .failure(.invalidHost) }
 
+        // Strip browser fragments (#/map/...) and query parameters (?...) copied from the address bar (F6-12).
+        if let hash = trimmed.firstIndex(of: "#") { trimmed = String(trimmed[..<hash]) }
+        if let query = trimmed.firstIndex(of: "?") { trimmed = String(trimmed[..<query]) }
+
         while trimmed.hasSuffix("/") {
             trimmed.removeLast()
         }
@@ -34,7 +38,7 @@ public enum ServerURLNormalizer {
         let hadScheme = trimmed.contains("://")
         let candidate = hadScheme ? trimmed : "https://\(trimmed)"
 
-        guard let components = URLComponents(string: candidate),
+        guard var components = URLComponents(string: candidate),
               let scheme = components.scheme?.lowercased() else {
             return .failure(.invalidHost)
         }
@@ -58,7 +62,18 @@ public enum ServerURLNormalizer {
             return .failure(.invalidHost)
         }
 
-        var normalized = candidate
+        // Strip a trailing `/api` path segment if copied from an API URL (F6-12).
+        var path = components.path
+        while path.hasSuffix("/") { path.removeLast() }
+        if path.lowercased().hasSuffix("/api") {
+            path = String(path.dropLast(4))
+            while path.hasSuffix("/") { path.removeLast() }
+            components.path = path
+        }
+        components.query = nil
+        components.fragment = nil
+
+        var normalized = components.string ?? candidate
         while normalized.hasSuffix("/") {
             normalized.removeLast()
         }

@@ -2118,6 +2118,9 @@ final class MainWindowController: NSWindowController,
         let message: String
         if status == .unsecured {
             message = "Der Speicher dieses Macs ist voll und der Server gerade nicht erreichbar. Lass die App offen, bis die Verbindung zurück ist, oder sichere die Mindmap als Datei."
+        } else if case .server(_, _, .rejected(_, let code, _)?) = state.saveStatus,
+                  let reason = MindmapAPIError.message(forCode: code) {
+            message = "\(reason) Verkleinere die Mindmap oder sichere sie als Datei."
         } else if case .server(_, _, .server(413, _)?) = state.saveStatus {
             message = "Die Mindmap ist zu groß für den Server. Verkleinere sie oder sichere sie als Datei."
         } else {

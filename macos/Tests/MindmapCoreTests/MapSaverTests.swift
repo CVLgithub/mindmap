@@ -29,6 +29,7 @@ final class TestClock: SaverClock {
 /// Behaves like the server: checks the revision, counts it up, can be slow, offline or lose answers.
 final class FakeServer: MapTransport {
     var maps: [String: MindmapDocument] = [:]
+    var halfFolders: Set<String> = []
     var received: [String] = []
     var createdSources: [String: String?] = [:]
     var isOffline = false
@@ -87,7 +88,7 @@ final class FakeServer: MapTransport {
         if isOffline { return completion(.failure(.network("offline"))) }
         received.append("neu: \(text(document))")
         createdSources[document.id] = sourceMapId
-        if maps[document.id] != nil { return completion(.failure(.alreadyExists(""))) }
+        if maps[document.id] != nil || halfFolders.contains(document.id) { return completion(.failure(.alreadyExists(""))) }
         var created = document
         created.revision = 1
         maps[document.id] = created
@@ -938,6 +939,28 @@ final class MapSaverTests: XCTestCase {
         XCTAssertEqual(server.rootText(), "Fertig")
         XCTAssertEqual(stored(), "Fertig + offen")
         XCTAssertEqual(store.drafts["m"]?.expectedRevision, server.maps["m"]?.revision)
+    }
+
+    /// F3-03: 409 alreadyExists followed by 404 notFound keeps the map as new and retries once clear.
+    func testHalfFolderConflictFollowedByNotFoundKeepsNewMapUntilCreated() {
+        var fresh = MindmapOperations.createMindmap(id: "neu", title: "Klausur")
+        fresh.revision = 1
+        server.halfFolders.insert("neu")
+        saver.create(fresh)
+        clock.advance(5)
+        XCTAssertEqual(status("neu"), .deleted)
+        XCTAssertEqual(saver.unsent(mapId: "neu").map(text), "Klausur")
+
+        saver = start()
+        saver.resume()
+        clock.advance(5)
+        XCTAssertEqual(saver.unsent(mapId: "neu").map(text), "Klausur")
+
+        server.halfFolders.remove("neu")
+        saver.resume()
+        XCTAssertEqual(status("neu"), .saved)
+        XCTAssertEqual(server.rootText(of: "neu"), "Klausur")
+        XCTAssertNil(store.drafts["neu"])
     }
 
     func testDoesNotRepeatARejectedVersion() {

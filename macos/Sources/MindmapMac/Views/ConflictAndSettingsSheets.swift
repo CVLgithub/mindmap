@@ -666,12 +666,17 @@ final class ServerSettingsSheetController: NSWindowController {
             guard let self = self else { return }
             self.setBusy(false)
             switch result {
-            case .success(let health):
+            case .success(let check):
                 // Turn off Demo mode visibly when a server test succeeds (S6-04 point 3).
                 if self.demoToggle.isOn {
                     self.demoToggle.isOn = false
                 }
-                self.setStatus(.success, text: "Verbindung erfolgreich (Formatversion \(health.formatVersion)).")
+                if let redirected = check.redirectedBaseURL {
+                    self.urlBox.stringValue = redirected
+                    self.setStatus(.success, text: "Verbindung erfolgreich – Server leitet auf \(redirected) um. Adresse übernommen.")
+                } else {
+                    self.setStatus(.success, text: "Verbindung erfolgreich (Formatversion \(check.health.formatVersion)).")
+                }
             case .failure(let err):
                 self.setStatus(.error, text: err.localizedDescriptionGerman)
             }
@@ -716,9 +721,9 @@ final class ServerSettingsSheetController: NSWindowController {
             guard let self = self else { return }
             self.setBusy(false)
             switch result {
-            case .success:
+            case .success(let check):
                 self.closeSheet()
-                self.onSave(normalized, false)
+                self.onSave(check.redirectedBaseURL ?? normalized, false)
             case .failure(let err):
                 self.pendingSaveAddress = normalized
                 self.saveAnywayButton.isHidden = false

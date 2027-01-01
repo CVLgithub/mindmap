@@ -15,20 +15,66 @@ public struct ConflictDetails: Equatable {
     }
 }
 
+public struct HealthCheckResult: Equatable {
+    public let health: HealthResponse
+    /// Non-nil if the server redirected `/api/health` to a different base address (F6-12).
+    public let redirectedBaseURL: String?
+
+    public init(health: HealthResponse, redirectedBaseURL: String? = nil) {
+        self.health = health
+        self.redirectedBaseURL = redirectedBaseURL
+    }
+}
+
 public enum MindmapAPIError: Error, Equatable {
     case invalidURL(String)
     case tlsCertificate(String)
+    /// macOS App Transport Security blocked an unencrypted `http://` address (F6-12).
+    case insecureHTTP(String)
     case network(String)
+    /// Proxy or server requires login (401/403 or HTML login page instead of JSON).
+    case authRequired(Int)
     case conflict(ConflictDetails)
     /// A map with this id is already there (only when creating one).
     case alreadyExists(String)
     /// The server itself says that it is not there. A 404 from anything in between is a `server` error.
     case notFound(String)
+    /// Server returned a known user-facing error code (upload rejection, too deep, too large, etc.).
+    case rejected(Int, code: String, message: String)
     case server(Int, String)
     case decoding(String)
 
     /// Short form of `MindmapAPIClient.tlsErrorMessage`, which only fits into the settings.
     public static let untrustedCertificate = "Dem Zertifikat des Servers wird nicht vertraut."
+
+    public static func message(forCode code: String) -> String? {
+        switch code {
+        case "heic_not_supported":
+            return "HEIC wird nicht unterstützt. Bitte als JPEG sichern."
+        case "image_not_supported":
+            return "Dieses Format wird nicht unterstützt. Möglich sind PNG, JPEG, WebP, GIF und SVG."
+        case "invalid_filename":
+            return "Dieser Dateiname geht nicht. Er darf weder „/“ noch „\\“ enthalten."
+        case "not_svg":
+            return "Das ist keine SVG-Datei."
+        case "empty_file":
+            return "Die Datei ist leer."
+        case "foreign_page":
+            return "Der Server hält diese Seite für eine fremde. Der Proxy davor muss die Adresse im „Host“ weitergeben."
+        case "file_too_large":
+            return "Die Datei ist größer als 15 MB."
+        case "body_too_large":
+            return "Das ist zu groß. Der Server nimmt höchstens 16 MB an."
+        case "too_large_for_memory":
+            return "Das ist zu groß für den Speicher, den der Server hat."
+        case "too_deep":
+            return "Das sind zu viele Ebenen. Möglich sind höchstens 1000."
+        case "not_freeplane":
+            return "Die Datei ist beschädigt oder keine Freeplane-Karte."
+        default:
+            return nil
+        }
+    }
 
     /// Text for the user (DESIGN.md §8.4a, as `errorText` in the web app). Texts of the server or the
     /// system are never shown. `fallback` says what did not work, for causes that need no explanation.
@@ -38,10 +84,18 @@ public enum MindmapAPIError: Error, Equatable {
             return "Der Server ist nicht erreichbar. Bitte prüfe die Verbindung."
         case .tlsCertificate:
             return Self.untrustedCertificate
+        case .insecureHTTP:
+            return "macOS sperrt unverschlüsselte http://-Verbindungen. Bitte nutze https://."
+        case .authRequired(let status):
+            return status == 200
+                ? "Der Server hat eine Webseite statt Daten geliefert – vielleicht verlangt ein Proxy eine Anmeldung."
+                : "Der Server verlangt eine Anmeldung oder verweigert den Zugriff."
         case .invalidURL:
             return "Die Server-Adresse ist ungültig."
+        case .rejected(_, let code, _):
+            return Self.message(forCode: code) ?? fallback
         case .server(413, _):
-            return "Das ist zu groß für den Server."
+            return Self.message(forCode: "body_too_large") ?? "Das ist zu groß für den Server."
         case .server(let status, _) where [502, 503, 504].contains(status):
             return "Der Server ist gerade nicht erreichbar. Versuche es gleich noch einmal."
         case .server(let status, _) where status >= 500:
@@ -57,14 +111,22 @@ public enum MindmapAPIError: Error, Equatable {
             return "Ungültige Server-Adresse: „\(url)“."
         case .tlsCertificate(let message):
             return message
+        case .insecureHTTP(let host):
+            return "macOS sperrt http://-Verbindungen zu „\(host)“. Bitte nutze https://."
         case .network(let message):
             return message
+        case .authRequired(let status):
+            return status == 200
+                ? "Der Server hat eine Webseite statt JSON geliefert – vermutlich ist eine Anmeldung vorgeschaltet."
+                : "Anmeldung erforderlich oder Zugriff verweigert (\(status))."
         case .conflict:
             return "Diese Mindmap wurde auf einem anderen Gerät geändert."
         case .alreadyExists:
             return "Eine Mindmap mit dieser ID gibt es schon."
         case .notFound(let message):
             return message.isEmpty ? "Eintrag nicht gefunden." : message
+        case .rejected(_, let code, let message):
+            return Self.message(forCode: code) ?? (message.isEmpty ? "Der Server hat die Anfrage abgelehnt." : message)
         case .server(let code, let message):
             return message.isEmpty ? "Serverfehler (\(code))." : "Serverfehler (\(code)): \(message)"
         case .decoding(let message):
@@ -170,6 +232,8 @@ public final class MindmapAPIClient {
         }
         if nsError.domain == NSURLErrorDomain {
             switch nsError.code {
+            case NSURLErrorAppTransportSecurityRequiresSecureConnection:
+                return .insecureHTTP(host)
             case NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost:
                 return .network("Keine Verbindung zum Server „\(host)“.")
             case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
@@ -189,6 +253,68 @@ public final class MindmapAPIClient {
 
     public func checkHealth(completion: @escaping (Result<HealthResponse, MindmapAPIError>) -> Void) {
         performRequest(method: "GET", path: "/api/health", bodyData: nil, completion: completion)
+    }
+
+    /// Checks `/api/health` and also reports if the server redirected to a different base URL (F6-12).
+    public func checkHealthWithRedirect(completion: @escaping (Result<HealthCheckResult, MindmapAPIError>) -> Void) {
+        guard let url = endpointURL(for: "/api/health") else {
+            completion(.failure(.invalidURL("/api/health")))
+            return
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        let host = baseURL.host ?? baseURL.absoluteString
+        let expectedBase = Self.trimmedBase(baseURL.absoluteString)
+        let dataTask = session.dataTask(with: request) { data, response, error in
+            if let error = error {
+                completion(.failure(Self.classifyTransportError(error, host: host)))
+                return
+            }
+            guard let http = response as? HTTPURLResponse else {
+                completion(.failure(.network("Ungültige Serverantwort von „\(host)“.")))
+                return
+            }
+            let responseData = data ?? Data()
+            guard (200...299).contains(http.statusCode) else {
+                completion(.failure(Self.parseErrorResponse(statusCode: http.statusCode, data: responseData)))
+                return
+            }
+            do {
+                let health: HealthResponse = try Self.decode(responseData)
+                let redirected = http.url.flatMap { Self.redirectedBase(from: $0, expectedBase: expectedBase) }
+                completion(.success(HealthCheckResult(health: health, redirectedBaseURL: redirected)))
+            } catch {
+                if Self.looksLikeHTML(responseData) {
+                    completion(.failure(.authRequired(http.statusCode)))
+                } else {
+                    completion(.failure(.decoding(error.localizedDescription)))
+                }
+            }
+        }
+        dataTask.resume()
+    }
+
+    private static func trimmedBase(_ raw: String) -> String {
+        var s = raw
+        while s.hasSuffix("/") { s.removeLast() }
+        return s
+    }
+
+    static func redirectedBase(from finalURL: URL, expectedBase: String) -> String? {
+        var str = finalURL.absoluteString
+        if let query = str.firstIndex(of: "?") { str = String(str[..<query]) }
+        if let hash = str.firstIndex(of: "#") { str = String(str[..<hash]) }
+        guard str.hasSuffix("/api/health") else { return nil }
+        let actual = trimmedBase(String(str.dropLast("/api/health".count)))
+        return actual.caseInsensitiveCompare(expectedBase) == .orderedSame ? nil : actual
+    }
+
+    private static func looksLikeHTML(_ data: Data) -> Bool {
+        guard let prefix = String(data: data.prefix(256), encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased() else { return false }
+        return prefix.hasPrefix("<!doctype html") || prefix.hasPrefix("<html")
     }
 
     public func listMaps(completion: @escaping (Result<[MapSummary], MindmapAPIError>) -> Void) {
@@ -569,6 +695,12 @@ public final class MindmapAPIClient {
         if statusCode == 409 && envelope?.error == "already_exists" {
             return .alreadyExists(message)
         }
+        if let code = envelope?.error, MindmapAPIError.message(forCode: code) != nil {
+            return .rejected(statusCode, code: code, message: message)
+        }
+        if statusCode == 401 || statusCode == 403 {
+            return .authRequired(statusCode)
+        }
         return .server(statusCode, message)
     }
 
@@ -724,7 +856,11 @@ public final class MindmapAPIClient {
             do {
                 completion(.success(try decode(responseData)))
             } catch {
-                completion(.failure(.decoding(error.localizedDescription)))
+                if Self.looksLikeHTML(responseData) {
+                    completion(.failure(.authRequired(http.statusCode)))
+                } else {
+                    completion(.failure(.decoding(error.localizedDescription)))
+                }
             }
         }
         dataTask.resume()

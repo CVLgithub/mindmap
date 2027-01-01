@@ -758,10 +758,11 @@ public final class MapSaver {
 
     public static func problem(of error: MindmapAPIError) -> SaveProblem {
         switch error {
-        case .network: return .offline
+        case .network, .insecureHTTP: return .offline
         case .notFound: return .deleted
+        case .rejected(let status, _, _) where [400, 413, 422].contains(status): return .failed
         case .server(let status, _) where [400, 413, 422].contains(status): return .failed
-        case .server, .tlsCertificate, .decoding, .invalidURL, .alreadyExists, .conflict: return .retrying
+        case .rejected, .server, .tlsCertificate, .authRequired, .decoding, .invalidURL, .alreadyExists, .conflict: return .retrying
         }
     }
 }

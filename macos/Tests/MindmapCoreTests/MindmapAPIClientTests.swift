@@ -270,6 +270,58 @@ final class MindmapAPIClientTests: XCTestCase {
             XCTFail("expected network timeout on stalled server, got \(String(describing: stallResult))")
         }
     }
+
+    func testURLNormalizationStripsFragmentsQueriesAndTrailingAPI() {
+        XCTAssertEqual(try? ServerURLNormalizer.normalize("https://mindmap.example/#/map/plan").get(), "https://mindmap.example")
+        XCTAssertEqual(try? ServerURLNormalizer.normalize("https://mindmap.example/?x=1").get(), "https://mindmap.example")
+        XCTAssertEqual(try? ServerURLNormalizer.normalize("https://mindmap.example/api").get(), "https://mindmap.example")
+        XCTAssertEqual(try? ServerURLNormalizer.normalize("https://mindmap.example/sub/api/?q=1#top").get(), "https://mindmap.example/sub")
+        XCTAssertEqual(try? ServerURLNormalizer.normalize("http://mindmap.example:8109/").get(), "http://mindmap.example:8109")
+    }
+
+    func testErrorCodesAuthAndATSAreClearlyMapped() {
+        // Upload & map rejection codes (Auftrag 4 Punkt 10)
+        for (code, expectedSubstring) in [
+            ("heic_not_supported", "HEIC"),
+            ("image_not_supported", "Format"),
+            ("invalid_filename", "Dateiname"),
+            ("file_too_large", "15 MB"),
+            ("body_too_large", "16 MB"),
+            ("too_large_for_memory", "Speicher"),
+            ("too_deep", "1000"),
+            ("foreign_page", "Host")
+        ] {
+            let body = Data(#"{"error":"\#(code)","message":"dev text"}"#.utf8)
+            let err = MindmapAPIClient.parseErrorResponse(statusCode: 400, data: body)
+            XCTAssertTrue(err.userText("Fallback").contains(expectedSubstring), "code \(code) -> \(err.userText("Fallback"))")
+            XCTAssertEqual(MapSaver.problem(of: err), .failed)
+        }
+        // Auth required (401/403)
+        let auth = MindmapAPIClient.parseErrorResponse(statusCode: 401, data: Data())
+        XCTAssertEqual(auth, .authRequired(401))
+        XCTAssertTrue(auth.userText("Fallback").contains("Anmeldung"))
+        // ATS blocked http:// (F6-12)
+        let ats = MindmapAPIClient.classifyTransportError(
+            NSError(domain: NSURLErrorDomain, code: NSURLErrorAppTransportSecurityRequiresSecureConnection),
+            host: "mindmap.example"
+        )
+        XCTAssertEqual(ats, .insecureHTTP("mindmap.example"))
+        XCTAssertTrue(ats.userText("Fallback").contains("https://"))
+        // Redirect detection (F6-12)
+        XCTAssertEqual(
+            MindmapAPIClient.redirectedBase(
+                from: URL(string: "https://new.example/app/api/health")!,
+                expectedBase: "https://old.example"
+            ),
+            "https://new.example/app"
+        )
+        XCTAssertNil(
+            MindmapAPIClient.redirectedBase(
+                from: URL(string: "https://same.example/api/health")!,
+                expectedBase: "https://same.example"
+            )
+        )
+    }
 }
 
 /// Minimal loopback TCP HTTP server for testing slow progress vs stalled transfers.

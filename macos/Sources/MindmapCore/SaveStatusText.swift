@@ -43,7 +43,10 @@ extension MapSaveStatus {
 
     /// Only for causes that waiting does not solve.
     private static func reason(_ error: MindmapAPIError?) -> String? {
-        if case .tlsCertificate? = error { return MindmapAPIError.untrustedCertificate }
-        return nil
+        switch error {
+        case .tlsCertificate?: return MindmapAPIError.untrustedCertificate
+        case .insecureHTTP?, .authRequired?: return error?.userText("")
+        default: return nil
+        }
     }
 }

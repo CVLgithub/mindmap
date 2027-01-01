@@ -256,12 +256,12 @@ final class AppState {
         }
     }
 
-    func testConnection(urlString: String, completion: @escaping (Result<HealthResponse, MindmapAPIError>) -> Void) {
+    func testConnection(urlString: String, completion: @escaping (Result<HealthCheckResult, MindmapAPIError>) -> Void) {
         guard let client = MindmapAPIClient(baseURLString: urlString) else {
             completion(.failure(.invalidURL(urlString)))
             return
         }
-        client.checkHealth { result in
+        client.checkHealthWithRedirect { result in
             DispatchQueue.main.async {
                 completion(result)
             }
