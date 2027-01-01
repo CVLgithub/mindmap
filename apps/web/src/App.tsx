@@ -34,7 +34,6 @@ import {
 import {
   getLastUsedColor,
   getSidebarPreference,
-  isOnDevice,
   loadMapList,
   loadMapView,
   loadOpenedMaps,
@@ -68,6 +67,7 @@ import {
   type ListProblem,
 } from './state/mapList';
 import { DraftTimer } from './state/draftTimer';
+import { isOnDevice } from './state/pendingCopies';
 import { retitle } from './state/nodeText';
 import { useQuickNotes } from './state/useQuickNotes';
 import { addAttachment, replaceAttachment } from './state/attachments';

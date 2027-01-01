@@ -1,7 +1,7 @@
 import type { MindmapDocument } from '@mindmap/core';
 import { ApiConflictError, ApiError, ApiNetworkError } from '../api/client';
 import { contentHash } from '../utils/contentHash';
-import type { PendingSaveEntry } from './storage';
+import type { PendingSaveEntry } from './pendingCopies';
 
 export type SaveStatus =
   | 'saved'
@@ -46,14 +46,21 @@ export interface SaveState {
   rejectedWith: number | null;
 }
 
-/** Local copies of changes that are not on the server yet. They survive a restart. */
+/** Local copies of changes that are not on the server yet. They survive a restart. Each tab has its own. */
 export interface PendingStore {
   /** Returns false if there is no room for it. */
   save(entry: PendingSaveEntry): boolean;
   load(mapId: string): PendingSaveEntry | null;
   saveSent(mapId: string, hashes: string[]): void;
   clear(mapId: string): void;
-  list(): PendingSaveEntry[];
+  /** Ids of the maps with a copy. */
+  list(): string[];
+  /** True if another tab has a copy for this map, open or not. */
+  hasOthers(mapId: string): boolean;
+  /** Makes what closed tabs have left behind copies of this tab, at most one for each map. */
+  takeOver(wants: (mapId: string) => boolean, onTaken: (mapId: string) => void): Promise<void>;
+  /** True if another tab took this copy, because this one did not seem to be open any more. */
+  wasTaken(mapId: string, stamp: string | null): boolean;
 }
 
 export interface MapSaverOptions {
@@ -69,6 +76,10 @@ export interface MapSaverOptions {
   store: PendingStore;
   /** `saved` is the server's answer if this change of state is a successful save. */
   onChange?: (state: SaveState, saved?: MindmapDocument) => void;
+  /** False while the map must stay as it is on screen, because text is being edited. */
+  mayReplace?: (mapId: string) => boolean;
+  /** The newest version of this map is another one now: `unsent`, or that of the server if there is none. */
+  onReplaced?: (mapId: string) => void;
 }
 
 interface Entry {
@@ -128,6 +139,9 @@ const RETRY_DELAYS_MS = [2000, 5000, 15_000, 60_000];
  */
 export class MapSaver {
   private readonly entries = new Map<string, Entry>();
+  private takingOver: Promise<void> | null = null;
+  /** A closed tab has left behind something that had to wait. */
+  private hasLeftovers = false;
 
   constructor(private readonly options: MapSaverOptions) {}
 
@@ -197,12 +211,77 @@ export class MapSaver {
 
   /** On start, on return and when the connection is back: send everything that is still waiting. */
   resume(): void {
-    for (const { mapId } of this.options.store.list()) this.entry(mapId);
-    for (const entry of this.entries.values()) {
+    for (const mapId of this.options.store.list()) this.entry(mapId);
+    void this.takeOver();
+    for (const entry of [...this.entries.values()]) {
+      if (this.leaveToOther(entry)) continue;
       entry.attempts = 0;
       entry.askAgain = true;
       this.send(entry);
     }
+  }
+
+  /** True if it may take a moment until `unsent` knows everything, see `takeOver`. */
+  mayTakeOver(mapId: string): boolean {
+    return this.options.store.hasOthers(mapId);
+  }
+
+  /**
+   * Takes over what closed tabs have left behind. A map that has unsent changes here comes later: there is one
+   * version at a time, and each one either arrives or ends in a conflict.
+   */
+  takeOver(): Promise<void> {
+    if (this.takingOver) return this.takingOver;
+    this.hasLeftovers = false;
+    this.takingOver = this.options.store
+      .takeOver(
+        (mapId) => {
+          const entry = this.entries.get(mapId);
+          const isFree = !(entry && (isDirty(entry) || entry.sending)) && this.mayReplace(mapId);
+          if (!isFree) this.hasLeftovers = true;
+          return isFree;
+        },
+        (mapId) => {
+          const before = this.entries.get(mapId);
+          if (before) this.stopTimers(before);
+          this.entries.delete(mapId);
+          const entry = this.entry(mapId);
+          this.options.onReplaced?.(mapId);
+          if (!entry) return;
+          this.notify(entry);
+          this.send(entry);
+        },
+      )
+      .finally(() => (this.takingOver = null));
+    return this.takingOver;
+  }
+
+  /** Call when a map has no unsent changes any more, something may have waited for that. */
+  private takeLeftovers(): void {
+    if (!this.hasLeftovers) return;
+    // One that is running may have decided already
+    if (this.takingOver) void this.takingOver.then(() => this.takeLeftovers());
+    else void this.takeOver();
+  }
+
+  /** This tab was asleep, and another one took over its changes and goes on with them. */
+  private leaveToOther(entry: Entry): boolean {
+    const isTaken =
+      isDirty(entry) &&
+      entry.storedVersion === entry.version &&
+      !entry.sending &&
+      this.options.store.wasTaken(entry.mapId, entry.stamp) &&
+      this.mayReplace(entry.mapId);
+    if (!isTaken) return false;
+    this.stopTimers(entry);
+    this.entries.delete(entry.mapId);
+    this.options.store.clear(entry.mapId);
+    this.options.onReplaced?.(entry.mapId);
+    return true;
+  }
+
+  private mayReplace(mapId: string): boolean {
+    return this.options.mayReplace?.(mapId) ?? true;
   }
 
   /** The newest local version if the server does not have it yet. */
@@ -296,6 +375,7 @@ export class MapSaver {
     if (entry) this.stopTimers(entry);
     this.entries.delete(mapId);
     this.options.store.clear(mapId);
+    this.takeLeftovers();
   }
 
   private createEntry(mapId: string, revision: number): Entry {
@@ -328,7 +408,7 @@ export class MapSaver {
     };
   }
 
-  /** From memory, otherwise from a local copy of an earlier session. */
+  /** From memory, otherwise from the local copy of this tab. */
   private entry(mapId: string): Entry | null {
     const known = this.entries.get(mapId);
     if (known) return known;
@@ -391,9 +471,9 @@ export class MapSaver {
 
   /** Removes the local copy, unless it is no longer ours. */
   private clearStored(entry: Entry): void {
+    const stored = this.options.store.load(entry.mapId);
     // Older versions of the app stored no stamp
-    const stamp = this.options.store.load(entry.mapId)?.stamp ?? null;
-    if (stamp === entry.stamp) this.options.store.clear(entry.mapId);
+    if (!stored || (stored.stamp ?? null) === entry.stamp) this.options.store.clear(entry.mapId);
   }
 
   private sendLater(entry: Entry, delay: number): void {
@@ -424,6 +504,7 @@ export class MapSaver {
       entry.waiters = [];
       const arrived = !isDirty(entry);
       for (const done of waiters) done(arrived);
+      if (arrived) this.takeLeftovers();
     }
   }
 
@@ -477,11 +558,14 @@ export class MapSaver {
           if (entry.sent.includes(serverHash)) {
             basedOn(entry, error.serverMap);
             entry.sent = [];
+            entry.problem = null;
             this.persist(entry);
             continue;
           }
         }
         this.fail(entry, error);
+        // Somebody came back while this was on its way, and the map may be there again by now
+        if (entry.problem === 'deleted' && entry.askAgain) continue;
         return;
       }
     }

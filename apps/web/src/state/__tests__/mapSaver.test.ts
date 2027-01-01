@@ -1,108 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createMindmap, renameNode, type MindmapDocument } from '@mindmap/core';
+import { createMindmap, type MindmapDocument } from '@mindmap/core';
 import { ApiConflictError, ApiError, ApiNetworkError } from '../../api/client';
 import { MapSaver, type PendingStore } from '../mapSaver';
-import type { PendingSaveEntry } from '../storage';
-
-/** Behaves like the server: checks the revision, counts it up, can be slow, offline or lose answers. */
-class FakeServer {
-  readonly maps = new Map<string, MindmapDocument>();
-  readonly received: string[] = [];
-  /** Of these, the ones that were sent so that they outlive the page. */
-  readonly keptAlive: string[] = [];
-  offline = false;
-  /** How long an answer takes. */
-  answerMs = 0;
-  loseNextAnswer = false;
-  /** The save works, but the answer is of no use. */
-  garbleNextAnswer = false;
-  /** While set, every save fails with it. */
-  error: Error | null = null;
-  /** While set, answers wait until release() is called. */
-  private gate: { promise: Promise<void>; open: () => void } | null = null;
-
-  add(doc: MindmapDocument): MindmapDocument {
-    this.maps.set(doc.id, doc);
-    return doc;
-  }
-
-  hold(): void {
-    let open = () => {};
-    const promise = new Promise<void>((resolve) => (open = resolve));
-    this.gate = { promise, open };
-  }
-
-  release(): void {
-    this.gate?.open();
-    this.gate = null;
-  }
-
-  save = async (
-    id: string,
-    doc: MindmapDocument,
-    expected: number,
-    options: { keepalive: boolean; expectedCreatedAt?: string } = { keepalive: false },
-  ): Promise<MindmapDocument> => {
-    if (this.offline) throw new ApiNetworkError();
-    if (options.keepalive) this.keptAlive.push(text(doc));
-    this.received.push(text(doc));
-    if (this.error) throw this.error;
-    const gate = this.gate;
-    const answer = this.apply(id, doc, expected, options.expectedCreatedAt);
-    if (gate) await gate.promise;
-    if (this.answerMs > 0) await new Promise((resolve) => setTimeout(resolve, this.answerMs));
-    if (this.loseNextAnswer) {
-      this.loseNextAnswer = false;
-      throw new ApiNetworkError();
-    }
-    if (this.garbleNextAnswer) {
-      this.garbleNextAnswer = false;
-      throw new ApiError(200, 'unexpected_answer', 'not this map');
-    }
-    if (answer instanceof Error) throw answer;
-    return answer;
-  };
-
-  create = async (doc: MindmapDocument): Promise<MindmapDocument> => {
-    if (this.offline) throw new ApiNetworkError();
-    this.received.push(`neu: ${text(doc)}`);
-    if (this.maps.has(doc.id)) throw new ApiError(409, 'already_exists', 'exists');
-    const created = this.add({ ...doc, revision: 1 });
-    if (this.loseNextAnswer) {
-      this.loseNextAnswer = false;
-      throw new ApiNetworkError();
-    }
-    return created;
-  };
-
-  load = async (id: string): Promise<MindmapDocument> => {
-    if (this.offline) throw new ApiNetworkError();
-    const doc = this.maps.get(id);
-    if (!doc) throw new ApiError(404, 'not_found', 'gone');
-    return doc;
-  };
-
-  private apply(
-    id: string,
-    doc: MindmapDocument,
-    expected: number,
-    createdAt = this.maps.get(id)!.createdAt,
-  ): MindmapDocument | Error {
-    const current = this.maps.get(id)!;
-    if (current.revision !== expected || current.createdAt !== createdAt) {
-      return new ApiConflictError(current, current.revision, expected);
-    }
-    const next = JSON.parse(
-      JSON.stringify({ ...doc, revision: expected + 1, updatedAt: new Date().toISOString() }),
-    ) as MindmapDocument;
-    this.maps.set(id, next);
-    return next;
-  }
-
-  text(id = 'm'): string {
-    return text(this.maps.get(id)!);
-  }
-}
+import type { PendingSaveEntry } from '../pendingCopies';
+import { FakeServer, text, write } from './fakes';
 
 class MemoryStore implements PendingStore {
   readonly entries = new Map<string, string>();
@@ -131,13 +32,14 @@ class MemoryStore implements PendingStore {
     this.entries.delete(mapId);
     if (this.fullUntilCleared) this.full = false;
   }
-  list(): PendingSaveEntry[] {
-    return [...this.entries.keys()].map((id) => this.load(id)!);
+  list(): string[] {
+    return [...this.entries.keys()];
   }
+  // One tab only, see twoTabs.test.ts for more
+  hasOthers = () => false;
+  takeOver = async () => {};
+  wasTaken = () => false;
 }
-
-const text = (doc: MindmapDocument) => doc.nodes[doc.rootId]!.text;
-const write = (doc: MindmapDocument, value: string) => renameNode(doc, doc.rootId, value);
 
 let server: FakeServer;
 let store: MemoryStore;
@@ -428,16 +330,6 @@ describe('MapSaver: failures', () => {
     await settle();
     expect(server.text()).toBe('A');
   });
-
-  it('does not clear a local copy that another tab wrote in the meantime', async () => {
-    server.hold();
-    saver.change(write(base, 'A'));
-    await settle(500);
-    store.save({ ...store.load('m')!, stamp: 'other-tab', doc: write(base, 'Anderer Tab') });
-    server.release();
-    await settle();
-    expect(text(store.load('m')!.doc)).toBe('Anderer Tab');
-  });
 });
 
 describe('MapSaver: changes that cannot arrive (S4-06)', () => {
@@ -481,6 +373,20 @@ describe('MapSaver: changes that cannot arrive (S4-06)', () => {
     expect(server.text()).toBe('C');
     expect(saver.state('m').status).toBe('saved');
     expect(store.load('m')).toBeNull();
+  });
+
+  it('also if an answer was lost before the map was deleted', async () => {
+    server.loseNextAnswer = true;
+    saver.change(write(base, 'A'));
+    await settle(500);
+    saver.change(write(base, 'B'));
+    server.error = new ApiError(404, 'not_found', 'Map not found.');
+    await settle(5000);
+    expect(saver.state('m').status).toBe('deleted');
+    server.error = null;
+    saver.resume();
+    await settle(500);
+    expect([server.text(), saver.state('m').status]).toEqual(['B', 'saved']);
   });
 
   it.each([400, 413])('does not repeat a version the server rejects with %i', async (status) => {

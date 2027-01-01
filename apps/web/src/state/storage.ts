@@ -3,9 +3,6 @@ import type { MapSummary } from '../api/client';
 import type { QuickNote } from './quickNotes';
 import type { ViewAnchor } from '../utils/camera';
 
-const PENDING_PREFIX = 'mindmap:pending:';
-/** Kept apart from the pending entry because it changes without the document changing. */
-const SENT_PREFIX = 'mindmap:sent:';
 /** One key per note, so that two tabs do not overwrite each other's notes. */
 const NOTE_PREFIX = 'mindmap:note:';
 const CACHE_PREFIX = 'mindmap:cache:';
@@ -23,21 +20,6 @@ const KEY_LAST_COLOR = 'mm.lastColor';
 
 export type ThemePreference = 'system' | 'light' | 'dark';
 
-export interface PendingSaveEntry {
-  mapId: string;
-  doc: MindmapDocument;
-  expectedRevision: number;
-  /** Of the version this is based on, see `SavedVersion`. Missing in entries of older versions of the app. */
-  expectedCreatedAt?: string;
-  savedLocallyAt: string;
-  /** Created on this device, the server does not have it yet. */
-  isNew?: boolean;
-  /** Changes with every write, so one tab never removes what another tab stored. */
-  stamp?: string;
-  /** Fingerprints of versions that were sent since the last confirmed save, see contentHash. */
-  sent?: string[];
-}
-
 export type MapViewMode = 'mindmap' | 'outline';
 
 /** How a map was left, so that it opens the same way again. */
@@ -53,7 +35,7 @@ export interface ResumePoint {
   at: number;
 }
 
-function safeGet(key: string): string | null {
+export function safeGet(key: string): string | null {
   try {
     return window.localStorage.getItem(key);
   } catch {
@@ -62,7 +44,7 @@ function safeGet(key: string): string | null {
 }
 
 /** Returns false if the browser refuses, usually because its storage is full. */
-function safeSet(key: string, value: string): boolean {
+export function safeSet(key: string, value: string): boolean {
   try {
     window.localStorage.setItem(key, value);
     return true;
@@ -71,7 +53,7 @@ function safeSet(key: string, value: string): boolean {
   }
 }
 
-function safeRemove(key: string): void {
+export function safeRemove(key: string): void {
   try {
     window.localStorage.removeItem(key);
   } catch {
@@ -93,7 +75,7 @@ function listCachedMapIds(): string[] {
 }
 
 /** Ids of all entries with this prefix. */
-function listKeys(prefix: string): string[] {
+export function listKeys(prefix: string): string[] {
   const ids: string[] = [];
   try {
     for (let i = 0; i < window.localStorage.length; i++) {
@@ -107,65 +89,13 @@ function listKeys(prefix: string): string[] {
 }
 
 /** Makes room by dropping cached maps, oldest first. Unsent changes are never touched. */
-function setMakingRoom(key: string, value: string): boolean {
+export function setMakingRoom(key: string, value: string): boolean {
   if (safeSet(key, value)) return true;
   for (const id of listCachedMapIds()) {
     safeRemove(`${CACHE_PREFIX}${id}`);
     if (safeSet(key, value)) return true;
   }
   return false;
-}
-
-/** Returns false if the changes could not be stored on this device. */
-export function savePending(entry: PendingSaveEntry): boolean {
-  const { sent, ...rest } = entry;
-  const stored = setMakingRoom(`${PENDING_PREFIX}${entry.mapId}`, JSON.stringify(rest));
-  // They belong to the version that is stored: an older one must not pass for the successor of a newer one
-  if (stored) saveSentHashes(entry.mapId, sent ?? []);
-  return stored;
-}
-
-export function saveSentHashes(mapId: string, hashes: string[]): void {
-  const key = `${SENT_PREFIX}${mapId}`;
-  if (hashes.length > 0) setMakingRoom(key, JSON.stringify(hashes));
-  else safeRemove(key);
-}
-
-function loadSentHashes(mapId: string): string[] {
-  try {
-    const parsed: unknown = JSON.parse(safeGet(`${SENT_PREFIX}${mapId}`) ?? '[]');
-    return Array.isArray(parsed) ? parsed.filter((h): h is string => typeof h === 'string') : [];
-  } catch {
-    return [];
-  }
-}
-
-export function loadPending(mapId: string): PendingSaveEntry | null {
-  const raw = safeGet(`${PENDING_PREFIX}${mapId}`);
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as Partial<PendingSaveEntry>;
-    if (
-      parsed &&
-      parsed.doc &&
-      typeof parsed.expectedRevision === 'number' &&
-      typeof parsed.mapId === 'string'
-    ) {
-      return { ...(parsed as PendingSaveEntry), sent: loadSentHashes(mapId) };
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-export function clearPending(mapId: string): void {
-  safeRemove(`${PENDING_PREFIX}${mapId}`);
-  safeRemove(`${SENT_PREFIX}${mapId}`);
-}
-
-export function listPendingEntries(): PendingSaveEntry[] {
-  return listKeys(PENDING_PREFIX).flatMap((mapId) => loadPending(mapId) ?? []);
 }
 
 /** Returns false if the note could not be stored on this device. */
@@ -211,6 +141,10 @@ export function loadOfflineCache(mapId: string): MindmapDocument | null {
   } catch {
     return null;
   }
+}
+
+export function isCached(mapId: string): boolean {
+  return safeGet(`${CACHE_PREFIX}${mapId}`) !== null;
 }
 
 export function removeOfflineCache(mapId: string): void {
@@ -277,11 +211,6 @@ export function loadMapList(): MapSummary[] | null {
 
 export function saveMapList(maps: MapSummary[]): void {
   setMakingRoom(KEY_MAP_LIST, JSON.stringify(maps));
-}
-
-/** True if the map can be opened without the server. */
-export function isOnDevice(mapId: string): boolean {
-  return safeGet(`${CACHE_PREFIX}${mapId}`) !== null || safeGet(`${PENDING_PREFIX}${mapId}`) !== null;
 }
 
 export function getThemePreference(): ThemePreference {

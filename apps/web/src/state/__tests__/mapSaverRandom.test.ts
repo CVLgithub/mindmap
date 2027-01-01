@@ -1,26 +1,14 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createMindmap, renameNode, type MindmapDocument } from '@mindmap/core';
+import { createMindmap, type MindmapDocument } from '@mindmap/core';
 import { ApiConflictError, ApiError, ApiNetworkError } from '../../api/client';
 import { MapSaver, type PendingStore } from '../mapSaver';
-import type { PendingSaveEntry } from '../storage';
+import type { PendingSaveEntry } from '../pendingCopies';
+import { seeded, text, write } from './fakes';
 
 /** More with MINDMAP_SAVER_RUNS. */
 const RUNS = Number(process.env.MINDMAP_SAVER_RUNS ?? 400);
 const STEPS = 40;
 
-/** Always the same numbers for the same seed (mulberry32). */
-function seeded(seed: number): () => number {
-  let state = seed;
-  return () => {
-    state = (state + 0x6d2b79f5) | 0;
-    let t = Math.imul(state ^ (state >>> 15), 1 | state);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-const text = (doc: MindmapDocument) => doc.nodes[doc.rootId]!.text;
-const write = (doc: MindmapDocument, value: string) => renameNode(doc, doc.rootId, value);
 const later = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** What happened, over all runs: proves that the interesting cases really come up. */
@@ -89,7 +77,11 @@ async function run(seed: number): Promise<void> {
         if (entry && !app.isClosed) stored.set(id, JSON.stringify({ ...entry, sent }));
       },
       clear: (id) => void (app.isClosed || stored.delete(id)),
-      list: () => [...stored.keys()].map((id) => load(id)!),
+      list: () => [...stored.keys()],
+      // One tab only, see twoTabsRandom.test.ts for more
+      hasOthers: () => false,
+      takeOver: async () => {},
+      wasTaken: () => false,
     };
     const saver = new MapSaver({
       save: (_id, doc, expected) =>

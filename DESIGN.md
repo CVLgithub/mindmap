@@ -830,6 +830,8 @@ Grundsatz: Eine Eingabe wird nie still verworfen, und der Status behauptet nie �
 
 **Abgleich mit anderen Geräten (Web):** Die offene Mindmap wird mit dem Server verglichen, wenn das Fenster wieder sichtbar wird oder den Fokus bekommt, wenn die Verbindung zurück ist (höchstens alle 5 s) und alle 60 s bei sichtbarem Fenster. Ist der Server neuer und hier nichts offen, wird der Inhalt ersetzt; Ausschnitt, Zoom und Auswahl bleiben, Rückgängig beginnt neu, Toast „Vom anderen Gerät aktualisiert“. Mit offenen Änderungen wird nie ersetzt, dann meldet das Speichern den Konflikt. Steht der Cursor in einem Textfeld, wartet der Abgleich, bis es verlassen ist.
 
+**Mehrere Tabs (Web):** Jeder Tab sichert seine ungesendeten Änderungen für sich und rührt die eines anderen offenen Tabs nicht an. Ist ein Tab geschlossen oder abgestürzt, übernimmt der nächste seine Änderungen: beim Start, bei der Rückkehr ins Fenster und mit neuer Verbindung. Sie werden normal gesendet, auf dem Bildschirm erscheinen sie sofort, außer es wird gerade Text bearbeitet. Gibt es für eine Mindmap mehrere, kommen sie nacheinander, jede endet gespeichert oder als Konflikt. Ohne HTTPS fragt ein Tab die anderen und wartet knapp eine Sekunde auf Antwort. Ein Tab, den das System schlafen gelegt hat, gibt Übernommenes beim Aufwachen ab und zeigt den Stand vom Server.
+
 ### 8.2 Konflikt-Dialog
 
 Glas `sheet`, Scrim `--mm-scrim`. Desktop: 760 × max. 640 px, Radius 24, Padding 24. iPhone: Sheet über volle Höhe minus 12 px oben, Radius 28 oben.

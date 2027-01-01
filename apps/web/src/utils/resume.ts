@@ -1,4 +1,5 @@
-import { isOnDevice, loadMapList, loadResume, type ResumePoint } from '../state/storage';
+import { isOnDevice } from '../state/pendingCopies';
+import { loadMapList, loadResume, type ResumePoint } from '../state/storage';
 import { backStack } from './backStack';
 import { pageOf } from './routes';
 import { isMobileLayout } from './screen';

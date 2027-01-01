@@ -38,18 +38,15 @@ import {
   saveMap,
 } from '../api/client';
 import {
-  clearPending,
-  listPendingEntries,
   loadOfflineCache,
-  loadPending,
   removeOfflineCache,
   saveOfflineCache,
-  savePending,
-  saveSentHashes,
 } from './storage';
 import { MapSaver, type ConflictState, type SavedVersion, type SaveState, type SaveStatus } from './mapSaver';
 import { newMapId, summaryOf, type WaitingMap } from './mapList';
 import { applyNodeText, continueTyping, endTyping, openEdit, retitle, type OpenEdit, type TypingStep } from './nodeText';
+import { PendingCopies } from './pendingCopies';
+import { getTabs } from './tabs';
 import { removeAttachment } from './attachments';
 import { restoreBranch } from './restoreBranch';
 import { expandAncestors, nodeAfterDelete } from './treeSelection';
@@ -235,6 +232,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
   const handleSaveStateRef = useRef(handleSaveState);
   handleSaveStateRef.current = handleSaveState;
 
+  const onReplacedRef = useRef<(mapId: string) => void>(() => {});
   const [saver] = useState(
     () =>
       new MapSaver({
@@ -242,14 +240,10 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
         create: (created, options) =>
           createMap({ id: created.id, title: created.title, map: created }, options),
         load: getMap,
-        store: {
-          save: savePending,
-          load: loadPending,
-          saveSent: saveSentHashes,
-          clear: clearPending,
-          list: listPendingEntries,
-        },
+        store: new PendingCopies(getTabs()),
         onChange: (state, saved) => handleSaveStateRef.current(state, saved),
+        mayReplace: (mapId) => latestDocRef.current?.id !== mapId || !callbacksRef.current.isEditing?.(),
+        onReplaced: (mapId) => onReplacedRef.current(mapId),
       }),
   );
 
@@ -267,14 +261,17 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
       if (saver.hasUnsecured()) e.preventDefault();
     };
     const onVisibility = () => (document.visibilityState === 'hidden' ? hide() : send());
+    const onPageShow = (e: PageTransitionEvent) => e.persisted && send();
     send();
     refreshUnsent();
     window.addEventListener('online', send);
+    window.addEventListener('pageshow', onPageShow);
     window.addEventListener('pagehide', hide);
     window.addEventListener('beforeunload', onBeforeUnload);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       window.removeEventListener('online', send);
+      window.removeEventListener('pageshow', onPageShow);
       window.removeEventListener('pagehide', hide);
       window.removeEventListener('beforeunload', onBeforeUnload);
       document.removeEventListener('visibilitychange', onVisibility);
@@ -420,6 +417,15 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
       };
       const local = openUnsent();
       if (local) return local;
+      // A tab that crashed may have left changes behind
+      if (!preloaded && saver.mayTakeOver(mapId)) {
+        setOpeningMapId(mapId);
+        await saver.takeOver();
+        if (token !== openTokenRef.current) return null;
+        const left = openUnsent();
+        if (left) return left;
+        setOpeningMapId(null);
+      }
 
       const copy = preloaded || !known ? null : loadOfflineCache(mapId);
       if (copy && isSameVersion(copy, known) && usable(copy)) {
@@ -457,6 +463,18 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     },
     [dropDocument, loadDocumentIntoSession, refreshOpenMap, saver],
   );
+
+  onReplacedRef.current = (mapId) => {
+    refreshUnsent();
+    if (latestDocRef.current?.id !== mapId) return;
+    const unsent = saver.unsent(mapId);
+    if (unsent) {
+      loadDocumentIntoSession(unsent.doc);
+    } else {
+      dropDocument();
+      void openMap(mapId);
+    }
+  };
 
   /** A new map on this device, at once on screen. It goes to the server in the background. */
   const createLocalMap = useCallback(

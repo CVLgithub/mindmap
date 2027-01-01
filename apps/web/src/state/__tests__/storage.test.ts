@@ -1,49 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMindmap } from '@mindmap/core';
-import {
-  clearPending,
-  listPendingEntries,
-  loadMapView,
-  loadOfflineCache,
-  loadPending,
-  saveMapView,
-  saveOfflineCache,
-  savePending,
-  saveSentHashes,
-} from '../storage';
-
-/** localStorage with a limit, counted in characters like in browsers. */
-class LimitedStorage {
-  readonly items = new Map<string, string>();
-  limit = Infinity;
-  get length(): number {
-    return this.items.size;
-  }
-  key(index: number): string | null {
-    return [...this.items.keys()][index] ?? null;
-  }
-  getItem(key: string): string | null {
-    return this.items.get(key) ?? null;
-  }
-  setItem(key: string, value: string): void {
-    if (this.used() - (this.items.get(key)?.length ?? 0) + value.length > this.limit) {
-      throw new DOMException('full', 'QuotaExceededError');
-    }
-    this.items.set(key, value);
-  }
-  removeItem(key: string): void {
-    this.items.delete(key);
-  }
-  used(): number {
-    return [...this.items.values()].reduce((sum, value) => sum + value.length, 0);
-  }
-}
+import { PendingCopies } from '../pendingCopies';
+import { loadMapView, loadOfflineCache, saveMapView, saveOfflineCache } from '../storage';
+import { FakeBrowser, LimitedStorage } from './fakes';
 
 let storage: LimitedStorage;
+let copies: PendingCopies;
 
 beforeEach(() => {
   storage = new LimitedStorage();
   vi.stubGlobal('window', { localStorage: storage });
+  copies = new PendingCopies(new FakeBrowser().tab('a'));
 });
 
 afterEach(() => vi.unstubAllGlobals());
@@ -67,20 +34,20 @@ describe('local storage of maps', () => {
   });
 
   it('drops the oldest cached maps for unsent changes, never other unsent changes', () => {
-    savePending(pending('offen'));
+    copies.save(pending('offen'));
     for (const id of ['alt', 'mittel', 'neu']) saveOfflineCache(map(id));
     storage.limit = storage.used() + 100;
-    expect(savePending(pending('jetzt'))).toBe(true);
+    expect(copies.save(pending('jetzt'))).toBe(true);
     expect(loadOfflineCache('alt')).toBeNull();
     expect(loadOfflineCache('neu')?.id).toBe('neu');
-    expect(listPendingEntries().map((e) => e.mapId).sort()).toEqual(['jetzt', 'offen']);
+    expect(copies.list().sort()).toEqual(['jetzt', 'offen']);
   });
 
   it('reports if there is no room at all and leaves the last stored version', () => {
-    savePending(pending('offen'));
+    copies.save(pending('offen'));
     storage.limit = storage.used();
-    expect(savePending(pending('noch-eine-mindmap'))).toBe(false);
-    expect(loadPending('offen')?.mapId).toBe('offen');
+    expect(copies.save(pending('noch-eine-mindmap'))).toBe(false);
+    expect(copies.load('offen')?.mapId).toBe('offen');
   });
 
   it('reports a storage that cannot be used', () => {
@@ -89,8 +56,8 @@ describe('local storage of maps', () => {
         throw new DOMException('', 'SecurityError');
       },
     });
-    expect(savePending(pending('m'))).toBe(false);
-    expect(listPendingEntries()).toEqual([]);
+    expect(copies.save(pending('m'))).toBe(false);
+    expect(copies.list()).toEqual([]);
   });
 
   it('remembers how a map was left and ignores what cannot be read', () => {
@@ -109,11 +76,11 @@ describe('local storage of maps', () => {
   });
 
   it('keeps fingerprints of sent versions with the entry until it is cleared', () => {
-    savePending(pending('m'));
-    saveSentHashes('m', ['a', 'b']);
-    expect(loadPending('m')?.sent).toEqual(['a', 'b']);
-    clearPending('m');
-    savePending(pending('m'));
-    expect(loadPending('m')?.sent).toEqual([]);
+    copies.save(pending('m'));
+    copies.saveSent('m', ['a', 'b']);
+    expect(copies.load('m')?.sent).toEqual(['a', 'b']);
+    copies.clear('m');
+    copies.save(pending('m'));
+    expect(copies.load('m')?.sent).toEqual([]);
   });
 });
