@@ -790,8 +790,9 @@ final class MainWindowController: NSWindowController,
     }
 
     private func showTrash() {
-        if !state.isSidebarVisible { toggleSidebar() }
         sidebarView.showTrash()
+        // Loads the trash as well, so it is only asked for once.
+        if !state.isSidebarVisible { toggleSidebar() }
     }
 
     /// A hidden outline is only refreshed once it is shown.
@@ -2226,6 +2227,11 @@ final class MainWindowController: NSWindowController,
         }
     }
 
+    /// The check once a minute leaves out the trash, so it may be older than the map that has just disappeared.
+    func sidebarDidOpenTrash() {
+        if state.isSidebarVisible, !state.isDemoMode { state.refreshTrash() }
+    }
+
     func sidebarDidRequestSettings() { openServerSettings() }
     func sidebarDidRequestRetry() { state.retryLoading() }
 
@@ -2296,6 +2302,12 @@ final class MainWindowController: NSWindowController,
 
     /// What the user is being told at the bottom of the window.
     var benchmarkToast: String { toastView.shownText ?? "" }
+
+    #if DEBUG
+    /// For `ImageSelfCheck`.
+    var checkSidebarView: SidebarView { sidebarView }
+    func checkShowTrash() { showTrash() }
+    #endif
 
     /// True while files are being read or written.
     var benchmarkHasFileJobs: Bool { fileJobs.wait(timeout: .now()) != .success }

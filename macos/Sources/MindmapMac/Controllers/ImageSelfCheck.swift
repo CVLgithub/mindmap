@@ -21,6 +21,7 @@ final class ImageSelfCheck {
         check.checkPhotoSizes(savingTo: directory)
         check.checkRecovery()
         check.checkRegularChecks()
+        check.checkTrashAfterDeletingElsewhere()
         check.checkAttaching()
         check.checkLimits()
         check.checkFiles()
@@ -483,6 +484,51 @@ final class ImageSelfCheck {
         expect(requests("trash") == trash + 1, "coming back loads the trash \(requests("trash") - trash) times")
     }
 
+    /// The app sends the user to the trash, so the map has to lie there.
+    private func checkTrashAfterDeletingElsewhere() {
+        let address = "https://mindmap.invalid", map = MindmapOperations.createMindmap(id: "weg", title: "Woanders gelöscht")
+        let item = TrashItem(
+            id: "weg-1", originalId: map.id, title: map.title, deletedAt: "2026-12-20T10:00:00.000Z", revision: 1, nodeCount: 1
+        )
+        guard let client = FakeAssetServer.client(address), let filled = try? JSONEncoder().encode(["items": [item]]) else {
+            return fail("nothing to delete")
+        }
+        let saver = MapSaver(
+            transport: SilentTransport(), store: DraftCache(directoryURL: folder.appendingPathComponent("gone-drafts"), server: address)
+        )
+        let state = AppState(benchmarkDocument: map, session: ServerSession(
+            address: address, client: client, saver: saver,
+            cache: MapCache(directoryURL: folder.appendingPathComponent("gone-maps"), server: address)
+        ))
+        let controller = MainWindowController(state: state)
+        defer {
+            controller.benchmarkTeardown()
+            state.teardownForBenchmark()
+            FakeAssetServer.files["maps"] = nil
+            FakeAssetServer.files["trash"] = nil
+            FakeAssetServer.gone = []
+        }
+        func requests() -> Int { FakeAssetServer.requests["trash"] ?? 0 }
+        func isShown() -> Bool { controller.checkSidebarView.checkLabels.contains { $0.contains(map.title) } }
+        FakeAssetServer.files["maps"] = Data(#"{"maps":[]}"#.utf8)
+        FakeAssetServer.files["trash"] = filled
+        FakeAssetServer.gone = [map.id]
+        let before = requests()
+        state.checkServer(resending: false)
+        wait { state.placeholder == .gone }
+        expect(requests() == before && state.trashItems.isEmpty, "the check once a minute loads the trash")
+
+        controller.checkShowTrash()
+        wait { isShown() }
+        expect(requests() == before + 1, "opening the trash loads it \(requests() - before) times")
+
+        // It is already on screen, and something else has happened since
+        FakeAssetServer.files["trash"] = Data(#"{"items":[]}"#.utf8)
+        controller.checkShowTrash()
+        wait { !isShown() }
+        expect(requests() == before + 2, "asking again loads the trash \(requests() - before - 1) times")
+    }
+
     /// The way from "Bild anhängen" to the small picture on the canvas.
     private func checkAttaching() {
         let state = AppState()
@@ -895,6 +941,8 @@ final class ImageSelfCheck {
 private final class FakeAssetServer: URLProtocol {
     static var files: [String: Data] = [:]
     static var requests: [String: Int] = [:]
+    /// The server itself says that these do not exist any more.
+    static var gone: Set<String> = []
     /// Seconds until an answer comes.
     static var delay = 0.0
     /// Of the files whose names begin with `counted`.
@@ -934,7 +982,8 @@ private final class FakeAssetServer: URLProtocol {
             url: url, statusCode: data == nil ? 404 : 200, httpVersion: nil, headerFields: nil
         ) else { return }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: data ?? Data("{}".utf8))
+        let missing = Self.gone.contains(name) ? #"{"error":"not_found","message":""}"# : "{}"
+        client?.urlProtocol(self, didLoad: data ?? Data(missing.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
 }

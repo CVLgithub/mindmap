@@ -9,6 +9,8 @@ protocol SidebarViewDelegate: AnyObject {
     func sidebarDidRequestDuplicateMap(id: String)
     func sidebarDidRequestExportMap(summary: MapSummary)
     func sidebarDidRequestDeleteMap(id: String)
+    /// The trash is on screen now. It may have changed since it was loaded.
+    func sidebarDidOpenTrash()
     func sidebarDidSelectTrashItem(_ item: TrashItem)
     func sidebarDidRequestRestoreTrash(id: String)
     func sidebarDidRequestPermanentDeleteTrash(item: TrashItem)
@@ -459,7 +461,7 @@ final class SidebarView: NSView {
     }
 
     func showTrash() {
-        if !showingTrash { handleToggleTrash() }
+        if showingTrash { delegate?.sidebarDidOpenTrash() } else { handleToggleTrash() }
     }
 
     private func openFirstSearchHit() {
@@ -485,6 +487,7 @@ final class SidebarView: NSView {
             selectedMapId: selectedMapId,
             modeLabel: modeLabel
         )
+        if showingTrash { delegate?.sidebarDidOpenTrash() }
     }
 }
 
