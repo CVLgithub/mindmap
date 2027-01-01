@@ -1193,7 +1193,7 @@ private final class FakeAssetServer: URLProtocol {
 }
 
 private final class SilentTransport: MapTransport {
-    func save(_ map: EncodedMap, expectedRevision: Int, completion: @escaping Completion) {}
+    func save(_ map: EncodedMap, basedOn base: SavedVersion, completion: @escaping Completion) {}
     func create(_ map: EncodedMap, completion: @escaping Completion) {}
     func load(mapId: String, completion: @escaping Completion) {}
 }

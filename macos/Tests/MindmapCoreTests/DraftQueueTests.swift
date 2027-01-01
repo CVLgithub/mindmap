@@ -274,7 +274,7 @@ final class DraftQueueTests: XCTestCase {
     private func startSaver(_ server: FakeServer) -> (MapSaver, TestClock) {
         let clock = TestClock()
         let saver = MapSaver(transport: server, store: cache, clock: clock)
-        saver.track(mapId: "m", revision: base.revision)
+        saver.track(base)
         return (saver, clock)
     }
 
@@ -540,7 +540,7 @@ final class MapFingerprintTests: XCTestCase {
         let sent = rename(base, "A")
         let server = FakeServer()
         _ = server.add(base)
-        server.save(sent, expectedRevision: base.revision) { _ in }
+        server.save(sent, basedOn: base) { _ in }
         let onServer = server.maps["m"]
 
         for fingerprints in [[MapFingerprint.version1(of: sent)], ["12-abc", MapFingerprint.version1(of: sent)]] {

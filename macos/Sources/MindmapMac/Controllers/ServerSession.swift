@@ -47,8 +47,8 @@ private final class ClientTransport: MapTransport {
         return { result in DispatchQueue.main.async { completion(result) } }
     }
 
-    func save(_ map: EncodedMap, expectedRevision: Int, completion: @escaping Completion) {
-        client.saveMap(map, expectedRevision: expectedRevision, completion: onMain(completion))
+    func save(_ map: EncodedMap, basedOn base: SavedVersion, completion: @escaping Completion) {
+        client.saveMap(map, basedOn: base, completion: onMain(completion))
     }
 
     func create(_ map: EncodedMap, completion: @escaping Completion) {

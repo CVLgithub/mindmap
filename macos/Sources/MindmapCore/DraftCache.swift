@@ -5,6 +5,8 @@ public struct PendingDraft: Decodable, Equatable {
     public let encoded: EncodedMap
     public var map: MindmapDocument { encoded.document }
     public let expectedRevision: Int
+    /// See `SavedVersion`. Missing in old drafts.
+    public let expectedCreatedAt: String?
     public let savedAt: String
     /// The server does not have this map yet.
     public let isNewMap: Bool
@@ -14,12 +16,14 @@ public struct PendingDraft: Decodable, Equatable {
     public init(
         map: EncodedMap,
         expectedRevision: Int,
+        expectedCreatedAt: String? = nil,
         savedAt: String = MindmapIdentifiers.isoTimestamp(),
         isNewMap: Bool = false,
         stamp: String? = nil
     ) {
         encoded = map
         self.expectedRevision = expectedRevision
+        self.expectedCreatedAt = expectedCreatedAt
         self.savedAt = savedAt
         self.isNewMap = isNewMap
         self.stamp = stamp
@@ -28,13 +32,14 @@ public struct PendingDraft: Decodable, Equatable {
     /// Everything in the file except the map
     private struct Rest: Codable, Equatable {
         let expectedRevision: Int
+        let expectedCreatedAt: String?
         let savedAt: String
         let isNewMap: Bool
         let stamp: String?
     }
 
     private var rest: Rest {
-        Rest(expectedRevision: expectedRevision, savedAt: savedAt, isNewMap: isNewMap, stamp: stamp)
+        Rest(expectedRevision: expectedRevision, expectedCreatedAt: expectedCreatedAt, savedAt: savedAt, isNewMap: isNewMap, stamp: stamp)
     }
 
     private enum CodingKeys: String, CodingKey { case map }
@@ -43,8 +48,8 @@ public struct PendingDraft: Decodable, Equatable {
         let map = try decoder.container(keyedBy: CodingKeys.self).decode(MindmapDocument.self, forKey: .map)
         let rest = try Rest(from: decoder)
         self.init(
-            map: EncodedMap(map), expectedRevision: rest.expectedRevision, savedAt: rest.savedAt,
-            isNewMap: rest.isNewMap, stamp: rest.stamp
+            map: EncodedMap(map), expectedRevision: rest.expectedRevision, expectedCreatedAt: rest.expectedCreatedAt,
+            savedAt: rest.savedAt, isNewMap: rest.isNewMap, stamp: rest.stamp
         )
     }
 

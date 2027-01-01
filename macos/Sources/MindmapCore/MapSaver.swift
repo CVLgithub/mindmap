@@ -65,6 +65,24 @@ public struct MapSaveState: Equatable {
     }
 }
 
+/// What the server had when a change was made, apart from the content. `createdAt` tells apart maps that had the same id one
+/// after the other, `updatedAt` also their versions. Nil if it is not known, as in drafts of older versions.
+public struct SavedVersion: Equatable {
+    public let revision: Int
+    public let createdAt: String?
+    public let updatedAt: String?
+
+    public init(revision: Int, createdAt: String? = nil, updatedAt: String? = nil) {
+        self.revision = revision
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+
+    public init(_ document: MindmapDocument) {
+        self.init(revision: document.revision, createdAt: document.createdAt, updatedAt: document.updatedAt)
+    }
+}
+
 public struct WaitingMap: Equatable {
     public let document: MindmapDocument
     /// The server does not have this map yet.
@@ -75,7 +93,8 @@ public struct WaitingMap: Equatable {
 public protocol MapTransport: AnyObject {
     typealias Completion = (Result<EncodedMap, MindmapAPIError>) -> Void
 
-    func save(_ map: EncodedMap, expectedRevision: Int, completion: @escaping Completion)
+    /// The server refuses it with a conflict if it has another version than `base`.
+    func save(_ map: EncodedMap, basedOn base: SavedVersion, completion: @escaping Completion)
     /// Puts a map on the server that was created on this Mac.
     func create(_ map: EncodedMap, completion: @escaping Completion)
     func load(mapId: String, completion: @escaping Completion)
@@ -151,8 +170,8 @@ public final class MapSaver {
         /// Newest local version, nil if the server has everything.
         var map: EncodedMap?
         var document: MindmapDocument? { map?.document }
-        /// Server revision the local version is based on.
-        var revision: Int
+        /// What the local version is based on.
+        var base: SavedVersion
         var isNew = false
         /// Counts local changes; the map is dirty while it is ahead of `syncedVersion`.
         var version = 0
@@ -180,9 +199,9 @@ public final class MapSaver {
         var cancelSend: (() -> Void)?
         var cancelSlow: (() -> Void)?
 
-        init(mapId: String, revision: Int) {
+        init(mapId: String, base: SavedVersion) {
             self.mapId = mapId
-            self.revision = revision
+            self.base = base
         }
 
         var isDirty: Bool { version != syncedVersion }
@@ -211,18 +230,22 @@ public final class MapSaver {
     // MARK: - Changes
 
     /// Call after loading a map without unsent changes, with the problem if it came from the local cache.
-    public func track(mapId: String, revision: Int, problem: SaveProblem? = nil, error: MindmapAPIError? = nil) {
+    public func track(mapId: String, version: SavedVersion, problem: SaveProblem? = nil, error: MindmapAPIError? = nil) {
         entries[mapId]?.stopTimers()
-        let entry = Entry(mapId: mapId, revision: revision)
+        let entry = Entry(mapId: mapId, base: version)
         entry.problem = problem
         entry.error = error
         entries[mapId] = entry
     }
 
+    public func track(_ document: MindmapDocument, problem: SaveProblem? = nil, error: MindmapAPIError? = nil) {
+        track(mapId: document.id, version: SavedVersion(document), problem: problem, error: error)
+    }
+
     /// Takes over a map that was just created on this Mac and sends it right away. Its id has to be
     /// random, so that no other device ever uses the same one.
     public func create(_ document: MindmapDocument) {
-        let entry = Entry(mapId: document.id, revision: document.revision)
+        let entry = Entry(mapId: document.id, base: SavedVersion(document))
         entry.isNew = true
         entries[document.id] = entry
         change(document)
@@ -230,7 +253,7 @@ public final class MapSaver {
     }
 
     public func change(_ document: MindmapDocument) {
-        let entry = self.entry(document.id) ?? Entry(mapId: document.id, revision: document.revision)
+        let entry = self.entry(document.id) ?? Entry(mapId: document.id, base: SavedVersion(revision: document.revision))
         entries[document.id] = entry
         if !entry.isDirty {
             entry.dirtySince = clock.now
@@ -325,9 +348,9 @@ public final class MapSaver {
         return self.entry(mapId)?.isNew != true
     }
 
-    /// The server revision newer changes are based on.
-    public func revision(mapId: String) -> Int? {
-        return entries[mapId]?.revision
+    /// The version of the server newer changes are based on.
+    public func version(mapId: String) -> SavedVersion? {
+        return entries[mapId]?.base
     }
 
     public func state(mapId: String) -> MapSaveState {
@@ -391,7 +414,7 @@ public final class MapSaver {
                 completion(.success(true))
             case .success(let answer):
                 let server = answer.document
-                if entry.conflict == known, server.revision == known.serverRevision {
+                if entry.conflict == known, server.revision == known.serverRevision, server.createdAt == known.serverMap.createdAt {
                     completion(.success(false))
                     return
                 }
@@ -399,7 +422,7 @@ public final class MapSaver {
                     entry.conflict = ConflictDetails(
                         serverMap: server,
                         serverRevision: server.revision,
-                        expectedRevision: entry.revision
+                        expectedRevision: entry.base.revision
                     )
                     self.notify(entry)
                 }
@@ -414,7 +437,7 @@ public final class MapSaver {
             completion(false)
             return
         }
-        entry.revision = conflict.serverRevision
+        entry.base = SavedVersion(conflict.serverMap)
         entry.conflict = nil
         persist(entry)
         send(entry, completion: completion)
@@ -433,7 +456,7 @@ public final class MapSaver {
     private func entry(_ mapId: String) -> Entry? {
         if let known = entries[mapId] { return known }
         guard let stored = store.load(mapId: mapId) else { return nil }
-        let entry = Entry(mapId: mapId, revision: stored.expectedRevision)
+        let entry = Entry(mapId: mapId, base: SavedVersion(revision: stored.expectedRevision, createdAt: stored.expectedCreatedAt))
         entry.map = stored.encoded
         entry.version = 1
         entry.isNew = stored.isNewMap
@@ -469,7 +492,9 @@ public final class MapSaver {
         let stamp = UUID().uuidString
         entry.stamp = stamp
         entry.isWriting = true
-        let draft = PendingDraft(map: map, expectedRevision: entry.revision, isNewMap: entry.isNew, stamp: stamp)
+        let draft = PendingDraft(
+            map: map, expectedRevision: entry.base.revision, expectedCreatedAt: entry.base.createdAt, isNewMap: entry.isNew, stamp: stamp
+        )
         store.saveLater(draft) { [weak self, weak entry] isWritten in
             // A newer version is on its way, or the server has this one by now.
             guard let self = self, let entry = entry, entry.stamp == stamp else { return }
@@ -562,7 +587,7 @@ public final class MapSaver {
         if isNew {
             transport.create(map, completion: handle)
         } else {
-            transport.save(map, expectedRevision: entry.revision, completion: handle)
+            transport.save(map, basedOn: entry.base, completion: handle)
         }
     }
 
@@ -576,7 +601,7 @@ public final class MapSaver {
                 return
             }
             if MapFingerprint.list(entry.sent, contains: details.serverMap, fingerprint: serverFingerprint) {
-                entry.revision = details.serverRevision
+                entry.base = SavedVersion(details.serverMap)
                 setSent(entry, [])
                 persist(entry)
                 sendNext(entry)
@@ -599,8 +624,8 @@ public final class MapSaver {
             case .success(let answer):
                 let existing = answer.document
                 entry.isNew = false
-                let expected = entry.revision
-                entry.revision = existing.revision
+                let expected = entry.base.revision
+                entry.base = SavedVersion(existing)
                 self.persist(entry)
                 if existing.revision == 1 {
                     self.sendNext(entry)
@@ -617,7 +642,7 @@ public final class MapSaver {
 
     private func confirm(_ entry: Entry, version: Int, saved: EncodedMap) {
         entry.isNew = false
-        entry.revision = saved.document.revision
+        entry.base = SavedVersion(saved.document)
         entry.syncedVersion = version
         entry.problem = nil
         entry.error = nil

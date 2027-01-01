@@ -177,7 +177,7 @@ final class AppState {
         let summary = MapSummary(benchmarkDocument)
         self.serverMaps = [summary]
         self.mapSummaries = [summary]
-        session.saver.track(mapId: benchmarkDocument.id, revision: benchmarkDocument.revision)
+        session.saver.track(benchmarkDocument)
         session.saver.onChange = { [weak self] state, saved in
             self?.handleSaveState(state, saved: saved)
         }
@@ -489,15 +489,15 @@ final class AppState {
     // MARK: - Changes From Other Devices
 
     /// Only a map without unsent changes is ever replaced. Otherwise saving reports the conflict.
-    private func untouchedRevision(of mapId: String) -> Int? {
+    private func untouchedVersion(of mapId: String) -> SavedVersion? {
         guard isMapOpen, currentDocument.id == mapId, let saver = session?.saver,
               saver.isOnServer(mapId: mapId), saver.unsent(mapId: mapId) == nil else { return nil }
-        return saver.revision(mapId: mapId)
+        return saver.version(mapId: mapId)
     }
 
     private func compareOpenMap(with maps: [MapSummary]) {
-        guard let known = untouchedRevision(of: currentDocument.id) else { return }
-        if MapList.isCurrent(mapId: currentDocument.id, revision: known, in: maps) {
+        guard let known = untouchedVersion(of: currentDocument.id) else { return }
+        if MapList.isCurrent(mapId: currentDocument.id, version: known, in: maps) {
             trackOpenMap(problem: nil)
         } else {
             loadNewerVersion()
@@ -506,16 +506,16 @@ final class AppState {
 
     private func loadNewerVersion() {
         let mapId = currentDocument.id
-        guard let session = session, let known = untouchedRevision(of: mapId) else { return }
+        guard let session = session, let known = untouchedVersion(of: mapId) else { return }
         let request = openRequest
         session.client.getMap(id: mapId) { [weak self] result in
             DispatchQueue.main.async {
-                guard let self = self, self.openRequest == request, self.untouchedRevision(of: mapId) == known else { return }
+                guard let self = self, self.openRequest == request, self.untouchedVersion(of: mapId) == known else { return }
                 switch result {
                 case .success(let map):
                     self.trackOpenMap(problem: nil)
                     // Next time, if the user is in the middle of something.
-                    guard map.document.revision != known, self.isBusyWithMap?() != true else { return }
+                    guard SavedVersion(map.document) != known, self.isBusyWithMap?() != true else { return }
                     let selected = self.selectedNodeId
                     self.showFromServer(map)
                     self.selectIfPresent(selected)
@@ -536,10 +536,10 @@ final class AppState {
     /// The status must not say "Gespeichert" while the server cannot be asked for anything newer.
     private func trackOpenMap(problem error: MindmapAPIError?) {
         let mapId = currentDocument.id
-        guard let session = session, let known = untouchedRevision(of: mapId) else { return }
+        guard let session = session, let known = untouchedVersion(of: mapId) else { return }
         let state = session.saver.state(mapId: mapId)
         guard state.error != error || (error == nil && state.status != .saved) else { return }
-        session.saver.track(mapId: mapId, revision: known, problem: error.map(MapSaver.problem(of:)), error: error)
+        session.saver.track(mapId: mapId, version: known, problem: error.map(MapSaver.problem(of:)), error: error)
         refreshSaveStatus()
     }
 
@@ -639,7 +639,7 @@ final class AppState {
         session.cache.load(mapId: id) { [weak self] copy in
             isRead = true
             guard let self = self, self.openRequest == request else { return }
-            if let copy = copy, MapList.isCurrent(mapId: id, revision: copy.revision, in: self.serverMaps) {
+            if let copy = copy, MapList.isCurrent(mapId: id, version: SavedVersion(copy), in: self.serverMaps) {
                 self.openingMapId = nil
                 if openUnsent() { return }
                 self.showCopy(copy, problem: self.listProblem)
@@ -695,12 +695,7 @@ final class AppState {
     }
 
     private func showCopy(_ copy: MindmapDocument, problem: MindmapAPIError?) {
-        session?.saver.track(
-            mapId: copy.id,
-            revision: copy.revision,
-            problem: problem.map(MapSaver.problem(of:)),
-            error: problem
-        )
+        session?.saver.track(copy, problem: problem.map(MapSaver.problem(of:)), error: problem)
         savedAt = MindmapIdentifiers.parseISOTimestamp(copy.updatedAt)
         setCurrentDocument(copy, resetHistory: true)
     }
@@ -986,9 +981,7 @@ final class AppState {
         func applyRename(to doc: MindmapDocument) {
             guard doc.title != cleaned else { return }
             let renamed = MindmapOperations.renameMap(in: doc, title: cleaned)
-            if session.saver.revision(mapId: id) == nil {
-                session.saver.track(mapId: id, revision: doc.revision)
-            }
+            if session.saver.version(mapId: id) == nil { session.saver.track(doc) }
             session.saver.change(renamed)
             session.saver.flush(mapId: id)
             updateMapList()

@@ -55,9 +55,10 @@ public enum MapList {
     }
 
     /// Whether the server has exactly this version, according to its list. Then there is no need to load the map.
-    /// A lower revision is a different version, too: somebody may have restored the data of the server.
-    public static func isCurrent(mapId: String, revision: Int, in maps: [MapSummary]) -> Bool {
-        maps.first { $0.id == mapId }?.revision == revision
+    /// A lower revision is a different version, too: somebody may have restored the data of the server. And a map that was
+    /// deleted and created again can have the same id and revision, but not the same time.
+    public static func isCurrent(mapId: String, version: SavedVersion, in maps: [MapSummary]) -> Bool {
+        maps.contains { $0.id == mapId && $0.revision == version.revision && $0.updatedAt == version.updatedAt }
     }
 
     /// Takes over a version that has just arrived on the server, preserving its `pinned` flag.

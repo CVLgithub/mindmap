@@ -209,17 +209,22 @@ public final class MindmapAPIClient {
 
     public func saveMap(
         _ map: EncodedMap,
-        expectedRevision: Int,
+        basedOn base: SavedVersion,
         completion: @escaping (Result<EncodedMap, MindmapAPIError>) -> Void
     ) {
         guard let encodedId = encodePathComponent(map.document.id) else {
             completion(.failure(.invalidURL(map.document.id)))
             return
         }
-        struct Rest: Encodable { let expectedRevision: Int }
+        // Servers that do not know `expectedCreatedAt` ignore it
+        struct Rest: Encodable {
+            let expectedRevision: Int
+            let expectedCreatedAt: String?
+        }
+        let rest = Rest(expectedRevision: base.revision, expectedCreatedAt: base.createdAt)
         // The answer need not repeat the map. Servers that do not know this send it anyway.
         performRequest(
-            method: "PUT", path: "/api/maps/\(encodedId)", headers: ["Prefer": "return=minimal"], body: { try map.json(with: Rest(expectedRevision: expectedRevision)) },
+            method: "PUT", path: "/api/maps/\(encodedId)", headers: ["Prefer": "return=minimal"], body: { try map.json(with: rest) },
             decode: { try EncodedMap(answer: $0, to: map) }, completion: completion
         )
     }

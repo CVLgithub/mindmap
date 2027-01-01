@@ -138,7 +138,7 @@ final class MindmapAPIClientTests: XCTestCase {
             let started = expectation(description: "request started"), answered = expectation(description: "answer arrived")
             SlowServer.onStart = { started.fulfill() }
             var result: Result<EncodedMap, MindmapAPIError>?
-            client.saveMap(EncodedMap(map), expectedRevision: map.revision) {
+            client.saveMap(EncodedMap(map), basedOn: SavedVersion(map)) {
                 result = $0
                 answered.fulfill()
             }

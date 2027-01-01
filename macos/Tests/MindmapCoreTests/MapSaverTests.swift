@@ -60,14 +60,14 @@ final class FakeServer: MapTransport {
         for answer in answers { answer() }
     }
 
-    func save(_ map: EncodedMap, expectedRevision: Int, completion: @escaping Completion) {
+    func save(_ map: EncodedMap, basedOn base: SavedVersion, completion: @escaping Completion) {
         let document = check(map)
         if isOffline { return completion(.failure(.network("offline"))) }
         received.append(text(document))
         if let error = error { return completion(.failure(error)) }
         openRequests[document.id, default: 0] += 1
         mostOpenRequestsPerMap = max(mostOpenRequestsPerMap, openRequests[document.id] ?? 0)
-        let result = apply(document, expectedRevision)
+        let result = apply(document, base)
         let loses = losesNextAnswer
         losesNextAnswer = false
         let answer = {
@@ -96,9 +96,10 @@ final class FakeServer: MapTransport {
         completion(maps[mapId].map { .success(EncodedMap($0)) } ?? .failure(.notFound("")))
     }
 
-    private func apply(_ document: MindmapDocument, _ expected: Int) -> Result<MindmapDocument, MindmapAPIError> {
+    private func apply(_ document: MindmapDocument, _ base: SavedVersion) -> Result<MindmapDocument, MindmapAPIError> {
+        let expected = base.revision
         guard let current = maps[document.id] else { return .failure(.notFound("")) }
-        guard current.revision == expected else {
+        guard current.revision == expected, base.createdAt == nil || base.createdAt == current.createdAt else {
             return .failure(.conflict(
                 ConflictDetails(serverMap: current, serverRevision: current.revision, expectedRevision: expected)
             ))
@@ -115,8 +116,8 @@ final class FakeServer: MapTransport {
 
 extension FakeServer {
     /// Another device
-    func save(_ document: MindmapDocument, expectedRevision: Int, completion: @escaping Completion) {
-        save(EncodedMap(document), expectedRevision: expectedRevision, completion: completion)
+    func save(_ document: MindmapDocument, basedOn base: MindmapDocument, completion: @escaping Completion) {
+        save(EncodedMap(document), basedOn: SavedVersion(base), completion: completion)
     }
 }
 
@@ -177,7 +178,7 @@ final class MapSaverTests: XCTestCase {
         statuses = []
         base = server.add(MindmapOperations.createMindmap(id: "m", title: "Start"))
         saver = start()
-        saver.track(mapId: "m", revision: base.revision)
+        saver.track(base)
     }
 
     private func start() -> MapSaver {
@@ -193,7 +194,7 @@ final class MapSaverTests: XCTestCase {
 
     private func otherDevice(_ value: String, id: String = "m") {
         guard let current = server.maps[id] else { return XCTFail("no map") }
-        server.save(write(current, value), expectedRevision: current.revision) { _ in }
+        server.save(write(current, value), basedOn: current) { _ in }
         server.received = []
     }
 
@@ -432,7 +433,7 @@ final class MapSaverTests: XCTestCase {
         XCTAssertEqual(saver.heldMapIds, ["m"])
         clock.advance(0.5)
         XCTAssertEqual(saver.heldMapIds, [])
-        XCTAssertEqual(saver.revision(mapId: "m"), base.revision + 1)
+        XCTAssertEqual(saver.version(mapId: "m")?.revision, base.revision + 1)
         saver.flush(mapId: "m")
         saver.resume()
         XCTAssertEqual(server.received, ["A"])
@@ -577,7 +578,7 @@ final class MapSaverTests: XCTestCase {
 
     func testAnswerForOneMapNeverTouchesAnother() {
         let other = server.add(MindmapOperations.createMindmap(id: "n", title: "Zweite"))
-        saver.track(mapId: "n", revision: other.revision)
+        saver.track(other)
         server.holds = true
         saver.change(write(base, "A"))
         saver.flush(mapId: "m") // leaves map m, its answer takes a while
@@ -587,7 +588,7 @@ final class MapSaverTests: XCTestCase {
         XCTAssertEqual([server.rootText(of: "m"), server.rootText(of: "n")], ["A", "B"])
         XCTAssertEqual([status("m"), status("n")], [.saved, .saved])
         XCTAssertFalse(statuses.contains(.conflict))
-        XCTAssertEqual(saver.revision(mapId: "n"), other.revision + 1)
+        XCTAssertEqual(saver.version(mapId: "n")?.revision, other.revision + 1)
     }
 
     func testSlowAnswersNeverLeadToAConflictWithItself() {
@@ -646,7 +647,7 @@ final class MapSaverTests: XCTestCase {
     func testDraftsOfAnEarlierSessionAreSentOnce() {
         let other = server.add(MindmapOperations.createMindmap(id: "n", title: "Zweite"))
         server.isOffline = true
-        saver.track(mapId: "n", revision: other.revision)
+        saver.track(other)
         saver.change(write(base, "A"))
         saver.change(write(other, "B"))
         clock.advance(0.5)
@@ -696,6 +697,29 @@ final class MapSaverTests: XCTestCase {
     }
 
     // MARK: - Changes that cannot arrive (S4-06, S5-04)
+
+    /// Deleted for good elsewhere, and a new one got the same id and revision.
+    func testAChangeNeverEndsUpInANewMapWithTheSameId() {
+        for isRestarted in [false, true] {
+            setUp()
+            var new = write(base, "Neu")
+            new.createdAt = "2026-12-31T10:00:00.000Z"
+            new.revision = base.revision
+            server.isOffline = true
+            saver.change(write(base, "Alt"))
+            clock.advance(1)
+            XCTAssertEqual(store.drafts["m"]?.expectedCreatedAt, base.createdAt)
+            server.maps["m"] = new
+            server.isOffline = false
+            if isRestarted { saver = start() }
+            saver.resume()
+            XCTAssertEqual(server.rootText(), "Neu")
+            XCTAssertEqual(status(), .conflict)
+            saver.keepLocal(mapId: "m") { XCTAssertTrue($0) }
+            XCTAssertEqual(server.rootText(), "Alt")
+            XCTAssertEqual(status(), .saved)
+        }
+    }
 
     func testStopsForADeletedMapAndKeepsTheChanges() {
         server.maps["m"] = nil
@@ -779,7 +803,7 @@ final class MapSaverTests: XCTestCase {
     }
 
     func testSaysDisconnectedButNotStoredWhileNothingWaits() {
-        saver.track(mapId: "m", revision: base.revision, problem: .offline)
+        saver.track(base, problem: .offline)
         XCTAssertEqual(status(), .disconnected)
         server.isOffline = true
         saver.change(write(base, "A"))
@@ -1139,16 +1163,18 @@ final class MapListTests: XCTestCase {
 
     /// What decides, for a map that is open from its copy, whether it has to be loaded.
     func testOnlyTheSameVersionNeedsNoLoading() {
-        func list(_ revisions: [(String, Int)]) -> [MapSummary] {
-            revisions.map { MapSummary(id: $0.0, title: "T", createdAt: "", updatedAt: "", revision: $0.1, nodeCount: 1) }
+        func version(_ revision: Int, _ updatedAt: String? = "t1") -> SavedVersion { SavedVersion(revision: revision, updatedAt: updatedAt) }
+        let server = [("a", 3), ("b", 7)].map {
+            MapSummary(id: $0.0, title: "T", createdAt: "", updatedAt: "t1", revision: $0.1, nodeCount: 1)
         }
-        let server = list([("a", 3), ("b", 7)])
-        XCTAssertTrue(MapList.isCurrent(mapId: "a", revision: 3, in: server))
-        XCTAssertFalse(MapList.isCurrent(mapId: "a", revision: 2, in: server), "newer on the server")
-        XCTAssertFalse(MapList.isCurrent(mapId: "a", revision: 4, in: server), "the server has an older backup")
-        XCTAssertFalse(MapList.isCurrent(mapId: "a", revision: 7, in: server), "the version of another map")
-        XCTAssertFalse(MapList.isCurrent(mapId: "weg", revision: 1, in: server), "deleted on the server")
-        XCTAssertFalse(MapList.isCurrent(mapId: "a", revision: 3, in: []))
+        XCTAssertTrue(MapList.isCurrent(mapId: "a", version: version(3), in: server))
+        XCTAssertFalse(MapList.isCurrent(mapId: "a", version: version(2), in: server), "newer on the server")
+        XCTAssertFalse(MapList.isCurrent(mapId: "a", version: version(4), in: server), "the server has an older backup")
+        XCTAssertFalse(MapList.isCurrent(mapId: "a", version: version(3, "t0"), in: server), "deleted and created again")
+        XCTAssertFalse(MapList.isCurrent(mapId: "a", version: version(3, nil), in: server), "time not known")
+        XCTAssertFalse(MapList.isCurrent(mapId: "a", version: version(7), in: server), "the version of another map")
+        XCTAssertFalse(MapList.isCurrent(mapId: "weg", version: version(1), in: server), "deleted on the server")
+        XCTAssertFalse(MapList.isCurrent(mapId: "a", version: version(3), in: []))
     }
 
     func testDemoStoreKnowsWhatWouldBeLost() {
