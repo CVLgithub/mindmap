@@ -27,6 +27,8 @@ export interface PendingSaveEntry {
   mapId: string;
   doc: MindmapDocument;
   expectedRevision: number;
+  /** Of the version this is based on, see `SavedVersion`. Missing in entries of older versions of the app. */
+  expectedCreatedAt?: string;
   savedLocallyAt: string;
   /** Created on this device, the server does not have it yet. */
   isNew?: boolean;

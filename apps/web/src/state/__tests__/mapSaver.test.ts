@@ -41,14 +41,14 @@ class FakeServer {
     id: string,
     doc: MindmapDocument,
     expected: number,
-    options = { keepalive: false },
+    options: { keepalive: boolean; expectedCreatedAt?: string } = { keepalive: false },
   ): Promise<MindmapDocument> => {
     if (this.offline) throw new ApiNetworkError();
     if (options.keepalive) this.keptAlive.push(text(doc));
     this.received.push(text(doc));
     if (this.error) throw this.error;
     const gate = this.gate;
-    const answer = this.apply(id, doc, expected);
+    const answer = this.apply(id, doc, expected, options.expectedCreatedAt);
     if (gate) await gate.promise;
     if (this.answerMs > 0) await new Promise((resolve) => setTimeout(resolve, this.answerMs));
     if (this.loseNextAnswer) {
@@ -82,9 +82,14 @@ class FakeServer {
     return doc;
   };
 
-  private apply(id: string, doc: MindmapDocument, expected: number): MindmapDocument | Error {
+  private apply(
+    id: string,
+    doc: MindmapDocument,
+    expected: number,
+    createdAt = this.maps.get(id)!.createdAt,
+  ): MindmapDocument | Error {
     const current = this.maps.get(id)!;
-    if (current.revision !== expected) {
+    if (current.revision !== expected || current.createdAt !== createdAt) {
       return new ApiConflictError(current, current.revision, expected);
     }
     const next = JSON.parse(
@@ -149,7 +154,7 @@ beforeEach(() => {
   statuses = [];
   base = server.add(createMindmap({ id: 'm', title: 'Start' }));
   saver = start();
-  saver.track('m', base.revision);
+  saver.track(base);
 });
 
 afterEach(() => {
@@ -279,7 +284,7 @@ describe('MapSaver: a pause after every save', () => {
       store,
       onChange: (_state, saved) => saved && saver.discard('m'),
     });
-    saver.track('m', base.revision);
+    saver.track(base);
     saver.change(write(base, 'A'));
     await settle(500);
     saver.change(write(base, 'B'));
@@ -392,7 +397,7 @@ describe('MapSaver: failures', () => {
   it('sends changes left behind by an earlier session on start', async () => {
     const other = server.add(createMindmap({ id: 'n', title: 'Zweite' }));
     server.offline = true;
-    saver.track('n', other.revision);
+    saver.track(other);
     saver.change(write(base, 'A'));
     saver.change(write(other, 'B'));
     await settle(500);
@@ -641,8 +646,31 @@ describe('MapSaver: conflicts', () => {
     expect(store.load('m')).toBeNull();
   });
 
+  it('changes for a deleted map never end up in a new one with its id (F1-01)', async () => {
+    server.offline = true;
+    saver.change(write(base, 'A'));
+    await settle(500);
+    const other = server.add({ ...createMindmap({ id: 'm', title: 'Neu' }), createdAt: '2026-01-01T00:00:00.000Z' });
+    expect(other.revision).toBe(base.revision);
+    server.offline = false;
+
+    saver = start(); // the stored changes know as well which map they belong to
+    saver.resume();
+    await settle(500);
+    expect(server.text()).toBe('Neu');
+    expect(saver.state('m').conflict?.serverDoc).toEqual(other);
+    await saver.keepLocal('m');
+    await settle();
+    expect(server.text()).toBe('A');
+    // The next change goes out as usual
+    saver.change(write(base, 'B'));
+    await settle(1000);
+    expect(server.text()).toBe('B');
+    expect(saver.state('m').status).toBe('saved');
+  });
+
   it('says "offline" but not "stored" while nothing is waiting', async () => {
-    saver.track('m', base.revision, 'offline');
+    saver.track(base, 'offline');
     expect(saver.state('m').status).toBe('disconnected');
     server.offline = true;
     saver.change(write(base, 'Vom Mac'));

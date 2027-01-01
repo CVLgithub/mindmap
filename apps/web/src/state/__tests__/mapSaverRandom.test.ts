@@ -125,7 +125,7 @@ async function run(seed: number): Promise<void> {
     saver.create(base);
   } else {
     current = base;
-    saver.track('m', base.revision);
+    saver.track(base);
   }
   /** The newest version is never only in memory. */
   const check = (where: string) => {
@@ -172,7 +172,7 @@ async function run(seed: number): Promise<void> {
       const left = saver.unsent('m');
       if (left) expect(text(left.doc), `${seed}: after a restart`).toBe(newest);
       else expect(text(current!), `${seed}: after a restart`).toBe(foreign ?? newest);
-      if (!left) saver.track('m', current!.revision);
+      if (!left) saver.track(current!);
       saver.resume();
     } else if (action < 0.95) {
       trouble = pick(['none', 'none', 'offline', 'error', 'lost']);

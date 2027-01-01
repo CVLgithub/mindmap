@@ -62,7 +62,7 @@ entsprechen. Dadurch sind versteckte Namen (`.trash`, `.history`), Pfadtrenner (
 | `formatVersion` | `1` | Feste Formatversion (`FORMAT_VERSION = 1`). |
 | `id` | `string` | Eindeutige ID der Mindmap (entspricht dem Ordnernamen). Weicht sie ab, etwa nach dem Kopieren oder Umbenennen eines Ordners, gilt überall der Ordnername; das nächste Speichern gleicht `id` an. |
 | `title` | `string` | Anzeigename der Mindmap in der Übersicht. |
-| `createdAt` | `string` | Erstellungszeitpunkt als ISO-8601-Zeitstempel (UTC). |
+| `createdAt` | `string` | Erstellungszeitpunkt als ISO-8601-Zeitstempel (UTC). Kopien und Importe, deren ID der Server wählt, bekommen einen eigenen. Unterscheidet Mindmaps, die nacheinander dieselbe ID hatten (`expectedCreatedAt`). |
 | `updatedAt` | `string` | Zeitpunkt der letzten Änderung als ISO-8601-Zeitstempel (UTC). |
 | `revision` | `number` | Monoton steigende Ganzzahl (startet bei `1`), vom Server bei jedem Speichern um `1` erhöht. Dient der optimistischen Konflikterkennung (`expectedRevision`). |
 | `rootId` | `string` | ID des zentralen Wurzelknotens (muss in `nodes` existieren und `parentId: null` haben). |
@@ -184,6 +184,8 @@ Jeder Schreibvorgang auf `map.json`, `map.md`, `pins.json`, `.trash-meta.json` u
 ### Konflikterkennung (`expectedRevision`)
 
 Bei `PUT /api/maps/:id` übermittelt der Client `{ map, expectedRevision }`. Stimmt `expectedRevision` nicht mit der aktuellen `revision` auf dem Server überein, lehnt der Server das Speichern mit **HTTP 409 Conflict** ab und liefert `{ error: "conflict", serverMap, serverRevision, expectedRevision }` zurück. Der gespeicherte Stand auf der Platte wird dabei niemals stillschweigend überschrieben.
+
+Zusätzlich kann der Client `expectedCreatedAt` mitsenden, das `createdAt` des Stands, auf dem seine Änderung beruht. Passt es nicht, antwortet der Server ebenso mit 409, auch bei gleicher Revision: Die Map wurde gelöscht und unter derselben ID neu angelegt. Aus `map.createdAt` schließt er das nicht, denn nach einem Konflikt darf bewusst ein Stand mit anderem `createdAt` gespeichert werden. Ältere Apps senden das Feld nicht, ältere Server übergehen es.
 
 Hat die Map mehr als 1000 Ebenen unter dem Wurzelknoten, lehnen Speichern, Anlegen und Import sie mit **HTTP 400** und `too_deep` ab. Lesen lässt sie sich trotzdem.
 

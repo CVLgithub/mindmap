@@ -47,7 +47,7 @@ import {
   savePending,
   saveSentHashes,
 } from './storage';
-import { MapSaver, type ConflictState, type SaveState, type SaveStatus } from './mapSaver';
+import { MapSaver, type ConflictState, type SavedVersion, type SaveState, type SaveStatus } from './mapSaver';
 import { newMapId, summaryOf, type WaitingMap } from './mapList';
 import { applyNodeText, continueTyping, endTyping, openEdit, retitle, type OpenEdit, type TypingStep } from './nodeText';
 import { removeAttachment } from './attachments';
@@ -74,18 +74,16 @@ export interface SessionCallbacks {
   onHide?: () => void;
 }
 
-/**
- * Both, because a map that was deleted and created again may have the same id and revision.
- */
-type ServerVersion = Pick<MindmapDocument, 'revision' | 'updatedAt'>;
+/** Both, because a map that was deleted and created again may have the same id and revision. */
+type KnownVersion = Pick<MindmapDocument, 'revision' | 'updatedAt'>;
 
-const isSameVersion = (a: ServerVersion, b: ServerVersion | undefined): boolean =>
+const isSameVersion = (a: KnownVersion, b: KnownVersion | undefined): boolean =>
   a.revision === b?.revision && a.updatedAt === b.updatedAt;
 
 export interface OpenMapOptions {
   preloaded?: MindmapDocument;
   /** What the server had last, as far as known. A local copy of it is shown right away. */
-  known?: ServerVersion;
+  known?: KnownVersion;
   /** The map is opened for this node, so a version without it is of no use. */
   nodeId?: string;
 }
@@ -166,7 +164,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
   const typingRef = useRef<TypingStep | null>(null);
   const expectedRevisionRef = useRef<number>(1);
   /** What the server had when the open map was loaded or saved last. The time in the document itself is ours. */
-  const serverVersionRef = useRef<ServerVersion>({ revision: 1, updatedAt: '' });
+  const serverVersionRef = useRef<SavedVersion & KnownVersion>({ id: '', revision: 1, createdAt: '', updatedAt: '' });
   const openTokenRef = useRef<number>(0);
   const saveStatusRef = useRef<SaveStatus>('saved');
   const callbacksRef = useRef<SessionCallbacks>(callbacks);
@@ -344,13 +342,13 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
       if (!untouched()) return;
       if (isSameVersion(serverDoc, serverVersionRef.current)) {
         if (saver.state(shown.id).status !== 'saved') {
-          saver.track(shown.id, shown.revision);
+          saver.track(serverDoc);
           showSaveState(saver.state(shown.id));
         }
         return;
       }
       if (isEditing()) return;
-      saver.track(shown.id, serverDoc.revision);
+      saver.track(serverDoc);
       loadDocumentIntoSession(withMeasuredSizes(serverDoc, latestDocRef.current!));
       callbacksRef.current.onNewerLoaded?.(serverDoc);
     } catch (err) {
@@ -360,7 +358,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
         dropDocument();
         setLoadError({ mapId: shown.id, gone: true, text: GONE_TEXT });
       } else {
-        saver.track(shown.id, shown.revision, connectionProblem(err));
+        saver.track(serverVersionRef.current, connectionProblem(err));
         showSaveState(saver.state(shown.id));
       }
     }
@@ -425,7 +423,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
 
       const copy = preloaded || !known ? null : loadOfflineCache(mapId);
       if (copy && isSameVersion(copy, known) && usable(copy)) {
-        saver.track(mapId, copy.revision);
+        saver.track(copy);
         loadDocumentIntoSession(copy);
         void refreshOpenMap();
         return copy;
@@ -438,14 +436,14 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
         // An upload that belongs to this map may have ended while it was loading
         const changedMeanwhile = openUnsent();
         if (changedMeanwhile) return changedMeanwhile;
-        saver.track(mapId, serverDoc.revision);
+        saver.track(serverDoc);
         loadDocumentIntoSession(serverDoc);
         return serverDoc;
       } catch (err) {
         if (token !== openTokenRef.current) return null;
         const cached = isGone(err) ? null : loadOfflineCache(mapId);
         if (cached) {
-          saver.track(mapId, cached.revision, connectionProblem(err));
+          saver.track(cached, connectionProblem(err));
           loadDocumentIntoSession(cached);
           return cached;
         }
@@ -868,7 +866,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
         if (!isOpen() && !saver.unsent(mapId)) {
           const next = change(loaded);
           if (next === loaded) return false;
-          saver.track(mapId, loaded.revision);
+          saver.track(loaded);
           saver.change(next);
           return true;
         }
@@ -977,7 +975,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
   const replaceFromServer = useCallback(
     (serverDoc: MindmapDocument) => {
       saver.discard(serverDoc.id);
-      saver.track(serverDoc.id, serverDoc.revision);
+      saver.track(serverDoc);
       refreshUnsent();
       // The answer may come after another map was opened
       if (latestDocRef.current?.id === serverDoc.id) {

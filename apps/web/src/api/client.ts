@@ -254,12 +254,9 @@ export async function saveMap(
   id: string,
   map: MindmapDocument,
   expectedRevision?: number,
-  options?: { keepalive: boolean },
+  options?: { keepalive: boolean; expectedCreatedAt?: string },
 ): Promise<MindmapDocument> {
-  const body = JSON.stringify({
-    map,
-    ...(expectedRevision !== undefined ? { expectedRevision } : {}),
-  });
+  const body = JSON.stringify({ map, expectedRevision, expectedCreatedAt: options?.expectedCreatedAt });
   const data = await requestJson<{ map?: MindmapDocument; saved?: SavedSummary } | null>(
     `/api/maps/${encodeURIComponent(id)}`,
     {

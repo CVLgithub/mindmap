@@ -324,7 +324,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   app.put<{
     Params: { id: string };
-    Body?: { map?: unknown; expectedRevision?: number };
+    Body?: { map?: unknown; expectedRevision?: number; expectedCreatedAt?: string };
   }>('/api/maps/:id', async (request, reply) => {
     const body = request.body;
     if (!body || typeof body !== 'object' || body.map === undefined) {
@@ -335,6 +335,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       request.params.id,
       body.map,
       body.expectedRevision,
+      body.expectedCreatedAt,
     );
     search.markChanged(map.id);
     if (prefersMinimal(request.headers.prefer)) {

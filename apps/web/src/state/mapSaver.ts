@@ -27,6 +27,9 @@ const NEEDS_DECISION: readonly SaveStatus[] = ['conflict', 'deleted', 'failed', 
 
 export const needsDecision = (status: SaveStatus): boolean => NEEDS_DECISION.includes(status);
 
+/** A version on the server. `createdAt` tells apart maps that had the same id one after the other. */
+export type SavedVersion = Pick<MindmapDocument, 'id' | 'revision' | 'createdAt'>;
+
 export interface ConflictState {
   mapId: string;
   localDoc: MindmapDocument;
@@ -58,7 +61,7 @@ export interface MapSaverOptions {
     mapId: string,
     doc: MindmapDocument,
     expectedRevision: number,
-    options: { keepalive: boolean },
+    options: { keepalive: boolean; expectedCreatedAt?: string },
   ) => Promise<MindmapDocument>;
   /** Puts a map on the server that was created on this device. */
   create: (doc: MindmapDocument, options: { keepalive: boolean }) => Promise<MindmapDocument>;
@@ -74,6 +77,8 @@ interface Entry {
   doc: MindmapDocument | null;
   /** Server revision the local version is based on. */
   revision: number;
+  /** The same for `createdAt`, null if it is not known. */
+  createdAt: string | null;
   /** The server does not have this map yet. */
   isNew: boolean;
   /** Counts local changes; the map is dirty while it is ahead of `syncedVersion`. */
@@ -125,11 +130,12 @@ export class MapSaver {
   constructor(private readonly options: MapSaverOptions) {}
 
   /** Call after loading a map without unsent changes, with the problem if it came from the local cache. */
-  track(mapId: string, revision: number, problem: 'offline' | 'retrying' | null = null): void {
-    const entry = this.entries.get(mapId);
+  track(version: SavedVersion, problem: 'offline' | 'retrying' | null = null): void {
+    const entry = this.entries.get(version.id);
     if (entry) this.stopTimers(entry);
-    this.entries.set(mapId, {
-      ...this.createEntry(mapId, revision),
+    this.entries.set(version.id, {
+      ...this.createEntry(version.id, version.revision),
+      createdAt: version.createdAt,
       problem,
     });
   }
@@ -265,7 +271,8 @@ export class MapSaver {
       return true;
     }
     if (entry.conflict !== known) return true;
-    if (serverDoc.revision === known.serverRevision) return false;
+    const isSame = serverDoc.revision === known.serverRevision && serverDoc.createdAt === known.serverDoc.createdAt;
+    if (isSame) return false;
     entry.conflict = { serverDoc, serverRevision: serverDoc.revision };
     this.notify(entry);
     return true;
@@ -275,7 +282,7 @@ export class MapSaver {
   async keepLocal(mapId: string): Promise<boolean> {
     const entry = this.entry(mapId);
     if (!entry?.conflict) return false;
-    entry.revision = entry.conflict.serverRevision;
+    basedOn(entry, entry.conflict.serverDoc);
     entry.conflict = null;
     this.persist(entry);
     return this.flush(mapId);
@@ -294,6 +301,7 @@ export class MapSaver {
       mapId,
       doc: null,
       revision,
+      createdAt: null,
       isNew: false,
       version: 0,
       syncedVersion: 0,
@@ -324,6 +332,7 @@ export class MapSaver {
     const stored = this.options.store.load(mapId);
     if (!stored) return null;
     const entry = this.createEntry(mapId, stored.expectedRevision);
+    entry.createdAt = stored.expectedCreatedAt ?? null;
     entry.doc = stored.doc;
     entry.version = 1;
     entry.isNew = stored.isNew ?? false;
@@ -364,6 +373,7 @@ export class MapSaver {
       mapId: entry.mapId,
       doc: entry.doc,
       expectedRevision: entry.revision,
+      ...(entry.createdAt ? { expectedCreatedAt: entry.createdAt } : {}),
       ...(entry.isNew ? { isNew: true } : {}),
       savedLocallyAt: new Date().toISOString(),
       stamp: entry.stamp,
@@ -429,7 +439,10 @@ export class MapSaver {
       try {
         const saved = entry.isNew
           ? await this.options.create(doc, { keepalive })
-          : await this.options.save(entry.mapId, doc, entry.revision, { keepalive });
+          : await this.options.save(entry.mapId, doc, entry.revision, {
+              keepalive,
+              ...(entry.createdAt ? { expectedCreatedAt: entry.createdAt } : {}),
+            });
         if (!this.isCurrent(entry)) return;
         this.confirm(entry, version, saved);
         if (!this.isCurrent(entry) || this.waitForPause(entry)) return;
@@ -446,7 +459,7 @@ export class MapSaver {
             continue;
           }
           if (entry.sent.includes(serverHash)) {
-            entry.revision = error.serverRevision;
+            basedOn(entry, error.serverMap);
             entry.sent = [];
             this.persist(entry);
             continue;
@@ -467,7 +480,7 @@ export class MapSaver {
       const existing = await this.options.load(entry.mapId);
       if (!this.isCurrent(entry)) return null;
       entry.isNew = false;
-      entry.revision = existing.revision;
+      basedOn(entry, existing);
       this.persist(entry);
       return existing.revision === 1
         ? null
@@ -479,7 +492,7 @@ export class MapSaver {
 
   private confirm(entry: Entry, version: number, saved: MindmapDocument): void {
     entry.isNew = false;
-    entry.revision = saved.revision;
+    basedOn(entry, saved);
     entry.syncedVersion = version;
     entry.sent = [];
     entry.problem = null;
@@ -524,6 +537,11 @@ export class MapSaver {
     entry.sendTimer = null;
     entry.slowTimer = null;
   }
+}
+
+function basedOn(entry: Entry, version: SavedVersion): void {
+  entry.revision = version.revision;
+  entry.createdAt = version.createdAt;
 }
 
 const isAlreadyThere = (entry: Entry, error: unknown): boolean =>

@@ -762,7 +762,8 @@ export class FileSystemStorage {
         id,
         title: input.title ?? supplied.title,
         revision: 1,
-        createdAt: supplied.createdAt || now,
+        // With an id chosen here it is a map of its own, and that is how to tell, see saveMap
+        createdAt: (input.id !== undefined && supplied.createdAt) || now,
         updatedAt: now,
       });
     } else {
@@ -824,10 +825,16 @@ export class FileSystemStorage {
     return named(await this.readMapJson(path.join(mapDir, MAP_JSON_FILE)), id);
   }
 
+  /**
+   * `expectedCreatedAt` is that of the version the change is based on. Without it, a change for a map that
+   * was deleted for good would end up in a new one that has the same id and by chance the same revision.
+   * It is not taken from `incoming`: after a conflict people may choose a version with another one.
+   */
   async saveMap(
     id: string,
     incoming: unknown,
     expectedRevision?: number,
+    expectedCreatedAt?: string,
   ): Promise<MindmapDocument> {
     assertValidEntityId(id, 'map id');
 
@@ -838,6 +845,9 @@ export class FileSystemStorage {
         expectedRevision < 1)
     ) {
       throw new ValidationError('expectedRevision must be an integer >= 1.');
+    }
+    if (expectedCreatedAt !== undefined && typeof expectedCreatedAt !== 'string') {
+      throw new ValidationError('expectedCreatedAt must be a string.');
     }
 
     const validation = validateDocument(incoming);
@@ -854,8 +864,9 @@ export class FileSystemStorage {
 
     return this.withMapLock(id, () =>
       this.replaceMap(id, (current) => {
-        if (expectedRevision !== undefined && expectedRevision !== current.revision) {
-          throw new ConflictError(current, expectedRevision);
+        const isOther = expectedCreatedAt !== undefined && expectedCreatedAt !== current.createdAt;
+        if (isOther || (expectedRevision !== undefined && expectedRevision !== current.revision)) {
+          throw new ConflictError(current, expectedRevision ?? current.revision);
         }
         return {
           ...candidate,
