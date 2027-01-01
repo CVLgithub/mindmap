@@ -226,6 +226,11 @@ export class MapSaver {
     return this.options.store.hasOthers(mapId);
   }
 
+  /** True if something a closed tab has left behind is still waiting for a map to be free, see `takeOver`. */
+  get isHoldingBack(): boolean {
+    return this.hasLeftovers;
+  }
+
   /**
    * Takes over what closed tabs have left behind. A map that has unsent changes here comes later: there is one
    * version at a time, and each one either arrives or ends in a conflict.

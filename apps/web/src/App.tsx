@@ -246,6 +246,9 @@ export function App(): React.ReactElement {
   const newNodeRef = useRef<{ previousId: string | null; keepEmpty: boolean } | null>(null);
   const spaceTapRef = useRef(new SpaceTap());
   const [draftTimer] = useState(() => new DraftTimer());
+  /** Set while the title is being edited. */
+  const titleDraftRef = useRef<{ mapId: string; title: string } | null>(null);
+  const finishDraftRef = useRef<() => void>(() => {});
 
   const beginEdit = useCallback((nodeId: string, draft: string, keepDraft = false) => {
     if (focusAfterEditRafRef.current !== null) {
@@ -287,6 +290,7 @@ export function App(): React.ReactElement {
     const wasInMapEditor =
       active instanceof Element && active.closest('.mm-canvas, .mm-outline-page') !== null;
     draftTimer.cancel();
+    finishDraftRef.current();
     editingNodeIdRef.current = null;
     newNodeRef.current = null;
     setEditingNodeId(null);
@@ -346,6 +350,7 @@ export function App(): React.ReactElement {
     });
   }, []);
 
+  const quickNotesRef = useRef<ReturnType<typeof useQuickNotes> | null>(null);
   const session = useMindmapSession({
     onMapSaved: updateMapSummaryFromDoc,
     onMapCreated: updateMapSummaryFromDoc,
@@ -372,15 +377,26 @@ export function App(): React.ReactElement {
       Boolean(document.activeElement?.matches('textarea, input[type="text"]')),
     onHide: () => {
       // The editor stays open, the text must not depend on the page coming back
-      draftTimer.saveNow();
+      draftTimer.cancel();
       if (editingNodeIdRef.current) {
         session.saveNodeDraft(editingNodeIdRef.current, editDraftRef.current);
+      }
+      if (titleDraftRef.current && titleDraftRef.current.mapId === session.doc?.id) {
+        session.renameMapTitle(titleDraftRef.current.title);
       }
       saveNoteRef.current();
       rememberViewRef.current();
       if (openMapId !== null) saveResume({ mapId: openMapId, at: Date.now() });
     },
+    onDraftWithoutPlace: (text) => {
+      const isStored = quickNotesRef.current?.keep(text) ?? false;
+      if (isStored) {
+        showToast('Dein letzter Text passte nicht mehr in seine Mindmap. Er liegt in „Schnellnotizen“.', { persistent: true });
+      }
+      return isStored;
+    },
   });
+  finishDraftRef.current = session.finishDraft;
 
   // ---------- Each map opens the way it was left (DESIGN.md §8.7) ----------
   const openMapId = view === 'map' ? session.doc?.id ?? null : null;
@@ -464,16 +480,17 @@ export function App(): React.ReactElement {
   const saveNoteRef = useRef(saveNote);
   saveNoteRef.current = saveNote;
 
-  const { finishTyping } = session;
+  const { finishDraft, finishTyping, keepDraft, saveNodeDraft } = session;
   const closeNote = useCallback(() => {
     if (noteDraftRef.current) {
       draftTimer.cancel();
       saveNoteRef.current();
       finishTyping();
+      finishDraft();
     }
     noteDraftRef.current = null;
     setNoteNodeId(null);
-  }, [draftTimer, finishTyping]);
+  }, [draftTimer, finishDraft, finishTyping]);
 
   const noteDoc = session.doc;
   const openNote = useCallback(
@@ -701,9 +718,12 @@ export function App(): React.ReactElement {
     onDelivered: (count, saved) => {
       if (saved) updateMapSummaryFromDoc(saved);
       if (saved && session.doc?.id === saved.id) void session.refreshOpenMap();
-      showToast(count === 1 ? 'Notiz übertragen' : `${count} Notizen übertragen`);
+      // One that stays until it is closed has something more important to say
+      if (!toast?.persistent) showToast(count === 1 ? 'Notiz übertragen' : `${count} Notizen übertragen`);
     },
   });
+
+  quickNotesRef.current = quickNotes;
 
   const [quickNoteOpening, setQuickNoteOpening] = useState(false);
   const quickNoteKeyboardRef = useRef<HeldKeyboard | null>(null);
@@ -1010,18 +1030,22 @@ export function App(): React.ReactElement {
     [beginEdit, commitActiveEditIfAny, session.doc],
   );
 
-  const { saveNodeDraft } = session;
   const handleEditDraftChange = useCallback(
     (text: string) => {
       editDraftRef.current = text;
       setEditingDraft(text);
       const nodeId = editingNodeIdRef.current;
-      if (nodeId !== null) draftTimer.later(`node:${nodeId}`, () => saveNodeDraft(nodeId, text));
+      if (nodeId !== null) {
+        draftTimer.later(`node:${nodeId}`, () => {
+          // In the map it shows up as not secured
+          if (!keepDraft('text', nodeId, text)) saveNodeDraft(nodeId, text);
+        });
+      }
       if (!isMobile && hasUnescapedDollar(text)) {
         setDesktopFormulaBarOpen(true);
       }
     },
-    [draftTimer, isMobile, saveNodeDraft],
+    [draftTimer, isMobile, keepDraft, saveNodeDraft],
   );
 
   /** Before adding another node. Returns false if a new node is open and still empty: it stays open. */
@@ -2057,11 +2081,18 @@ export function App(): React.ReactElement {
                 }}
                 onToggleInspector={() => setInspectorOpen((v) => !v)}
                 onChangeViewMode={changeViewMode}
-                onTypeTitle={(title) => draftTimer.later('title', () => session.renameMapTitle(title))}
+                onTypeTitle={(title) => {
+                  titleDraftRef.current = { mapId: activeDoc.id, title };
+                  draftTimer.later('title', () => {
+                    if (!keepDraft('title', null, title)) session.renameMapTitle(title);
+                  });
+                }}
                 onRenameTitle={(title) => {
+                  titleDraftRef.current = null;
                   draftTimer.cancel();
                   session.renameMapTitle(title);
                   session.finishTyping();
+                  session.finishDraft();
                 }}
                 onUndo={handleUndo}
                 onRedo={handleRedo}
@@ -2347,7 +2378,9 @@ export function App(): React.ReactElement {
                   initialText={activeDoc.nodes[noteNodeId].note ?? ''}
                   onDraftChange={(text) => {
                     noteDraftRef.current = { nodeId: noteNodeId, text };
-                    draftTimer.later('note', () => saveNoteRef.current());
+                    draftTimer.later('note', () => {
+                      if (!keepDraft('note', noteNodeId, text)) saveNoteRef.current();
+                    });
                   }}
                   onClose={closeNote}
                 />

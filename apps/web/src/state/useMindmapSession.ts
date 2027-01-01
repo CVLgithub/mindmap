@@ -46,6 +46,7 @@ import { MapSaver, type ConflictState, type SavedVersion, type SaveState, type S
 import { newMapId, summaryOf, type WaitingMap } from './mapList';
 import { applyNodeText, continueTyping, endTyping, openEdit, retitle, type OpenEdit, type TypingStep } from './nodeText';
 import { PendingCopies } from './pendingCopies';
+import { OpenDrafts, valueOf, withDraft, type OpenDraft } from './openDrafts';
 import { getTabs } from './tabs';
 import { removeAttachment } from './attachments';
 import { restoreBranch } from './restoreBranch';
@@ -69,6 +70,11 @@ export interface SessionCallbacks {
   isEditing?: () => boolean;
   /** The page is about to be hidden or closed: last chance to hand over an open draft. */
   onHide?: () => void;
+  /**
+   * Text from a field that was open when the app crashed, and that has no place in its map any more. Returns
+   * false if it could not be kept elsewhere, it is offered again then.
+   */
+  onDraftWithoutPlace?: (text: string) => boolean;
 }
 
 /** Both, because a map that was deleted and created again may have the same id and revision. */
@@ -198,8 +204,15 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     setWaitingMaps((prev) => keepIfEqual(prev, waiting));
   }, []);
 
+  const [drafts] = useState(() => new OpenDrafts(getTabs()));
+  /** The map has the text of a field that was left. Once it is stored, nobody needs the draft any more. */
+  const clearDrafts = useCallback(() => {
+    if (!saverRef.current!.hasUnsecured()) drafts.clearFinished();
+  }, [drafts]);
+
   const handleSaveState = (state: SaveState, saved?: MindmapDocument) => {
     refreshUnsent();
+    clearDrafts();
     if (saved) {
       saveOfflineCache(saved);
       callbacksRef.current.onMapSaved?.(saved);
@@ -232,6 +245,27 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
   const handleSaveStateRef = useRef(handleSaveState);
   handleSaveStateRef.current = handleSaveState;
 
+  /**
+   * Stores what is being typed, without the map, which can be large. It gets the text when the field is left.
+   * Returns false if there is no room for it.
+   */
+  const keepDraft = useCallback(
+    (field: OpenDraft['field'], nodeId: string | null, text: string): boolean => {
+      const current = latestDocRef.current;
+      const before = current && valueOf(current, { field, nodeId });
+      if (!current || before === null) return true;
+      return drafts.keep({ mapId: current.id, field, nodeId, before, text });
+    },
+    [drafts],
+  );
+
+  /** Call when the text of the field is in the map. */
+  const finishDraft = useCallback(() => {
+    drafts.finish();
+    clearDrafts();
+  }, [clearDrafts, drafts]);
+
+  const recoverDraftsRef = useRef<() => Promise<void>>(async () => {});
   const onReplacedRef = useRef<(mapId: string) => void>(() => {});
   const [saver] = useState(
     () =>
@@ -251,9 +285,13 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
 
   // Changes left behind by an earlier session go out on start, on return and with the connection.
   useEffect(() => {
-    const send = () => saver.resume();
+    const send = () => {
+      saver.resume();
+      void recoverDraftsRef.current();
+    };
     const hide = () => {
       callbacksRef.current.onHide?.();
+      finishDraft();
       saver.flushAll();
     };
     // The browser asks before leaving; nothing else can keep changes that fit nowhere
@@ -276,7 +314,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
       window.removeEventListener('beforeunload', onBeforeUnload);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [refreshUnsent, saver]);
+  }, [finishDraft, refreshUnsent, saver]);
 
   const loadDocumentIntoSession = useCallback(
     (loaded: MindmapDocument) => {
@@ -451,6 +489,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
         if (cached) {
           saver.track(cached, connectionProblem(err));
           loadDocumentIntoSession(cached);
+          void recoverDraftsRef.current();
           return cached;
         }
         // The previous map must not stay under the address of this one
@@ -466,6 +505,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
 
   onReplacedRef.current = (mapId) => {
     refreshUnsent();
+    void recoverDraftsRef.current();
     if (latestDocRef.current?.id !== mapId) return;
     const unsent = saver.unsent(mapId);
     if (unsent) {
@@ -901,6 +941,51 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     [commitChange, saver],
   );
 
+  const isRecoveringRef = useRef(false);
+  const recoverAgainRef = useRef(false);
+  /** Puts text into its map that was still in an open field when this tab or a closed one crashed. */
+  const recoverDrafts = async () => {
+    await saver.takeOver();
+    for (const left of await drafts.left()) {
+      const { mapId, text } = left.draft;
+      // First what was stored together with the map, or it has to wait until the field on screen is left
+      const isBusy = () => latestDocRef.current?.id === mapId && Boolean(callbacksRef.current.isEditing?.());
+      if (isBusy() || saver.isHoldingBack) continue;
+      let fits = true;
+      let isLater = false;
+      try {
+        await changeMap(mapId, (current) => {
+          isLater = isBusy();
+          if (isLater) return current;
+          const next = withDraft(current, left.draft);
+          fits = next !== null;
+          return next ?? current;
+        });
+      } catch (err) {
+        if (!isGone(err)) continue;
+        fits = false;
+      }
+      if (isLater) continue;
+      const isKept = fits
+        ? !saver.hasUnsecured()
+        : !text.trim() || (callbacksRef.current.onDraftWithoutPlace?.(text) ?? false);
+      if (isKept) drafts.remove(left);
+    }
+  };
+  recoverDraftsRef.current = async () => {
+    recoverAgainRef.current = true;
+    if (isRecoveringRef.current) return;
+    isRecoveringRef.current = true;
+    try {
+      while (recoverAgainRef.current) {
+        recoverAgainRef.current = false;
+        await recoverDrafts();
+      }
+    } finally {
+      isRecoveringRef.current = false;
+    }
+  };
+
   const removeNodeAttachment = useCallback(
     (nodeId: string, attachmentId: string) => {
       commitChange((current) => removeAttachment(current, nodeId, attachmentId));
@@ -1140,6 +1225,8 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     addSiblingNode,
     addPastedNodes,
     saveNodeDraft,
+    keepDraft,
+    finishDraft,
     commitNodeText,
     renameMapTitle,
     finishTyping,

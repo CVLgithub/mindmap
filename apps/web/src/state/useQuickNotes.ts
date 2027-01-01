@@ -32,6 +32,8 @@ export function useQuickNotes(options: Options): {
   openDialog: (text?: string) => void;
   closeDialog: () => void;
   addEmpty: () => void;
+  /** Adds a note without the dialog and sends it. Returns false if it could not be stored on this device. */
+  keep: (text: string) => boolean;
   write: (id: string, text: string) => void;
   remove: (id: string) => void;
   /** Ends when everything has arrived or the attempt has failed. */
@@ -123,10 +125,19 @@ export function useQuickNotes(options: Options): {
       const note = { id: generateId('n'), text, createdAt: new Date().toISOString() };
       const stored = !text.trim() || saveQuickNote(note);
       update([{ ...note, stored }, ...notesRef.current]);
+      return stored;
     },
     [update],
   );
-  const addEmpty = useCallback(() => add(''), [add]);
+  const addEmpty = useCallback(() => void add(''), [add]);
+  const keep = useCallback(
+    (text: string) => {
+      const stored = add(text);
+      void send();
+      return stored;
+    },
+    [add, send],
+  );
 
   const write = useCallback(
     (id: string, text: string) => {
@@ -167,5 +178,5 @@ export function useQuickNotes(options: Options): {
     void send();
   }, [send, update]);
 
-  return { notes, dialogOpen, openDialog, closeDialog, addEmpty, write, remove, send };
+  return { notes, dialogOpen, openDialog, closeDialog, addEmpty, keep, write, remove, send };
 }

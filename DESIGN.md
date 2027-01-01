@@ -823,6 +823,8 @@ Grundsatz: Eine Eingabe wird nie still verworfen, und der Status behauptet nie �
 
 **Offene Felder (Web):** Was in Knoten, Gliederung, Titel oder Notiz getippt wird, ist nach 300 ms Pause auf dem Gerät gesichert, beim Weitertippen jede Sekunde. Ein Absturz kostet also höchstens die letzte Sekunde. Das Feld bleibt dabei offen, und alles bis zum Verlassen ist ein Schritt für Rückgängig. In der Notiz am Desktop endet ein Schritt auch nach 2 s Pause.
 
+Gesichert wird unterwegs nur der Text selbst, nicht die ganze Mindmap. In die Mindmap und zum Server kommt er, wenn das Feld verlassen wird oder die App in den Hintergrund geht. Nur die Notiz am Desktop schreibt jeden Buchstaben gleich in die Mindmap. Nach einem Absturz steht der Text beim nächsten Öffnen wieder an seinem Platz, als ein Schritt für Rückgängig. Gibt es den Knoten nicht mehr oder hat er inzwischen einen anderen Text, wird daraus eine Schnellnotiz, mit einem Toast, der bleibt: „Dein letzter Text passte nicht mehr in seine Mindmap. Er liegt in „Schnellnotizen“.“
+
 **Zustände mit Dreieck** brauchen eine Entscheidung. Ihr Hinweis ist ein Toast mit „Ansehen“, der bleibt, bis man darauf reagiert oder sich das Problem löst. Kurze Toasts verdecken ihn nur vorübergehend. Er erscheint auch auf der Startseite, dann mit dem Titel der Mindmap. „Ansehen“ und der Status öffnen den Dialog, von selbst öffnet er sich nie:
 
 - Gelöscht: „Diese Mindmap wurde gelöscht. Deine letzten Änderungen sind noch hier.“ → **„Als neue Mindmap speichern“** (↵), „Verwerfen“, „Später“.
