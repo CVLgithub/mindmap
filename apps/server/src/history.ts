@@ -63,17 +63,21 @@ export interface VersionChanges {
   changed: number;
 }
 
-/** What the user sees of a node, apart from where it is and whether it is collapsed. */
-const contentOf = (node: MindmapNode): string =>
-  JSON.stringify([
-    node.text,
-    node.note ?? '',
-    node.color,
-    node.task,
-    node.parentId,
-    node.attachments,
-    node.paperlessLinks,
-  ]);
+/** Most nodes have none of these, and writing them as text is what takes long. */
+const isSame = (a: unknown, b: unknown): boolean =>
+  a === b ||
+  (Array.isArray(a) && Array.isArray(b) && a.length === 0 && b.length === 0) ||
+  JSON.stringify(a) === JSON.stringify(b);
+
+/** Whether the user sees the same, apart from where the node is and whether it is collapsed. */
+const isSameContent = (a: MindmapNode, b: MindmapNode): boolean =>
+  a.text === b.text &&
+  (a.note ?? '') === (b.note ?? '') &&
+  a.color === b.color &&
+  a.parentId === b.parentId &&
+  isSame(a.task, b.task) &&
+  isSame(a.attachments, b.attachments) &&
+  isSame(a.paperlessLinks, b.paperlessLinks);
 
 /** By the ID in the node, not its key, they could differ in a file from outside. */
 const countRemoved = (from: MindmapDocument, to: MindmapDocument): number =>
@@ -86,7 +90,7 @@ export function countChanges(from: MindmapDocument, to: MindmapDocument): Versio
     added: Object.keys(to.nodes).filter((id) => !from.nodes[id]).length,
     changed: before.filter((node) => {
       const other = to.nodes[node.id];
-      return other && contentOf(other) !== contentOf(node);
+      return other && !isSameContent(other, node);
     }).length,
   };
 }

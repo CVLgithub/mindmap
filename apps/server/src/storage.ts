@@ -23,14 +23,9 @@ import {
   ValidationError,
 } from './errors.js';
 import { copyFileSynced, linkFile, makeFolder, syncFolder, writeFileAtomic, writeFilesAtomic } from './atomicFile.js';
-import { FileCache, fileKey, inParallel, readWithKey, type FileContent } from './fileCache.js';
-import {
-  countChanges,
-  parseVersionId,
-  versionIdFor,
-  versionsToDelete,
-  type VersionChanges,
-} from './history.js';
+import { FileCache, inParallel, keyOfFile, readWithKey, type FileContent } from './fileCache.js';
+import { parseVersionId, versionIdFor, versionsToDelete } from './history.js';
+import { HistoryList, type HistoryVersionInfo, type NewerVersion } from './historyList.js';
 
 export const MAX_ASSET_BYTES = 15 * 1024 * 1024; // 15 MiB
 export const ASSET_TOO_LARGE_MESSAGE = 'Die Datei ist größer als 15 MB.';
@@ -81,16 +76,6 @@ export interface TrashItem {
   deletedAt: string;
   revision: number;
   nodeCount: number;
-}
-
-export interface HistoryVersionInfo {
-  versionId: string;
-  revision: number;
-  savedAt: string;
-  title: string;
-  nodeCount: number;
-  /** What happened after this version, up to the next newer one in the list or the current map. */
-  changesAfter: VersionChanges;
 }
 
 export interface CreateMapInput {
@@ -251,6 +236,14 @@ export class FileSystemStorage {
   private snapshotCounter = 0;
   /** What the list shows, by folder. Never whole maps, they would need far too much memory. */
   private readonly summaries = new FileCache<DocumentSummary>();
+  private readonly historyList = new HistoryList(async (filePath) => {
+    const { raw, key } = await readWithKey(filePath);
+    try {
+      return { key, doc: parseMap(raw, filePath) };
+    } catch {
+      return { key, doc: null };
+    }
+  });
 
   constructor(dataDir: string) {
     this.dataDir = path.resolve(dataDir);
@@ -337,10 +330,8 @@ export class FileSystemStorage {
       .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.') && isValidId(entry.name))
       .map((entry) => entry.name);
     const keys = new Map<string, string>();
-    const stats = await inParallel(ids, PARALLEL_STATS, (id) =>
-      fs.stat(path.join(this.dataDir, id, MAP_JSON_FILE), { bigint: true }).catch(() => null),
-    );
-    stats.forEach((stat, i) => stat && keys.set(ids[i]!, fileKey(stat)));
+    const found = await inParallel(ids, PARALLEL_STATS, (id) => keyOfFile(path.join(this.dataDir, id, MAP_JSON_FILE)));
+    found.forEach((key, i) => key && keys.set(ids[i]!, key));
     return keys;
   }
 
@@ -870,43 +861,27 @@ export class FileSystemStorage {
     });
   }
 
+  /** Reads only versions that are new since the last time. */
   async listHistory(id: string): Promise<HistoryVersionInfo[]> {
     const mapDir = this.resolveMapDir(id);
-    let newer = await this.readMapJson(path.join(mapDir, MAP_JSON_FILE));
+    const key = await keyOfFile(path.join(mapDir, MAP_JSON_FILE));
+    const load = async () => (await this.loadMap(id)).doc;
+    // There is only a summary if this very file is a valid map
+    let current: NewerVersion = { key, load };
+    if (key === null || !this.summaries.get(id, key)) {
+      const loaded = await this.loadMap(id);
+      current = { key: loaded.key, load: async () => loaded.doc };
+    }
 
     const historyDir = path.join(mapDir, HISTORY_DIR_NAME);
     if (!(await pathExists(historyDir))) {
       return [];
     }
-
-    const entries = await fs.readdir(historyDir);
-    const jsonFiles = entries
-      .filter((name) => name.endsWith('.json') && !name.startsWith('.'))
+    const files = (await fs.readdir(historyDir))
+      .filter((name) => name.endsWith('.json') && isValidId(name.slice(0, -'.json'.length)))
       .sort()
       .reverse();
-
-    const versions: HistoryVersionInfo[] = [];
-    for (const filename of jsonFiles) {
-      const versionId = filename.slice(0, -'.json'.length);
-      if (!isValidId(versionId)) continue;
-      const filePath = path.join(historyDir, filename);
-      try {
-        const doc = await this.readMapJson(filePath);
-        versions.push({
-          versionId,
-          revision: doc.revision,
-          savedAt: doc.updatedAt,
-          title: doc.title,
-          nodeCount: Object.keys(doc.nodes).length,
-          changesAfter: countChanges(doc, newer),
-        });
-        newer = doc;
-      } catch {
-        // Skip unreadable snapshots
-      }
-    }
-
-    return versions;
+    return this.historyList.list(id, current, files.map((name) => path.join(historyDir, name)));
   }
 
   async getHistoryVersion(id: string, versionId: string): Promise<MindmapDocument> {

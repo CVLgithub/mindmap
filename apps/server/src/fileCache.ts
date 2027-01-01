@@ -10,6 +10,12 @@ export function fileKey(stat: BigIntStats): string {
   return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
 }
 
+/** Null if there is no such file. */
+export async function keyOfFile(filePath: string): Promise<string | null> {
+  const stat = await fs.stat(filePath, { bigint: true }).catch(() => null);
+  return stat && fileKey(stat);
+}
+
 /** Until this long after a change, another one could get the same time and would not be noticed. */
 const SETTLED_MS = 100;
 const SECOND_NS = 1_000_000_000n;
@@ -100,7 +106,7 @@ export class FileCache<T> {
 }
 
 /** Like Promise.all over `run`, but with at most `limit` at the same time. */
-export async function inParallel<T, R>(items: T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> {
+export async function inParallel<T, R>(items: T[], limit: number, run: (item: T) => R | Promise<R>): Promise<R[]> {
   const results = new Array<R>(items.length);
   let next = 0;
   const work = async () => {
