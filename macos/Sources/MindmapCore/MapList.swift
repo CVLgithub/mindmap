@@ -30,6 +30,12 @@ public enum MapList {
         isQuickNotes(id: map.id, title: map.title)
     }
 
+    /// A server can name one map twice, for instance if somebody has copied its folder. Only the first one counts then.
+    public static func unique(_ maps: [MapSummary]) -> [MapSummary] {
+        var seen: Set<String> = []
+        return maps.filter { seen.insert($0.id).inserted }
+    }
+
     /// Deterministic color from map ID: sum of Unicode scalar values modulo 8.
     /// Never uses Swift's `hashValue` (which is randomized per process launch).
     public static func stableColor(forMapId id: String) -> NodeColorId {
@@ -65,7 +71,7 @@ public enum MapList {
     public static func sections(maps: [MapSummary], openedIds: [String]) -> MapSections {
         let all = maps.sorted(by: alphabetical)
         let isPinned: (MapSummary) -> Bool = { $0.pinned || isQuickNotes($0) }
-        let byId = Dictionary(uniqueKeysWithValues: maps.map { ($0.id, $0) })
+        let byId = Dictionary(maps.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
         let pinned = all.filter(isPinned).sorted { a, b in
             let aq = isQuickNotes(a)

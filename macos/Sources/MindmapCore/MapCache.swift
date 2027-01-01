@@ -50,7 +50,7 @@ public final class MapCache {
     /// Small enough to read at once, also with hundreds of maps.
     public func loadList() -> [MapSummary]? {
         storedList = read([MapSummary].self, from: listURL)
-        return storedList
+        return storedList.map(MapList.unique)
     }
 
     // MARK: - Maps

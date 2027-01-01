@@ -1116,6 +1116,20 @@ final class MapListTests: XCTestCase {
         XCTAssertEqual(MapList.merged(server, waiting: []), server)
     }
 
+    /// A copied folder gives a server two maps with one id.
+    func testTwoMapsWithTheSameIdAreOne() {
+        let twice = [summary("a", "2026-12-28T10:00:00.000Z", title: "Eins"), summary("a", "2026-12-27T10:00:00.000Z", title: "Zwei")]
+        XCTAssertEqual(MapList.sections(maps: twice, openedIds: ["a"]).all.count, 2)
+        XCTAssertEqual(MapList.unique(twice + [summary("b", "")]).map { $0.title }, ["Eins", "T"])
+
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = MapCache(directoryURL: directory, server: "https://mindmap.example")
+        cache.saveList(twice) // as an older version of the app did
+        cache.waitUntilWritten()
+        XCTAssertEqual(MapCache(directoryURL: directory, server: "https://mindmap.example").loadList()?.map { $0.title }, ["Eins"])
+    }
+
     func testSavedVersionMovesUp() {
         let server = [summary("b", "2026-12-28T10:00:00.000Z"), summary("a", "2026-12-27T10:00:00.000Z")]
         let list = MapList.updating(server, with: document("a", "Neu", "2026-12-29T09:00:00.000Z"))

@@ -179,7 +179,7 @@ public final class MindmapAPIClient {
     public func listMaps(completion: @escaping (Result<[MapSummary], MindmapAPIError>) -> Void) {
         struct ListResponse: Decodable { let maps: ReadableItems<MapSummary> }
         performRequest(method: "GET", path: "/api/maps", bodyData: nil) { (result: Result<ListResponse, MindmapAPIError>) in
-            completion(result.map { $0.maps.items })
+            completion(result.map { MapList.unique($0.maps.items) })
         }
     }
 

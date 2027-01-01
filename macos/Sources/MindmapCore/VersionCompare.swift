@@ -109,8 +109,8 @@ public enum VersionCompare {
             }
         }
 
-        let linksHere = Dictionary(uniqueKeysWithValues: here.crossLinks.map { ($0.id, $0) })
-        let linksThere = Dictionary(uniqueKeysWithValues: there.crossLinks.map { ($0.id, $0) })
+        let linksHere = Dictionary(here.crossLinks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let linksThere = Dictionary(there.crossLinks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let changedLinks = here.crossLinks.filter { link in
             guard let other = linksThere[link.id] else { return false }
             return !sameLink(link, other)
