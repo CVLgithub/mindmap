@@ -92,6 +92,33 @@ jobs:
           retention-days: 90
           if-no-files-found: error
 
+      # Node wie im Dockerfile. Nur für die Sicherung, die App braucht es nicht.
+      - name: Set up Node for the server
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Der Code des Servers schreibt hier eine kleine Sicherung aus erfundenen Daten, siehe zipSample.test.ts.
+      - name: Let the server write a backup
+        working-directory: .
+        env:
+          MINDMAP_ZIP_SAMPLE_DIR: ${{ github.workspace }}/macos/.build/server-backup
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build -w @mindmap/core
+          npm run test -w @mindmap/server -- zipSample
+
+      # Die Prüfsummen stammen von den Dateien im Datenordner des Servers, nicht aus dem Archiv.
+      - name: Open the backup with the tools of macOS
+        run: |
+          cd .build/server-backup
+          unzip -t mindmaps-backup.zip
+          ditto -x -k mindmaps-backup.zip opened
+          cd opened
+          shasum -a 256 -c ../sha256sums.txt
+          # Auch nichts darüber hinaus
+          test "$(find . -type f | wc -l)" -eq "$(wc -l < ../sha256sums.txt)"
+
       - name: Render Demo UI screenshots (optional or on release tags)
         if: ${{ github.event_name == 'push' || inputs.render_screenshots == true }}
         timeout-minutes: 10
