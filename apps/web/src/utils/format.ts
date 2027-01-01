@@ -118,6 +118,12 @@ export function pickNextBranchColor(doc: MindmapDocument): NodeColorId {
   return bestColor;
 }
 
+/** 0 for today, 1 for yesterday, however many hours that is: a day may have 23 or 25 of them. */
+function daysAgo(date: Date, now = new Date()): number {
+  const dayOf = (d: Date) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+  return Math.round((dayOf(now) - dayOf(date)) / 86_400_000);
+}
+
 export function formatRelativeTime(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
@@ -125,9 +131,8 @@ export function formatRelativeTime(iso: string): string {
   const diffMin = Math.floor(diffMs / 60000);
   if (diffMin < 1) return 'gerade eben';
   if (diffMin < 60) return `vor ${diffMin} Min.`;
-  const diffHours = Math.floor(diffMin / 60);
-  if (diffHours < 24) return `vor ${diffHours} Std.`;
-  const diffDays = Math.floor(diffHours / 24);
+  const diffDays = daysAgo(date);
+  if (diffDays === 0) return `vor ${Math.floor(diffMin / 60)} Std.`;
   if (diffDays === 1) return 'gestern';
   if (diffDays < 7) return `vor ${diffDays} Tagen`;
   return formatShortDate(date);
@@ -136,36 +141,16 @@ export function formatRelativeTime(iso: string): string {
 export function formatDateTime(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
-  const now = new Date();
-  const sameDay =
-    date.getDate() === now.getDate() &&
-    date.getMonth() === now.getMonth() &&
-    date.getFullYear() === now.getFullYear();
-
-  const time = formatTime(date);
-  if (sameDay) return `heute, ${time}`;
-
-  const yesterday = new Date(now.getTime() - 86400000);
-  const isYesterday =
-    date.getDate() === yesterday.getDate() &&
-    date.getMonth() === yesterday.getMonth() &&
-    date.getFullYear() === yesterday.getFullYear();
-  if (isYesterday) return `gestern, ${time}`;
-
-  return `${formatShortDate(date)}, ${time}`;
+  const day = ['heute', 'gestern'][daysAgo(date)] ?? formatShortDate(date);
+  return `${day}, ${formatTime(date)}`;
 }
 
 /** Heading of a day in a list: „Heute“, „Gestern“, „Samstag, 27.12.2026“. */
 export function formatDay(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
-  const day = formatShortDate(date);
-  const now = new Date();
-  if (day === formatShortDate(now)) return 'Heute';
-  if (day === formatShortDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1))) {
-    return 'Gestern';
-  }
-  return `${date.toLocaleDateString('de-DE', { weekday: 'long' })}, ${day}`;
+  const weekday = date.toLocaleDateString('de-DE', { weekday: 'long' });
+  return ['Heute', 'Gestern'][daysAgo(date)] ?? `${weekday}, ${formatShortDate(date)}`;
 }
 
 export function formatTime(dateInput: Date | string): string {
