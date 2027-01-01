@@ -215,7 +215,7 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-  # Misst genau das Paket von oben. Zwei Rechner nebeneinander, weil die Ruhemessungen allein rund 25 Minuten warten.
+  # Misst genau das Paket von oben. Ein Rechner je Gruppe, drei nebeneinander, weil die Ruhemessungen allein rund 25 Minuten warten.
   efficiency:
     name: Measure efficiency (${{ matrix.group }})
     needs: build-macos
