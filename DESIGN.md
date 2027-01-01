@@ -196,6 +196,9 @@ Die `--rd-*`-Palette wird als `--mm-*` übernommen und für eine Zeichenfläche 
   --mm-success: #16803f;                 /* Weiß darauf 5,0:1 */
   --mm-success-soft: rgba(22, 128, 63, 0.12);
   --mm-success-text: #15703a;
+  /* „1/1“ am Zentralknoten, hell und dunkel gleich */
+  --mm-pill-done-root-bg: #e3f0e8;
+  --mm-pill-done-root-text: #15703a;
   --mm-warn: #b45309;                    /* 5,0:1 auf Weiß */
   --mm-warn-soft: rgba(245, 158, 11, 0.16);
   --mm-danger: #c4302b;                  /* 5,5:1 auf Weiß, Weiß darauf 5,5:1 */
@@ -500,7 +503,7 @@ d  = "M P0 C P1 P2 P3"
 ### 4.5 Checkbox und Fortschritts-Pill
 
 - **Checkbox** (pro Knoten optional, links vom Text, 8 px Abstand): 18 × 18 px, Radius 5 px, Rahmen 1,5 px `--mm-border-control`, Fläche transparent. Erledigt: Fläche `--mm-success`, Haken 2 px, Farbe `#ffffff` (Hell) bzw. `#151517` (Dunkel). Trefferfläche 44 × 44 px (Pseudo-Element, ragt über den Knoten hinaus). Animation: Haken zeichnet sich in 180 ms (`stroke-dashoffset`).
-- **Fortschritts-Pill** an jedem Knoten mit abhakbaren Nachfahren, rechts im Knoten nach dem Text (8 px Abstand), vertikal mittig: Text „3/5“, `--mm-text-micro` 11 px / 600, `font-variant-numeric: tabular-nums`, Höhe 20 px, Padding 0 / 7 px, Radius Pill, Grund `--mm-pill`, Text `--mm-text-secondary`. Alle erledigt: Grund `--mm-success-soft`, Text `--mm-success-text`, davor Haken 10 px. Gezählt werden alle abhakbaren Nachfahren, nicht nur direkte Kinder. VoiceOver: „3 von 5 erledigt“.
+- **Fortschritts-Pill** an jedem Knoten mit abhakbaren Nachfahren, rechts im Knoten nach dem Text (8 px Abstand), vertikal mittig: Text „3/5“, `--mm-text-micro` 11 px / 600, `font-variant-numeric: tabular-nums`, Höhe 20 px, Padding 0 / 7 px, Radius Pill, Grund `--mm-pill`, Text `--mm-text-secondary`. Alle erledigt: Grund `--mm-success-soft`, Text `--mm-success-text`, davor Haken 10 px; am Zentralknoten deckend mit `--mm-pill-done-root-bg` und `--mm-pill-done-root-text`, weil er die umgekehrte Helligkeit hat (5,2:1 in beiden Modi). Gezählt werden alle abhakbaren Nachfahren, nicht nur direkte Kinder. VoiceOver: „3 von 5 erledigt“.
 
 ### 4.6 Einklapp-Badge
 

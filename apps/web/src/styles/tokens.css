@@ -148,6 +148,9 @@
   --mm-success: #16803f;
   --mm-success-soft: rgba(22, 128, 63, 0.12);
   --mm-success-text: #15703a;
+  /* „1/1“ am Zentralknoten, hell und dunkel gleich */
+  --mm-pill-done-root-bg: #e3f0e8;
+  --mm-pill-done-root-text: #15703a;
   --mm-check-mark: #ffffff;
   --mm-warn: #b45309;
   --mm-warn-soft: rgba(245, 158, 11, 0.16);

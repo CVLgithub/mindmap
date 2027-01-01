@@ -784,6 +784,12 @@ textarea:focus-visible {
   color: var(--mm-success-text);
 }
 
+/* The central node has the opposite brightness, so this is opaque and the same in both modes */
+.mm-node--root .mm-progress-pill--done {
+  background: var(--mm-pill-done-root-bg);
+  color: var(--mm-pill-done-root-text);
+}
+
 /* ================= WORKSPACE & CANVAS ================= */
 .mm-workspace {
   position: relative;
