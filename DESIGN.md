@@ -735,6 +735,8 @@ Glaszahl Desktop: Seitenleiste + Topbar (beide Kapseln = 1 Gruppe) + Kontextleis
 
 **Einfügen von Text:** Jede Zeile wird ein Kind des gewählten Knotens, Einrückung ergibt Ebenen. Listenzeichen („-“, „•“, „1.“) am Zeilenanfang entfallen, „[ ]“ und „[x]“ werden Checkboxen. Ein Undo-Schritt, höchstens 500 Zeilen.
 
+**Einfügen von Bildern (Web):** Liegt Text neben dem Bild in der Zwischenablage, zählt der Text (Tabellen aus Excel). Ausnahmen: Das HTML enthält nur ein `<img>`, oder der Text besteht nur aus den Dateinamen. Mehrere Bilder kommen alle an. Bei offenem Textfeld hängt das Bild am bearbeiteten Knoten, das Feld bleibt offen; ein neuer leerer Knoten bleibt dann bestehen.
+
 **Ohne Auswahl** holt die erste Taste (Pfeile, ↵, F2, ein Zeichen) nur den zuletzt gewählten Knoten zurück und ändert nichts; Tab bewegt den Fokus dagegen normal weiter. Beginnt das Bearbeiten per Taste, kommt der Knoten ins Bild. Bei offener Tastenhilfe oder offenem Menü wirkt nur Esc; Esc schließt Menüs und behält die Auswahl. Knotentasten gelten im Web nur, wenn der Fokus auf Karte/Gliederung (oder `body`) liegt; Klicks auf Leistenknöpfe behalten diesen Fokus (`mousedown` mit `preventDefault`), sodass schnelles Weitertippen erhalten bleibt.
 
 **Strg + Mausrad:** Eine Raste zoomt um etwa ein Fünftel, nie mehr. Zwei-Finger-Zoom am Trackpad bleibt stufenlos.

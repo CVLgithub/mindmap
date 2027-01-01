@@ -48,6 +48,7 @@ import {
 } from './state/storage';
 import { UserError } from './utils/errorText';
 import { computeEffectiveColors, formatDateTime } from './utils/format';
+import { readPasted } from './utils/pasted';
 import { cycleLandmark, focusActiveMapView, isMapShortcutTarget } from './utils/landmarks';
 import { useTheme } from './state/useTheme';
 import { useMindmapSession, type HistoryStep, type SaveStatus } from './state/useMindmapSession';
@@ -1323,37 +1324,26 @@ export function App(): React.ReactElement {
     [session, showToast],
   );
 
-  // Pasting on a selected node: an image becomes an attachment, each line of text a child
+  // Pasting on a selected node: an image becomes an attachment, each line of text a child. While the text of a
+  // node is edited, text goes there as usual, but images still go to the node
+  const pasteNodeId = editingNodeId ?? selectedNodeId;
   useEffect(() => {
-    if (view !== 'map' || !activeDoc || !selectedNodeId) return;
+    if (view !== 'map' || !activeDoc || !pasteNodeId) return;
     const onPaste = (e: ClipboardEvent) => {
-      if (editingNodeId !== null || isDialogOpen() || contextMenu || session.openingMapId) return;
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
-      const items = e.clipboardData?.items;
-      if (!items) return;
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i];
-        if (item && item.type && item.type.startsWith('image/')) {
-          const blob = item.getAsFile();
-          if (blob) {
-            e.preventDefault();
-            uploadImage(activeDoc.id, selectedNodeId, blob);
-            return;
-          }
-        }
-      }
-      const text = e.clipboardData?.getData('text/plain');
-      if (text) {
+      if (isDialogOpen() || contextMenu || session.openingMapId || !e.clipboardData) return;
+      const field =
+        e.target instanceof Element && e.target.closest('input, textarea, [contenteditable="true"]');
+      const isEditingNode = field && field.matches('.mm-node-textarea, .mm-outline-textarea');
+      if (isEditingNode ? editingNodeId === null : field || editingNodeId !== null) return;
+      const { images, text } = readPasted(e.clipboardData);
+      if (images.length > 0) {
         e.preventDefault();
-        handlePasteText(selectedNodeId, text);
+        // An image is enough to keep a new node
+        if (newNodeRef.current) newNodeRef.current.keepEmpty = true;
+        for (const image of images) uploadImage(activeDoc.id, pasteNodeId, image);
+      } else if (text && !isEditingNode) {
+        e.preventDefault();
+        handlePasteText(pasteNodeId, text);
       }
     };
     window.addEventListener('paste', onPaste);
@@ -1363,7 +1353,7 @@ export function App(): React.ReactElement {
     contextMenu,
     editingNodeId,
     handlePasteText,
-    selectedNodeId,
+    pasteNodeId,
     session.openingMapId,
     uploadImage,
     view,
