@@ -1771,6 +1771,8 @@ final class AppState {
     }
 
     /// For "Lädt hoch…". Every call needs a `finishImageUpload`.
+    var activeUploadCount: Int { uploadingNodeCounts.values.reduce(0, +) }
+
     func beginImageUpload(nodeId: String) {
         uploadingNodeCounts[nodeId, default: 0] += 1
         notifyChange()

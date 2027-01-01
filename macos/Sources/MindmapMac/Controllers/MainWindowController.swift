@@ -48,6 +48,9 @@ final class MainWindowController: NSWindowController,
     /// Imports and exports on `fileQueue`.
     private let fileJobs = DispatchGroup()
     private static let fileQueue = DispatchQueue(label: "de.cvl.mindmap-mac.files", qos: .userInitiated)
+    /// Exports currently in progress, including loading images or downloading a ZIP before writing (F2-09, A-2).
+    private var activeExportCount = 0
+    private var activeWorkObservers: [() -> Void] = []
 
     // Leading topbar controls
     private let sidebarToggleButton: CustomButton
@@ -614,6 +617,25 @@ final class MainWindowController: NSWindowController,
 
     @objc private func handleStateDidChange() {
         syncAllViews()
+        notifyActiveWorkChanged()
+    }
+
+    private func beginExportJob() -> () -> Void {
+        activeExportCount += 1
+        var finished = false
+        return { [weak self] in
+            guard !finished else { return }
+            finished = true
+            guard let self = self else { return }
+            self.activeExportCount = max(0, self.activeExportCount - 1)
+            self.notifyActiveWorkChanged()
+        }
+    }
+
+    private func notifyActiveWorkChanged() {
+        guard !activeWorkObservers.isEmpty else { return }
+        let observers = activeWorkObservers
+        for observer in observers { observer() }
     }
 
     /// Much more frequent than other changes, and nothing else on screen depends on it.
@@ -899,14 +921,72 @@ final class MainWindowController: NSWindowController,
     }
 
     private func finishAndQuit(completion: @escaping (_ mayQuit: Bool) -> Void) {
+        if state.activeUploadCount > 0 || activeExportCount > 0 {
+            waitBrieflyForActiveWork(completion: completion)
+            return
+        }
         if !isInFullScreen { window?.orderOut(nil) }
-        // An export that is still being written
-        guard fileJobs.wait(timeout: .now()) == .success else {
-            return fileJobs.notify(queue: .main) { [weak self] in
-                guard let self = self else { return completion(true) }
+        // Wait at most 2 s for remaining background file jobs so macOS shutdown never hangs forever (F2-09, A-2).
+        if fileJobs.wait(timeout: .now()) != .success {
+            var done = false
+            let proceed = { [weak self] in
+                guard !done else { return }
+                done = true
+                self?.finishServerBeforeQuitting(completion: completion)
+            }
+            fileJobs.notify(queue: .main, execute: proceed)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: proceed)
+            return
+        }
+        finishServerBeforeQuitting(completion: completion)
+    }
+
+    private func waitBrieflyForActiveWork(completion: @escaping (_ mayQuit: Bool) -> Void) {
+        var decided = false
+        let finishIfIdle = { [weak self] in
+            guard !decided, let self = self else { return }
+            if self.state.activeUploadCount == 0 && self.activeExportCount == 0 {
+                decided = true
+                self.activeWorkObservers.removeAll()
                 self.finishAndQuit(completion: completion)
             }
         }
+        activeWorkObservers.append(finishIfIdle)
+        // Quick exports finish within a fraction of a second without bothering the user.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+            guard !decided, let self = self else { return }
+            decided = true
+            self.activeWorkObservers.removeAll()
+            let uploads = self.state.activeUploadCount
+            let exports = self.activeExportCount
+            guard uploads > 0 || exports > 0 else {
+                self.finishAndQuit(completion: completion)
+                return
+            }
+            self.window?.makeKeyAndOrderFront(nil)
+            let message: String
+            if uploads > 0 && exports > 0 {
+                let u = uploads == 1 ? "1 Bild wird" : "\(uploads) Bilder werden"
+                message = "\(u) noch hochgeladen und ein Export läuft noch. Wenn du jetzt beendest, werden sie abgebrochen."
+            } else if uploads > 0 {
+                let u = uploads == 1 ? "1 Bild wird" : "\(uploads) Bilder werden"
+                message = "\(u) noch hochgeladen. Wenn du jetzt beendest, fehlen die noch nicht übertragenen Bilder."
+            } else {
+                let e = exports == 1 ? "Ein Export läuft" : "\(exports) Exporte laufen"
+                message = "\(e) noch. Wenn du jetzt beendest, wird die Datei nicht vollständig geschrieben."
+            }
+            self.confirm(
+                title: "Trotzdem beenden?",
+                message: message,
+                confirmTitle: "Trotzdem beenden"
+            ) { [weak self] quitAnyway in
+                guard let self = self, quitAnyway else { return completion(false) }
+                self.finishServerBeforeQuitting(completion: completion)
+            }
+        }
+    }
+
+    private func finishServerBeforeQuitting(completion: @escaping (_ mayQuit: Bool) -> Void) {
         state.finishBeforeQuitting { [weak self] isSafe in
             guard let self = self, !isSafe else {
                 completion(true)
@@ -1679,9 +1759,12 @@ final class MainWindowController: NSWindowController,
         _ doneText: String,
         to url: URL,
         missingImages: Int = 0,
+        endJob: (() -> Void)? = nil,
         write: @escaping (URL) throws -> Void
     ) {
+        let finishJob = endJob ?? beginExportJob()
         inBackground({ try write(url) }, then: { [weak self] (result: Result<Void, Error>) in
+            defer { finishJob() }
             MemoryRelief.shared.plan()
             switch result {
             case .success:
@@ -1794,17 +1877,19 @@ final class MainWindowController: NSWindowController,
     }
 
     func exportPNG(of doc: MindmapDocument, to url: URL, atMost limit: Double = PixelSize.exportLimit) {
+        let endJob = beginExportJob()
         state.images.loadAll(of: doc, size: .picture) { [weak self] images, missing in
-            guard let self = self else { return }
+            guard let self = self else { return endJob() }
             let view = self.canvasView.makeExportCanvasView(of: doc, images: images, forStrips: true)
             guard let picture = ExportPicture(drawing: view, atMost: limit) else {
+                endJob()
                 self.toastView.show(message: "PNG-Export fehlgeschlagen")
                 return
             }
             let doneText = picture.isReduced
                 ? "PNG-Bild verkleinert exportiert: Die Mindmap ist sehr groß, nur ein PDF bleibt ganz scharf"
                 : "PNG-Bild exportiert"
-            self.export(doneText, to: url, missingImages: missing) { try picture.writePNG(to: $0) }
+            self.export(doneText, to: url, missingImages: missing, endJob: endJob) { try picture.writePNG(to: $0) }
         }
     }
 
@@ -1823,10 +1908,11 @@ final class MainWindowController: NSWindowController,
     }
 
     func exportPDF(of doc: MindmapDocument, to url: URL) {
+        let endJob = beginExportJob()
         state.images.loadAll(of: doc) { [weak self] images, missing in
-            guard let self = self else { return }
+            guard let self = self else { return endJob() }
             let pdf = self.canvasView.renderExportPDFData(of: doc, images: images)
-            self.export("PDF exportiert", to: url, missingImages: missing) { try pdf.write(to: $0, options: .atomic) }
+            self.export("PDF exportiert", to: url, missingImages: missing, endJob: endJob) { try pdf.write(to: $0, options: .atomic) }
         }
     }
 
@@ -1848,12 +1934,15 @@ final class MainWindowController: NSWindowController,
     }
 
     func exportZip(to url: URL) {
+        let endJob = beginExportJob()
         state.downloadAllMapsZip { [weak self] result in
+            guard let self = self else { return endJob() }
             switch result {
             case .success(let file):
-                self?.export("Sicherung gespeichert", to: url) { try LocalStorage.place(file, at: $0) }
+                self.export("Sicherung gespeichert", to: url, endJob: endJob) { try LocalStorage.place(file, at: $0) }
             case .failure(let err):
-                self?.toastView.show(message: err.userText("Sicherung hat nicht geklappt."))
+                endJob()
+                self.toastView.show(message: err.userText("Sicherung hat nicht geklappt."))
             }
         }
     }

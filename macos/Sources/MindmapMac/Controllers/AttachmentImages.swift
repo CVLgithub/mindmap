@@ -172,13 +172,24 @@ final class AttachmentImages {
     }
 
     /// All images of a map for printing and exporting. Holds them itself, the cache may drop any at any time.
+    /// `timeout` makes sure a hanging image download never stalls an export or quitting forever (A-2).
     func loadAll(
-        of document: MindmapDocument, size: Size = .map, completion: @escaping (_ images: Loaded, _ missing: Int) -> Void
+        of document: MindmapDocument, size: Size = .map, timeout: TimeInterval = 15,
+        completion: @escaping (_ images: Loaded, _ missing: Int) -> Void
     ) {
         var loaded: Loaded = [:]
         var missing = 0
         var seen: Set<String> = []
-        let group = DispatchGroup()
+        var pending = 0
+        var isFinished = false
+        var timeoutItem: DispatchWorkItem?
+        let finish = {
+            guard !isFinished else { return }
+            isFinished = true
+            timeoutItem?.cancel()
+            timeoutItem = nil
+            completion(loaded, missing + pending)
+        }
         for attachment in document.nodes.values.flatMap({ $0.attachments }) where seen.insert(attachment.filename).inserted {
             let key = Self.key(mapId: document.id, filename: attachment.filename)
             if let known = pictures.object(forKey: key as NSString) {
@@ -189,13 +200,21 @@ final class AttachmentImages {
                 missing += 1
                 continue
             }
-            group.enter()
+            pending += 1
             load(mapId: document.id, attachment: attachment, size: size) { picture, _ in
+                guard !isFinished else { return }
+                pending -= 1
                 if let picture = picture { loaded[key] = picture.image } else { missing += 1 }
-                group.leave()
+                if pending == 0 { finish() }
             }
         }
-        group.notify(queue: .main) { completion(loaded, missing) }
+        if pending == 0 {
+            DispatchQueue.main.async(execute: finish)
+            return
+        }
+        let work = DispatchWorkItem(block: finish)
+        timeoutItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + timeout, execute: work)
     }
 
     /// The source of a sketch, for drawing on. `completion` runs on the main queue.
