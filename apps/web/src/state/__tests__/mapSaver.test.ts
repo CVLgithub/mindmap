@@ -446,6 +446,29 @@ describe('MapSaver: changes that cannot arrive (S4-06)', () => {
     expect(saver.waitingForDecision()).toEqual([]);
   });
 
+  it('asks again for a deleted map on return, it may have been restored (F1-05)', async () => {
+    const gone = new ApiError(404, 'not_found', 'Map not found.');
+    server.error = gone;
+    saver.change(write(base, 'A'));
+    await settle(500);
+    saver.change(write(base, 'B'));
+    saver.resume();
+    await settle(200_000);
+    // One attempt for each return, and the status does not change meanwhile
+    expect(server.received).toEqual(['A', 'B']);
+    expect(new Set(statuses.slice(statuses.indexOf('deleted')))).toEqual(new Set(['deleted']));
+
+    server.error = null;
+    saver.change(write(base, 'C'));
+    await settle(200_000);
+    expect(server.received).toEqual(['A', 'B']);
+    saver.resume();
+    await settle(500);
+    expect(server.text()).toBe('C');
+    expect(saver.state('m').status).toBe('saved');
+    expect(store.load('m')).toBeNull();
+  });
+
   it.each([400, 413])('does not repeat a version the server rejects with %i', async (status) => {
     server.error = new ApiError(status, 'bad_request', 'No.');
     saver.change(write(base, 'A'));

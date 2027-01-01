@@ -95,6 +95,8 @@ interface Entry {
   /** The newest version is stored on this device. */
   stored: boolean;
   attempts: number;
+  /** Once more for a deleted map, it may have been restored. */
+  askAgain: boolean;
   conflict: { serverDoc: MindmapDocument; serverRevision: number } | null;
   /** The change has been waiting long enough to say so. */
   slow: boolean;
@@ -185,11 +187,12 @@ export class MapSaver {
     for (const entry of this.entries.values()) this.send(entry, true);
   }
 
-  /** On start and when the connection is back: send everything that is still waiting. */
+  /** On start, on return and when the connection is back: send everything that is still waiting. */
   resume(): void {
     for (const { mapId } of this.options.store.list()) this.entry(mapId);
     for (const entry of this.entries.values()) {
       entry.attempts = 0;
+      entry.askAgain = true;
       this.send(entry);
     }
   }
@@ -304,6 +307,7 @@ export class MapSaver {
       rejectedWith: null,
       stored: true,
       attempts: 0,
+      askAgain: false,
       conflict: null,
       slow: false,
       dirtySince: 0,
@@ -415,6 +419,7 @@ export class MapSaver {
     while (entry.doc && isDirty(entry) && canSend(entry)) {
       if (entry.sendTimer !== null) clearTimeout(entry.sendTimer);
       entry.sendTimer = null;
+      entry.askAgain = false;
       const { doc, version, keepalive } = entry;
       const hash = contentHash(doc);
       if (!entry.sent.includes(hash)) {
@@ -524,9 +529,9 @@ export class MapSaver {
 const isAlreadyThere = (entry: Entry, error: unknown): boolean =>
   entry.isNew && error instanceof ApiError && error.code === 'already_exists';
 
-/** After a conflict or for a deleted map every attempt has the same result. */
+/** After a conflict every attempt has the same result, and for a deleted map until somebody restores it. */
 function canSend(entry: Entry): boolean {
-  return !entry.conflict && entry.problem !== 'deleted';
+  return !entry.conflict && (entry.problem !== 'deleted' || entry.askAgain);
 }
 
 function problemOf(error: unknown): Problem {
