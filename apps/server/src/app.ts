@@ -6,6 +6,7 @@ import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import {
   FORMAT_VERSION,
+  TooDeepError,
   exportToFreeplaneXml,
   generateMarkdown,
   importFromFreeplaneXml,
@@ -223,6 +224,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
         message: error.message,
         details: error.details,
       });
+    }
+
+    if (error instanceof TooDeepError) {
+      return reply.code(400).send({ error: error.code, message: error.message });
     }
 
     if (error instanceof NotFoundError) {
@@ -614,6 +619,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
           title: body.title,
         });
       } catch (err) {
+        if (err instanceof TooDeepError) throw err;
         const reason = err instanceof Error ? err.message : String(err);
         throw new ValidationError('Das ist keine Freeplane-Datei (.mm).', [reason], 'not_freeplane');
       }

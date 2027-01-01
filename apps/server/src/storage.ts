@@ -3,6 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import type { Readable } from 'node:stream';
 import {
+  assertNotTooDeep,
   computeLayout,
   createMindmap,
   generateId,
@@ -728,6 +729,7 @@ export class FileSystemStorage {
         throw new ValidationError('Invalid map payload.', validation.errors);
       }
       const supplied = input.map as MindmapDocument;
+      assertNotTooDeep(supplied);
       copiedFrom = supplied.id;
       const now = new Date().toISOString();
       doc = computeLayout({
@@ -818,6 +820,7 @@ export class FileSystemStorage {
       throw new ValidationError('Invalid map document.', validation.errors);
     }
     const candidate = incoming as MindmapDocument;
+    assertNotTooDeep(candidate);
     if (candidate.id !== id) {
       throw new ValidationError(
         `Map id mismatch: URL has "${id}", payload has "${candidate.id}".`,

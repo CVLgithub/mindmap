@@ -1,3 +1,4 @@
+import { MAX_DEPTH, TooDeepError } from './depth.js';
 import { generateId, slugifyTitle } from './ids.js';
 import { computeLayout, estimateNodeSize } from './layout.js';
 import { addChild, addCrossLink, createMindmap } from './operations.js';
@@ -290,7 +291,8 @@ export function parseMarkdownToMindmap(
     idsByText.set(key, [...(idsByText.get(key) ?? []), nodeId]);
   };
   // All at once instead of with addChild, which copies the map and computes the layout for every node
-  const build = (item: Item, nodeId: string, parentId: string | null, side: NodeSide): number => {
+  const build = (item: Item, nodeId: string, parentId: string | null, side: NodeSide, depth: number): number => {
+    if (depth > MAX_DEPTH) throw new TooDeepError();
     const { text, task, note } = item;
     const attachments = { attachments: [], paperlessLinks: [] };
     const node: MindmapNode = {
@@ -314,14 +316,14 @@ export function parseMarkdownToMindmap(
         side === 'left' || side === 'right' ? side : lighterSide(sides.left, sides.right);
       const childId = generateId('n');
       node.childIds.push(childId);
-      const childSize = build(child, childId, nodeId, childSide);
+      const childSize = build(child, childId, nodeId, childSide, depth + 1);
       sides[childSide].count += 1;
       sides[childSide].size += childSize;
       size += childSize;
     }
     return size;
   };
-  build(root, empty.rootId, null, 'center');
+  build(root, empty.rootId, null, 'center', 0);
 
   let doc: MindmapDocument = { ...empty, nodes };
   const unresolved: Item[] = [];

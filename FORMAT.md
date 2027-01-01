@@ -185,6 +185,8 @@ Jeder Schreibvorgang auf `map.json`, `map.md`, `pins.json`, `.trash-meta.json` u
 
 Bei `PUT /api/maps/:id` übermittelt der Client `{ map, expectedRevision }`. Stimmt `expectedRevision` nicht mit der aktuellen `revision` auf dem Server überein, lehnt der Server das Speichern mit **HTTP 409 Conflict** ab und liefert `{ error: "conflict", serverMap, serverRevision, expectedRevision }` zurück. Der gespeicherte Stand auf der Platte wird dabei niemals stillschweigend überschrieben.
 
+Hat die Map mehr als 1000 Ebenen unter dem Wurzelknoten, lehnen Speichern, Anlegen und Import sie mit **HTTP 400** und `too_deep` ab. Lesen lässt sie sich trotzdem.
+
 Ist die Map zu groß, antwortet der Server mit **HTTP 413**: `body_too_large` ab 16 MB, `too_large_for_memory`, wenn sein Arbeitsspeicher dafür nicht reicht. Gespeichert ist dann nichts, und dieselbe Map noch einmal zu senden hilft nicht.
 
 Mit `Prefer: return=minimal` enthält die Antwort statt der ganzen Map nur, was der Server geändert hat: `{ "saved": { "id", "revision", "updatedAt", "nodeCount" } }`, dazu die Kopfzeile `Preference-Applied`. Fehler und Konflikte bleiben vollständig. Ältere Server antworten trotzdem mit `{ map }`, deshalb entscheiden Apps an der Form der Antwort. Passen `id` oder `nodeCount` nicht, gilt die Map nicht als gespeichert.

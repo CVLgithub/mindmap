@@ -1,3 +1,4 @@
+import { MAX_DEPTH, TooDeepError } from './depth.js';
 import { generateId, isValidId, slugifyTitle } from './ids.js';
 import { computeLayout, estimateNodeSize } from './layout.js';
 import {
@@ -316,6 +317,8 @@ function parseXmlTree(xml: string): XmlElement[] {
 
     pushChild(element);
     if (!selfClosing) {
+      // With some room for the formatting of a note. What comes after this walks through the tree recursively
+      if (stack.length > MAX_DEPTH + 100) throw new TooDeepError();
       stack.push(element);
     }
   }
@@ -528,9 +531,10 @@ export function importFromFreeplaneXml(
     }
   };
 
-  const walkChildren = (parentEl: XmlElement, parentId: string): void => {
+  const walkChildren = (parentEl: XmlElement, parentId: string, depth: number): void => {
     for (const child of parentEl.children) {
       if (typeof child === 'string' || child.tag !== 'node') continue;
+      if (depth > MAX_DEPTH) throw new TooDeepError();
 
       const nodeId = allocateId(getAttrCI(child, 'ID'), 'n');
       const text = getNodeText(child);
@@ -548,12 +552,12 @@ export function importFromFreeplaneXml(
       doc = added.doc;
 
       applyNodeMetadata(child, nodeId);
-      walkChildren(child, nodeId);
+      walkChildren(child, nodeId, depth + 1);
     }
   };
 
   applyNodeMetadata(rootNodeEl, rootId);
-  walkChildren(rootNodeEl, rootId);
+  walkChildren(rootNodeEl, rootId, 1);
 
   // Apply collapsed flags after adding all children (addChild auto-expands parent!)
   for (const cid of collapsedIds) {

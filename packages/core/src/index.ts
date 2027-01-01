@@ -20,6 +20,8 @@ export {
   type TaskProgress,
 } from './types.js';
 
+export { MAX_DEPTH, TooDeepError, assertNotTooDeep, getDepth } from './depth.js';
+
 export { generateId, isValidId, slugifyTitle } from './ids.js';
 
 export {

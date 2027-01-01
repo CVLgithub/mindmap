@@ -312,33 +312,36 @@ export function validateDocument(input: unknown): ValidationResult {
   // Verify acyclicity and full reachability from rootId
   if (validatedNodes.has(rootId)) {
     const visited = new Set<string>();
-    const activeStack = new Set<string>();
+    const active = new Set<string>();
+    // With its own stack, a long chain would be too much for recursion
+    const open: Array<{ id: string; childIds: string[]; next: number }> = [];
 
-    const dfs = (currentId: string): void => {
-      if (activeStack.has(currentId)) {
-        errors.push(`Cycle detected involving node "${currentId}".`);
+    const enter = (id: string): void => {
+      if (active.has(id)) {
+        errors.push(`Cycle detected involving node "${id}".`);
         return;
       }
-      if (visited.has(currentId)) {
-        errors.push(`Node "${currentId}" is reachable via multiple paths.`);
+      if (visited.has(id)) {
+        errors.push(`Node "${id}" is reachable via multiple paths.`);
         return;
       }
-      visited.add(currentId);
-      activeStack.add(currentId);
-
-      const node = validatedNodes.get(currentId);
-      if (node && Array.isArray(node.childIds)) {
-        for (const childId of node.childIds) {
-          if (validatedNodes.has(childId)) {
-            dfs(childId);
-          }
-        }
-      }
-
-      activeStack.delete(currentId);
+      visited.add(id);
+      active.add(id);
+      const childIds = validatedNodes.get(id)?.childIds;
+      open.push({ id, childIds: Array.isArray(childIds) ? childIds : [], next: 0 });
     };
 
-    dfs(rootId);
+    enter(rootId);
+    while (open.length > 0) {
+      const current = open[open.length - 1]!;
+      if (current.next < current.childIds.length) {
+        const childId = current.childIds[current.next++]!;
+        if (validatedNodes.has(childId)) enter(childId);
+      } else {
+        active.delete(current.id);
+        open.pop();
+      }
+    }
 
     for (const id of validatedNodes.keys()) {
       if (!visited.has(id)) {
