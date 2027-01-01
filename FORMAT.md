@@ -222,6 +222,7 @@ JSON-Antworten ab 8 kB schickt der Server komprimiert, wenn der Client `br` oder
 - Im verschobenen Ordner wird atomar `.trash-meta.json` mit `id`, `originalId`, `title`, `deletedAt`, `revision` und `nodeCount` abgelegt, bei angepinnten Maps auch `pinned`.
 - `GET /api/trash` listet alle Einträge im Papierkorb.
 - `GET /api/trash/:id` liefert den Inhalt eines Eintrags (`{ map }`), ohne ihn wiederherzustellen.
+- Solange eine Map im Papierkorb liegt, vergibt der Server ihre ID nicht an eine neue. Ein Gerät kann noch ungesendete Änderungen für die gelöschte Map haben, sie würden sonst in der neuen landen.
 - `POST /api/trash/:id/restore` verschiebt den Ordner zurück nach `<DATA_DIR>/`. Ist die ursprüngliche ID zwischenzeitlich neu vergeben worden, wird automatisch ein freier Suffix (`-2`, `-3`, …) angehängt, `map.json` entsprechend aktualisiert, `.trash-meta.json` entfernt und `map.md` neu erzeugt.
 - Erst `DELETE /api/trash/:id` entfernt den Ordner endgültig vom Dateisystem.
 

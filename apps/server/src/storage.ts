@@ -373,16 +373,39 @@ export class FileSystemStorage {
     return this.withLock(`map:${id}`, fn);
   }
 
-  /** Runs `fn` with the lock of an id no map has: `base`, or else with a number. */
-  private async withFreeMapId<T>(base: string, fn: (id: string) => Promise<T>): Promise<T> {
+  /**
+   * Runs `fn` with the lock of an id no map has: `base`, or else with a number. A new map (`isNew`) also
+   * leaves out the ids of maps in the trash: a device may still have changes for one of them, and they
+   * would end up in the new map.
+   */
+  private async withFreeMapId<T>(base: string, isNew: boolean, fn: (id: string) => Promise<T>): Promise<T> {
     for (;;) {
-      const id = await this.pickUniqueMapId(base);
-      const done = await this.withMapLock(id, async () =>
+      const trashed = isNew ? await this.trashedMapIds(base) : new Set<string>();
+      const id = await this.pickUniqueMapId(base, trashed);
+      const done = await this.withMapLock(id, async () => {
         // Somebody may have taken it while this was waiting
-        (await pathExists(this.resolveMapDir(id))) ? null : { result: await fn(id) },
-      );
+        const isTaken = (await pathExists(this.resolveMapDir(id))) || (isNew && (await this.trashedMapIds(id)).has(id));
+        return isTaken ? null : { result: await fn(id) };
+      });
       if (done) return done.result;
     }
+  }
+
+  /** Ids of maps in the trash, at least those that begin with `base`. */
+  private async trashedMapIds(base: string): Promise<Set<string>> {
+    const ids = new Set<string>();
+    for (const name of await fs.readdir(this.trashDir)) {
+      // The folder begins with the id of the map, see pickUniqueTrashId
+      if (!name.startsWith(base)) continue;
+      ids.add(name);
+      try {
+        const meta = JSON.parse(await fs.readFile(path.join(this.trashDir, name, TRASH_META_FILE), 'utf8')) as Partial<TrashItem>;
+        if (typeof meta.originalId === 'string') ids.add(meta.originalId);
+      } catch {
+        // Without the details the name of the folder has to do
+      }
+    }
+    return ids;
   }
 
   private resolveMapDir(id: string): string {
@@ -485,17 +508,14 @@ export class FileSystemStorage {
     await writeFilesAtomic(mapFiles(mapDir, doc));
   }
 
-  private async pickUniqueMapId(baseSlug: string): Promise<string> {
+  private async pickUniqueMapId(baseSlug: string, trashed: ReadonlySet<string>): Promise<string> {
     const base = isValidId(baseSlug) ? baseSlug : 'mindmap';
-    if (!(await pathExists(path.join(this.dataDir, base)))) {
-      return base;
-    }
+    const isFree = async (id: string) => !trashed.has(id) && !(await pathExists(path.join(this.dataDir, id)));
+    if (await isFree(base)) return base;
 
     for (let i = 2; i < 10000; i++) {
       const candidate = `${base}-${i}`;
-      if (isValidId(candidate) && !(await pathExists(path.join(this.dataDir, candidate)))) {
-        return candidate;
-      }
+      if (isValidId(candidate) && (await isFree(candidate))) return candidate;
     }
 
     const fallback = `${base.slice(0, 100)}-${randomBytes(4).toString('hex')}`;
@@ -716,7 +736,7 @@ export class FileSystemStorage {
     await this.init();
 
     const { id } = input;
-    if (id === undefined) return this.withFreeMapId(slugifyTitle(input.title ?? 'neue-mindmap'), (free) => this.createMapAt(free, input));
+    if (id === undefined) return this.withFreeMapId(slugifyTitle(input.title ?? 'neue-mindmap'), true, (free) => this.createMapAt(free, input));
     return this.withMapLock(id, async () => {
       if (await pathExists(this.resolveMapDir(id))) throw new AlreadyExistsError(`Map "${id}" already exists.`);
       return this.createMapAt(id, input);
@@ -976,7 +996,7 @@ export class FileSystemStorage {
         }
       }
 
-      return this.withFreeMapId(originalId, async (targetId) => {
+      return this.withFreeMapId(originalId, false, async (targetId) => {
         const targetDir = this.resolveMapDir(targetId);
 
         await fs.rename(sourceDir, targetDir);
