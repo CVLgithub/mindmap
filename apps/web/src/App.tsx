@@ -109,6 +109,7 @@ import { ConflictDialog } from './components/ConflictDialog';
 import { SaveProblemDialog, type SaveProblem } from './components/SaveProblemDialog';
 import { SAVE_PROBLEM_NOTICE } from './state/saveStatusText';
 import { downloadAsFreeplane } from './utils/downloadMap';
+import { hasMod } from './utils/shortcutKeys';
 import { AttachmentLightbox } from './components/AttachmentLightbox';
 import { SketchEditorModal } from './components/SketchEditorModal';
 import { PaperlessLinkModal } from './components/PaperlessLinkModal';
@@ -1407,7 +1408,7 @@ export function App(): React.ReactElement {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (isDialogOpen()) return;
-      const mod = e.metaKey || e.ctrlKey;
+      const mod = hasMod(e);
       if (mod && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setGlobalSearchInitialQuery('');
@@ -1437,6 +1438,8 @@ export function App(): React.ReactElement {
           target.tagName === 'TEXTAREA' ||
           target.isContentEditable);
       if (inInput || editingNodeId !== null) return;
+      // Nothing here has ⌃ on the Mac, without this ⌃↵ would do the same as ↵
+      if (e.ctrlKey && !mod) return;
       if (!mod && !e.altKey && (e.key === '?' || (e.shiftKey && e.key === '/'))) {
         e.preventDefault();
         setShortcutsOpen(true);
@@ -1469,7 +1472,7 @@ export function App(): React.ReactElement {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== ' ') cancelSpaceTap();
       if (isDialogOpen() || session.openingMapId) return;
-      const mod = e.metaKey || e.ctrlKey;
+      const mod = hasMod(e);
       const target = e.target as HTMLElement | null;
       const inInput =
         target &&
@@ -1501,6 +1504,8 @@ export function App(): React.ReactElement {
       }
 
       if (inInput || editingNodeId !== null) return;
+      // Nothing here has ⌃ on the Mac, without this ⌃↵ would do the same as ↵
+      if (e.ctrlKey && !mod) return;
 
       const onMap = isMapShortcutTarget(e.target);
 

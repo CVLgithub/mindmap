@@ -16,7 +16,7 @@ import {
   type NodeAttachment,
 } from '@mindmap/core';
 import { isComposing } from '../utils/isComposing';
-import { isSearchShortcut } from '../utils/searchKeys';
+import { isSearchShortcut } from '../utils/shortcutKeys';
 import {
   computeEffectiveColors,
   extractNoteLinks,

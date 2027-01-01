@@ -27,7 +27,7 @@ import {
 } from '@mindmap/core';
 import { assetUrl } from '../api/client';
 import { isComposing } from '../utils/isComposing';
-import { isSearchShortcut } from '../utils/searchKeys';
+import { isSearchShortcut } from '../utils/shortcutKeys';
 import {
   computeEffectiveColors,
   computeNodeDepths,

@@ -3,6 +3,7 @@ import type { NoteDraft } from '../state/useQuickNotes';
 import { DialogShell } from './DialogShell';
 import { IconTrash } from './Icons';
 import { isComposing } from '../utils/isComposing';
+import { hasMod } from '../utils/shortcutKeys';
 
 interface QuickNotesDialogProps {
   /** The newest first. */
@@ -60,7 +61,7 @@ export function QuickNotesDialog({
               aria-label={i === 0 ? 'Notiz' : `Wartende Notiz ${i}`}
               onChange={(e) => onWrite(note.id, e.target.value)}
               onKeyDown={(e) => {
-                if (!isComposing(e) && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) onClose();
+                if (!isComposing(e) && e.key === 'Enter' && hasMod(e)) onClose();
               }}
             />
             <button

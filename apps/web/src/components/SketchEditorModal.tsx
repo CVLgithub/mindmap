@@ -10,6 +10,7 @@ import {
 } from '../utils/sketch';
 import { errorText } from '../utils/errorText';
 import { kuerzel } from '../utils/format';
+import { hasMod } from '../utils/shortcutKeys';
 import { ConfirmDialog } from './Dialogs';
 import { DialogShell } from './DialogShell';
 import { IconBrush, IconClose, IconEraser, IconTrash, IconUndo } from './Icons';
@@ -136,7 +137,7 @@ export function SketchEditorModal({
   useEffect(() => {
     if (discardOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+      if (hasMod(e) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         handleUndo();
       }
