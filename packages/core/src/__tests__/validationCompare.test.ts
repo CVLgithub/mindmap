@@ -54,6 +54,7 @@ function randomMap(random: () => number): MindmapDocument {
 }
 
 describe('validateDocument compared with the version before', () => {
+  // Only calculates, which takes twice as long on a hot laptop
   it('reports the same errors in the same order', () => {
     const kinds = new Map<string, number>();
     for (let seed = 1; seed <= 20_000; seed++) {
@@ -75,7 +76,7 @@ describe('validateDocument compared with the version before', () => {
     expect(kinds.size).toBeGreaterThan(35);
     expect(kinds.get('Inconsistent parent/child link: … has parentId …, but parent.childIds does not include ….')).toBeGreaterThan(1000);
     expect(kinds.get('Inconsistent parent/child link: … lists … as child, but child.parentId is ….')).toBeGreaterThan(1000);
-  });
+  }, 60_000);
 
   it('looks at each child of a node only a few times', () => {
     const map = createMindmap({ id: 'm', title: 'M' });

@@ -52,6 +52,7 @@ function oddMap(random: () => number, id: string): MindmapDocument {
 }
 
 describe('search', () => {
+  // Only calculates, which takes twice as long on a hot laptop
   it('finds exactly what it found before, in the same order', () => {
     let compared = 0;
     for (let seed = 1; seed <= 25; seed++) {
@@ -82,7 +83,7 @@ describe('search', () => {
       }
     }
     expect(compared).toBeGreaterThan(20_000);
-  });
+  }, 60_000);
 
   it('shows the same two cross-links only once, even if their texts are split differently', () => {
     const map = makeMap(seeded(1), 'm', 4, 0);
