@@ -674,11 +674,11 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       cacheControl: false,
       // The build puts `.br` and `.gz` next to the files. Where they are missing, the file itself is sent
       preCompressed: true,
-      setHeaders: (res, filePath) => {
+      setHeaders: (reply, filePath) => {
         // Names under assets/ contain a hash of the content. Everything else is checked every time, so
         // that no old index.html or service worker keeps an old version alive
         const isHashed = filePath.startsWith(path.join(staticDir, 'assets') + path.sep);
-        res.setHeader(
+        reply.header(
           'Cache-Control',
           isHashed ? 'public, max-age=31536000, immutable' : 'no-cache',
         );

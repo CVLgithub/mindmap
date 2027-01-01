@@ -8,11 +8,12 @@
   ],
   "scripts": {
     "build": "npm run build -w @mindmap/core && npm run build -w @mindmap/server && npm run build -w @mindmap/web",
-    "typecheck": "npm run typecheck -w @mindmap/core && npm run typecheck -w @mindmap/server && npm run typecheck -w @mindmap/web",
-    "test": "npm run test:core && npm run test:server && npm run test:web",
+    "build:core": "npm run build -w @mindmap/core",
+    "typecheck": "npm run build:core && npm run typecheck -w @mindmap/core && npm run typecheck -w @mindmap/server && npm run typecheck -w @mindmap/web",
+    "test": "npm run build:core && npm run test -w @mindmap/core && npm run test -w @mindmap/server && npm run test -w @mindmap/web",
     "test:core": "npm run test -w @mindmap/core",
-    "test:server": "npm run test -w @mindmap/server",
-    "test:web": "npm run test -w @mindmap/web",
+    "test:server": "npm run build:core && npm run test -w @mindmap/server",
+    "test:web": "npm run build:core && npm run test -w @mindmap/web",
     "dev:server": "npm run dev -w @mindmap/server",
     "dev:web": "npm run dev -w @mindmap/web"
   },
@@ -20,7 +21,12 @@
     "@types/node": "^22.10.0",
     "tsx": "^4.19.2",
     "typescript": "^5.7.3",
-    "vitest": "^3.0.5"
+    "vitest": "^4.1.12"
+  },
+  "overrides": {
+    "@fastify/static": {
+      "glob": "^15.0.14"
+    }
   },
   "engines": {
     "node": ">=20.0.0"

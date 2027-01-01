@@ -425,7 +425,7 @@ describe('@mindmap/server API & FileSystemStorage', () => {
           expect(unpack[expected](res.rawPayload).toString(), where).toBe(files[name]);
           expect(res.headers['content-type'], where).toContain(type);
           expect(res.headers['cache-control'], where).toBe(cache);
-          expect(res.headers.vary, where).toContain('Accept-Encoding');
+          expect(String(res.headers.vary).toLowerCase(), where).toContain('accept-encoding');
           tags.add(res.headers.etag);
           const again = await app.inject({ method: 'GET', url, headers: { ...headers, 'if-none-match': String(res.headers.etag) } });
           expect([again.statusCode, again.headers.vary], where).toEqual([304, res.headers.vary]);
