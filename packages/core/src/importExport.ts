@@ -1,16 +1,10 @@
 import { MAX_DEPTH, TooDeepError } from './depth.js';
 import { generateId, isValidId, slugifyTitle } from './ids.js';
 import { computeLayout, estimateNodeSize } from './layout.js';
-import {
-  addChild,
-  addCrossLink,
-  createMindmap,
-  setNodeColor,
-  setNodeNote,
-  toggleCollapse,
-} from './operations.js';
-import type { ImportOptions } from './importMarkdown.js';
-import type { MindmapDocument, MindmapNode, NodeColorId } from './types.js';
+import { createMindmap } from './operations.js';
+import { lighterSide, type ImportOptions } from './importMarkdown.js';
+import { LinkCollector } from './linkCollector.js';
+import type { MindmapDocument, MindmapNode, NodeColorId, NodeSide } from './types.js';
 
 function singleLineText(text: string): string {
   return text.replace(/\r?\n/g, ' ').trim();
@@ -193,11 +187,13 @@ interface XmlElement {
 
 function parseAttributes(raw: string): Record<string, string> {
   const attrs: Record<string, string> = {};
-  const attrRegex = /([a-zA-Z_][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+  // Also finds names without a value, otherwise it would try again from each of their letters
+  const attrRegex = /([a-zA-Z_][\w:.-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'))?/g;
   let match: RegExpExecArray | null;
   while ((match = attrRegex.exec(raw)) !== null) {
     const name = match[1]!;
-    const rawVal = match[2] !== undefined ? match[2] : (match[3] ?? '');
+    const rawVal = match[2] ?? match[3];
+    if (rawVal === undefined) continue;
     attrs[name] = decodeXmlEntities(rawVal);
   }
   return attrs;
@@ -431,53 +427,14 @@ export function importFromFreeplaneXml(
     options.id ??
     `${slugifyTitle(title)}-${generateId('m').slice(2, 8)}`;
 
-  let doc = createMindmap({
-    id: docId,
-    title,
-    rootId,
-    now: options.now,
-  });
+  const now = options.now ?? new Date().toISOString();
+  const empty = createMindmap({ id: docId, title, rootId, now });
+  const nodes: Record<string, MindmapNode> = {};
+  const arrows: Array<{ fromId: string; destination: string; label: string; color: NodeColorId | null }> = [];
 
-  // Update root text if it differs (e.g., multi-line or custom title override)
-  if (doc.nodes[rootId]!.text !== rootText) {
-    doc = {
-      ...doc,
-      nodes: {
-        ...doc.nodes,
-        [rootId]: {
-          ...doc.nodes[rootId]!,
-          text: rootText,
-          size: estimateNodeSize({
-            text: rootText,
-            parentId: null,
-            task: null,
-            attachments: [],
-            paperlessLinks: [],
-          }),
-        },
-      },
-    };
-  }
-
-  interface PendingArrowLink {
-    fromId: string;
-    destOriginalId: string;
-    label: string;
-    color: NodeColorId | null;
-  }
-
-  const pendingArrowLinks: PendingArrowLink[] = [];
-  const collapsedIds: string[] = [];
-
-  const applyNodeMetadata = (el: XmlElement, nodeId: string): void => {
-    const color = mapHexToColor(getAttrCI(el, 'COLOR'));
-    if (color !== null) {
-      doc = setNodeColor(doc, nodeId, color, options.now);
-    }
-
-    if ((getAttrCI(el, 'FOLDED') ?? '').toLowerCase() === 'true') {
-      collapsedIds.push(nodeId);
-    }
+  const readMetadata = (el: XmlElement, node: MindmapNode): void => {
+    node.color = mapHexToColor(getAttrCI(el, 'COLOR'));
+    node.collapsed = (getAttrCI(el, 'FOLDED') ?? '').toLowerCase() === 'true';
 
     for (const child of el.children) {
       if (typeof child === 'string') continue;
@@ -485,44 +442,23 @@ export function importFromFreeplaneXml(
       if (child.tag === 'icon') {
         const builtin = (getAttrCI(child, 'BUILTIN') ?? '').toLowerCase();
         if (builtin === 'button_ok' || builtin === 'checked' || builtin === 'yes') {
-          doc = {
-            ...doc,
-            nodes: {
-              ...doc.nodes,
-              [nodeId]: {
-                ...doc.nodes[nodeId]!,
-                task: { checked: true },
-              },
-            },
-          };
+          node.task = { checked: true };
         } else if (builtin === 'unchecked' || builtin === 'checkbox') {
-          doc = {
-            ...doc,
-            nodes: {
-              ...doc.nodes,
-              [nodeId]: {
-                ...doc.nodes[nodeId]!,
-                task: { checked: false },
-              },
-            },
-          };
+          node.task = { checked: false };
         }
       } else if (
         child.tag === 'richcontent' &&
         /^(?:NOTE|DETAILS)$/i.test(getAttrCI(child, 'TYPE') ?? '')
       ) {
         // Freeplane has two texts besides the title, we have one
-        const existing = doc.nodes[nodeId]!.note;
-        const noteText = [existing, extractRichText(child)].filter(Boolean).join('\n');
-        if (noteText.length > 0) {
-          doc = setNodeNote(doc, nodeId, noteText, options.now);
-        }
+        const note = [node.note, extractRichText(child)].filter(Boolean).join('\n');
+        if (note.length > 0) node.note = note;
       } else if (child.tag === 'arrowlink') {
-        const dest = getAttrCI(child, 'DESTINATION');
-        if (dest) {
-          pendingArrowLinks.push({
-            fromId: nodeId,
-            destOriginalId: dest.trim(),
+        const destination = getAttrCI(child, 'DESTINATION');
+        if (destination) {
+          arrows.push({
+            fromId: node.id,
+            destination: destination.trim(),
             label: getAttrCI(child, 'MIDDLE_LABEL') ?? '',
             color: mapHexToColor(getAttrCI(child, 'COLOR')),
           });
@@ -531,65 +467,49 @@ export function importFromFreeplaneXml(
     }
   };
 
-  const walkChildren = (parentEl: XmlElement, parentId: string, depth: number): void => {
-    for (const child of parentEl.children) {
-      if (typeof child === 'string' || child.tag !== 'node') continue;
-      if (depth > MAX_DEPTH) throw new TooDeepError();
-
-      const nodeId = allocateId(getAttrCI(child, 'ID'), 'n');
-      const text = getNodeText(child);
-      const posAttr = (getAttrCI(child, 'POSITION') ?? '').toLowerCase();
-      const side: 'left' | 'right' | undefined =
-        parentId === rootId && (posAttr === 'left' || posAttr === 'right')
-          ? posAttr
-          : undefined;
-
-      const added = addChild(doc, parentId, text, {
-        id: nodeId,
-        side,
-        now: options.now,
-      });
-      doc = added.doc;
-
-      applyNodeMetadata(child, nodeId);
-      walkChildren(child, nodeId, depth + 1);
-    }
-  };
-
-  applyNodeMetadata(rootNodeEl, rootId);
-  walkChildren(rootNodeEl, rootId, 1);
-
-  // Apply collapsed flags after adding all children (addChild auto-expands parent!)
-  for (const cid of collapsedIds) {
-    doc = toggleCollapse(doc, cid, true, options.now);
-  }
-
-  // Re-estimate sizes for nodes whose tasks were attached after addChild
-  const resizedNodes: Record<string, MindmapNode> = {};
-  for (const [nid, node] of Object.entries(doc.nodes)) {
-    resizedNodes[nid] = {
-      ...node,
-      size: estimateNodeSize({
-        text: node.text,
-        parentId: node.parentId,
-        task: node.task,
-        attachments: node.attachments,
-        paperlessLinks: node.paperlessLinks,
-      }),
+  // All at once instead of with addChild, which copies the map and computes the layout for every node
+  const build = (el: XmlElement, nodeId: string, parentId: string | null, text: string, side: NodeSide, depth: number): number => {
+    const node: MindmapNode = {
+      ...empty.nodes[rootId]!,
+      id: nodeId,
+      parentId,
+      text,
+      side,
+      childIds: [],
+      attachments: [],
+      paperlessLinks: [],
     };
-  }
-  doc = { ...doc, nodes: resizedNodes };
+    nodes[nodeId] = node;
+    readMetadata(el, node);
+    node.size = estimateNodeSize(node);
 
-  // Resolve arrowlinks into crossLinks
-  for (const arrow of pendingArrowLinks) {
-    const toId = origIdToMappedId.get(arrow.destOriginalId) ??
-      (doc.nodes[arrow.destOriginalId] ? arrow.destOriginalId : undefined);
-    if (toId && toId !== arrow.fromId) {
-      doc = addCrossLink(doc, arrow.fromId, toId, arrow.label, arrow.color, {
-        now: options.now,
-      }).doc;
+    let size = 1;
+    const sides = { left: { count: 0, size: 0 }, right: { count: 0, size: 0 } };
+    for (const child of el.children) {
+      if (typeof child === 'string' || child.tag !== 'node') continue;
+      if (depth >= MAX_DEPTH) throw new TooDeepError();
+      const position = (getAttrCI(child, 'POSITION') ?? '').toLowerCase();
+      let childSide: 'left' | 'right';
+      if (side === 'left' || side === 'right') childSide = side;
+      else if (position === 'left' || position === 'right') childSide = position;
+      else childSide = lighterSide(sides.left, sides.right);
+
+      const childId = allocateId(getAttrCI(child, 'ID'), 'n');
+      node.childIds.push(childId);
+      const childSize = build(child, childId, nodeId, getNodeText(child), childSide, depth + 1);
+      sides[childSide].count += 1;
+      sides[childSide].size += childSize;
+      size += childSize;
     }
+    return size;
+  };
+  build(rootNodeEl, rootId, null, rootText, 'center', 0);
+
+  const crossLinks = new LinkCollector();
+  for (const { fromId, destination, label, color } of arrows) {
+    const toId = origIdToMappedId.get(destination);
+    if (toId && toId !== fromId) crossLinks.add(fromId, toId, label, color);
   }
 
-  return computeLayout(doc);
+  return computeLayout({ ...empty, nodes, crossLinks: crossLinks.links });
 }

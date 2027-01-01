@@ -1,7 +1,8 @@
 import { MAX_DEPTH, TooDeepError } from './depth.js';
 import { generateId, slugifyTitle } from './ids.js';
 import { computeLayout, estimateNodeSize } from './layout.js';
-import { addChild, addCrossLink, createMindmap } from './operations.js';
+import { LinkCollector } from './linkCollector.js';
+import { addChild, createMindmap } from './operations.js';
 import { CHECKBOX, LIST_MARK, measureIndent, parseTextLines } from './textLines.js';
 import type { MindmapDocument, MindmapNode, NodeSide, NodeTask } from './types.js';
 
@@ -32,7 +33,8 @@ const HEADING = /^(#{1,6})\s+(.+)$/;
 const FENCE = /^(`{3,}|~{3,})/;
 const RULE = /^([-*_])(?:\s*\1){2,}$/;
 const LINK_SECTIONS = ['querverbindungen', 'cross-links', 'crosslinks'];
-const ARROW = /\s+(?:→|->)\s+/g;
+/** With only one space in front, many of them would take forever otherwise. Trim what is left and right of it. */
+const ARROW = /\s(?:→|->)\s+/g;
 
 const newItem = (text: string, task: NodeTask | null = null): Item => ({
   text,
@@ -230,37 +232,39 @@ function parsePlainText(lines: string[]): Parsed {
   return { root, title: null, links: [] };
 }
 
-interface FoundLink {
-  fromId: string;
-  toId: string;
-  label: string;
-}
-
-/** Finds „from → to (label)“ by the texts of the nodes, which may contain arrows and brackets as well. */
-function findLink(entry: string, idsByText: Map<string, string[]>): FoundLink | null {
+/**
+ * Adds „from → to (label)“, found by the texts of the nodes, which may contain arrows and brackets as well.
+ * Of several nodes with the text of `to` the first that is not connected yet, our export has one line for each.
+ * Returns false if there are no such nodes, and true as well if they are connected already.
+ */
+function addLink(entry: string, idsByText: Map<string, string[]>, links: LinkCollector): boolean {
+  let isKnown = false;
   for (const arrow of entry.matchAll(ARROW)) {
-    const from = idsByText.get(entry.slice(0, arrow.index).trim());
-    if (!from) continue;
+    const fromId = idsByText.get(entry.slice(0, arrow.index).trim())?.[0];
+    if (!fromId) continue;
     const right = entry.slice(arrow.index + arrow[0].length).trim();
     const candidates = [{ to: right, label: '' }];
     for (let at = right.lastIndexOf(' ('); right.endsWith(')') && at > 0; at = right.lastIndexOf(' (', at - 1)) {
       candidates.push({ to: right.slice(0, at).trim(), label: right.slice(at + 2, -1).trim() });
     }
     for (const { to, label } of candidates) {
-      const toId = idsByText.get(to)?.find((id) => id !== from[0]);
-      if (toId) return { fromId: from[0]!, toId, label };
+      for (const toId of idsByText.get(to) ?? []) {
+        if (toId === fromId) continue;
+        if (links.add(fromId, toId, label, null)) return true;
+        isKnown = true;
+      }
     }
   }
-  return null;
+  return isKnown;
 }
 
-interface SideWeight {
+export interface SideWeight {
   count: number;
   size: number;
 }
 
 /** Same choice as addChild makes for a new main branch. */
-function lighterSide(left: SideWeight, right: SideWeight): 'left' | 'right' {
+export function lighterSide(left: SideWeight, right: SideWeight): 'left' | 'right' {
   if (left.count !== right.count) return right.count < left.count ? 'right' : 'left';
   return right.size <= left.size ? 'right' : 'left';
 }
@@ -288,7 +292,9 @@ export function parseMarkdownToMindmap(
   const idsByText = new Map<string, string[]>();
   const register = (nodeId: string, text: string) => {
     const key = singleLine(text);
-    idsByText.set(key, [...(idsByText.get(key) ?? []), nodeId]);
+    const ids = idsByText.get(key);
+    if (ids) ids.push(nodeId);
+    else idsByText.set(key, [nodeId]);
   };
   // All at once instead of with addChild, which copies the map and computes the layout for every node
   const build = (item: Item, nodeId: string, parentId: string | null, side: NodeSide, depth: number): number => {
@@ -325,19 +331,18 @@ export function parseMarkdownToMindmap(
   };
   build(root, empty.rootId, null, 'center', 0);
 
-  let doc: MindmapDocument = { ...empty, nodes };
+  const crossLinks = new LinkCollector();
   const unresolved: Item[] = [];
   for (const entry of links) {
-    const link = findLink(entry, idsByText);
-    if (link) {
-      doc = addCrossLink(doc, link.fromId, link.toId, link.label, null, { now }).doc;
-    } else if (
-      entry.split(ARROW).some((text) => !idsByText.has(text.replace(/^(?:→|->)|(?:→|->)$/g, '').trim()))
+    if (
+      !addLink(entry, idsByText, crossLinks) &&
+      entry.split(ARROW).some((text) => !idsByText.has(text.trim().replace(/^(?:→|->)|(?:→|->)$/g, '').trim()))
     ) {
       // Not just a link to a node without text, or from a node to itself
       unresolved.push(newItem(entry));
     }
   }
+  let doc: MindmapDocument = { ...empty, nodes, crossLinks: crossLinks.links };
   if (unresolved.length > 0) {
     const branch = addChild(doc, doc.rootId, 'Querverbindungen', { now });
     doc = unresolved.reduce(

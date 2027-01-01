@@ -172,6 +172,35 @@
         ]
       },
       "expectedLinks": []
+    },
+    {
+      "name": "links_of_the_same_pair_once",
+      "markdown": "# T\n- A\n- B\n## Querverbindungen\n- A → B (weil)\n- B → A\n- A → B (doppelt)",
+      "expectedTitle": "T",
+      "expectedTree": {"T": ["A", "B"]},
+      "expectedLinks": [
+        ["A", "B", "weil"]
+      ]
+    },
+    {
+      "name": "links_to_several_nodes_with_the_same_text",
+      "markdown": "# T\n- A\n- Zusammenfassung\n- Zusammenfassung\n- Zusammenfassung\n## Querverbindungen\n- A → Zusammenfassung (eins)\n- A → Zusammenfassung (zwei)",
+      "expectedTitle": "T",
+      "expectedTree": {"T": ["A", "Zusammenfassung", "Zusammenfassung", "Zusammenfassung"]},
+      "expectedLinks": [
+        ["A", "Zusammenfassung", "eins"],
+        ["A", "Zusammenfassung", "zwei"]
+      ]
+    },
+    {
+      "name": "links_between_nodes_with_the_same_text",
+      "markdown": "# T\n- A\n- A\n- A\n## Querverbindungen\n- A → A\n- A → A\n- A → A (zu viel)",
+      "expectedTitle": "T",
+      "expectedTree": {"T": ["A", "A", "A"]},
+      "expectedLinks": [
+        ["A", "A", ""],
+        ["A", "A", ""]
+      ]
     }
   ]
 }

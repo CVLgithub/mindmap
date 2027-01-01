@@ -1,0 +1,41 @@
+{
+  "cases": [
+    {
+      "name": "arrow_in_both_directions",
+      "xml": "<map version=\"freeplane 1.9.0\"><node ID=\"ID_0\" TEXT=\"T\"><node ID=\"ID_1\" TEXT=\"A\"><arrowlink DESTINATION=\"ID_2\" MIDDLE_LABEL=\"hin\"/></node><node ID=\"ID_2\" TEXT=\"B\"><arrowlink DESTINATION=\"ID_1\" MIDDLE_LABEL=\"her\"/></node></node></map>",
+      "expectedTitle": "T",
+      "expectedTree": {"T": ["A", "B"]},
+      "expectedLinks": [
+        ["A", "B", "hin"]
+      ]
+    },
+    {
+      "name": "two_arrows_to_the_same_node",
+      "xml": "<map version=\"freeplane 1.9.0\"><node ID=\"ID_0\" TEXT=\"T\"><node ID=\"ID_1\" TEXT=\"A\"><arrowlink DESTINATION=\"ID_2\"/><arrowlink DESTINATION=\"ID_2\" MIDDLE_LABEL=\"doppelt\"/><arrowlink DESTINATION=\"ID_3\"/></node><node ID=\"ID_2\" TEXT=\"B\"/><node ID=\"ID_3\" TEXT=\"C\"/></node></map>",
+      "expectedTitle": "T",
+      "expectedTree": {"T": ["A", "B", "C"]},
+      "expectedLinks": [
+        ["A", "B", ""],
+        ["A", "C", ""]
+      ]
+    },
+    {
+      "name": "arrows_to_itself_or_nowhere",
+      "xml": "<map version=\"freeplane 1.9.0\"><node ID=\"ID_0\" TEXT=\"T\"><node ID=\"ID_1\" TEXT=\"A\"><arrowlink DESTINATION=\"ID_1\"/><arrowlink DESTINATION=\"ID_9\"/><arrowlink DESTINATION=\"ID_0\"/></node></node></map>",
+      "expectedTitle": "T",
+      "expectedTree": {"T": ["A"]},
+      "expectedLinks": [
+        ["A", "T", ""]
+      ]
+    },
+    {
+      "name": "task_note_and_children",
+      "xml": "<map version=\"freeplane 1.9.0\"><node ID=\"ID_0\" TEXT=\"T\"><node ID=\"ID_1\" TEXT=\"A\"><icon BUILTIN=\"unchecked\"/><richcontent TYPE=\"NOTE\"><html><body><p>Eins</p></body></html></richcontent><richcontent TYPE=\"DETAILS\"><html><body><p>Zwei</p></body></html></richcontent><node TEXT=\"A1\"><icon BUILTIN=\"button_ok\"/></node></node><node ID=\"ID_2\" TEXT=\"B\"><arrowlink DESTINATION=\"ID_1\" MIDDLE_LABEL=\"weil\"/></node></node></map>",
+      "expectedTitle": "T",
+      "expectedTree": {"T": [{"[ ] A | Eins\nZwei": ["[x] A1"]}, "B"]},
+      "expectedLinks": [
+        ["B", "A", "weil"]
+      ]
+    }
+  ]
+}

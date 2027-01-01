@@ -6,7 +6,9 @@ import {
   addChild,
   addCrossLink,
   createMindmap,
+  exportToFreeplaneXml,
   generateMarkdown,
+  importFromFreeplaneXml,
   parseMarkdownToMindmap,
   setNodeNote,
   validateDocument,
@@ -141,22 +143,53 @@ describe('parseMarkdownToMindmap', () => {
     expect(links(back)).toEqual(links(doc));
   });
 
-  it('matches all shared markdown import fixtures used by Web and macOS', () => {
+  it('connects each of several nodes with the same text once, the first ones first', () => {
+    const doc = parse('# T', '- A', '- Z', '  - eins', '- Z', '  - zwei', '- Z', '  - drei', '## Querverbindungen', '- A → Z', '- A → Z');
+    const childOf = (id: string) => doc.nodes[doc.nodes[id]!.childIds[0]!]!.text;
+    expect(doc.crossLinks.map((link) => childOf(link.toId))).toEqual(['eins', 'zwei']);
+  });
+
+  it('a map with links in both directions stays valid and comes back with one of them', () => {
+    let doc = addChild(createMindmap({ id: 'm', title: 'T' }), 'root', 'A', { id: 'a' }).doc;
+    doc = addCrossLink(addChild(doc, 'root', 'B', { id: 'b' }).doc, 'a', 'b', 'hin').doc;
+    doc = { ...doc, crossLinks: [...doc.crossLinks, { id: 'zurueck', fromId: 'b', toId: 'a', label: 'her', color: null }] };
+    expect(validateDocument(doc).valid).toBe(true);
+    expect(links(parseMarkdownToMindmap(generateMarkdown(doc)))).toEqual([['A', 'B', 'hin']]);
+    expect(links(importFromFreeplaneXml(exportToFreeplaneXml(doc)))).toEqual([['A', 'B', 'hin']]);
+  });
+
+  it.each([
+    ['spaces before no arrow', () => parse('# T', '- A', '## Querverbindungen', `- A${' '.repeat(60_000)}x → A`)],
+    ['the same text many times', () => parse('- x\n'.repeat(15_000))],
+    ['a long attribute without a value', () => importFromFreeplaneXml(`<map><node TEXT="T" ${'a'.repeat(60_000)}/></map>`)],
+    ['many nodes', () => importFromFreeplaneXml(`<map><node TEXT="T">${'<node TEXT="A"><node TEXT="B"/></node>'.repeat(4000)}</node></map>`)],
+  ])('is quick with %s', (_, run) => {
+    // Most of them took far more before, and now it is well below a second even on a slow computer
+    const start = process.cpuUsage().user;
+    run();
+    expect((process.cpuUsage().user - start) / 1e6).toBeLessThan(5);
+  });
+
+  it.each(['markdown', 'freeplane'])('matches all shared %s import fixtures used by Web and macOS', (kind) => {
     const here = dirname(fileURLToPath(import.meta.url));
-    const fixturePath = resolve(here, '../../test-fixtures/markdown-import-cases.json');
+    const fixturePath = resolve(here, `../../test-fixtures/${kind}-import-cases.json`);
     const data = JSON.parse(readFileSync(fixturePath, 'utf8')) as {
       cases: Array<{
         name: string;
-        markdown: string;
+        markdown?: string;
+        xml?: string;
         title?: string;
         expectedTitle: string;
         expectedTree: unknown;
         expectedLinks: string[][];
       }>;
     };
-    expect(data.cases.length).toBeGreaterThanOrEqual(10);
+    expect(data.cases.length).toBeGreaterThanOrEqual(kind === 'markdown' ? 17 : 4);
     for (const testCase of data.cases) {
-      const doc = parseMarkdownToMindmap(testCase.markdown, { title: testCase.title });
+      const options = { title: testCase.title };
+      const doc = testCase.xml
+        ? importFromFreeplaneXml(testCase.xml, options)
+        : parseMarkdownToMindmap(testCase.markdown!, options);
       expect(validateDocument(doc).valid, testCase.name).toBe(true);
       expect(doc.title, testCase.name).toBe(testCase.expectedTitle);
       expect(tree(doc), testCase.name).toEqual(testCase.expectedTree);
