@@ -22,6 +22,7 @@ import {
   NotFoundError,
   ValidationError,
 } from './errors.js';
+import { FileCache, fileKey, inParallel, readWithKey } from './fileCache.js';
 import {
   countChanges,
   parseVersionId,
@@ -35,6 +36,8 @@ export const ASSET_TOO_LARGE_MESSAGE = 'Die Datei ist größer als 15 MB.';
 
 /** Large enough for most images in one or two reads, small enough for many at the same time. */
 const ASSET_CHUNK_BYTES = 256 * 1024;
+
+const PARALLEL_STATS = 16;
 
 const TRASH_DIR_NAME = '.trash';
 const TRASH_META_FILE = '.trash-meta.json';
@@ -112,6 +115,11 @@ export interface SaveAssetInput {
 export interface SaveAssetResult {
   attachment: NodeAttachment;
   url: string;
+}
+
+export interface LoadedMap {
+  doc: MindmapDocument;
+  key: string | null;
 }
 
 export interface OpenAsset {
@@ -217,6 +225,25 @@ function formatJson(value: unknown): string {
   return `${JSON.stringify(value, null, 2)}\n`;
 }
 
+function mapNotFound(err: unknown): never {
+  if ((err as NodeJS.ErrnoException).code === 'ENOENT') throw new NotFoundError('Map not found.');
+  throw err;
+}
+
+function parseMap(raw: Buffer, filePath: string): MindmapDocument {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw.toString('utf8'));
+  } catch {
+    throw new ValidationError(`Corrupted JSON in "${path.basename(filePath)}".`);
+  }
+  const validation = validateDocument(parsed);
+  if (!validation.valid) {
+    throw new ValidationError('Stored map failed validation.', validation.errors);
+  }
+  return parsed as MindmapDocument;
+}
+
 function assertValidSvgBuffer(buffer: Uint8Array): void {
   const text = Buffer.from(buffer).toString('utf8').trim();
   if (!text.startsWith('<svg') && !text.startsWith('<?xml')) {
@@ -249,6 +276,8 @@ export class FileSystemStorage {
   readonly trashDir: string;
   private readonly locks = new Map<string, Promise<unknown>>();
   private snapshotCounter = 0;
+  /** What the list shows, by folder. Never whole maps, they would need far too much memory. */
+  private readonly summaries = new FileCache<DocumentSummary>();
 
   constructor(dataDir: string) {
     this.dataDir = path.resolve(dataDir);
@@ -310,29 +339,36 @@ export class FileSystemStorage {
   }
 
   private async readMapJson(filePath: string): Promise<MindmapDocument> {
-    let raw: string;
+    const raw = await fs.readFile(filePath).catch(mapNotFound);
+    return parseMap(raw, filePath);
+  }
+
+  /** The key says whether the file is still the same later on, null if that cannot be told. */
+  async loadMap(id: string): Promise<LoadedMap> {
+    const filePath = path.join(this.resolveMapDir(id), MAP_JSON_FILE);
+    const reading = this.summaries.startReading(id);
     try {
-      raw = await fs.readFile(filePath, 'utf8');
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-        throw new NotFoundError('Map not found.');
-      }
-      throw err;
+      const { raw, key } = await readWithKey(filePath).catch(mapNotFound);
+      const doc = parseMap(raw, filePath);
+      reading.store(key, summarizeDocument(doc));
+      return { doc, key };
+    } finally {
+      reading.end();
     }
+  }
 
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      throw new ValidationError(`Corrupted JSON in "${path.basename(filePath)}".`);
-    }
-
-    const validation = validateDocument(parsed);
-    if (!validation.valid) {
-      throw new ValidationError('Stored map failed validation.', validation.errors);
-    }
-
-    return parsed as MindmapDocument;
+  /** Every folder with a `map.json` and the key of this file, without reading it. */
+  async mapKeys(): Promise<Map<string, string>> {
+    const entries = await fs.readdir(this.dataDir, { withFileTypes: true });
+    const ids = entries
+      .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.') && isValidId(entry.name))
+      .map((entry) => entry.name);
+    const keys = new Map<string, string>();
+    const stats = await inParallel(ids, PARALLEL_STATS, (id) =>
+      fs.stat(path.join(this.dataDir, id, MAP_JSON_FILE), { bigint: true }).catch(() => null),
+    );
+    stats.forEach((stat, i) => stat && keys.set(ids[i]!, fileKey(stat)));
+    return keys;
   }
 
   /** For everything that only needs to know whether there is such a map. */
@@ -343,6 +379,7 @@ export class FileSystemStorage {
   private async writeMapFiles(mapDir: string, doc: MindmapDocument): Promise<void> {
     await fs.mkdir(path.join(mapDir, ASSETS_DIR_NAME), { recursive: true });
     await fs.mkdir(path.join(mapDir, HISTORY_DIR_NAME), { recursive: true });
+    this.summaries.drop(path.basename(mapDir));
     await writeFileAtomic(path.join(mapDir, MAP_JSON_FILE), formatJson(doc));
     await writeFileAtomic(path.join(mapDir, MAP_MD_FILE), generateMarkdown(doc));
   }
@@ -434,26 +471,18 @@ export class FileSystemStorage {
     }
   }
 
+  /** Reads only maps that have changed since the last time. */
   async listMaps(): Promise<MapSummary[]> {
     await this.init();
-    const entries = await fs.readdir(this.dataDir, { withFileTypes: true });
+    const keys = await this.mapKeys();
+    this.summaries.keepOnly(keys);
     const pinned = new Set(await this.knownPins());
     const summaries: MapSummary[] = [];
 
-    for (const entry of entries) {
-      if (!entry.isDirectory() || entry.name.startsWith('.')) {
-        continue;
-      }
-      if (!isValidId(entry.name)) {
-        continue;
-      }
-      const mapFile = path.join(this.dataDir, entry.name, MAP_JSON_FILE);
-      if (!(await pathExists(mapFile))) {
-        continue;
-      }
+    for (const [id, key] of keys) {
       try {
-        const doc = await this.readMapJson(mapFile);
-        summaries.push({ ...summarizeDocument(doc), pinned: pinned.has(entry.name) });
+        const summary = this.summaries.get(id, key) ?? summarizeDocument((await this.loadMap(id)).doc);
+        summaries.push({ ...summary, branchColors: [...summary.branchColors], pinned: pinned.has(id) });
       } catch {
         // Ignore unreadable or corrupted directories when listing
       }
@@ -661,6 +690,7 @@ export class FileSystemStorage {
       const wasPinned = (await this.knownPins()).includes(id);
       if (wasPinned) await this.setPinned(id, false);
 
+      this.summaries.drop(id);
       await fs.rename(mapDir, destination);
 
       const meta: TrashItem = {
