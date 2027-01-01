@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addChild, createMindmap, getVisibleNodeIds, type MindmapDocument } from '@mindmap/core';
 import {
   anchorOf,
+  cameraAfterScroll,
   cameraAt,
   clampManualZoom,
   computeFitCamera,
@@ -251,6 +252,33 @@ describe('waitForNodeFonts', () => {
     settleFont.resolve();
     await vi.advanceTimersByTimeAsync(1000);
     expect(onReady).not.toHaveBeenCalled();
+  });
+});
+
+describe('cameraAfterScroll', () => {
+  const area = { left: 20, top: 76, right: 355, bottom: 360 };
+  const node = (y: number, height = 40) => ({ position: { x: 0, y }, size: { width: 100, height } });
+  const camera: CameraState = { tx: 180, ty: 200, zoom: 1 };
+  const scroll = { left: 0, top: 30 };
+
+  it('takes over what the browser has scrolled while nothing moves', () => {
+    expect(cameraAfterScroll(camera, false, scroll, undefined, area)).toEqual({ tx: 180, ty: 170, zoom: 1 });
+    expect(cameraAfterScroll(camera, false, scroll, node(0), area)).toEqual({ tx: 180, ty: 170, zoom: 1 });
+    // Too tall to be shown as a whole, the browser knows where the cursor is
+    expect(cameraAfterScroll(camera, false, scroll, node(0, 900), area)).toEqual({ tx: 180, ty: 170, zoom: 1 });
+  });
+
+  it('stays at the goal while moving there, the way does not count twice (F8-06)', () => {
+    expect(cameraAfterScroll(camera, true, scroll, node(0), area)).toBe(camera);
+    expect(cameraAfterScroll(camera, true, scroll, node(0, 900), area)).toBe(camera);
+    expect(cameraAfterScroll(camera, true, scroll, undefined, area)).toBe(camera);
+  });
+
+  it('never leaves the edited node outside', () => {
+    for (const isMoving of [true, false]) {
+      expect(cameraAfterScroll(camera, isMoving, scroll, node(900), area)).toBeNull();
+      expect(cameraAfterScroll(camera, isMoving, scroll, node(-900), area)).toBeNull();
+    }
   });
 });
 

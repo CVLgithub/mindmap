@@ -37,6 +37,7 @@ import {
 import {
   MIN_ZOOM,
   anchorOf,
+  cameraAfterScroll,
   cameraAt,
   clampManualZoom,
   clampZoom,
@@ -2021,8 +2022,15 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
           const { scrollLeft, scrollTop } = el;
           if (e.target !== el || (scrollLeft === 0 && scrollTop === 0)) return;
           el.scrollTo(0, 0);
-          const { tx, ty, zoom } = cameraRef.current;
-          commitCamera({ tx: tx - scrollLeft, ty: ty - scrollTop, zoom });
+          const now = new DOMMatrixReadOnly(getComputedStyle(worldRef.current!).transform);
+          const target = cameraRef.current;
+          const isMoving = Math.abs(now.e - target.tx) + Math.abs(now.f - target.ty) > 1;
+          // On the iPhone keepEditedNodeVisible does that, it knows the keyboard
+          const edited = editingNodeId && !isMobile ? docRef.current.nodes[editingNodeId] : undefined;
+          const area = areaInside(getCanvasInsets(), el.getBoundingClientRect());
+          const next = cameraAfterScroll(target, isMoving, { left: scrollLeft, top: scrollTop }, edited, area);
+          if (!next) panToNode(edited!.id);
+          else if (next !== target) commitCamera(next);
         }}
       >
         {/* 24px calm dot grid layer (DESIGN.md §4.1) */}

@@ -271,6 +271,24 @@ export function revealNode(
   return { zoom, tx: x + dx - node.position.x * zoom, ty: y + dy - node.position.y * zoom };
 }
 
+/**
+ * What to do after the browser has scrolled the canvas to show the field that is being typed into. `camera` is
+ * where it is going to be, while `isMoving` the browser has measured a place on the way there. Returns null if the
+ * edited node would be outside and has to be brought into view.
+ */
+export function cameraAfterScroll(
+  camera: CameraState,
+  isMoving: boolean,
+  scroll: { left: number; top: number },
+  node: NodeBox | undefined,
+  area: ScreenArea,
+): CameraState | null {
+  const fits = node && node.size.height * camera.zoom <= area.bottom - area.top;
+  if (fits && revealNode(camera, node, area) !== camera) return null;
+  if (isMoving) return camera;
+  return { ...camera, tx: camera.tx - scroll.left, ty: camera.ty - scroll.top };
+}
+
 /** A camera described by a node, so it still fits after a new layout or in another window size. */
 export interface ViewAnchor {
   nodeId: string;
