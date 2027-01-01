@@ -7,7 +7,7 @@ const BY_CODE: Record<string, string> = {
   heic_not_supported: 'HEIC wird nicht unterstützt. Bitte als JPEG sichern.',
   image_not_supported:
     'Dieses Format wird nicht unterstützt. Möglich sind PNG, JPEG, WebP, GIF und SVG.',
-  invalid_filename: 'Dieser Dateiname geht nicht. Er darf „/“, „\\“ und „..“ nicht enthalten.',
+  invalid_filename: 'Dieser Dateiname geht nicht. Er darf weder „/“ noch „\\“ enthalten.',
   not_svg: 'Das ist keine SVG-Datei.',
   empty_file: 'Die Datei ist leer.',
   foreign_page: 'Der Server hält diese Seite für eine fremde. Der Proxy davor muss die Adresse im „Host“ weitergeben.',

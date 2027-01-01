@@ -93,6 +93,12 @@ describe('uploading an image', () => {
     [`${'a'.repeat(200)}.png`, `${'a'.repeat(96)}.png`, undefined],
     ['.versteckt.png', 'versteckt.png', undefined],
     ['foto.png', 'foto.png', undefined],
+    ['foto..png', 'foto.png', undefined],
+    ['Was ist das… (1).png', 'Was-ist-das.-1.png', 'Was ist das… (1)'],
+    ['Bild….png', 'Bild.png', 'Bild…'],
+    ['Abb. ❤️.png', 'Abb.png', 'Abb. ❤️'],
+    ['Firma Co. .png', 'Firma-Co.png', 'Firma Co. '],
+    [`${'a'.repeat(95)}.${'b'.repeat(9)}.png`, `${'a'.repeat(95)}.png`, undefined],
     ['ohne-endung', 'ohne-endung.png', undefined],
     ['图片.png', /^img-\w+-\w+\.png$/, '图片'],
     ['', /^img-\w+-\w+\.png$/, undefined],
@@ -105,10 +111,22 @@ describe('uploading an image', () => {
     expect([loaded.statusCode, loaded.body]).toEqual([200, 'x']);
   });
 
-  it.each(['foto..png', '../foto.png', 'a/b.png', 'a\\b.png'])('still refuses the name %j', async (filename) => {
+  it.each(['../foto.png', 'a/b.png', 'a\\b.png'])('still refuses the name %j', async (filename) => {
     const { status, json } = await send(body({ bytes: Buffer.from('x') }, ['filename', filename]));
     expect([status, json.error]).toEqual([400, 'invalid_filename']);
     expect(realFs.readdirSync(assets())).toEqual([]);
+  });
+
+  it('accepts any other name, whatever is in it', async () => {
+    const signs = [...'ab.-_ …äß½№／ﬁ❤️👩‍🔬图\u0301\u202e\u0000\n%#?"<>:*|'];
+    let seed = 7;
+    const pick = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    for (let i = 0; i < 150; i++) {
+      const name = `${Array.from({ length: pick(i < 130 ? 9 : 130) }, () => signs[pick(signs.length)]).join('')}.png`;
+      const { status, json } = await send(body({ bytes: Buffer.from('x') }, ['filename', name]));
+      expect([status, json.error], JSON.stringify(name)).toEqual([201, undefined]);
+      expect((await app.inject({ method: 'GET', url: json.url })).statusCode).toBe(200);
+    }
   });
 
   it('accepts SVG with whatever drawing programs write at its beginning, and nothing else', async () => {

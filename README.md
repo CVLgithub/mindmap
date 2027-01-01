@@ -70,7 +70,7 @@ mindmap.pi {
 }
 ```
 
-Der Server nimmt Änderungen nur von seiner eigenen Seite an und vergleicht dafür die Adresse im Browser mit dem `Host`, der bei ihm ankommt. Caddy gibt ihn von sich aus weiter. Ein anderer Proxy muss `Host` oder `X-Forwarded-Host` setzen, sonst lehnt der Server das Speichern mit `403 foreign_page` ab.
+Der Server nimmt Änderungen nur von seiner eigenen Seite an und vergleicht dafür die Adresse im Browser mit dem `Host`, der bei ihm ankommt. Caddy gibt ihn von sich aus weiter. Ein anderer Proxy muss `Host` samt Port unverändert durchreichen (nginx: `proxy_set_header Host $http_host;`, nicht `$host`) oder `X-Forwarded-Host` setzen, sonst lehnt der Server das Speichern mit `403 foreign_page` ab.
 
 Danach prüfen und ausrollen:
 

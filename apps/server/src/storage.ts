@@ -308,7 +308,7 @@ const UMLAUTS: Record<string, string> = { ä: 'ae', ö: 'oe', ü: 'ue', Ä: 'Ae'
 function toAssetFilename(rawFilename: string, requiredExt: string): string | null {
   const name = rawFilename.trim();
   // No browser sends a path, so somebody is up to something
-  if (/[/\\]|\.\./.test(name)) {
+  if (/[/\\]/.test(name)) {
     throw new ValidationError(`Invalid asset filename "${rawFilename}".`, [], 'invalid_filename');
   }
   const stem = path
@@ -319,9 +319,11 @@ function toAssetFilename(rawFilename: string, requiredExt: string): string | nul
     .normalize('NFKD')
     .replace(/\p{M}/gu, '')
     .replace(/[^a-zA-Z0-9._-]+/g, '-')
+    // „…“ has become three of them
+    .replace(/\.{2,}/g, '.')
     .replace(/^[^a-zA-Z0-9]+/, '')
     .slice(0, 96)
-    .replace(/-+$/, '');
+    .replace(/[.-]+$/, '');
   return stem ? `${stem}${requiredExt}` : null;
 }
 
