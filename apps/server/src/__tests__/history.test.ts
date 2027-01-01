@@ -4,6 +4,7 @@ import { makeMap, seeded } from '../../bench/data.js';
 import {
   countChanges,
   HISTORY_ALWAYS_KEPT,
+  newestFirst,
   parseVersionId,
   REMOVAL_MIN_NODES,
   versionIdFor,
@@ -19,6 +20,8 @@ const START = Date.UTC(2026, 0, 5, 8, 0, 0);
 const version = (at: number, beforeRemoval = false): StoredVersion => ({
   id: `v${at}`,
   at,
+  revision: 1,
+  seq: 0,
   beforeRemoval,
 });
 
@@ -111,6 +114,53 @@ describe('versionsToDelete', () => {
   });
 });
 
+describe('the order of versions', () => {
+  const id = (revision: number, at: number, seq = 0) =>
+    `rev-${String(revision).padStart(6, '0')}-${at}-${String(seq).padStart(4, '0')}-ab12`;
+  const stored = (ids: string[]) => ids.map((one) => parseVersionId(one)!);
+
+  it('goes by time, also when the revision starts over', () => {
+    const ids = [id(39, START), id(40, START + 1000), id(6, START + 2000), id(7, START + 3000)];
+    expect(newestFirst([...ids].sort())).toEqual([...ids].reverse());
+  });
+
+  it('goes by revision and number within a millisecond, and puts other files last', () => {
+    const ids = [id(2, START, 9), id(3, START, 1), id(3, START, 2)];
+    expect(newestFirst(['zzz', ...ids, 'eigene'])).toEqual([...[...ids].reverse(), 'zzz', 'eigene']);
+  });
+
+  it('thins out the old ones and not the new ones after the revision has started over', () => {
+    const old = Array.from({ length: 30 }, (_, i) => id(21 + i, START + i * 1000));
+    const fresh = Array.from({ length: 8 }, (_, i) => id(6 + i, START + HOUR + i * 1000));
+    const gone = versionsToDelete(stored([...old, ...fresh].sort()), START + HOUR + 8000);
+    expect(gone.filter((one) => fresh.includes(one))).toEqual([]);
+    expect(gone.length).toBeGreaterThan(0);
+  });
+
+  it('keeps everything from the future and thins out the rest when the clock was set back', () => {
+    const before = Array.from({ length: 30 }, (_, i) => version(START + 2 * DAY + i * DAY));
+    let kept = before;
+    for (let i = 0; i < 40; i++) {
+      const now = START + i * 1000;
+      const created = version(now - 1000);
+      kept = [...kept, created];
+      const gone = versionsToDelete(kept, now, created.id);
+      expect(gone).not.toContain(created.id);
+      kept = kept.filter((one) => !gone.includes(one.id));
+    }
+    expect(kept).toEqual(expect.arrayContaining(before));
+    // 10 of them, and the one from the start of the hour
+    expect(kept.length).toBe(before.length + 11);
+  });
+
+  it('never deletes the version that was just added, even if it says it is old', () => {
+    const others = Array.from({ length: 30 }, (_, i) => version(START + i * 1000));
+    const created = version(START + 500);
+    expect(versionsToDelete([...others, created], START + HOUR)).toContain(created.id);
+    expect(versionsToDelete([...others, created], START + HOUR, created.id)).not.toContain(created.id);
+  });
+});
+
 describe('version ids', () => {
   const doc = { ...createMindmap({ id: 'm', title: 'M' }), updatedAt: '2026-01-05T08:00:00.000Z' };
 
@@ -122,6 +172,8 @@ describe('version ids', () => {
     expect(parseVersionId('rev-000001-1767600000000-0007-ab12-del')).toEqual({
       id: 'rev-000001-1767600000000-0007-ab12-del',
       at: START,
+      revision: 1,
+      seq: 7,
       beforeRemoval: true,
     });
     const id = versionIdFor(full, deleteNode(full, 'a'), 7, 'ab12');

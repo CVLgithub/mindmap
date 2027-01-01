@@ -205,14 +205,16 @@ JSON-Antworten ab 8 kB schickt der Server komprimiert, wenn der Client `br` oder
 
 - Vor jedem Überschreiben von `map.json` (sowie vor dem Wiederherstellen eines älteren Standes) wird der bisherige Inhalt von `map.json` im Ordner `<id>/.history/` gesichert, Byte für Byte. Er ist dort dauerhaft gespeichert, bevor `map.json` ersetzt wird.
   Dafür bekommt die alte Datei einen zweiten Namen (Hardlink); wo das nicht geht, wird sie atomar kopiert. Ändert jemand `map.json` während des Speicherns von außen, liest der Server neu und prüft `expectedRevision` noch einmal.
-- Dateinamen folgen dem chronologisch sortierbaren Schema:
+- Dateinamen folgen dem Schema:
   `rev-<6-stellige-Revision>-<epochMs>-<seq>-<rand>.json`, bei Bedarf mit `-del` vor `.json`
   - `<epochMs>` ist der Zeitpunkt, zu dem dieser Stand gespeichert wurde (`updatedAt`). In älteren Dateien ist es der Zeitpunkt, zu dem er ersetzt wurde.
+  - Die Reihenfolge ergibt sich aus diesem Zeitpunkt, erst bei Gleichstand aus Revision und `<seq>`. Nach dem Namen zu sortieren genügt nicht: Die Revision springt zurück, wenn jemand einen alten Stand nach `map.json` kopiert.
   - `-del` heißt: Das nächste Speichern hat mindestens 3 Knoten entfernt.
 - Bis zu 20 Stände bleiben immer alle erhalten. Darüber wird nach jedem Speichern **ausgedünnt**, der älteste überzählige Stand zuerst. Es bleiben:
   - die neuesten 10,
   - der Stand am Ende jedes 10-Minuten-Fensters der letzten 2 Stunden, jeder Stunde der letzten 24 Stunden und jedes Tages (UTC) der letzten 30 Tage; das ist der Stand, der zu diesem Zeitpunkt galt, auch wenn er viel älter ist,
   - Stände mit `-del` 30 Tage lang, davon höchstens die neuesten 20.
+  Der gerade angelegte Stand bleibt in jedem Fall, ebenso Stände aus der Zukunft, solange die Uhr sie nicht eingeholt hat. Eine zurückgestellte Uhr kostet so keinen Verlauf.
   Das sind selten mehr als 80 Dateien. Dateien mit anderem Namen rührt das Ausdünnen nicht an.
 - Über `GET /api/maps/:id/history` lassen sich die gespeicherten Stände abrufen (neueste zuerst; `changesAfter` zählt, was bis zum nächstneueren Stand entfernt, hinzugefügt und geändert wurde) und über `POST /api/maps/:id/history/:versionId/restore` wiederherstellen. Die Wiederherstellung erhöht die `revision` um `1` und aktualisiert `map.md` ebenfalls atomar.
 

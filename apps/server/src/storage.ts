@@ -36,7 +36,7 @@ import {
 } from './atomicFile.js';
 import { FileCache, fileKey, inParallel, isSettled, keyOfFile, readWithKey, type FileContent } from './fileCache.js';
 import { HeapRoom, heapNeededFor, heapNeededForFile } from './heapRoom.js';
-import { parseVersionId, versionIdFor, versionsToDelete } from './history.js';
+import { newestFirst, parseVersionId, versionIdFor, versionsToDelete } from './history.js';
 import { HistoryList, type HistoryVersionInfo, type NewerVersion } from './historyList.js';
 import { inPieces, type ZipEntry } from './zip.js';
 
@@ -643,18 +643,17 @@ export class FileSystemStorage {
     }
     if (isReplaced) {
       // The map is saved. Versions that are too many now can also go next time
-      await this.pruneHistory(historyDir).catch(() => {});
+      await this.pruneHistory(historyDir, versionId).catch(() => {});
     }
     return isReplaced;
   }
 
-  private async pruneHistory(historyDir: string): Promise<void> {
+  private async pruneHistory(historyDir: string, created: string): Promise<void> {
     const versions = (await fs.readdir(historyDir))
       .filter((name) => name.endsWith('.json') && !name.startsWith('.'))
-      .sort()
       .map((name) => parseVersionId(name.slice(0, -'.json'.length)))
       .filter((version) => version !== null);
-    for (const id of versionsToDelete(versions, Date.now())) {
+    for (const id of versionsToDelete(versions, Date.now(), created)) {
       await fs.unlink(path.join(historyDir, `${id}.json`)).catch(() => {});
     }
   }
@@ -1062,11 +1061,11 @@ export class FileSystemStorage {
     if (!(await pathExists(historyDir))) {
       return [];
     }
-    const files = (await fs.readdir(historyDir))
-      .filter((name) => name.endsWith('.json') && isValidId(name.slice(0, -'.json'.length)))
-      .sort()
-      .reverse();
-    return this.historyList.list(id, current, files.map((name) => path.join(historyDir, name)));
+    const ids = (await fs.readdir(historyDir))
+      .filter((name) => name.endsWith('.json'))
+      .map((name) => name.slice(0, -'.json'.length))
+      .filter((versionId) => isValidId(versionId));
+    return this.historyList.list(id, current, newestFirst(ids).map((versionId) => path.join(historyDir, `${versionId}.json`)));
   }
 
   async getHistoryVersion(id: string, versionId: string): Promise<MindmapDocument> {

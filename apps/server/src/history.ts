@@ -22,17 +22,32 @@ export interface StoredVersion {
   id: string;
   /** When this version was saved. */
   at: number;
+  revision: number;
+  seq: number;
   /** The next save deleted at least REMOVAL_MIN_NODES nodes. */
   beforeRemoval: boolean;
 }
 
 /**
- * Which versions to delete (FORMAT.md §5), oldest first. `versions` are sorted from old to new. For
- * every period the version that was the current one at its end stays, even if it is much older. All
- * periods end on the clock, so a version kept for an hour is still there when only days count.
+ * From old to new. Not by revision: it starts over when somebody puts an old file in the place of the map. The
+ * revision and the running number only decide between versions of the same millisecond.
  */
-export function versionsToDelete(versions: StoredVersion[], now: number): string[] {
-  const keep = new Set(versions.slice(-NEWEST_KEPT));
+export const byAge = (a: StoredVersion, b: StoredVersion): number =>
+  a.at - b.at || a.revision - b.revision || a.seq - b.seq || (a.id < b.id ? -1 : 1);
+
+/**
+ * Which versions to delete (FORMAT.md §5), oldest first. For every period the version that was the current one
+ * at its end stays, even if it is much older. All periods end on the clock, so a version kept for an hour is
+ * still there when only days count. Versions from the future stay until the clock has caught up, otherwise
+ * setting it back would cost most of the history. `created` is the version that was just added, it always stays.
+ */
+export function versionsToDelete(stored: StoredVersion[], now: number, created?: string): string[] {
+  const versions = [...stored].sort(byAge);
+  const keep = new Set(versions.filter((version) => version.id === created || version.at > now));
+  versions
+    .filter((version) => version.at <= now)
+    .slice(-NEWEST_KEPT)
+    .forEach((version) => keep.add(version));
 
   for (const { length, count } of PERIODS) {
     const latestEnd = Math.floor(now / length) * length;
@@ -105,8 +120,23 @@ export function versionIdFor(doc: MindmapDocument, next: MindmapDocument, seq: n
   return `rev-${String(doc.revision).padStart(6, '0')}-${String(at).padStart(13, '0')}-${String(seq).padStart(4, '0')}-${rand}${suffix}`;
 }
 
+/** Newest first, for the list. Files with another name come last. */
+export function newestFirst(ids: string[]): string[] {
+  const versions = ids.map(parseVersionId).filter((version) => version !== null);
+  const known = new Set(versions.map(({ id }) => id));
+  const others = ids.filter((id) => !known.has(id)).sort().reverse();
+  return [...versions.sort(byAge).reverse().map(({ id }) => id), ...others];
+}
+
 /** Null for a file with another name. It is not ours, so it is never deleted. */
 export function parseVersionId(id: string): StoredVersion | null {
   const match = VERSION_ID.exec(id);
-  return match ? { id, at: Number(match[2]), beforeRemoval: match[5] !== undefined } : null;
+  if (!match) return null;
+  return {
+    id,
+    at: Number(match[2]),
+    revision: Number(match[1]),
+    seq: Number(match[3]),
+    beforeRemoval: match[5] !== undefined,
+  };
 }

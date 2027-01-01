@@ -59,7 +59,7 @@ describe('Testdaten', () => {
 
   it('enthalten einen vollen Verlauf, von dem der Server fast nichts ausdünnt', () => {
     const now = Date.UTC(2026, 5, 15, 13, 47, 12);
-    const versions = fullHistory(now).map((version, i) => ({ id: String(i), ...version }));
+    const versions = fullHistory(now).map((version, i) => ({ id: String(i), revision: i, seq: 0, ...version }));
     expect(versions.length).toBeGreaterThan(85);
     expect(versionsToDelete(versions, now).length).toBeLessThan(3);
   });
