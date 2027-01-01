@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import type { Dirent } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
@@ -29,6 +30,31 @@ export async function makeFolder(dir: string): Promise<void> {
 }
 
 const temporaryName = (name: string): string => `.${name}.tmp.${process.pid}.${randomBytes(6).toString('hex')}`;
+/** Exactly what `temporaryName` makes. */
+const TEMPORARY_NAME = /^\.[a-zA-Z0-9][a-zA-Z0-9._-]*\.tmp\.\d+\.[0-9a-f]{12}$/;
+/** Another server may still be writing into the same folder, e.g. one that is being replaced. */
+const ABANDONED_AFTER_MS = 60 * 60 * 1000;
+
+/**
+ * Removes the temporary files a crash has left directly in `dir`. Returns how many, and all other entries.
+ * Never anything else, and nothing a link points to. What cannot be removed stays without an error.
+ */
+export async function removeAbandoned(dir: string, now = Date.now()): Promise<{ removed: number; others: Dirent[] }> {
+  const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+  const others: Dirent[] = [];
+  let removed = 0;
+  for (const entry of entries) {
+    if (!entry.isFile() || !TEMPORARY_NAME.test(entry.name)) {
+      others.push(entry);
+      continue;
+    }
+    const file = path.join(dir, entry.name);
+    const stat = await fs.lstat(file).catch(() => null);
+    if (!stat?.isFile() || now - stat.mtimeMs < ABANDONED_AFTER_MS) continue;
+    await fs.unlink(file).then(() => (removed += 1), () => {});
+  }
+  return { removed, others };
+}
 
 /** Writes the content next to `filePath` and waits until it is on disk. */
 async function writeTemporary(filePath: string, content: string | Uint8Array): Promise<string> {

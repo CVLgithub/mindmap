@@ -27,6 +27,7 @@ import {
   copyFileSynced,
   linkFile,
   makeFolder,
+  removeAbandoned,
   syncFolder,
   writeFileAtomic,
   writeFilesAtomic,
@@ -43,6 +44,8 @@ export const ASSET_TOO_LARGE_MESSAGE = 'Die Datei ist größer als 15 MB.';
 const ASSET_CHUNK_BYTES = 256 * 1024;
 
 const PARALLEL_STATS = 16;
+/** Happens in the background, others come first. */
+const PARALLEL_CLEANING = 2;
 /** Somebody would have to change the file again in exactly the moment we save, this many times. */
 const REPLACE_ATTEMPTS = 10;
 
@@ -302,6 +305,33 @@ export class FileSystemStorage {
   async init(): Promise<void> {
     await makeFolder(this.dataDir);
     await makeFolder(this.trashDir);
+  }
+
+  /**
+   * Removes the temporary files a crash has left, in all places where this class writes, also in the trash.
+   * Returns how many. Ends early once `isStopped` says so.
+   */
+  async removeAbandonedFiles(isStopped: () => boolean = () => false): Promise<number> {
+    let count = 0;
+    const clearMaps = async (dir: string): Promise<void> => {
+      const { removed, others } = await removeAbandoned(dir);
+      count += removed;
+      // No links, they are no directories here
+      const mapDirs = others.filter((entry) => entry.isDirectory() && isValidId(entry.name));
+      await inParallel(mapDirs, PARALLEL_CLEANING, async ({ name }) => {
+        if (isStopped()) return;
+        const mapDir = path.join(dir, name);
+        const inMap = await removeAbandoned(mapDir);
+        count += inMap.removed;
+        for (const { name: folder } of inMap.others.filter((entry) => entry.isDirectory())) {
+          if (folder !== ASSETS_DIR_NAME && folder !== HISTORY_DIR_NAME) continue;
+          count += (await removeAbandoned(path.join(mapDir, folder))).removed;
+        }
+      });
+    };
+    await clearMaps(this.dataDir);
+    if ((await fs.lstat(this.trashDir).catch(() => null))?.isDirectory()) await clearMaps(this.trashDir);
+    return count;
   }
 
   private withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {

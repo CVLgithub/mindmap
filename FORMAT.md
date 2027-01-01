@@ -179,6 +179,7 @@ Jeder Schreibvorgang auf `map.json`, `map.md`, `pins.json`, `.trash-meta.json` u
 3. Datei schließen und per atomarem `rename()` über die Zieldatei schieben.
 4. Den Ordner mit `fsync` sichern, erst danach antwortet der Server. Sonst könnte ein Stromausfall das `rename()` zurücknehmen. Dateisysteme, die das nicht können, werden toleriert.
 5. Im Fehlerfall wird die temporäre Datei sofort entfernt; die bisherige Zieldatei bleibt unbeschädigt.
+6. Was ein Absturz an temporären Dateien hinterlässt, entfernt der Server nach seinem nächsten Start, auch im Papierkorb und im Verlauf: nur genau dieses Namensmuster und nur, wenn die Datei seit über einer Stunde unverändert ist. Links folgt er nicht.
 
 ### Konflikterkennung (`expectedRevision`)
 

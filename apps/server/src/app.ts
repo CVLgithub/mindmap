@@ -104,6 +104,19 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   app.addHook('onListen', async () => search.buildInBackground());
   app.addHook('onClose', () => search.close());
 
+  let isClosing = false;
+  let cleaning: Promise<void> | null = null;
+  app.addHook('onListen', async () => {
+    cleaning = storage.removeAbandonedFiles(() => isClosing).then(
+      (count) => void (count > 0 && app.log.info(`Removed ${count} temporary files of an earlier crash`)),
+      (error: unknown) => app.log.error(error, 'Temporary files'),
+    );
+  });
+  app.addHook('onClose', async () => {
+    isClosing = true;
+    await cleaning;
+  });
+
   // The connection may be gone before the work is done. The process must not end in the middle of it
   const changes = new Set<Promise<unknown>>();
   app.addHook('onRoute', (route) => {
