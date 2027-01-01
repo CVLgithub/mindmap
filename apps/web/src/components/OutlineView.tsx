@@ -16,6 +16,7 @@ import {
   type NodeAttachment,
 } from '@mindmap/core';
 import { isComposing } from '../utils/isComposing';
+import { isSearchShortcut } from '../utils/searchKeys';
 import {
   computeEffectiveColors,
   extractNoteLinks,
@@ -475,6 +476,7 @@ export const OutlineView = forwardRef<OutlineViewHandle, OutlineViewProps>(funct
                           else commit(node.id, draftRef.current);
                         }}
                         onKeyDown={(e) => {
+                          if (isSearchShortcut(e)) return;
                           e.stopPropagation();
                           if (isComposing(e)) return;
                           if (e.key === 'Escape') {

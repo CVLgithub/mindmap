@@ -27,6 +27,7 @@ import {
 } from '@mindmap/core';
 import { assetUrl } from '../api/client';
 import { isComposing } from '../utils/isComposing';
+import { isSearchShortcut } from '../utils/searchKeys';
 import {
   computeEffectiveColors,
   computeNodeDepths,
@@ -563,6 +564,7 @@ const NodeCard = React.memo(function NodeCard({
                   else commit(draft);
                 }}
                 onKeyDown={(e) => {
+                  if (isSearchShortcut(e)) return;
                   e.stopPropagation();
                   if (isComposing(e)) return;
                   if (e.key === 'Tab' && !e.shiftKey) {
