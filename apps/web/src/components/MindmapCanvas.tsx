@@ -68,6 +68,7 @@ import { loadMapView } from '../state/storage';
 import type { ImageUpload } from '../state/useImageUploads';
 import { UploadTiles } from './UploadTiles';
 import { RichNodeText } from './RichNodeText';
+import { PaperlessAnchor } from './PaperlessAnchor';
 import { IconCheck, IconDocument, IconNote } from './Icons';
 
 export interface MindmapCanvasHandle {
@@ -641,18 +642,16 @@ const NodeCard = React.memo(function NodeCard({
           onPointerDown={(e) => e.stopPropagation()}
         >
           {node.paperlessLinks.map((pl) => (
-            <a
+            <PaperlessAnchor
               key={pl.documentId}
-              href={`https://paperless.pi/documents/${pl.documentId}/details`}
-              target="_blank"
-              rel="noopener noreferrer"
+              documentId={pl.documentId}
               className="mm-node-doc-chip"
               title={`${pl.title}${pl.correspondent ? ` · ${pl.correspondent}` : ''}`}
               onClick={(e) => e.stopPropagation()}
             >
               <IconDocument size={12} />
               <span className="mm-node-doc-chip-text">{pl.title}</span>
-            </a>
+            </PaperlessAnchor>
           ))}
         </div>
       )}

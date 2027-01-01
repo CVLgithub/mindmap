@@ -32,6 +32,7 @@ import {
 import { visibleBottom, watchVisibleArea } from '../utils/screen';
 import { FormulaLivePreview, RichNodeText } from './RichNodeText';
 import { FormulaToolbar } from './FormulaToolbar';
+import { PaperlessAnchor } from './PaperlessAnchor';
 import {
   IconAddChild,
   IconArrowDown,
@@ -605,17 +606,15 @@ export const OutlineView = forwardRef<OutlineViewHandle, OutlineViewProps>(funct
                           </React.Fragment>
                         ))}
                         {node.paperlessLinks.map((pl) => (
-                          <a
+                          <PaperlessAnchor
                             key={pl.documentId}
-                            href={`https://paperless.pi/documents/${pl.documentId}/details`}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                            documentId={pl.documentId}
                             className="mm-node-chip mm-node-chip--doc"
                             onClick={(e) => e.stopPropagation()}
                           >
                             <IconDocument size={12} />
                             <span className="mm-node-chip-text">{pl.title}</span>
-                          </a>
+                          </PaperlessAnchor>
                         ))}
                       </div>
                     )}

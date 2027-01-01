@@ -11,6 +11,7 @@ import { BRANCH_COLORS, extractNoteLinks, formatDateTime, isTouchDevice } from '
 import { hasUnescapedDollar } from '../utils/math';
 import { softDisabled } from '../utils/softDisabled';
 import { RichNodeText } from './RichNodeText';
+import { PaperlessAnchor } from './PaperlessAnchor';
 import {
   IconBrush,
   IconCamera,
@@ -322,10 +323,8 @@ export function InspectorPanel({
               <ul className="mm-inspector-links">
                 {node.paperlessLinks.map((pl) => (
                   <li key={pl.documentId} className="mm-inspector-link-item">
-                    <a
-                      href={`https://paperless.pi/documents/${pl.documentId}/details`}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                    <PaperlessAnchor
+                      documentId={pl.documentId}
                       className="mm-inspector-link-main"
                     >
                       <span className="mm-inspector-link-target">
@@ -338,17 +337,15 @@ export function InspectorPanel({
                             .join(' · ')}
                         </span>
                       )}
-                    </a>
-                    <a
-                      href={`https://paperless.pi/documents/${pl.documentId}/details`}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                    </PaperlessAnchor>
+                    <PaperlessAnchor
+                      documentId={pl.documentId}
                       className="mm-icon-btn mm-icon-btn--sm"
                       aria-label="In Paperless öffnen"
                       title="In Paperless öffnen"
                     >
                       <IconExternalLink size={13} />
-                    </a>
+                    </PaperlessAnchor>
                     <button
                       type="button"
                       className="mm-icon-btn mm-icon-btn--sm"

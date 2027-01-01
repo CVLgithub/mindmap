@@ -6,6 +6,7 @@ import {
   type PaperlessSearchItem,
   type PaperlessStatusResponse,
 } from '../api/client';
+import { paperlessAddress } from '../state/paperlessAddress';
 import { DialogShell } from './DialogShell';
 import { useActiveRow } from './useActiveRow';
 import { IconClose, IconDocument, IconSearch } from './Icons';
@@ -46,7 +47,11 @@ export function PaperlessLinkModal({
   useEffect(() => {
     let cancelled = false;
     void getPaperlessStatus()
-      .catch(() => ({ configured: false, reachable: false, baseUrl: 'https://paperless.pi' }))
+      .then((next) => {
+        paperlessAddress.learn(next.baseUrl);
+        return next;
+      })
+      .catch(() => ({ configured: false, reachable: false, baseUrl: '' }))
       .then((next) => {
         if (cancelled) return;
         setStatus(next);
