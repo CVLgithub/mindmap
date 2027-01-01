@@ -8,6 +8,8 @@ import type { PendingSaveEntry } from '../storage';
 class FakeServer {
   readonly maps = new Map<string, MindmapDocument>();
   readonly received: string[] = [];
+  /** Of these, the ones that were sent so that they outlive the page. */
+  readonly keptAlive: string[] = [];
   offline = false;
   loseNextAnswer = false;
   /** The save works, but the answer is of no use. */
@@ -33,8 +35,14 @@ class FakeServer {
     this.gate = null;
   }
 
-  save = async (id: string, doc: MindmapDocument, expected: number): Promise<MindmapDocument> => {
+  save = async (
+    id: string,
+    doc: MindmapDocument,
+    expected: number,
+    options = { keepalive: false },
+  ): Promise<MindmapDocument> => {
     if (this.offline) throw new ApiNetworkError();
+    if (options.keepalive) this.keptAlive.push(text(doc));
     this.received.push(text(doc));
     if (this.error) throw this.error;
     const gate = this.gate;
@@ -222,6 +230,21 @@ describe('MapSaver: leaving a map (S2-01)', () => {
     expect(text(store.load('m')!.doc)).toBe('Entwurf');
     await settle();
     expect(server.text()).toBe('Entwurf');
+  });
+
+  it('hiding the page during an upload lets the newer change outlive the page', async () => {
+    server.hold();
+    saver.change(write(base, 'A'));
+    await settle(500); // A is on its way
+    saver.change(write(base, 'A+B'));
+    saver.flushAll();
+    server.release();
+    await settle();
+    expect([server.received, server.keptAlive]).toEqual([['A', 'A+B'], ['A+B']]);
+
+    saver.change(write(base, 'zurück')); // the page is back
+    await settle(500);
+    expect([server.text(), server.keptAlive]).toEqual(['zurück', ['A+B']]);
   });
 
   it('reopening at once continues with the newest text and causes no conflict', async () => {

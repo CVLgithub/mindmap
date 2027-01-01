@@ -84,6 +84,8 @@ interface Entry {
   /** Marks our own local copy, see PendingSaveEntry.stamp. */
   stamp: string | null;
   sending: Promise<void> | null;
+  /** The page may disappear any moment, so what is sent from now on has to outlive it. */
+  keepalive: boolean;
   problem: Problem | null;
   rejectedWith: number | null;
   /** The newest version is stored on this device. */
@@ -281,6 +283,7 @@ export class MapSaver {
       sent: [],
       stamp: null,
       sending: null,
+      keepalive: false,
       problem: null,
       rejectedWith: null,
       stored: true,
@@ -352,17 +355,20 @@ export class MapSaver {
 
   /** Sends until the newest version has arrived or an attempt fails. Never runs twice for one map. */
   private send(entry: Entry, keepalive = false): Promise<void> {
-    entry.sending ??= this.sendAll(entry, keepalive).finally(() => {
+    // Also counts for what follows an upload that is already running
+    entry.keepalive ||= keepalive;
+    entry.sending ??= this.sendAll(entry).finally(() => {
       entry.sending = null;
+      entry.keepalive = false;
     });
     return entry.sending;
   }
 
-  private async sendAll(entry: Entry, keepalive: boolean): Promise<void> {
+  private async sendAll(entry: Entry): Promise<void> {
     while (entry.doc && isDirty(entry) && canSend(entry)) {
       if (entry.sendTimer !== null) clearTimeout(entry.sendTimer);
       entry.sendTimer = null;
-      const { doc, version } = entry;
+      const { doc, version, keepalive } = entry;
       const hash = contentHash(doc);
       if (!entry.sent.includes(hash)) {
         entry.sent = [...entry.sent, hash].slice(-MAX_SENT_HASHES);
