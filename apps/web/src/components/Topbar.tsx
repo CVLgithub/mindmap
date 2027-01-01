@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { needsDecision, type SaveStatus } from '../state/mapSaver';
 import { SAVE_STATUS_LABEL, saveStatusHint } from '../state/saveStatusText';
 import type { MapViewMode, ThemePreference } from '../state/storage';
@@ -177,7 +177,7 @@ export function Topbar({
     if (!editingTitle) setDraftTitle(title);
   }, [editingTitle, title]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (editingTitle) {
       titleInputRef.current?.focus();
       titleInputRef.current?.select();

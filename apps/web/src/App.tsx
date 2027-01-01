@@ -5,6 +5,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { flushSync } from 'react-dom';
 import {
   NODE_COLOR_IDS,
   findNextNodeByDirection,
@@ -228,6 +229,11 @@ export function App(): React.ReactElement {
 
   // In-map Search state (⌘F)
   const [searchOpen, setSearchOpen] = useState<boolean>(false);
+  const [searchRequest, setSearchRequest] = useState(0);
+  const openSearch = useCallback(() => {
+    setSearchOpen(true);
+    setSearchRequest((count) => count + 1);
+  }, []);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [searchMatchIndex, setSearchMatchIndex] = useState<number>(0);
   const searchTypedAtRef = useRef<number>(0);
@@ -762,15 +768,16 @@ export function App(): React.ReactElement {
       if (navigation !== navigationRef.current) return;
       if (!target) throw new Error('not loaded');
       if (loaded) updateMapSummaryFromDoc(loaded);
-      enterMap(target.id);
-
-      const nodeId = session.addChildNode(target.rootId, '');
-      if (nodeId) {
+      // At once, so that no letter falls between this field and the editor
+      flushSync(() => {
+        enterMap(target.id);
+        const nodeId = session.addChildNode(target.rootId, '');
+        if (!nodeId) return;
         beginNewNode(nodeId, isMobile ? null : target.rootId, keyboard.typed());
         showNewNode(nodeId);
-      }
+      });
     } catch {
-      if (navigation === navigationRef.current) quickNotes.openDialog(keyboard.typed());
+      if (navigation === navigationRef.current) flushSync(() => quickNotes.openDialog(keyboard.typed()));
     } finally {
       quickNoteKeyboardRef.current = null;
       window.clearTimeout(slow);
@@ -1396,6 +1403,12 @@ export function App(): React.ReactElement {
         setGlobalSearchOpen(true);
         return;
       }
+      // Also while the map is still loading, otherwise the letters that follow would go into the map
+      if (view === 'map' && mod && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        openSearch();
+        return;
+      }
       if (mod && e.altKey && e.key.toLowerCase() === 'n') {
         if (session.openingMapId) return;
         e.preventDefault();
@@ -1420,21 +1433,16 @@ export function App(): React.ReactElement {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [editingNodeId, handleCreateMap, handleQuickNote, session.openingMapId]);
+  }, [editingNodeId, handleCreateMap, handleQuickNote, openSearch, session.openingMapId, view]);
 
   // Focus the map/outline after loading a map or switching view mode (S7-02)
   useEffect(() => {
     if (view !== 'map' || !activeDoc || session.openingMapId || isDialogOpen()) return;
     if (editingNodeIdRef.current !== null) return;
-    const active = document.activeElement;
-    if (
-      active instanceof Element &&
-      active.closest('input, textarea, select, [role="dialog"], [role="alertdialog"]')
-    ) {
-      return;
-    }
     const id = window.requestAnimationFrame(() => {
-      if (!isDialogOpen() && editingNodeIdRef.current === null) focusActiveMapView();
+      // Somebody may have gone to a field or a menu meanwhile, what they type is meant for that
+      const isTaken = document.activeElement?.closest('input, textarea, select, [role="menu"]');
+      if (!isTaken && !isDialogOpen() && editingNodeIdRef.current === null) focusActiveMapView();
     });
     return () => window.cancelAnimationFrame(id);
   }, [activeDoc?.id, session.openingMapId, view, viewMode]);
@@ -1472,12 +1480,6 @@ export function App(): React.ReactElement {
       if (mod && e.altKey && e.key.toLowerCase() === 'i') {
         e.preventDefault();
         setInspectorOpen((v) => !v);
-        return;
-      }
-
-      if (mod && e.key.toLowerCase() === 'f') {
-        e.preventDefault();
-        setSearchOpen(true);
         return;
       }
 
@@ -2103,7 +2105,7 @@ export function App(): React.ReactElement {
                 onResetLayout={handleResetLayout}
                 onSetTheme={setTheme}
                 onOpenShortcuts={() => setShortcutsOpen(true)}
-                onOpenSearch={() => setSearchOpen(true)}
+                onOpenSearch={openSearch}
                 onOpenGlobalSearch={() => {
                   setGlobalSearchInitialQuery('');
                   setGlobalSearchOpen(true);
@@ -2121,6 +2123,7 @@ export function App(): React.ReactElement {
               {/* In-Map Search Overlay */}
               <CanvasSearchBar
                 open={searchOpen}
+                request={searchRequest}
                 query={searchQuery}
                 matchCount={searchMatches.length}
                 activeIndex={
@@ -2346,7 +2349,7 @@ export function App(): React.ReactElement {
                   onFitView={
                     viewMode === 'mindmap' ? () => canvasRef.current?.fitView(true) : undefined
                   }
-                  onOpenSearch={() => setSearchOpen(true)}
+                  onOpenSearch={openSearch}
                 />
               )}
 

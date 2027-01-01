@@ -338,6 +338,8 @@ export function RenameDialog({ title, onSave, onClose }: RenameDialogProps): Rea
 /* ================= Canvas Search Overlay (⌘F) ================= */
 interface CanvasSearchBarProps {
   open: boolean;
+  /** Counts up whenever somebody wants to search, also while the bar is open already. */
+  request: number;
   query: string;
   matchCount: number;
   activeIndex: number;
@@ -349,6 +351,7 @@ interface CanvasSearchBarProps {
 
 export function CanvasSearchBar({
   open,
+  request,
   query,
   matchCount,
   activeIndex,
@@ -359,14 +362,11 @@ export function CanvasSearchBar({
 }: CanvasSearchBarProps): React.ReactElement | null {
   const inputRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const t = window.setTimeout(() => {
-      inputRef.current?.focus();
-      inputRef.current?.select();
-    }, 10);
-    return () => window.clearTimeout(t);
-  }, [open]);
+  // A layout effect, so that the very next letter lands here. On the map it would replace the selected node
+  useLayoutEffect(() => {
+    inputRef.current?.focus();
+    inputRef.current?.select();
+  }, [open, request]);
 
   if (!open) return null;
 
