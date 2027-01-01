@@ -80,7 +80,10 @@ final class MapJSONTests: XCTestCase {
                     title: text(&dice), correspondent: dice.maybe(text), documentType: dice.maybe(text)
                 )
             }
-            nodes[text(&dice)] = node
+            let key = text(&dice)
+            // `JSONSerialization` on macOS leaves out U+FEFF at the beginning of a text. It makes one of two keys that
+            // differ in nothing else, and which node is left depends on the order in the file.
+            if !nodes.keys.contains(where: { withoutMark($0) == withoutMark(key) }) { nodes[key] = node }
         }
         return MindmapDocument(
             formatVersion: dice.pick([1, 0, -7]), id: text(&dice), title: text(&dice), createdAt: text(&dice), updatedAt: text(&dice),
@@ -89,6 +92,11 @@ final class MapJSONTests: XCTestCase {
             nodes: nodes,
             crossLinks: dice.many(4) { CrossLink(id: text(&$0), fromId: text(&$0), toId: text(&$0), label: text(&$0), color: color(&$0)) }
         )
+    }
+
+    private func withoutMark(_ text: String) -> [Unicode.Scalar] {
+        let scalars = Array(text.unicodeScalars)
+        return scalars.first == "\u{feff}" ? Array(scalars.dropFirst()) : scalars
     }
 
     private func object(_ data: Data) throws -> NSDictionary {
@@ -128,8 +136,10 @@ final class MapJSONTests: XCTestCase {
         func comesBack(_ text: String, line: UInt = #line) throws {
             map.title = text
             let data = try MapJSON.data(of: map)
+            // Not with `text`, `JSONSerialization` on macOS leaves out U+FEFF at the beginning. `JSONDecoder` does not.
             let title = try XCTUnwrap(try object(data)["title"] as? String)
-            XCTAssertEqual(Array(title.utf8), Array(text.utf8), line: line)
+            let before = try XCTUnwrap(try object(JSONEncoder().encode(map))["title"] as? String)
+            XCTAssertEqual(Array(title.utf8), Array(before.utf8), line: line)
             XCTAssertEqual(Array(try JSONDecoder().decode(MindmapDocument.self, from: data).title.utf8), Array(text.utf8), line: line)
         }
         for first in stride(from: UInt32(0), to: 0x3000, by: 64) {
