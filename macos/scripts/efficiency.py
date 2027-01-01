@@ -238,12 +238,25 @@ def prepare(app, work):
     return copy / "Contents/MacOS/MindmapMac"
 
 
+SUPPORT = pathlib.Path.home() / "Library/Application Support/MindmapMac"
+
+
+def refuse_old_drafts():
+    """Versions up to 1.0.2 did not note the server of a draft. The app would take such drafts over for the address of
+    the measurement, and `remove_local_data` would delete them."""
+    old = list((SUPPORT / "drafts").glob("*.draft.json"))
+    if old:
+        sys.exit(
+            f"ERROR: {SUPPORT / 'drafts'} holds {len(old)} unsent changes of an old version. Nothing was measured or changed. "
+            "Open the normal app once, so that they belong to their server."
+        )
+
+
 def remove_local_data(address):
     """What the app has stored for this one address."""
     name = urllib.parse.quote(address, safe="abcdefghijklmnopqrstuvwxyz0123456789-_.")
-    support = pathlib.Path.home() / "Library/Application Support/MindmapMac"
     for folder in ("cache", "drafts"):
-        shutil.rmtree(support / folder / name, ignore_errors=True)
+        shutil.rmtree(SUPPORT / folder / name, ignore_errors=True)
 
 
 def closed_address():
@@ -412,6 +425,7 @@ def main():
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument("--only", default="", help="names of scenarios, separated by commas, * is allowed")
     options = parser.parse_args()
+    refuse_old_drafts()
 
     groups = {"memory": MEMORY, "cpu": CPU, "idle": IDLE}
     patterns = [pattern.strip() for pattern in options.only.split(",") if pattern.strip()]
