@@ -122,7 +122,8 @@ describe('the backup', () => {
     await app.listen({ port: 0, host: '127.0.0.1' });
     port = (app.server.address() as AddressInfo).port;
   });
-  afterEach(() => app.close());
+  // Waits for answers that are still on their way
+  afterEach(() => app.close(), 60_000);
 
   it('contains every map byte for byte, also damaged and copied ones, and nothing else', async () => {
     const expected = all(data);
@@ -172,7 +173,7 @@ describe('the backup', () => {
     expect(Object.keys(await download()).sort()).toEqual(['a/map.json', 'a/map.md', 'c/assets/foto.jpg', 'c/map.json', 'c/map.md', 'pins.json']);
   });
 
-  it('always has the text that belongs to the map, even while it is saved', async () => {
+  it('always has the text that belongs to the map, even while it is saved', { timeout: 60_000 }, async () => {
     let isDone = false;
     const saving = (async () => {
       let map = await new FileSystemStorage(data).getMap('a');

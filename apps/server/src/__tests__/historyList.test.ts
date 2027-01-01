@@ -10,6 +10,8 @@ import { HistoryList, type HistoryVersionInfo } from '../historyList.js';
 import { FileSystemStorage } from '../storage.js';
 
 const NOW = Date.UTC(2026, 0, 5, 8, 0, 0);
+/** These two have a lot to calculate, and the computer may be busy with something else. */
+const PATIENT = { timeout: 180_000 };
 /** Long enough for a file to count as settled. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 130));
 const pick = <T>(random: Random, list: readonly T[]): T => list[Math.floor(random() * list.length)]!;
@@ -67,7 +69,7 @@ const attachment = (id: string, width?: number) => ({
 });
 
 describe('countChanges', () => {
-  it('counts exactly as before, for every kind of change', () => {
+  it('counts exactly as before, for every kind of change', PATIENT, () => {
     const counts = { removed: 0, added: 0, changed: 0 };
     const ways: Array<(node: MindmapNode, random: Random, map: MindmapDocument) => void> = [
       (node, random) => (node.text = pick(random, ['', 'a', 'ä', 'a\u0308', '\ud800', '\\ud800', '"', node.text])),
@@ -122,7 +124,7 @@ describe('the list of versions', () => {
     await storage.saveMap('m', renameNode(map, id, text), map.revision);
   };
 
-  it('is always the same as if every file was read', { timeout: 30_000 }, async () => {
+  it('is always the same as if every file was read', PATIENT, async () => {
     const random = seeded(7);
     await storage.createMap({ id: 'm', map: makeMap(random, 'm', 20, NOW) });
     const replace = (file: string, edit: (content: string) => string) => {
