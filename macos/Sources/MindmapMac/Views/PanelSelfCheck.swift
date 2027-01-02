@@ -32,6 +32,15 @@ final class PanelSelfCheck {
         return check.failures == 0
     }
 
+    /// Checks toggle alignment, collapse/expand, fullscreen chrome, animation, interruption,
+    /// reduce motion and narrow window layout on the real main window.
+    static func runSidebarWindowCheck(of controller: MainWindowController) -> Bool {
+        let check = PanelSelfCheck(directory: FileManager.default.temporaryDirectory)
+        check.checkSidebarWindow(of: controller)
+        fputs("[sidebar-window-check] \(check.checks) checks, \(check.failures) failures\n", stderr)
+        return check.failures == 0
+    }
+
     private init(directory: URL) {
         self.directory = directory
         window.isReleasedWhenClosed = false
@@ -85,7 +94,8 @@ final class PanelSelfCheck {
         }
         var opened = ["m3", "m5"], unavailable: Set<String> = [], selected = "m3"
         let trash = [TrashItem(id: "t", originalId: "x", title: "Alt", deletedAt: "2026-12-20T10:00:00.000Z", revision: 1, nodeCount: 3)]
-        let size = NSSize(width: 240, height: 860)
+        let wideSize = NSSize(width: DesignMetrics.sidebarWidth, height: 860)
+        let narrowSize = NSSize(width: DesignMetrics.sidebarCollapsedWidth, height: 860)
         func fill(_ sidebar: SidebarView) {
             sidebar.update(
                 maps: maps, openedMapIds: opened, mapsState: .loaded, unavailableIds: unavailable, trash: trash, trashState: .loaded,
@@ -93,12 +103,18 @@ final class PanelSelfCheck {
             )
         }
         let sidebar = SidebarView(frame: .zero)
-        show(sidebar, size)
+        show(sidebar, wideSize)
         fill(sidebar)
-        func step(_ name: String, isTrash: Bool = false) {
+        func step(_ name: String, isTrash: Bool = false, collapsed: Bool = false) {
+            let targetSize = collapsed ? narrowSize : wideSize
+            if sidebar.frame.size != targetSize {
+                sidebar.frame.size = targetSize
+                sidebar.layoutSubtreeIfNeeded()
+            }
             fill(sidebar)
             let new = SidebarView(frame: .zero)
-            show(new, size)
+            show(new, targetSize)
+            new.setCollapsed(collapsed, animated: false)
             fill(new)
             if isTrash { new.showTrash() }
             // New rows are not looked at by any mouse, the old ones neither
@@ -121,10 +137,30 @@ final class PanelSelfCheck {
         maps.swapAt(0, 12)
         maps.remove(at: 6)
         step("moved and removed")
+        sidebar.setCollapsed(true, animated: false)
+        step("collapsed light", collapsed: true)
         window.appearance = NSAppearance(named: .darkAqua)
+        step("collapsed dark", collapsed: true)
+        sidebar.setCollapsed(false, animated: false)
         step("dark")
         window.appearance = NSAppearance(named: .aqua)
         step("light")
+        // Long title and empty list render cleanly without crashing or mismatching fresh views
+        maps[0] = MapSummary(
+            id: maps[0].id,
+            title: "Sehr langer Mindmap-Titel mit vielen Wörtern für das Kürzen in der schmalen und breiten Seitenleiste",
+            createdAt: maps[0].createdAt,
+            updatedAt: maps[0].updatedAt,
+            revision: maps[0].revision,
+            nodeCount: 999,
+            pinned: maps[0].pinned,
+            branchColors: maps[0].branchColors
+        )
+        step("long title")
+        let savedMaps = maps
+        maps = []
+        step("empty")
+        maps = savedMaps
         sidebar.showTrash()
         step("trash", isTrash: true)
         sidebar.removeFromSuperview()
@@ -359,6 +395,142 @@ final class PanelSelfCheck {
             controller.benchmarkOutlineView.keyDown(with: event)
             expect(state.currentDocument.nodes == before, "⇧⌘L has changed the map in the outline")
         }
+    }
+
+    // MARK: - Sidebar Window Integration (Position, Collapse/Expand, Interruption, Fullscreen, Narrow Window)
+
+    private func checkSidebarWindow(of controller: MainWindowController) {
+        guard let win = controller.window, let content = win.contentView else {
+            return expect(false, "missing main window for sidebar check")
+        }
+        let sidebar = controller.checkSidebarView
+        let toggle = sidebar.checkToggleButton
+        let traffic = sidebar.checkWindowButtons
+        let leading = controller.checkLeadingCapsule
+        let trailing = controller.checkTrailingCapsule
+        let toolbar = controller.checkBottomToolbar
+        let canvas = controller.benchmarkCanvasView
+
+        let previousForced = Motion.forcedReduced
+        defer {
+            Motion.forcedReduced = previousForced
+            controller.checkSetFullScreenChrome(false)
+            win.setContentSize(NSSize(width: 1280, height: 800))
+            if !controller.state.isSidebarVisible {
+                Motion.forcedReduced = true
+                controller.toggleSidebar()
+                Motion.forcedReduced = previousForced
+            }
+            content.layoutSubtreeIfNeeded()
+        }
+
+        // Start from a clean expanded state in a 1280x800 window
+        Motion.forcedReduced = true
+        win.setContentSize(NSSize(width: 1280, height: 800))
+        if !controller.state.isSidebarVisible { controller.toggleSidebar() }
+        controller.checkSetFullScreenChrome(false)
+        content.layoutSubtreeIfNeeded()
+
+        let wideToggle = toggle.convert(toggle.bounds, to: nil)
+        let wideTraffic = traffic.convert(traffic.bounds, to: nil)
+        let wideSymbols = sidebar.checkSymbolFramesInWindow
+        let canvasFrameBefore = canvas.frame
+
+        // 1. Toggle & window button alignment, size, clearance, tooltip and hit-testing
+        expect(!traffic.isHidden, "window buttons should be visible outside fullscreen")
+        expect(wideToggle.width >= 40 && wideToggle.height >= 34, "toggle button too small: \(wideToggle)")
+        expect(abs(wideToggle.midX - wideTraffic.midX) <= 1.0, "toggle midX (\(wideToggle.midX)) != window buttons midX (\(wideTraffic.midX))")
+        expect(!wideToggle.intersects(wideTraffic), "toggle overlaps window buttons")
+        let verticalGap = wideTraffic.minY - wideToggle.maxY
+        expect(verticalGap >= 12.0, "gap between window buttons and toggle too small: \(verticalGap)")
+        expect(toggle.toolTip?.contains("⌥⌘S") == true, "toggle tooltip missing shortcut: \(toggle.toolTip ?? "nil")")
+
+        func toggleIsHittable(at rect: NSRect) -> Bool {
+            let center = NSPoint(x: rect.midX, y: rect.midY)
+            let local = content.convert(center, from: nil)
+            let hit = content.hitTest(local)
+            return hit === toggle || (hit?.isDescendant(of: toggle) == true)
+        }
+        expect(toggleIsHittable(at: wideToggle), "toggle button is not hit-testable when wide")
+
+        // 2. Collapse & expand repeatedly: toggle and traffic lights NEVER jump, canvas never resizes
+        for step in 1...4 {
+            controller.toggleSidebar()
+            content.layoutSubtreeIfNeeded()
+            let isOpen = controller.state.isSidebarVisible
+            let expectedWidth = isOpen ? DesignMetrics.sidebarWidth : DesignMetrics.sidebarCollapsedWidth
+            expect(sidebar.isCollapsed == !isOpen, "step \(step): sidebar.isCollapsed mismatch")
+            expect(abs(sidebar.frame.width - expectedWidth) <= 0.5, "step \(step): sidebar width \(sidebar.frame.width) != \(expectedWidth)")
+            let expectedLeadingX = DesignMetrics.shellGap + expectedWidth + DesignMetrics.shellGap
+            expect(abs(leading.frame.minX - expectedLeadingX) <= 0.5, "step \(step): leadingCapsule minX \(leading.frame.minX) != \(expectedLeadingX)")
+            let curToggle = toggle.convert(toggle.bounds, to: nil)
+            let curTraffic = traffic.convert(traffic.bounds, to: nil)
+            expect(curToggle == wideToggle, "step \(step): toggle jumped from \(wideToggle) to \(curToggle)")
+            expect(curTraffic == wideTraffic, "step \(step): window buttons jumped from \(wideTraffic) to \(curTraffic)")
+            expect(toggleIsHittable(at: wideToggle), "step \(step): toggle not hit-testable at fixed spot")
+            expect(canvas.frame == canvasFrameBefore, "step \(step): canvas resized unexpectedly")
+
+            if !isOpen && step == 1 {
+                let narrowSymbols = sidebar.checkSymbolFramesInWindow
+                expect(!narrowSymbols.isEmpty, "collapsed sidebar has no map symbols")
+                for (id, narrowFrame) in narrowSymbols {
+                    guard let wideFrame = wideSymbols[id] else { continue }
+                    expect(
+                        abs(narrowFrame.midX - wideFrame.midX) <= 1.5 && abs(narrowFrame.midY - wideFrame.midY) <= 1.5,
+                        "symbol \(id) shifted from \(wideFrame) to \(narrowFrame)"
+                    )
+                }
+            }
+        }
+
+        // 3. Reduce Motion: no running motion.* animations
+        expect(!Motion.isAnyMoving(in: sidebar.layer), "reduce motion should not animate sidebar")
+        expect(!Motion.isMoving(leading.layer), "reduce motion should not animate leadingCapsule")
+
+        // 4. Live animation + rapid interruption
+        Motion.forcedReduced = false
+        controller.toggleSidebar() // collapse with animation
+        expect(!controller.state.isSidebarVisible, "animated collapse did not update state immediately")
+        expect(Motion.isAnyMoving(in: sidebar.layer), "animated collapse did not start sidebar spring")
+        expect(Motion.isMoving(leading.layer), "animated collapse did not start leadingCapsule glide")
+
+        // Immediately interrupt mid-flight 3 times to return to wide
+        for _ in 0..<3 {
+            controller.toggleSidebar()
+        }
+        content.layoutSubtreeIfNeeded()
+        expect(controller.state.isSidebarVisible, "rapid interruption ended in wrong state")
+        expect(abs(sidebar.frame.width - DesignMetrics.sidebarWidth) <= 0.5, "rapid interruption left wrong sidebar width: \(sidebar.frame.width)")
+        expect(toggle.convert(toggle.bounds, to: nil) == wideToggle, "rapid interruption moved toggle button")
+        expect(canvas.frame == canvasFrameBefore, "rapid interruption moved canvas")
+
+        // 5. Fullscreen chrome: traffic lights hide, toggle stays on exact X axis and moves cleanly upward
+        Motion.forcedReduced = true
+        controller.checkSetFullScreenChrome(true)
+        content.layoutSubtreeIfNeeded()
+        let fsToggle = toggle.convert(toggle.bounds, to: nil)
+        let sidebarInWin = sidebar.convert(sidebar.bounds, to: nil)
+        expect(traffic.isHidden, "window buttons should hide in fullscreen")
+        expect(abs(fsToggle.midX - wideToggle.midX) <= 1.0, "fullscreen toggle drifted horizontally: \(fsToggle) vs \(wideToggle)")
+        expect(fsToggle.minY > wideToggle.minY, "fullscreen toggle should sit higher than non-fullscreen")
+        expect(sidebarInWin.contains(fsToggle), "fullscreen toggle clipped outside sidebar: \(fsToggle) in \(sidebarInWin)")
+        expect(toggleIsHittable(at: fsToggle), "fullscreen toggle not hit-testable")
+
+        controller.checkSetFullScreenChrome(false)
+        content.layoutSubtreeIfNeeded()
+        expect(!traffic.isHidden, "window buttons did not return after fullscreen")
+        expect(toggle.convert(toggle.bounds, to: nil) == wideToggle, "toggle did not return after fullscreen")
+
+        // 6. Narrow window (900x600): no overlap between sidebar, topbar capsules, or bottom toolbar
+        win.setContentSize(NSSize(width: 900, height: 600))
+        content.layoutSubtreeIfNeeded()
+        expect(leading.frame.maxX <= trailing.frame.minX, "leadingCapsule overlaps trailingCapsule at 900pt")
+        expect(toolbar.frame.minX >= sidebar.frame.maxX, "toolbar overlaps wide sidebar at 900pt: \(toolbar.frame) vs \(sidebar.frame)")
+        let wideToolbarMidX = toolbar.frame.midX
+        controller.toggleSidebar() // collapse at 900pt
+        content.layoutSubtreeIfNeeded()
+        expect(toolbar.frame.midX < wideToolbarMidX, "toolbar did not recenter when sidebar collapsed at 900pt")
+        expect(abs(toolbar.frame.midX - 450.0) <= 1.5, "toolbar not centered in 900pt window when collapsed: \(toolbar.frame.midX)")
     }
 }
 #endif

@@ -43,14 +43,15 @@ enum VectorIcon: String {
 enum VectorIcons {
     private static var cache: [String: NSImage] = [:]
 
-    static func image(_ icon: VectorIcon, size: CGFloat = 16) -> NSImage {
-        let key = "\(icon.rawValue)_\(Int(size * 10))"
+    static func image(_ icon: VectorIcon, size: CGFloat = 16, stroke customStroke: CGFloat? = nil, isActive: Bool = false) -> NSImage {
+        let strokeKey = customStroke.map { Int(($0 * 100).rounded()) } ?? -1
+        let key = "\(icon.rawValue)_\(Int(size * 10))_\(strokeKey)_\(isActive ? 1 : 0)"
         if let cached = cache[key] { return cached }
 
         let img = NSImage(size: NSSize(width: size, height: size), flipped: true) { rect in
             NSColor.black.setStroke()
             NSColor.black.setFill()
-            draw(icon, in: rect)
+            draw(icon, in: rect, customStroke: customStroke, isActive: isActive)
             return true
         }
         img.isTemplate = true
@@ -65,22 +66,32 @@ enum VectorIcons {
         path.stroke()
     }
 
-    private static func draw(_ icon: VectorIcon, in rect: NSRect) {
+    private static func draw(_ icon: VectorIcon, in rect: NSRect, customStroke: CGFloat?, isActive: Bool) {
         let s = min(rect.width, rect.height)
         let u = s / 16.0
         func pt(_ x: CGFloat, _ y: CGFloat) -> NSPoint {
             NSPoint(x: rect.minX + x * u, y: rect.minY + y * u)
         }
-        let lw = max(1.25, 1.45 * u)
+        let lw = customStroke ?? max(1.25, 1.45 * u)
 
         switch icon {
         case .sidebar:
-            let box = NSBezierPath(roundedRect: NSRect(x: 1.8 * u, y: 2.5 * u, width: 12.4 * u, height: 11 * u), xRadius: 2.2 * u, yRadius: 2.2 * u)
-            stroke(box, width: lw)
-            let div = NSBezierPath()
-            div.move(to: pt(5.6, 2.6))
-            div.line(to: pt(5.6, 13.4))
-            stroke(div, width: lw)
+            let boxRect = NSRect(x: 1.75 * u, y: 2.75 * u, width: 12.5 * u, height: 10.5 * u)
+            let box = NSBezierPath(roundedRect: boxRect, xRadius: 2.25 * u, yRadius: 2.25 * u)
+            if isActive {
+                // Filled left column when the sidebar is open, matching paperless-mac `.navToggle`.
+                NSGraphicsContext.saveGraphicsState()
+                box.addClip()
+                NSRect(x: 1.75 * u, y: 2.75 * u, width: 4.25 * u, height: 10.5 * u).fill()
+                NSGraphicsContext.restoreGraphicsState()
+                stroke(box, width: lw)
+            } else {
+                stroke(box, width: lw)
+                let div = NSBezierPath()
+                div.move(to: pt(6.0, 2.75))
+                div.line(to: pt(6.0, 13.25))
+                stroke(div, width: lw)
+            }
 
         case .plus:
             let p = NSBezierPath()
@@ -91,22 +102,56 @@ enum VectorIcons {
             stroke(p, width: lw)
 
         case .trash:
-            let p = NSBezierPath()
-            p.move(to: pt(2.5, 4.2))
-            p.line(to: pt(13.5, 4.2))
-            p.move(to: pt(6, 4.2))
-            p.line(to: pt(6.5, 2.4))
-            p.line(to: pt(9.5, 2.4))
-            p.line(to: pt(10, 4.2))
-            p.move(to: pt(4, 4.2))
-            p.line(to: pt(4.8, 13.2))
-            p.line(to: pt(11.2, 13.2))
-            p.line(to: pt(12, 4.2))
-            p.move(to: pt(6.7, 6.8))
-            p.line(to: pt(6.7, 10.8))
-            p.move(to: pt(9.3, 6.8))
-            p.line(to: pt(9.3, 10.8))
-            stroke(p, width: lw)
+            if isActive {
+                let lid = NSBezierPath()
+                lid.move(to: pt(2.25, 4.25))
+                lid.line(to: pt(13.75, 4.25))
+                lid.move(to: pt(5.75, 4.25))
+                lid.line(to: pt(6.25, 2.25))
+                lid.line(to: pt(9.75, 2.25))
+                lid.line(to: pt(10.25, 4.25))
+                stroke(lid, width: lw)
+                if let ctx = NSGraphicsContext.current?.cgContext {
+                    ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+                }
+                let body = NSBezierPath()
+                body.move(to: pt(3.75, 4.5))
+                body.line(to: pt(4.5, 13.5))
+                body.line(to: pt(11.5, 13.5))
+                body.line(to: pt(12.25, 4.5))
+                body.close()
+                body.fill()
+                stroke(body, width: lw)
+                if let ctx = NSGraphicsContext.current?.cgContext {
+                    ctx.saveGState()
+                    ctx.setBlendMode(.clear)
+                    let cuts = NSBezierPath()
+                    cuts.move(to: pt(6.75, 7.0))
+                    cuts.line(to: pt(6.75, 11.0))
+                    cuts.move(to: pt(9.25, 7.0))
+                    cuts.line(to: pt(9.25, 11.0))
+                    stroke(cuts, width: lw)
+                    ctx.restoreGState()
+                    ctx.endTransparencyLayer()
+                }
+            } else {
+                let p = NSBezierPath()
+                p.move(to: pt(2.5, 4.2))
+                p.line(to: pt(13.5, 4.2))
+                p.move(to: pt(6, 4.2))
+                p.line(to: pt(6.5, 2.4))
+                p.line(to: pt(9.5, 2.4))
+                p.line(to: pt(10, 4.2))
+                p.move(to: pt(4, 4.2))
+                p.line(to: pt(4.8, 13.2))
+                p.line(to: pt(11.2, 13.2))
+                p.line(to: pt(12, 4.2))
+                p.move(to: pt(6.7, 6.8))
+                p.line(to: pt(6.7, 10.8))
+                p.move(to: pt(9.3, 6.8))
+                p.line(to: pt(9.3, 10.8))
+                stroke(p, width: lw)
+            }
 
         case .restore:
             let p = NSBezierPath()

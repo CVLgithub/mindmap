@@ -194,6 +194,8 @@ final class GlassSurfaceView: NSView {
     private let edgeHostLayer = CALayer()
     private var edge: GlassEdge?
     private var observer: GlassObserver?
+    private var glides = 0
+    private var isGlidingWidth = false
 
     let kind: GlassKind
     let blending: NSVisualEffectView.BlendingMode
@@ -248,9 +250,9 @@ final class GlassSurfaceView: NSView {
         contentContainer.wantsLayer = true
         clipView.addSubview(contentContainer)
 
-        // Constraints instead of frames: toolbar and toast get their width from their content, and
-        // content never has to fit into a zero-sized container during the first layout pass.
-        for (view, host) in [(clipView, self), (effectView, clipView), (contentContainer, clipView)] as [(NSView, NSView)] {
+        // Constraints for clipView and contentContainer: toolbar and toast get their width from content.
+        // effectView is sized in layout() so animateWidth(from:) can keep the blur wide while clipping it.
+        for (view, host) in [(clipView, self), (contentContainer, clipView)] as [(NSView, NSView)] {
             view.translatesAutoresizingMaskIntoConstraints = false
             NSLayoutConstraint.activate([
                 view.leadingAnchor.constraint(equalTo: host.leadingAnchor),
@@ -286,7 +288,15 @@ final class GlassSurfaceView: NSView {
         if !clipsEdgeToBounds {
             letOverflow()
         }
-        tintLayer.frame = bounds
+        let targetEffectFrame = isGlidingWidth
+            ? NSRect(x: 0, y: 0, width: max(effectView.frame.width, clipView.bounds.width), height: clipView.bounds.height)
+            : clipView.bounds
+        if effectView.frame != targetEffectFrame {
+            effectView.frame = targetEffectFrame
+        }
+        if tintLayer.frame != effectView.bounds {
+            tintLayer.frame = effectView.bounds
+        }
         if clipsEdgeToBounds {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -294,6 +304,40 @@ final class GlassSurfaceView: NSView {
             CATransaction.commit()
         }
         updateEdge()
+    }
+
+    /// Glides clip surface, blur material, light edge and shadow from `oldWidth` to the current `bounds.width`.
+    /// Interruptible mid-flight: reads `presentation()` and carries velocity into the next spring.
+    func animateWidth(from oldWidth: CGFloat, with spring: Spring = .shell) {
+        let targetWidth = bounds.width
+        guard let clipLayer = clipView.layer, !Motion.isReduced else {
+            glides += 1
+            isGlidingWidth = false
+            Motion.stop(clipView.layer)
+            Motion.stop(edge?.layer)
+            effectView.frame = clipView.bounds
+            tintLayer.frame = effectView.bounds
+            return
+        }
+        glides += 1
+        let glide = glides
+        isGlidingWidth = true
+        let visibleWidth = Motion.visibleValue(of: clipLayer, "bounds.size.width") ?? oldWidth
+        let wide = max(visibleWidth, oldWidth, targetWidth)
+        effectView.frame = NSRect(x: 0, y: 0, width: wide, height: clipView.bounds.height)
+        tintLayer.frame = effectView.bounds
+        Motion.spring(clipLayer, "bounds.size.width", from: oldWidth, to: targetWidth, with: spring) { [weak self] in
+            guard let self = self, glide == self.glides else { return }
+            self.isGlidingWidth = false
+            self.effectView.frame = self.clipView.bounds
+            self.tintLayer.frame = self.effectView.bounds
+            self.needsLayout = true
+        }
+        if let edgeLayer = edge?.layer {
+            let edgeTarget = edgeLayer.bounds.width
+            let edgeOld = edgeTarget - targetWidth + oldWidth
+            Motion.spring(edgeLayer, "bounds.size.width", from: edgeOld, to: edgeTarget, with: spring)
+        }
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -361,17 +405,19 @@ final class GlassSurfaceView: NSView {
 /// Stays non-flipped (`isFlipped == false`) just like `window.contentView` so mask coordinates align 1:1.
 final class GlassBackdropView: NSView {
     private let effectView = NSVisualEffectView()
+    /// Temporary blur view for leading capsules while the sidebar glides (leading moves while trailing stays put).
+    private var leadingEffectView: NSVisualEffectView?
     private var observer: GlassObserver?
-    private var capsuleRects: [NSRect] = []
+    private var leadingRects: [NSRect] = []
+    private var trailingRects: [NSRect] = []
+    private var cachedMaskRects: [NSRect] = []
     private var cachedSize: NSSize = .zero
+    private var glideTurn = 0
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        effectView.material = .hudWindow
-        effectView.blendingMode = .withinWindow
-        effectView.state = .active
-        effectView.wantsLayer = true
+        Self.configureEffectView(effectView)
         addSubview(effectView)
         observer = GlassObserver { [weak self] in self?.applyAppearance() }
         applyAppearance()
@@ -379,25 +425,68 @@ final class GlassBackdropView: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
 
+    private static func configureEffectView(_ view: NSVisualEffectView) {
+        view.material = .hudWindow
+        view.blendingMode = .withinWindow
+        view.state = .active
+        view.wantsLayer = true
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     func setCapsules(_ exactRects: [NSRect]) {
-        let rects = exactRects.map {
-            NSRect(
-                x: $0.minX.roundedToHalf, y: $0.minY.roundedToHalf, width: $0.width.roundedToHalf, height: $0.height.roundedToHalf
-            )
+        setCapsules(leading: [], trailing: exactRects)
+    }
+
+    func setCapsules(leading: [NSRect], trailing: [NSRect]) {
+        func snap(_ rects: [NSRect]) -> [NSRect] {
+            rects.map {
+                NSRect(
+                    x: $0.minX.roundedToHalf,
+                    y: $0.minY.roundedToHalf,
+                    width: $0.width.roundedToHalf,
+                    height: $0.height.roundedToHalf
+                )
+            }
         }
-        guard rects != capsuleRects || bounds.size != cachedSize else { return }
-        capsuleRects = rects
-        cachedSize = bounds.size
+        leadingRects = snap(leading)
+        trailingRects = snap(trailing)
         updateMask()
+    }
+
+    /// Glides the blur mask of the leading topbar group alongside the sidebar animation.
+    func glideLeading(fromX deltaX: CGFloat, with spring: Spring = .shell) {
+        guard !Motion.isReduced, !effectView.isHidden, !leadingRects.isEmpty, abs(deltaX) > 0.5 else { return }
+        glideTurn += 1
+        let turn = glideTurn
+        let view = leadingEffectView ?? NSVisualEffectView()
+        if leadingEffectView == nil {
+            Self.configureEffectView(view)
+            addSubview(view)
+            leadingEffectView = view
+        }
+        view.frame = bounds
+        view.maskImage = makeMaskImage(rects: leadingRects)
+        updateMask()
+        Motion.glide(view, fromX: deltaX, with: spring)
+        DispatchQueue.main.asyncAfter(deadline: .now() + spring.settlingTime()) { [weak self] in
+            guard let self = self, turn == self.glideTurn else { return }
+            self.leadingEffectView?.removeFromSuperview()
+            self.leadingEffectView = nil
+            self.updateMask()
+        }
     }
 
     override func layout() {
         super.layout()
         effectView.frame = bounds
+        if let leadingView = leadingEffectView {
+            leadingView.frame = bounds
+            leadingView.maskImage = makeMaskImage(rects: leadingRects)
+        }
         if bounds.size != cachedSize {
             cachedSize = bounds.size
+            cachedMaskRects = []
             updateMask()
         }
     }
@@ -410,34 +499,87 @@ final class GlassBackdropView: NSView {
     private func applyAppearance() {
         let mode = GlassEnvironment.shared.mode
         effectView.isHidden = !mode.isTranslucent
+        leadingEffectView?.isHidden = !mode.isTranslucent
+        cachedMaskRects = []
         updateMask()
     }
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
+        cachedMaskRects = []
         updateMask()
     }
 
     /// A finished picture. With a drawing block, AppKit would draw the mask again whenever it needs it.
     private func updateMask() {
         guard !effectView.isHidden, bounds.width > 0, bounds.height > 0 else { return }
+        let rects = (leadingEffectView == nil ? leadingRects : []) + trailingRects
+        guard rects != cachedMaskRects || bounds.size != cachedSize else { return }
+        cachedMaskRects = rects
+        cachedSize = bounds.size
+        effectView.maskImage = makeMaskImage(rects: rects)
+        if let leadingView = leadingEffectView {
+            leadingView.maskImage = makeMaskImage(rects: leadingRects)
+        }
+    }
+
+    private func makeMaskImage(rects: [NSRect]) -> NSImage? {
         let size = bounds.size
+        guard size.width > 0, size.height > 0 else { return nil }
         let scale = window?.backingScaleFactor ?? 2
         let width = Int((size.width * scale).rounded(.up)), height = Int((size.height * scale).rounded(.up))
         guard let space = CGColorSpace(name: CGColorSpace.sRGB), let context = CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return }
+        ) else { return nil }
         // The context is not flipped, just like this view.
         context.scaleBy(x: CGFloat(width) / size.width, y: CGFloat(height) / size.height)
         context.setFillColor(RGBAColor.black(1).cgColor)
-        for rect in capsuleRects where rect.width > 0 && rect.height > 0 {
+        for rect in rects where rect.width > 0 && rect.height > 0 {
             let radius = min(rect.width, rect.height) / 2
             context.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
         }
         context.fillPath()
-        guard let picture = context.makeImage() else { return }
-        effectView.maskImage = NSImage(cgImage: picture, size: size)
+        guard let picture = context.makeImage() else { return nil }
+        return NSImage(cgImage: picture, size: size)
+    }
+}
+
+// MARK: - SlidingMarker (matches paperless-mac/Theme/Glass.swift)
+
+/// The ground of the chosen entry in the sidebar. It lies below the rows and glides smoothly to the next one.
+final class SlidingMarker {
+    let layer = CALayer()
+
+    init(cornerRadius: CGFloat) {
+        layer.stopImplicitAnimations()
+        layer.anchorPoint = .zero
+        layer.zPosition = -1
+        layer.cornerRadius = cornerRadius
+        layer.cornerCurve = .continuous
+        layer.isHidden = true
+    }
+
+    func move(to frame: CGRect?, in host: CALayer?, animated: Bool, with spring: Spring = .marker) {
+        guard let frame = frame, let host = host, !frame.isEmpty else {
+            layer.isHidden = true
+            Motion.stop(layer)
+            return
+        }
+        if layer.superlayer !== host { host.addSublayer(layer) }
+        let former = layer.isHidden ? nil : layer.frame
+        guard frame != former else { return }
+        let isMoving = Motion.isMoving(layer)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.isHidden = false
+        layer.frame = frame
+        CATransaction.commit()
+        if (animated || isMoving), let former = former {
+            Motion.springFrame(layer, from: former, with: spring)
+        } else {
+            Motion.stop(layer)
+        }
     }
 }
 

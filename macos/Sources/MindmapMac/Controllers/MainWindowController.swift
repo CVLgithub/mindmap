@@ -27,8 +27,6 @@ final class MainWindowController: NSWindowController,
     private let canvasView = MindmapCanvasView()
     private let outlineView = OutlineView()
     private let topDragStrip = WindowDragView()
-    private let windowButtons = WindowButtonsView()
-    private let sidebarToggleCapsule = TopbarCapsuleView()
     private let topbarBackdrop = GlassBackdropView()
     private let leadingCapsule = TopbarCapsuleView()
     private let trailingCapsule = TopbarCapsuleView()
@@ -57,7 +55,6 @@ final class MainWindowController: NSWindowController,
     private var activeWorkObservers: [() -> Void] = []
 
     // Leading topbar controls
-    private let sidebarToggleButton: CustomButton
     private let mapTitleField = NSTextField()
     private let saveStatusView = SaveStatusIndicatorView()
 
@@ -73,7 +70,7 @@ final class MainWindowController: NSWindowController,
     private let inspectorToggleButton: CustomButton
 
     // Dynamic layout constraints
-    private var sidebarToggleLeftConstraint: NSLayoutConstraint?
+    private var sidebarWidthConstraint: NSLayoutConstraint?
     private var leadingCapsuleLeftConstraint: NSLayoutConstraint?
     private var mapTitleWidthConstraint: NSLayoutConstraint?
     private var bottomToolbarCenterXConstraint: NSLayoutConstraint?
@@ -113,7 +110,6 @@ final class MainWindowController: NSWindowController,
     init(state: AppState) {
         self.state = state
 
-        sidebarToggleButton = CustomButton(icon: .sidebar, tooltip: "Seitenleiste ein-/ausblenden (⌥⌘S)", style: .glassSubtle, cornerRadius: 13)
         modeMindmapButton = CustomButton(icon: .mindmap, iconSize: 13, title: "Mindmap", tooltip: "Mindmap-Ansicht", style: .glassSubtle, cornerRadius: 13)
         modeOutlineButton = CustomButton(icon: .outline, iconSize: 13, title: "Gliederung", tooltip: "Gliederungsansicht (⌥⌘O)", style: .glassSubtle, cornerRadius: 13)
         searchButton = CustomButton(icon: .search, tooltip: "In allen Mindmaps suchen (⌘K)", style: .glassSubtle, cornerRadius: 13)
@@ -201,14 +197,9 @@ final class MainWindowController: NSWindowController,
 
         placeholderView.translatesAutoresizingMaskIntoConstraints = false
         topDragStrip.translatesAutoresizingMaskIntoConstraints = false
-        windowButtons.translatesAutoresizingMaskIntoConstraints = false
-        sidebarToggleCapsule.translatesAutoresizingMaskIntoConstraints = false
-        sidebarToggleButton.fixedSize = NSSize(width: 26, height: 26)
-        sidebarToggleButton.onClick = { [weak self] in self?.toggleSidebar() }
-        sidebarToggleButton.translatesAutoresizingMaskIntoConstraints = false
 
         sidebarView.delegate = self
-        sidebarView.isHidden = !state.isSidebarVisible
+        sidebarView.setCollapsed(!state.isSidebarVisible, animated: false)
         sidebarView.translatesAutoresizingMaskIntoConstraints = false
 
         inspectorView.delegate = self
@@ -229,16 +220,13 @@ final class MainWindowController: NSWindowController,
         trailingCapsule.translatesAutoresizingMaskIntoConstraints = false
         toastView.translatesAutoresizingMaskIntoConstraints = false
 
-        // Z-order: Canvas & Outline -> Top Drag Strip -> Topbar Backdrop -> Sidebar -> Fixed WindowButtons & Fixed SidebarToggle -> Topbar Capsules -> Bottom Toolbar -> Inspector -> Toast
+        // Z-order: Canvas & Outline -> Top Drag Strip -> Topbar Backdrop -> Sidebar -> Topbar Capsules -> Bottom Toolbar -> Inspector -> Toast
         root.addSubview(canvasView)
         root.addSubview(outlineView)
         root.addSubview(placeholderView)
         root.addSubview(topDragStrip)
         root.addSubview(topbarBackdrop)
         root.addSubview(sidebarView)
-        root.addSubview(windowButtons)
-        root.addSubview(sidebarToggleCapsule)
-        root.addSubview(sidebarToggleButton)
         root.addSubview(leadingCapsule)
         root.addSubview(trailingCapsule)
         root.addSubview(bottomToolbar)
@@ -250,11 +238,8 @@ final class MainWindowController: NSWindowController,
         setupTrailingCapsule()
 
         let gap = DesignMetrics.shellGap
-        let toggleLeft = sidebarToggleCapsule.leadingAnchor.constraint(
-            equalTo: root.leadingAnchor,
-            constant: sidebarToggleLeftOffset()
-        )
-        sidebarToggleLeftConstraint = toggleLeft
+        let sidebarW = sidebarView.widthAnchor.constraint(equalToConstant: currentSidebarWidth())
+        sidebarWidthConstraint = sidebarW
 
         let leadingLeft = leadingCapsule.leadingAnchor.constraint(
             equalTo: root.leadingAnchor,
@@ -264,7 +249,11 @@ final class MainWindowController: NSWindowController,
 
         let toolbarCenterX = bottomToolbar.centerXAnchor.constraint(
             equalTo: root.leadingAnchor,
-            constant: CGFloat(CameraMath.toolbarCenterX(windowWidth: Double(root.bounds.width), toolbarWidth: 470))
+            constant: CGFloat(CameraMath.toolbarCenterX(
+                windowWidth: Double(root.bounds.width),
+                toolbarWidth: 470,
+                sidebarOccupiedWidth: Double(gap + currentSidebarWidth())
+            ))
         )
         bottomToolbarCenterXConstraint = toolbarCenterX
 
@@ -297,22 +286,7 @@ final class MainWindowController: NSWindowController,
             sidebarView.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: gap),
             sidebarView.topAnchor.constraint(equalTo: root.topAnchor, constant: gap),
             sidebarView.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -gap),
-            sidebarView.widthAnchor.constraint(equalToConstant: DesignMetrics.sidebarWidth),
-
-            windowButtons.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: gap + 14),
-            windowButtons.centerYAnchor.constraint(equalTo: leadingCapsule.centerYAnchor),
-            windowButtons.widthAnchor.constraint(equalToConstant: WindowButtonsView.size.width),
-            windowButtons.heightAnchor.constraint(equalToConstant: WindowButtonsView.size.height),
-
-            toggleLeft,
-            sidebarToggleCapsule.topAnchor.constraint(equalTo: root.topAnchor, constant: gap),
-            sidebarToggleCapsule.widthAnchor.constraint(equalToConstant: DesignMetrics.topbarHeight),
-            sidebarToggleCapsule.heightAnchor.constraint(equalToConstant: DesignMetrics.topbarHeight),
-
-            sidebarToggleButton.centerXAnchor.constraint(equalTo: sidebarToggleCapsule.centerXAnchor),
-            sidebarToggleButton.centerYAnchor.constraint(equalTo: sidebarToggleCapsule.centerYAnchor),
-            sidebarToggleButton.widthAnchor.constraint(equalToConstant: 26),
-            sidebarToggleButton.heightAnchor.constraint(equalToConstant: 26),
+            sidebarW,
 
             leadingLeft,
             leadingCapsule.topAnchor.constraint(equalTo: root.topAnchor, constant: gap),
@@ -341,24 +315,19 @@ final class MainWindowController: NSWindowController,
         updateWindowButtonPlacement()
     }
 
-    private func sidebarToggleLeftOffset() -> CGFloat {
-        let gap = DesignMetrics.shellGap
-        return isInFullScreen ? gap : (gap + 14 + WindowButtonsView.size.width + 8)
+    private func currentSidebarWidth() -> CGFloat {
+        state.isSidebarVisible ? DesignMetrics.sidebarWidth : DesignMetrics.sidebarCollapsedWidth
     }
 
     private func leadingCapsuleLeftOffset() -> CGFloat {
         let gap = DesignMetrics.shellGap
-        if state.isSidebarVisible {
-            return gap + DesignMetrics.sidebarWidth + gap
-        }
-        return sidebarToggleLeftOffset() + DesignMetrics.topbarHeight + 10
+        return gap + currentSidebarWidth() + gap
     }
 
     private func updateWindowButtonPlacement() {
         window?.hideSystemButtons(!isInFullScreen)
-        windowButtons.isHidden = isInFullScreen
-        sidebarToggleCapsule.isHidden = state.isSidebarVisible
-        sidebarToggleLeftConstraint?.constant = sidebarToggleLeftOffset()
+        sidebarView.showsWindowButtons = !isInFullScreen
+        sidebarWidthConstraint?.constant = currentSidebarWidth()
         leadingCapsuleLeftConstraint?.constant = leadingCapsuleLeftOffset()
     }
 
@@ -594,8 +563,13 @@ final class MainWindowController: NSWindowController,
     private func updateToolbarPlacement() {
         guard let root = window?.contentView else { return }
         let toolbarW = max(470.0, Double(bottomToolbar.fittingSize.width))
+        let occupied = Double(DesignMetrics.shellGap + currentSidebarWidth())
         bottomToolbarCenterXConstraint?.constant = CGFloat(
-            CameraMath.toolbarCenterX(windowWidth: Double(root.bounds.width), toolbarWidth: toolbarW)
+            CameraMath.toolbarCenterX(
+                windowWidth: Double(root.bounds.width),
+                toolbarWidth: toolbarW,
+                sidebarOccupiedWidth: occupied
+            )
         )
     }
 
@@ -751,7 +725,6 @@ final class MainWindowController: NSWindowController,
         } else {
             redoButton.toolTip = "Wiederholen (⇧⌘Z)"
         }
-        sidebarToggleButton.isActive = state.isSidebarVisible
 
         switch state.appearanceMode {
         case .system: themeButton.setIcon(.themeAuto)
@@ -814,7 +787,6 @@ final class MainWindowController: NSWindowController,
     }
 
     private func updateSidebarIfVisible() {
-        guard state.isSidebarVisible else { return }
         sidebarView.update(
             maps: state.mapSummaries,
             openedMapIds: state.openedMapIds,
@@ -873,18 +845,14 @@ final class MainWindowController: NSWindowController,
         root.layoutSubtreeIfNeeded()
         updateStatusRoom()
         root.layoutSubtreeIfNeeded()
-        var rects: [NSRect] = []
-        if !sidebarToggleCapsule.isHidden {
-            rects.append(topbarBackdrop.convert(sidebarToggleCapsule.bounds, from: sidebarToggleCapsule))
-        }
-        rects.append(topbarBackdrop.convert(leadingCapsule.bounds, from: leadingCapsule))
-        rects.append(topbarBackdrop.convert(trailingCapsule.bounds, from: trailingCapsule))
-        topbarBackdrop.setCapsules(rects)
+        let leading = [topbarBackdrop.convert(leadingCapsule.bounds, from: leadingCapsule)]
+        let trailing = [topbarBackdrop.convert(trailingCapsule.bounds, from: trailingCapsule)]
+        topbarBackdrop.setCapsules(leading: leading, trailing: trailing)
     }
 
     private func visibleCanvasInsets() -> NSEdgeInsets {
         let gap = DesignMetrics.shellGap
-        let left: CGFloat = state.isSidebarVisible ? (DesignMetrics.sidebarWidth + gap * 2 + 16) : 32
+        let left: CGFloat = currentSidebarWidth() + gap * 2 + 16
         let right: CGFloat = isInspectorVisible ? (DesignMetrics.inspectorWidth + gap * 2 + 16) : 32
         return NSEdgeInsets(top: 64, left: left, bottom: 76, right: right)
     }
@@ -1513,16 +1481,40 @@ final class MainWindowController: NSWindowController,
     }
 
     @objc func toggleSidebar() {
+        let oldSidebarWidth = currentSidebarWidth()
+        let oldLeadingMinX = leadingCapsule.frame.minX
+        let oldToolbarMinX = bottomToolbar.frame.minX
+        let oldToastMinX = toastView.frame.minX
+        let oldOutlineRowX = outlineView.currentRowX
+        let shouldAnimate = window?.isVisible == true && !Motion.isReduced
+
         state.isSidebarVisible.toggle()
-        updateSidebarIfVisible()
         // The check once a minute leaves out the trash.
         if state.isSidebarVisible, !state.isDemoMode { state.refreshTrash() }
-        sidebarView.isHidden = !state.isSidebarVisible
-        sidebarToggleButton.isActive = state.isSidebarVisible
         updateWindowButtonPlacement()
+        sidebarView.setCollapsed(!state.isSidebarVisible, animated: shouldAnimate)
+        updateSidebarIfVisible()
         updateOutlineIfVisible()
-        window?.contentView?.layoutSubtreeIfNeeded()
         updateTopbarBackdropCapsules()
+
+        if shouldAnimate {
+            sidebarView.animateWidth(from: oldSidebarWidth)
+            let leadingShift = oldLeadingMinX - leadingCapsule.frame.minX
+            if abs(leadingShift) > 0.5 {
+                Motion.glide(leadingCapsule, fromX: leadingShift, with: .shell)
+                topbarBackdrop.glideLeading(fromX: leadingShift, with: .shell)
+            }
+            let toolbarShift = oldToolbarMinX - bottomToolbar.frame.minX
+            if abs(toolbarShift) > 0.5 {
+                Motion.glide(bottomToolbar, fromX: toolbarShift, with: .shell)
+                if !toastView.isHidden {
+                    Motion.glide(toastView, fromX: oldToastMinX - toastView.frame.minX, with: .shell)
+                }
+            }
+            if displayMode == .outline {
+                outlineView.glideHorizontalShift(from: oldOutlineRowX, with: .shell)
+            }
+        }
     }
 
     @objc func toggleInspector() {
@@ -2398,6 +2390,8 @@ final class MainWindowController: NSWindowController,
 
     // MARK: - SidebarViewDelegate
 
+    func sidebarDidRequestToggleCollapse() { toggleSidebar() }
+
     func sidebarDidSelectMap(id: String) {
         commitPendingEdits()
         let wasSame = state.isMapOpen && state.currentDocument.id == id
@@ -2612,9 +2606,17 @@ final class MainWindowController: NSWindowController,
     var benchmarkToast: String { toastView.shownText ?? "" }
 
     #if DEBUG
-    /// For `ImageSelfCheck`.
+    /// For `ImageSelfCheck` and `PanelSelfCheck`.
     var checkSidebarView: SidebarView { sidebarView }
+    var checkLeadingCapsule: NSView { leadingCapsule }
+    var checkTrailingCapsule: NSView { trailingCapsule }
+    var checkBottomToolbar: NSView { bottomToolbar }
     func checkShowTrash() { showTrash() }
+    func checkSetFullScreenChrome(_ fullScreen: Bool) {
+        isInFullScreen = fullScreen
+        updateWindowButtonPlacement()
+        updateTopbarBackdropCapsules()
+    }
     #endif
 
     /// True while files are being read or written.
@@ -2702,6 +2704,7 @@ final class MainWindowController: NSWindowController,
                 [
                     SelfCheckWatchdog.watch("image-check", seconds: 150) { ImageSelfCheck.run(savingTo: outputDirectory) },
                     SelfCheckWatchdog.watch("panel-check", seconds: 90) { PanelSelfCheck.run(savingTo: outputDirectory) },
+                    SelfCheckWatchdog.watch("sidebar-window-check", seconds: 30) { PanelSelfCheck.runSidebarWindowCheck(of: self) },
                     SelfCheckWatchdog.watch("outline-check", seconds: 150) { OutlineSelfCheck.run(savingTo: outputDirectory) },
                     SelfCheckWatchdog.watch("menu-check", seconds: 30) { PanelSelfCheck.runMenu(of: self) }
                 ].allSatisfy { $0 }
@@ -2741,14 +2744,15 @@ final class MainWindowController: NSWindowController,
             showInspector: Bool,
             selectedNodeId: String?,
             mode: DisplayMode = .mindmap,
+            sidebarCollapsed: Bool = false,
             next: @escaping () -> Void
         ) {
             NSApp.appearance = NSAppearance(named: appearance)
             win.appearance = NSAppearance(named: appearance)
 
             displayMode = mode
-            state.isSidebarVisible = true
-            sidebarView.isHidden = false
+            state.isSidebarVisible = !sidebarCollapsed
+            sidebarView.setCollapsed(sidebarCollapsed, animated: false)
             isInspectorVisible = showInspector
             inspectorView.isHidden = !showInspector
             state.selectNode(selectedNodeId)
@@ -2791,6 +2795,91 @@ final class MainWindowController: NSWindowController,
                     allOk = false
                 }
                 next()
+            }
+        }
+
+        /// Captures a live mid-animation frame while the sidebar springs from wide to narrow.
+        /// Tries composited `screencapture` first, falling back to rendering the Core Animation presentation tree.
+        func renderMidAnimationShot(name: String, next: @escaping () -> Void) {
+            NSApp.appearance = NSAppearance(named: .aqua)
+            win.appearance = NSAppearance(named: .aqua)
+            displayMode = .mindmap
+            state.isSidebarVisible = true
+            sidebarView.setCollapsed(false, animated: false)
+            isInspectorVisible = false
+            inspectorView.isHidden = true
+            state.selectNode(nil)
+            updateWindowButtonPlacement()
+            syncAllViews()
+            content.layoutSubtreeIfNeeded()
+            fitCanvasToVisibleArea()
+            updateTopbarBackdropCapsules()
+            content.displayIfNeeded()
+
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                #if DEBUG
+                let previousForced = Motion.forcedReduced
+                Motion.forcedReduced = false
+                #endif
+                self.toggleSidebar()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.11) {
+                    let target = outputDirectory.appendingPathComponent(name)
+                    var captured = false
+
+                    let task = Process()
+                    task.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                    task.arguments = ["-x", "-o", "-l", String(win.windowNumber), target.path]
+                    if (try? task.run()) != nil {
+                        task.waitUntilExit()
+                        if task.terminationStatus == 0,
+                           let attrs = try? FileManager.default.attributesOfItem(atPath: target.path),
+                           let size = attrs[.size] as? NSNumber,
+                           size.intValue > 1000 {
+                            captured = true
+                        }
+                    }
+
+                    if !captured, let layer = content.layer?.presentation() ?? content.layer {
+                        let scale = win.backingScaleFactor
+                        let pxW = max(1, Int((content.bounds.width * scale).rounded()))
+                        let pxH = max(1, Int((content.bounds.height * scale).rounded()))
+                        if let rep = NSBitmapImageRep(
+                            bitmapDataPlanes: nil,
+                            pixelsWide: pxW,
+                            pixelsHigh: pxH,
+                            bitsPerSample: 8,
+                            samplesPerPixel: 4,
+                            hasAlpha: true,
+                            isPlanar: false,
+                            colorSpaceName: .deviceRGB,
+                            bytesPerRow: 0,
+                            bitsPerPixel: 0
+                        ), let ctx = NSGraphicsContext(bitmapImageRep: rep) {
+                            ctx.cgContext.scaleBy(x: scale, y: scale)
+                            layer.render(in: ctx.cgContext)
+                            if let png = rep.representation(using: .png, properties: [:]) {
+                                do {
+                                    try png.write(to: target, options: .atomic)
+                                    captured = true
+                                } catch {
+                                    fputs("ERROR: Failed writing \(name): \(error)\n", stderr)
+                                }
+                            }
+                        }
+                    }
+
+                    if !captured {
+                        fputs("ERROR: Could not capture mid-animation frame \(name)\n", stderr)
+                        allOk = false
+                    }
+
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) {
+                        #if DEBUG
+                        Motion.forcedReduced = previousForced
+                        #endif
+                        next()
+                    }
+                }
             }
         }
 
@@ -2841,17 +2930,23 @@ final class MainWindowController: NSWindowController,
 
         renderShot(name: "macos-light-main.png", appearance: .aqua, showInspector: false, selectedNodeId: nil) {
             renderShot(name: "macos-dark-main.png", appearance: .darkAqua, showInspector: false, selectedNodeId: nil) {
-                renderShot(name: "macos-light-inspector.png", appearance: .aqua, showInspector: true, selectedNodeId: "d_n2") {
-                    renderShot(name: "macos-light-outline.png", appearance: .aqua, showInspector: false, selectedNodeId: "d_n2", mode: .outline) {
-                        let settings = ServerSettingsSheetController(state: self.state, onSave: { _, _ in }, onDismiss: {})
-                        renderDialogShot(name: "macos-dialog-settings.png", controller: settings) {
-                            let search = GlobalSearchSheetController(state: self.state) { _ in }
-                            renderDialogShot(name: "macos-dialog-search.png", controller: search) {
-                                let history = HistorySheetController(state: self.state) {}
-                                renderDialogShot(name: "macos-dialog-history.png", controller: history) {
-                                    let shortcuts = ShortcutsHelpSheetController {}
-                                    renderDialogShot(name: "macos-dialog-shortcuts.png", controller: shortcuts) {
-                                        finish()
+                renderShot(name: "macos-light-sidebar-collapsed.png", appearance: .aqua, showInspector: false, selectedNodeId: nil, sidebarCollapsed: true) {
+                    renderShot(name: "macos-dark-sidebar-collapsed.png", appearance: .darkAqua, showInspector: false, selectedNodeId: nil, sidebarCollapsed: true) {
+                        renderMidAnimationShot(name: "macos-light-sidebar-animating.png") {
+                            renderShot(name: "macos-light-inspector.png", appearance: .aqua, showInspector: true, selectedNodeId: "d_n2") {
+                                renderShot(name: "macos-light-outline.png", appearance: .aqua, showInspector: false, selectedNodeId: "d_n2", mode: .outline) {
+                                    let settings = ServerSettingsSheetController(state: self.state, onSave: { _, _ in }, onDismiss: {})
+                                    renderDialogShot(name: "macos-dialog-settings.png", controller: settings) {
+                                        let search = GlobalSearchSheetController(state: self.state) { _ in }
+                                        renderDialogShot(name: "macos-dialog-search.png", controller: search) {
+                                            let history = HistorySheetController(state: self.state) {}
+                                            renderDialogShot(name: "macos-dialog-history.png", controller: history) {
+                                                let shortcuts = ShortcutsHelpSheetController {}
+                                                renderDialogShot(name: "macos-dialog-shortcuts.png", controller: shortcuts) {
+                                                    finish()
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }

@@ -70,6 +70,7 @@ final class OutlineView: NSView {
         super.init(frame: frameRect)
         wantsLayer = true
 
+        docView.wantsLayer = true
         docView.owner = self
         docView.autoresizingMask = [.width]
         scrollView.hasVerticalScroller = true
@@ -108,6 +109,15 @@ final class OutlineView: NSView {
 
     // Takes the keyboard from the hidden canvas and ends a running text edit.
     override var acceptsFirstResponder: Bool { true }
+
+    /// Horizontal origin of outline rows, for gliding alongside sidebar animations.
+    var currentRowX: CGFloat { rowX }
+
+    func glideHorizontalShift(from oldRowX: CGFloat, with spring: Spring) {
+        let delta = oldRowX - rowX
+        guard abs(delta) > 0.5 else { return }
+        Motion.glide(docView, fromX: delta, with: spring)
+    }
 
     func update(document: MindmapDocument, selectedNodeId: String?, insets: NSEdgeInsets) {
         let isSameMap = self.document.id == document.id && self.document.rootId == document.rootId
