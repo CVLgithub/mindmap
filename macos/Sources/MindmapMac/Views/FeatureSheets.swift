@@ -75,6 +75,11 @@ final class SearchResultsListView: NSView {
         layoutRows()
     }
 
+    /// Clears manual arrow-key selection when the user types a new query (F9-04).
+    func clearManualSelection() {
+        hasManualSelection = false
+    }
+
     func moveSelection(delta: Int) {
         guard !rowViews.isEmpty else { return }
         hasManualSelection = true
@@ -156,6 +161,7 @@ final class PaperlessSearchSheetController: NSWindowController {
         searchBox.translatesAutoresizingMaskIntoConstraints = false
         searchBox.onChange = { [weak self] query in
             self?.pendingEnterQuery = nil
+            self?.resultsList.clearManualSelection()
             self?.scheduleSearch(query: query)
         }
         searchBox.onMoveUp = { [weak self] in
@@ -346,6 +352,7 @@ final class GlobalSearchSheetController: NSWindowController {
         searchBox.translatesAutoresizingMaskIntoConstraints = false
         searchBox.onChange = { [weak self] q in
             self?.pendingEnterQuery = nil
+            self?.resultsList.clearManualSelection()
             self?.scheduleSearch(q)
         }
         searchBox.onMoveUp = { [weak self] in
