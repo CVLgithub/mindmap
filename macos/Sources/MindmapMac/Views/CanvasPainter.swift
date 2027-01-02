@@ -425,9 +425,11 @@ struct CanvasPainter {
             let hasImage = !isExport && color.value.alpha >= 1
                 && caches.shadow(theme: theme, radius: radius).draw(around: rect, in: ctx, alpha: alpha * strength)
             if !hasImage {
-                // Canvas coordinates run downward (+Y); positive offset casts the shadow below the node in both views and PNG/PDF exports.
+                // CGContext.setShadow uses base space (before ctx.ctm): negative ctm.d (ExportPicture/PDF) has +Y upward,
+                // positive ctm.d (flipped AppKit backing) has +Y downward.
+                let shadowSign: CGFloat = ctx.ctm.d < 0 ? -1 : 1
                 ctx.setShadow(
-                    offset: CGSize(width: 0, height: theme.shadowOffset * zoom),
+                    offset: CGSize(width: 0, height: shadowSign * theme.shadowOffset * zoom),
                     blur: theme.shadowBlur * zoom,
                     color: strength < 1 ? theme.shadow.cg.copy(alpha: theme.shadow.cg.alpha * strength) : theme.shadow.cg
                 )
