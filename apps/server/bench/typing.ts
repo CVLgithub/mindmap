@@ -7,7 +7,7 @@ import { makeMap, seeded } from './data.js';
 /** What is used here of apps/web/src/state/mapSaver.ts. */
 interface SaverModule {
   MapSaver: new (options: object) => {
-    track(id: string, revision: number): void;
+    track(version: { id: string; revision: number; createdAt?: string }): void;
     change(doc: MindmapDocument): void;
     state(id: string): { status: string };
   };
@@ -66,10 +66,13 @@ export async function measureTyping(root: string, answerMs: number, letterMs = 1
         load: (id: string) => entries.get(id) ?? null,
         saveSent: () => {},
         clear: (id: string) => entries.delete(id),
-        list: () => [...entries.values()],
+        list: () => [...entries.keys()],
+        hasOthers: () => false,
+        takeOver: () => Promise.resolve(),
+        wasTaken: () => false,
       },
     });
-    saver.track('m', revision);
+    saver.track(doc);
 
     let lastLetter = 0;
     for (let now = 0; now < LETTERS * letterMs + 30_000; now += STEP_MS) {
