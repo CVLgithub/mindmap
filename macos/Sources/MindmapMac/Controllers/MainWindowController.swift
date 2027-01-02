@@ -1146,7 +1146,12 @@ final class MainWindowController: NSWindowController,
             self.pendingQuickNoteText = nil
             self.pendingQuickNoteTargetId = nil
             self.setDisplayMode(.mindmap)
+            self.canvasView.reveal(nodeId: newId, insets: self.visibleCanvasInsets())
             self.canvasView.beginInlineEditing(nodeId: newId, initialText: buffered)
+            self.canvasView.reveal(nodeId: newId, insets: self.visibleCanvasInsets())
+            if let buffered = buffered, !buffered.isEmpty {
+                self.scheduleOpenNodeDraft(nodeId: newId, text: buffered)
+            }
         }
         if let opening = state.openingMapId {
             pendingQuickNoteTargetId = opening
