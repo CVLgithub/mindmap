@@ -113,13 +113,17 @@ describe('list of maps', () => {
     await fs.rename(path.join(dir, 'neu'), file('a'));
     expect((await titles()).a).toBe('Ersetzt');
 
+    const initial = await fs.stat(file('a'));
+    // Use an exact binary-fraction sub-second timestamp (.500 s) so fs.utimes float64 conversion never drifts by 0.001 ms.
+    const pinnedMtime = new Date(Math.floor(initial.mtimeMs / 1000) * 1000 + 500);
+    await fs.utimes(file('a'), initial.atime, pinnedMtime);
     await settle();
     await titles();
-    const { atime, mtime, size } = await fs.stat(file('a'));
+    const { atime, size } = await fs.stat(file('a'));
     await fs.writeFile(file('a'), text('ersetzT'));
-    await fs.utimes(file('a'), atime, mtime);
+    await fs.utimes(file('a'), atime, pinnedMtime);
     const after = await fs.stat(file('a'));
-    expect([after.size, after.mtimeMs]).toEqual([size, mtime.getTime()]);
+    expect([after.size, after.mtimeMs]).toEqual([size, pinnedMtime.getTime()]);
     expect((await titles()).a).toBe('ersetzT');
     expect(new Set(reads)).toEqual(new Set(['a']));
   });
