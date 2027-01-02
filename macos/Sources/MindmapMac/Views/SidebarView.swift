@@ -1397,7 +1397,9 @@ private final class SidebarInitialsView: NSView {
         layer?.backgroundColor = isActive ? NSColor.clear.cgColor : palette.surfaceSubtle.cgColor
         layer?.borderColor = (isActive ? palette.accentOnGlass.withAlpha(0.5) : palette.borderSubtle).cgColor
         colorDot.layer?.backgroundColor = dotColor.cgColor
-        colorDot.layer?.borderColor = GlassKind.panel.solid(isDark: isDark).cgColor
+        let panelBase = GlassKind.panel.solid(isDark: isDark)
+        let dotHalo = isActive ? palette.glassLens.over(panelBase) : panelBase
+        colorDot.layer?.borderColor = dotHalo.cgColor
         CATransaction.commit()
         label.textColor = (isActive ? palette.accentOnGlass : palette.textOnGlassSecondary).nsColor
     }
@@ -1755,9 +1757,19 @@ private final class SidebarMapRowView: NSView, NSViewToolTipOwner {
         }
 
         deleteButton?.frame = NSRect(x: w - 28, y: floor((h - 22) / 2), width: 22, height: 22)
-        countLabel.frame = NSRect(x: w - SidebarMetrics.countInset - 30, y: floor((h - 15) / 2), width: 30, height: 15)
 
-        let trailingReserved: CGFloat = (isHovered && !isCollapsed) ? 32 : 40
+        let countTextWidth = ceil((countLabel.stringValue as NSString).size(withAttributes: [.font: Self.countFont]).width) + 2
+        let countW = max(14, min(36, countTextWidth))
+        countLabel.frame = NSRect(
+            x: w - SidebarMetrics.countInset - countW,
+            y: floor((h - 15) / 2),
+            width: countW,
+            height: 15
+        )
+
+        let trailingReserved: CGFloat = (isHovered && !isCollapsed)
+            ? 32
+            : (SidebarMetrics.countInset + countW + 6)
         let titleH: CGFloat = 17
         titleLabel.frame = NSRect(
             x: SidebarMetrics.textX,

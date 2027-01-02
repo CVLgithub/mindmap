@@ -2822,7 +2822,19 @@ final class MainWindowController: NSWindowController,
                 Motion.forcedReduced = false
                 #endif
                 self.toggleSidebar()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.11) {
+                CATransaction.flush()
+
+                // Freeze the Core Animation clock at ~110 ms into Spring.shell (~50% glide) so the
+                // composited WindowServer capture shows the true mid-animation frame deterministically.
+                let hostLayer = content.layer
+                let frozenTime = hostLayer.map { $0.convertTime(CACurrentMediaTime(), from: nil) + 0.11 }
+                if let layer = hostLayer, let time = frozenTime {
+                    layer.speed = 0
+                    layer.timeOffset = time
+                    CATransaction.flush()
+                }
+
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
                     let target = outputDirectory.appendingPathComponent(name)
                     var captured = false
 
@@ -2839,7 +2851,7 @@ final class MainWindowController: NSWindowController,
                         }
                     }
 
-                    if !captured, let layer = content.layer?.presentation() ?? content.layer {
+                    if !captured, let layer = hostLayer?.presentation() ?? hostLayer {
                         let scale = win.backingScaleFactor
                         let pxW = max(1, Int((content.bounds.width * scale).rounded()))
                         let pxH = max(1, Int((content.bounds.height * scale).rounded()))
@@ -2866,6 +2878,13 @@ final class MainWindowController: NSWindowController,
                                 }
                             }
                         }
+                    }
+
+                    if let layer = hostLayer {
+                        layer.speed = 1
+                        layer.timeOffset = 0
+                        layer.beginTime = 0
+                        CATransaction.flush()
                     }
 
                     if !captured {
