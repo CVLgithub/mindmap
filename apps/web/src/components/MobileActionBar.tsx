@@ -109,7 +109,7 @@ export function MobileActionBar({
 
   const handleMorePointerDown = () => {
     longPressFiredRef.current = false;
-    if (!selectedNode || isRootSelected || !lastUsedColor) return;
+    if (!selectedNode || !lastUsedColor) return;
     longPressTimerRef.current = window.setTimeout(() => {
       longPressFiredRef.current = true;
       onSetColor(lastUsedColor);
@@ -255,50 +255,48 @@ export function MobileActionBar({
       {/* Sheet "Knoten" from "Mehr" (DESIGN.md §5.2) */}
       {sheetOpen && selectedNode && (
         <Sheet title="Knoten" label="Knoten-Optionen" onClose={() => setSheetOpen(false)}>
-          {!isRootSelected && (
-            <div className="mm-sheet-section">
-              <div className="mm-sheet-label">Astfarbe</div>
-              <div className="mm-color-row" role="radiogroup" aria-label="Astfarbe wählen">
-                {BRANCH_COLORS.map((c) => {
-                  const active = selectedNode.color === c.id;
-                  return (
-                    <button
-                      key={c.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      aria-label={c.label}
-                      title={c.label}
-                      className={`mm-color-swatch-hit${active ? ' is-selected' : ''}`}
-                      onClick={() => {
-                        onSetColor(c.id);
-                        setSheetOpen(false);
-                      }}
-                    >
-                      <span
-                        className="mm-color-swatch"
-                        style={{ backgroundColor: c.dotVar }}
-                      />
-                    </button>
-                  );
-                })}
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={selectedNode.color === null}
-                  aria-label="Keine Farbe"
-                  title="Keine"
-                  className={`mm-color-swatch-hit${selectedNode.color === null ? ' is-selected' : ''}`}
-                  onClick={() => {
-                    onSetColor(null);
-                    setSheetOpen(false);
-                  }}
-                >
-                  <span className="mm-color-swatch mm-color-swatch--none" />
-                </button>
-              </div>
+          <div className="mm-sheet-section">
+            <div className="mm-sheet-label">Astfarbe</div>
+            <div className="mm-color-row" role="radiogroup" aria-label="Astfarbe wählen">
+              {BRANCH_COLORS.map((c) => {
+                const active = selectedNode.color === c.id;
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    aria-label={c.label}
+                    title={c.label}
+                    className={`mm-color-swatch-hit${active ? ' is-selected' : ''}`}
+                    onClick={() => {
+                      onSetColor(c.id);
+                      setSheetOpen(false);
+                    }}
+                  >
+                    <span
+                      className="mm-color-swatch"
+                      style={{ backgroundColor: c.dotVar }}
+                    />
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                role="radio"
+                aria-checked={selectedNode.color === null}
+                aria-label="Keine Farbe"
+                title="Keine"
+                className={`mm-color-swatch-hit${selectedNode.color === null ? ' is-selected' : ''}`}
+                onClick={() => {
+                  onSetColor(null);
+                  setSheetOpen(false);
+                }}
+              >
+                <span className="mm-color-swatch mm-color-swatch--none" />
+              </button>
             </div>
-          )}
+          </div>
 
           <div className="mm-sheet-list">
             {hasChildren && (
