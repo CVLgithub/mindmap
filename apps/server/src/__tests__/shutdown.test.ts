@@ -88,7 +88,7 @@ describe('the server process', () => {
     let bytes = 0;
     socket.on('data', (chunk) => (bytes += chunk.length));
     socket.on('error', () => {});
-    socket.write('GET /api/export/zip HTTP/1.1\r\nHost: x\r\n\r\n');
+    socket.write(`GET /api/export/zip HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n\r\n`);
     await new Promise((resolve) => socket.once('data', resolve));
     socket.pause();
     return { socket, bytes: () => bytes };
