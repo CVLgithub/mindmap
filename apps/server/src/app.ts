@@ -21,6 +21,7 @@ import {
   TooLargeForHeapError,
   ValidationError,
 } from './errors.js';
+import { enforceAllowedHosts } from './allowedHosts.js';
 import { compressJson, varyByEncoding } from './compress.js';
 import { etagOf, isKnown } from './etag.js';
 import { keepOutForeignPages } from './foreignPages.js';
@@ -43,6 +44,8 @@ export interface BuildAppOptions {
   /** A stream takes the log instead of the output of the process. */
   logger?: boolean | { stream: { write: (line: string) => void } };
   paperless?: PaperlessConfig;
+  /** Allowed HTTP `Host` names (comma-separated string or list). Defaults to `mindmap.pi`. */
+  allowedHosts?: string | readonly string[];
   /** For tests. Normally as large as the heap of the process allows. */
   heapRoom?: HeapRoom;
 }
@@ -169,6 +172,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   const paperless = new PaperlessClient(options.paperless);
 
+  enforceAllowedHosts(app, options.allowedHosts);
   keepOutForeignPages(app);
 
   compressJson(app);

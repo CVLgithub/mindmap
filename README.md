@@ -28,6 +28,7 @@ Voraussetzung sind Docker und Docker Compose v2 auf dem Host (z. B. dem Lifebook
 
    Prüfe bei Bedarf `.env`:
    - `PORT` (Standard `8109`) und `DATA_DIR_HOST` (Standard `./daten`)
+   - `MINDMAP_ALLOWED_HOSTS` (Standard `mindmap.pi`): kommagetrennte Liste der erlaubten HTTP-Hostnamen gegen DNS-Rebinding (gilt für Lesen und Schreiben). `localhost` und reine IP-Adressen (IPv4/IPv6, z. B. der Docker-Healthcheck auf `127.0.0.1`) sind immer erlaubt. Wenn du Mindmap über einen weiteren oder anderen Hostnamen aufrufst (z. B. eine Tailscale-Adresse wie `mindmap.example.ts.net`), trage ihn hier mit ein (`MINDMAP_ALLOWED_HOSTS=mindmap.pi,mindmap.example.ts.net`), sonst lehnt der Server Anfragen mit `403` ab.
    - `CADDY_ROOT_CA_HOST`: zeigt standardmäßig auf `/usr/local/share/ca-certificates/caddy-pi-root.crt` und wird schreibgeschützt nach `/certs/caddy-pi-root.crt` gemountet (`NODE_EXTRA_CA_CERTS`), damit der Server internen `*.pi`-Zertifikaten vertraut (z. B. für die Paperless-Anbindung ohne TLS-Prüfung abzuschalten). Gibt es diese Datei bei dir nicht, trage vor dem ersten Start `CADDY_ROOT_CA_HOST=/dev/null` ein. Sonst legt Docker an ihrer Stelle einen leeren Ordner an, der `root` gehört.
    - `PAPERLESS_URL` / `PAPERLESS_TOKEN`: optional für die schreibgeschützte Paperless-ngx-Dokumentensuche (Token steht niemals im Code oder Repository; ist Paperless nicht erreichbar, läuft alles andere normal weiter).
 
@@ -70,7 +71,7 @@ mindmap.pi {
 }
 ```
 
-Der Server nimmt Änderungen nur von seiner eigenen Seite an und vergleicht dafür die Adresse im Browser mit dem `Host`, der bei ihm ankommt. Caddy gibt ihn von sich aus weiter. Ein anderer Proxy muss `Host` samt Port unverändert durchreichen (nginx: `proxy_set_header Host $http_host;`, nicht `$host`) oder `X-Forwarded-Host` setzen, sonst lehnt der Server das Speichern mit `403 foreign_page` ab.
+Der Server nimmt Anfragen nur für Hostnamen an, die in `MINDMAP_ALLOWED_HOSTS` stehen (Vorgabe `mindmap.pi`; `localhost` und reine IP-Adressen sind immer erlaubt), und Änderungen zusätzlich nur von seiner eigenen Seite (`Host` vs. Browser-`Origin`). Caddy gibt den ursprünglichen `Host` von sich aus weiter. Ein anderer Proxy muss `Host` samt Port unverändert durchreichen (nginx: `proxy_set_header Host $http_host;`, nicht `$host`), sonst lehnt der Server Anfragen mit `403` ab.
 
 Danach prüfen und ausrollen:
 
@@ -116,7 +117,7 @@ Ohne HTTPS läuft die App wie bisher, sie braucht dann beim Start den Server. Ei
 git pull && docker compose up -d --build
 ```
 
-Deine Mindmaps liegen im Host-Volume (`./daten`) und bleiben bei Updates unangetastet.
+Deine Mindmaps liegen im Host-Volume (`./daten`) und bleiben bei Updates unangetastet. Falls du Mindmap nicht nur über `mindmap.pi`, `localhost` oder eine IP-Adresse aufrufst (z. B. über eine eigene Domain oder Tailscale-Adresse), trage den Hostnamen vor dem Neustart in `.env` unter `MINDMAP_ALLOWED_HOSTS` ein (z. B. `MINDMAP_ALLOWED_HOSTS=mindmap.pi,mindmap.example.ts.net`).
 
 ## Sicherung und Wiederherstellung
 

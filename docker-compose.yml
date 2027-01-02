@@ -24,5 +24,6 @@ services:
       DATA_DIR: /data
       STATIC_DIR: /app/apps/web/dist
       NODE_EXTRA_CA_CERTS: /certs/caddy-pi-root.crt
+      MINDMAP_ALLOWED_HOSTS: "${MINDMAP_ALLOWED_HOSTS:-mindmap.pi}"
       PAPERLESS_URL: "${PAPERLESS_URL:-https://paperless.pi}"
       PAPERLESS_TOKEN: "${PAPERLESS_TOKEN:-}"

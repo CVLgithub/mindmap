@@ -10,12 +10,14 @@ const STATIC_DIR = process.env.STATIC_DIR
   : undefined;
 const PAPERLESS_URL = process.env.PAPERLESS_URL;
 const PAPERLESS_TOKEN = process.env.PAPERLESS_TOKEN;
+const MINDMAP_ALLOWED_HOSTS = process.env.MINDMAP_ALLOWED_HOSTS;
 
 async function main(): Promise<void> {
   const app = await buildApp({
     dataDir: DATA_DIR,
     staticDir: STATIC_DIR,
     logger: true,
+    allowedHosts: MINDMAP_ALLOWED_HOSTS,
     paperless: {
       baseUrl: PAPERLESS_URL,
       token: PAPERLESS_TOKEN,
