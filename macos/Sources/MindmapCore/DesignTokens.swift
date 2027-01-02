@@ -312,6 +312,13 @@ public struct MindmapPalette: Equatable {
     public let textOnAccent: RGBAColor
     public let textOnGlass: RGBAColor
     public let textOnGlassSecondary: RGBAColor
+    /// Accent text & icon on glass lens (matching paperless-mac `GlassInk.accent`, WCAG >= 4.5:1).
+    public let accentOnGlass: RGBAColor
+    /// Ground of the chosen sidebar entry below `accentOnGlass` (matching paperless-mac `GlassInk.lens`).
+    public let glassLens: RGBAColor
+    public let glassLensHover: RGBAColor
+    /// Ground of a sidebar button or row below the pointer (matching paperless-mac `GlassInk.hover`).
+    public let glassHover: RGBAColor
 
     public let accent: RGBAColor
     public let accentHover: RGBAColor
@@ -370,6 +377,10 @@ public struct MindmapPalette: Equatable {
         textOnAccent: RGBAColor(0xFFFFFF),
         textOnGlass: RGBAColor(0x1C1C1E),
         textOnGlassSecondary: RGBAColor(0x4F4F56),
+        accentOnGlass: RGBAColor(0x04489C),
+        glassLens: RGBAColor(0xD5E5FA, 0.88),
+        glassLensHover: RGBAColor.white(0.45).over(RGBAColor(0xD5E5FA, 0.88)),
+        glassHover: RGBAColor.white(0.45),
         accent: RGBAColor(0x0A6AD6),
         accentHover: RGBAColor(0x0A5FC0),
         accentText: RGBAColor(0x0A63C9),
@@ -424,6 +435,10 @@ public struct MindmapPalette: Equatable {
         textOnAccent: RGBAColor(0xFFFFFF),
         textOnGlass: RGBAColor(0xF5F5F7),
         textOnGlassSecondary: RGBAColor(0xBDBDC4),
+        accentOnGlass: RGBAColor(0x8AC2FF),
+        glassLens: RGBAColor(0x163B66, 0.88),
+        glassLensHover: RGBAColor.white(0.07).over(RGBAColor(0x163B66, 0.88)),
+        glassHover: RGBAColor.white(0.07),
         accent: RGBAColor(0x0A6AD6),
         accentHover: RGBAColor(0x1A78E6),
         accentText: RGBAColor(0x4C9BFF),
@@ -449,7 +464,11 @@ public struct MindmapPalette: Equatable {
 // MARK: - Geometry & Motion Constants (DESIGN.md section 4 & 7)
 
 public enum DesignMetrics {
-    public static let sidebarWidth: CGFloat = 240
+    public static let sidebarWidth: CGFloat = 232
+    public static let sidebarCollapsedWidth: CGFloat = 68
+    public static let sidebarToggleWidth: CGFloat = 46
+    /// Vertical centre of the sidebar's first header line (window buttons; toggle in full screen), from sidebar top.
+    public static let sidebarHeaderCenter: CGFloat = 27
     public static let inspectorWidth: CGFloat = 300
     public static let shellGap: CGFloat = 10
     public static let topbarHeight: CGFloat = 34
@@ -469,28 +488,4 @@ public enum DesignMetrics {
     /// Below this zoom the canvas leaves out text, check marks, pills, chips and images.
     public static let detailMinZoom: CGFloat = 0.15
     public static let zoomSteps: [CGFloat] = [0.25, 0.50, 0.75, 1.0, 1.25, 1.50, 2.0, 3.0]
-}
-
-public struct Spring: Equatable {
-    public let response: Double
-    public let damping: Double
-
-    public init(response: Double, damping: Double) {
-        self.response = response
-        self.damping = damping
-    }
-
-    public static let marker = Spring(response: 0.28, damping: 0.86)
-    public static let appear = Spring(response: 0.36, damping: 0.80)
-    public static let shell = Spring(response: 0.42, damping: 0.92)
-
-    public var stiffness: Double { frequency * frequency }
-    public var friction: Double { 2 * damping * frequency }
-    private var frequency: Double { 2 * .pi / response }
-    private var swing: Double { frequency * max(1 - damping * damping, 1e-6).squareRoot() }
-
-    public func settlingTime(speed: Double = 0) -> Double {
-        let factor = (damping * frequency - speed) / swing
-        return log(1000 * (1 + factor * factor).squareRoot()) / (damping * frequency)
-    }
 }
