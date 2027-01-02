@@ -53,7 +53,7 @@ cp "${SPARKLE_LICENSE}" "${APP_BUNDLE}/Contents/Resources/Sparkle-LICENSE.txt"
 # signiert hat; ein neuer Schlüssel schneidet daher alle installierten Apps ab (sie bräuchten ein Update von Hand).
 # Erzeugen: `swift scripts/update_key.swift new` auf einem Mac (siehe README, Abschnitt "Updates").
 # Solange hier der Platzhalter steht, bleiben Updates in der App aus, und der Release-Workflow bricht ab.
-UPDATE_PUBLIC_KEY="PLATZHALTER-OEFFENTLICHER-SCHLUESSEL-NOCH-NICHT-ERZEUGT"
+UPDATE_PUBLIC_KEY="gFkKIXVu60rr+XqEOd5l8WesezEcJrBS0hdFzazAtrM="
 # Eigene, feste Veröffentlichung "macos-updates" nur mit der Liste appcast.xml: Das Repo enthält auch die Web-App,
 # "releases/latest" könnte also irgendwann auf etwas anderes als die Mac-App zeigen.
 UPDATE_FEED="https://github.com/CVLgithub/mindmap/releases/download/macos-updates/appcast.xml"
