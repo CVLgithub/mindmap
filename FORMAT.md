@@ -37,7 +37,7 @@ Innerhalb des konfigurierten Datenverzeichnisses (`DATA_DIR`, Standard `./daten`
 - `PUT /api/maps/:id/pin` mit `{ "pinned": true | false }` schreibt die Datei atomar. Gibt es die Map nicht: 404.
 - Fehlt die Datei oder ist ihr Inhalt defekt, ist nichts angepinnt; das nächste Anpinnen schreibt sie neu. IDs ohne Map werden ignoriert und beim nächsten Schreiben entfernt.
 - Beim Verschieben in den Papierkorb merkt sich `.trash-meta.json` das Anpinnen (`"pinned": true`), Wiederherstellen setzt es wieder.
-- `GET /api/maps` liefert je Map zusätzlich `pinned`, `branchColors` (Farben der ersten drei Hauptäste), `taskDone` und `taskTotal`. Ältere Clients ignorieren diese Felder.
+- `GET /api/maps` liefert je Map zusätzlich `pinned`, `branchColors` (effektive Farben der ersten drei Hauptäste; ein ungefärbter Hauptast erbt dabei `root.color`), `taskDone` und `taskTotal`. Ältere Clients ignorieren diese Felder.
 
 ### ID-Regeln & Pfadsicherheit
 
@@ -80,7 +80,7 @@ entsprechen. Dadurch sind versteckte Namen (`.trash`, `.history`), Pfadtrenner (
 | `parentId` | `string \| null` | ID des Elternknotens (`null` ausschließlich beim Wurzelknoten). |
 | `childIds` | `string[]` | Geordnete Liste der Kind-IDs (konsistent mit `child.parentId === node.id`, keine Duplikate). |
 | `text` | `string` | Knotenbeschriftung (kann Zeilenumbrüche und später auch Formelsyntax enthalten). |
-| `color` | `NodeColorId \| null` | Optionale Farbkodierung: `"blue" \| "teal" \| "green" \| "amber" \| "orange" \| "red" \| "purple" \| "slate"` oder `null`. |
+| `color` | `NodeColorId \| null` | Optionale Farbkodierung: `"blue" \| "teal" \| "green" \| "amber" \| "orange" \| "red" \| "purple" \| "slate"` oder `null`. Vererbung (Format `v1`, Web & macOS identisch): Ein Knoten erbt die Farbe seines nächsten gefärbten Vorfahren bis einschließlich des Zentralknotens (`root.color`). Eine Farbe am Zentralknoten färbt also alle Hauptäste und deren Nachkommen ohne eigene Farbe; eine eigene Farbe an einem Ast oder Unterknoten hat für diesen Knoten und seinen Teilbaum Vorrang. Ohne gefärbten Vorfahren gilt Standard-Schiefer (`null`). |
 | `collapsed` | `boolean` | Ob der Teilbaum unterhalb dieses Knotens eingeklappt ist. |
 | `side` | `"left" \| "right" \| "center"` (optional) | Seite relativ zum Wurzelknoten (`"center"` für Root, `"left"`/`"right"` für Äste). |
 | `task` | `{ checked: boolean } \| null` | Aufgabenstatus. `null` bedeutet normaler Knoten; `{ checked: false \| true }` aktiviert die Checkbox. |

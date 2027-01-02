@@ -1207,7 +1207,8 @@ final class AppState {
             id = document.id
             title = document.title
             nodeCount = document.nodes.count
-            branchColors = document.nodes[document.rootId]?.childIds.map { document.nodes[$0]?.color } ?? []
+            let root = document.nodes[document.rootId]
+            branchColors = root?.childIds.map { document.nodes[$0]?.color ?? root?.color } ?? []
             changedAt = document.updatedAt.prefix(16)
         }
     }

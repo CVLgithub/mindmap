@@ -17,7 +17,14 @@ export interface DocumentSummary {
 const MAX_BRANCH_COLORS = 3;
 
 export function summarizeDocument(doc: MindmapDocument): DocumentSummary {
-  const colors = (doc.nodes[doc.rootId]?.childIds ?? []).flatMap((id) => doc.nodes[id]?.color ?? []);
+  const root = doc.nodes[doc.rootId];
+  const rootColor = root?.color ?? null;
+  const colors = (root?.childIds ?? []).flatMap((id) => {
+    const child = doc.nodes[id];
+    if (!child) return [];
+    const effective = child.color ?? rootColor;
+    return effective !== null ? [effective] : [];
+  });
   const tasks = Object.values(doc.nodes).flatMap((node) => node.task ?? []);
   return {
     id: doc.id,

@@ -424,6 +424,52 @@ export function pickNextBranchColor(doc: MindmapDocument): NodeColorId {
   return NODE_COLOR_IDS.reduce((best, color) => (count(color) < count(best) ? color : best));
 }
 
+/**
+ * Resolves the effective branch color of a node by walking up to its nearest colored ancestor,
+ * including the central root node (`root.color`). Own colors on branches or descendants override it.
+ */
+export function getEffectiveNodeColor(
+  doc: MindmapDocument,
+  nodeId: string,
+): NodeColorId | null {
+  let current: string | null = nodeId;
+  const seen = new Set<string>();
+  while (current !== null && !seen.has(current)) {
+    seen.add(current);
+    const node: MindmapNode | undefined = doc.nodes[current];
+    if (!node) break;
+    if (node.color !== null) return node.color;
+    current = node.parentId;
+  }
+  return null;
+}
+
+/**
+ * Computes the effective color for every node reachable from `doc.rootId`.
+ * A color set on the root node flows down to all uncolored branches and their descendants;
+ * any branch or node with its own color overrides the inherited color for itself and its subtree.
+ */
+export function computeEffectiveColors(
+  doc: MindmapDocument,
+): Map<string, NodeColorId | null> {
+  const result = new Map<string, NodeColorId | null>();
+  const stack: Array<{ id: string; inherited: NodeColorId | null }> = [
+    { id: doc.rootId, inherited: null },
+  ];
+  while (stack.length > 0) {
+    const { id, inherited } = stack.pop()!;
+    if (result.has(id)) continue;
+    const node = doc.nodes[id];
+    if (!node) continue;
+    const effective = node.color !== null ? node.color : inherited;
+    result.set(id, effective);
+    for (let i = node.childIds.length - 1; i >= 0; i -= 1) {
+      stack.push({ id: node.childIds[i]!, inherited: effective });
+    }
+  }
+  return result;
+}
+
 export function setLayoutOptions(
   doc: MindmapDocument,
   patch: Partial<LayoutSettings>,

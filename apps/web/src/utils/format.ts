@@ -1,4 +1,11 @@
-import type { MindmapDocument, NodeColorId } from '@mindmap/core';
+import {
+  computeEffectiveColors,
+  getEffectiveNodeColor,
+  type MindmapDocument,
+  type NodeColorId,
+} from '@mindmap/core';
+
+export { computeEffectiveColors, getEffectiveNodeColor };
 
 export interface BranchColorMeta {
   id: NodeColorId;
@@ -37,31 +44,6 @@ export function getBranchColorClass(color: NodeColorId | null): string {
 export function getBranchDotVar(color: NodeColorId | null): string {
   if (!color) return 'var(--mm-dot-slate)';
   return `var(--mm-dot-${color})`;
-}
-
-export function computeEffectiveColors(
-  doc: MindmapDocument,
-): Map<string, NodeColorId | null> {
-  const result = new Map<string, NodeColorId | null>();
-  const visited = new Set<string>();
-
-  const walk = (nodeId: string, inherited: NodeColorId | null): void => {
-    if (visited.has(nodeId)) return;
-    visited.add(nodeId);
-    const node = doc.nodes[nodeId];
-    if (!node) return;
-
-    const effective =
-      nodeId === doc.rootId ? null : node.color !== null ? node.color : inherited;
-    result.set(nodeId, effective);
-
-    for (const childId of node.childIds) {
-      walk(childId, effective);
-    }
-  };
-
-  walk(doc.rootId, null);
-  return result;
 }
 
 export function computeNodeDepths(doc: MindmapDocument): Map<string, number> {

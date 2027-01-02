@@ -423,7 +423,8 @@ public struct MapSummary: Codable, Equatable {
         var colors: [NodeColorId] = []
         if let root = document.nodes[document.rootId] {
             for cid in root.childIds {
-                if let c = document.nodes[cid]?.color, !colors.contains(c) {
+                guard let child = document.nodes[cid] else { continue }
+                if let c = child.color ?? root.color, !colors.contains(c) {
                     colors.append(c)
                     if colors.count >= 3 { break }
                 }

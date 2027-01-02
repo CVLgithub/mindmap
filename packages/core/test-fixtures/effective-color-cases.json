@@ -1,0 +1,104 @@
+{
+  "description": "Shared effective branch color and root-color inheritance fixtures verified identically by @mindmap/core (TypeScript) and MindmapCore (Swift).",
+  "cases": [
+    {
+      "name": "root_uncolored_mixed_branches",
+      "rootColor": null,
+      "nodes": [
+        { "id": "b1", "parent": "root", "color": "blue" },
+        { "id": "b1_1", "parent": "b1", "color": null },
+        { "id": "b1_1_1", "parent": "b1_1", "color": "red" },
+        { "id": "b1_1_1_1", "parent": "b1_1_1", "color": null },
+        { "id": "b2", "parent": "root", "color": null },
+        { "id": "b2_1", "parent": "b2", "color": null }
+      ],
+      "expectedColors": {
+        "root": null,
+        "b1": "blue",
+        "b1_1": "blue",
+        "b1_1_1": "red",
+        "b1_1_1_1": "red",
+        "b2": null,
+        "b2_1": null
+      },
+      "expectedBranchColors": ["blue"]
+    },
+    {
+      "name": "root_colored_inherits_to_uncolored_branches_and_descendants",
+      "rootColor": "purple",
+      "nodes": [
+        { "id": "b1", "parent": "root", "color": null },
+        { "id": "b1_1", "parent": "b1", "color": null },
+        { "id": "b1_1_1", "parent": "b1_1", "color": null },
+        { "id": "b2", "parent": "root", "color": "teal" },
+        { "id": "b2_1", "parent": "b2", "color": null },
+        { "id": "b2_2", "parent": "b2", "color": "amber" },
+        { "id": "b3", "parent": "root", "color": null },
+        { "id": "b3_1", "parent": "b3", "color": "green" },
+        { "id": "b3_1_1", "parent": "b3_1", "color": null }
+      ],
+      "expectedColors": {
+        "root": "purple",
+        "b1": "purple",
+        "b1_1": "purple",
+        "b1_1_1": "purple",
+        "b2": "teal",
+        "b2_1": "teal",
+        "b2_2": "amber",
+        "b3": "purple",
+        "b3_1": "green",
+        "b3_1_1": "green"
+      },
+      "expectedBranchColors": ["purple", "teal"]
+    },
+    {
+      "name": "root_colored_all_branches_override",
+      "rootColor": "orange",
+      "nodes": [
+        { "id": "b1", "parent": "root", "color": "blue" },
+        { "id": "b1_1", "parent": "b1", "color": null },
+        { "id": "b2", "parent": "root", "color": "green" },
+        { "id": "b3", "parent": "root", "color": "red" },
+        { "id": "b4", "parent": "root", "color": "amber" }
+      ],
+      "expectedColors": {
+        "root": "orange",
+        "b1": "blue",
+        "b1_1": "blue",
+        "b2": "green",
+        "b3": "red",
+        "b4": "amber"
+      },
+      "expectedBranchColors": ["blue", "green", "red"]
+    },
+    {
+      "name": "root_colored_without_children",
+      "rootColor": "red",
+      "nodes": [],
+      "expectedColors": {
+        "root": "red"
+      },
+      "expectedBranchColors": []
+    },
+    {
+      "name": "deep_override_and_reinheritance_chain",
+      "rootColor": "teal",
+      "nodes": [
+        { "id": "d1", "parent": "root", "color": null },
+        { "id": "d2", "parent": "d1", "color": "amber" },
+        { "id": "d3", "parent": "d2", "color": null },
+        { "id": "d4", "parent": "d3", "color": "purple" },
+        { "id": "d5", "parent": "d4", "color": null }
+      ],
+      "expectedColors": {
+        "root": "teal",
+        "d1": "teal",
+        "d2": "amber",
+        "d3": "amber",
+        "d4": "purple",
+        "d5": "purple"
+      },
+      "expectedBranchColors": ["teal"]
+    }
+  ]
+}
