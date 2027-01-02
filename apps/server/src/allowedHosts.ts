@@ -46,25 +46,43 @@ export function extractHostName(rawHost: string | string[] | undefined): string 
 }
 
 /**
+ * Parses `MINDMAP_ALLOWED_HOSTS` (comma-separated) or an explicit list into normalized hostnames
+ * plus any non-empty entries that were rejected (e.g. accidental `https://` URLs).
+ * Falls back to `DEFAULT_ALLOWED_HOSTS` (`mindmap.pi`) when unset or blank.
+ */
+export function parseAllowedHostsWithWarnings(
+  raw: string | readonly string[] | undefined,
+): { allowed: ReadonlySet<string>; ignored: string[] } {
+  if (raw === undefined) {
+    return { allowed: new Set(DEFAULT_ALLOWED_HOSTS), ignored: [] };
+  }
+  if (typeof raw === 'string' && raw.trim() === '') {
+    return { allowed: new Set(DEFAULT_ALLOWED_HOSTS), ignored: [] };
+  }
+  const items = typeof raw === 'string' ? raw.split(',') : raw;
+  const allowed = new Set<string>();
+  const ignored: string[] = [];
+  for (const item of items) {
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    const normalized = extractHostName(trimmed);
+    if (normalized) {
+      allowed.add(normalized);
+    } else {
+      ignored.push(trimmed.slice(0, MAX_SHOWN_HOST));
+    }
+  }
+  return { allowed, ignored };
+}
+
+/**
  * Parses `MINDMAP_ALLOWED_HOSTS` (comma-separated) or an explicit list into a normalized lowercase set.
  * Falls back to `DEFAULT_ALLOWED_HOSTS` (`mindmap.pi`) when unset or blank.
  */
 export function parseAllowedHosts(
   raw: string | readonly string[] | undefined,
 ): ReadonlySet<string> {
-  if (raw === undefined) {
-    return new Set(DEFAULT_ALLOWED_HOSTS);
-  }
-  const items = typeof raw === 'string' ? raw.split(',') : raw;
-  const result = new Set<string>();
-  for (const item of items) {
-    const normalized = extractHostName(item);
-    if (normalized) result.add(normalized);
-  }
-  if (typeof raw === 'string' && raw.trim() === '') {
-    return new Set(DEFAULT_ALLOWED_HOSTS);
-  }
-  return result;
+  return parseAllowedHostsWithWarnings(raw).allowed;
 }
 
 /**
@@ -146,7 +164,13 @@ export function enforceAllowedHosts(
   app: FastifyInstance,
   allowedHosts?: string | readonly string[],
 ): void {
-  const allowedNames = parseAllowedHosts(allowedHosts);
+  const { allowed: allowedNames, ignored } = parseAllowedHostsWithWarnings(allowedHosts);
+  if (ignored.length > 0) {
+    app.log.warn(
+      { envVar: ALLOWED_HOSTS_ENV, ignored },
+      `Ungültige Einträge in ${ALLOWED_HOSTS_ENV} wurden ignoriert (${ignored.join(', ')}). Bitte nur Hostnamen ohne „https://“ oder Pfad eintragen.`,
+    );
+  }
   app.addHook('onRequest', async (request, reply) => {
     const rawHost = request.headers.host;
     if (isAllowedHost(rawHost, allowedNames)) return;

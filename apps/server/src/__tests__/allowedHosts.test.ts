@@ -258,4 +258,37 @@ describe('DNS rebinding protection (MINDMAP_ALLOWED_HOSTS)', () => {
       fs.rmSync(customDir, { recursive: true, force: true });
     }
   });
+
+  it('logs a startup hint when invalid entries (e.g. https:// URL) are ignored and stays fail-closed (E6-04)', async () => {
+    const warnDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mindmap-hosts-warn-'));
+    const lines: string[] = [];
+    const warnApp = await buildApp({
+      dataDir: path.join(warnDir, 'data'),
+      allowedHosts: 'https://mindmap.pi',
+      logger: { stream: { write: (line) => lines.push(line) } },
+    });
+    try {
+      expect(lines.some((line) => line.includes(ALLOWED_HOSTS_ENV) && line.includes('https://mindmap.pi'))).toBe(
+        true,
+      );
+      // Fail-closed: mindmap.pi was NOT silently accepted from the malformed URL entry
+      const rejected = await warnApp.inject({
+        method: 'GET',
+        url: '/api/health',
+        headers: { host: 'mindmap.pi' },
+      });
+      expect(rejected.statusCode).toBe(403);
+      expect(rejected.json().error).toBe('disallowed_host');
+      // localhost / IP healthcheck still works
+      const localOk = await warnApp.inject({
+        method: 'GET',
+        url: '/api/health',
+        headers: { host: '127.0.0.1:8109' },
+      });
+      expect(localOk.statusCode).toBe(200);
+    } finally {
+      await warnApp.close();
+      fs.rmSync(warnDir, { recursive: true, force: true });
+    }
+  });
 });
