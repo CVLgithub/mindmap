@@ -58,9 +58,9 @@ final class EffectiveColorSharedFixturesTests: XCTestCase {
         for entry in file.cases {
             let doc = try buildDocument(for: entry)
             let scene = CanvasScene(document: doc)
-            let outlineRows = OutlineModel.buildRows(for: doc)
-            let sceneById = Dictionary(uniqueKeysWithValues: scene.nodes.map { ($0.id, $0.color) })
-            let outlineById = Dictionary(uniqueKeysWithValues: outlineRows.map { ($0.id, $0.color) })
+            let outline = OutlineModel(document: doc)
+            let sceneById: [String: NodeColorId?] = Dictionary(uniqueKeysWithValues: scene.items.map { ($0.node.id, $0.color) })
+            let outlineById: [String: NodeColorId?] = Dictionary(uniqueKeysWithValues: outline.rows.map { ($0.id, $0.color) })
 
             for (alias, expected) in entry.expectedColors {
                 let nodeId = alias == "root" ? doc.rootId : alias
