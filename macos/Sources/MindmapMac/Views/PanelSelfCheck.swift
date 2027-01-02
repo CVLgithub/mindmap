@@ -549,8 +549,9 @@ final class PanelSelfCheck {
         if let firstLink = controller.state.currentDocument.crossLinks.first {
             controller.state.selectCrossLink(firstLink.id)
             content.layoutSubtreeIfNeeded()
-            // Pan the map far left so the cross-link midpoint would sit behind the wide sidebar
-            canvas.checkPanBy(dx: -700, dy: 0)
+            // Behind the wide sidebar, but to the right of the narrow one
+            let linkX = canvas.checkMoveLink(firstLink.id, toViewX: 110)
+            expect(linkX.map { abs($0 - 110) <= 1 } == true, "cross-link is at \(linkX.map { "\($0)" } ?? "nil") instead of 110")
             let wideSidebarWin = sidebar.convert(sidebar.bounds, to: nil)
             let leadingWin = leading.convert(leading.bounds, to: nil)
             if let barWide = canvas.checkLinkActionBarFrameInWindow {
@@ -566,7 +567,7 @@ final class PanelSelfCheck {
             let collapsedSidebarWin = sidebar.convert(sidebar.bounds, to: nil)
             if let barCollapsed = canvas.checkLinkActionBarFrameInWindow {
                 expect(barCollapsed.minX >= collapsedSidebarWin.maxX, "cross-link bar overlaps collapsed sidebar: \(barCollapsed) vs \(collapsedSidebarWin)")
-                expect(barCollapsed.minX < wideSidebarWin.maxX, "cross-link bar did not relax leftwards when sidebar collapsed")
+                expect(barCollapsed.minX < wideSidebarWin.maxX, "cross-link bar did not relax leftwards when sidebar collapsed: \(barCollapsed) vs \(wideSidebarWin)")
                 expect(barCollapsed.maxY <= leadingWin.minY, "cross-link bar overlaps topbar when collapsed: \(barCollapsed) vs \(leadingWin)")
             } else {
                 expect(false, "cross-link action bar vanished when sidebar collapsed")
@@ -591,7 +592,7 @@ final class PanelSelfCheck {
             content.layoutSubtreeIfNeeded()
             if let editorCollapsed = canvas.checkLinkEditorFrameInWindow {
                 expect(editorCollapsed.minX >= collapsedSidebarWin.maxX, "cross-link editor overlaps collapsed sidebar: \(editorCollapsed) vs \(collapsedSidebarWin)")
-                expect(editorCollapsed.minX < wideSidebarWin.maxX, "cross-link editor did not relax leftwards when collapsed")
+                expect(editorCollapsed.minX < wideSidebarWin.maxX, "cross-link editor did not relax leftwards when collapsed: \(editorCollapsed)")
             } else {
                 expect(false, "cross-link inline editor vanished when sidebar collapsed")
             }

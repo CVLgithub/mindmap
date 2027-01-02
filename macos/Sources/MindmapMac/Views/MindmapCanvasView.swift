@@ -121,8 +121,12 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     var checkLinkActionBarIsMoving: Bool {
         Motion.isMoving(linkBarView?.layer)
     }
-    func checkPanBy(dx: CGFloat, dy: CGFloat) {
-        moveCanvas(by: CGPoint(x: dx, y: dy))
+    /// Moves the map until the label of the link is at `x`. Returns where it really is.
+    func checkMoveLink(_ linkId: String, toViewX x: CGFloat) -> CGFloat? {
+        guard let route = scene.crossLinkRoute(linkId) else { return nil }
+        cancelCameraAnimation()
+        moveCanvas(by: CGPoint(x: x - canvasToView(route.labelPoint).x, y: 0))
+        return canvasToView(route.labelPoint).x
     }
     #endif
 
