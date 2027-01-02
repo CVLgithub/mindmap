@@ -260,8 +260,8 @@ final class OutlineView: NSView {
     // MARK: - Row Actions
 
     fileprivate func selectRow(_ nodeId: String) {
-        act { $0.outlineDidSelectNode(nodeId) }
         window?.makeFirstResponder(self)
+        act { $0.outlineDidSelectNode(nodeId) }
     }
 
     fileprivate func toggleTask(_ nodeId: String) { act { $0.outlineDidToggleTaskChecked(nodeId) } }

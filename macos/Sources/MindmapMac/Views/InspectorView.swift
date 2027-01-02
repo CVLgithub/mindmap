@@ -212,8 +212,12 @@ final class InspectorView: NSView, NSTextViewDelegate {
             let trimmed = textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty, let prevNode = document.nodes[prevId], prevNode.text != trimmed {
                 isUpdatingUI = true
+                delegate?.inspectorDidEndOpenNodeText()
                 delegate?.inspectorDidRenameNode(prevId, text: trimmed)
                 isUpdatingUI = false
+                if currentNodeId == selectedNodeId && currentMapId == document.id {
+                    return
+                }
             }
         }
         isUpdatingUI = true
