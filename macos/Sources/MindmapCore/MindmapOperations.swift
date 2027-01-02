@@ -210,27 +210,85 @@ public enum MindmapOperations {
         }
     }
 
-    /// Ensures every node is at least as large as macOS's `LayoutEngine.estimateNodeSize`, so maps
-    /// created or saved in the Web app (with smaller estimates or other OS font metrics) never lose
-    /// text when opened or exported on macOS. Preserves larger sizes, manual positions, revision, and
-    /// timestamps; only re-runs automatic layout when at least one node actually grew.
+    /// Makes every node at least as large as `LayoutEngine.estimateNodeSize` wants it on macOS, so maps saved by
+    /// the Web app (with smaller estimates) show their text in full size. Larger sizes, manual positions, revision
+    /// and timestamps stay; the automatic layout only runs when a node really grew.
+    ///
+    /// The layout makes no room around nodes that were placed by hand. Where growing would cover a neighbour that
+    /// was free before, the nodes involved keep their saved size; the canvas then uses a slightly smaller font.
     public static func ensureMinimumNodeSizes(in doc: MindmapDocument) -> MindmapDocument {
-        guard !doc.nodes.isEmpty else { return doc }
-        let metrics = computeTreeMetrics(for: doc)
-        var updated = doc
-        var anyGrew = false
-        for (id, m) in metrics {
-            guard let node = updated.nodes[id] else { continue }
-            let needed = estimatedSize(of: node, depth: m.depth, hasProgressPill: m.progress.total > 0)
-            let targetW = max(node.size.width, needed.width)
-            let targetH = max(node.size.height, needed.height)
-            if targetW > node.size.width + 0.5 || targetH > node.size.height + 0.5 {
-                updated.nodes[id]?.size = CanvasSize(width: targetW, height: targetH)
-                anyGrew = true
+        var grown: [String: CanvasSize] = [:]
+        for (id, metrics) in computeTreeMetrics(for: doc) {
+            guard let node = doc.nodes[id] else { continue }
+            let needed = estimatedSize(of: node, depth: metrics.depth, hasProgressPill: metrics.progress.total > 0)
+            if needed.width > node.size.width + 0.5 || needed.height > node.size.height + 0.5 {
+                grown[id] = CanvasSize(
+                    width: max(node.size.width, needed.width), height: max(node.size.height, needed.height)
+                )
             }
         }
-        guard anyGrew else { return doc }
-        return LayoutEngine.computeLayout(updated)
+        guard !grown.isEmpty else { return doc }
+
+        func applying(_ sizes: [String: CanvasSize]) -> MindmapDocument {
+            var updated = doc
+            for (id, size) in sizes { updated.nodes[id]?.size = size }
+            LayoutEngine.computeLayout(in: &updated)
+            return updated
+        }
+
+        var result = applying(grown)
+        // Without manual positions the layout is free of overlaps
+        guard doc.nodes.values.contains(where: { $0.manualPosition == true }) else { return result }
+
+        let before = overlappingPairs(in: doc)
+        for _ in 0..<4 {
+            let covered = overlappingPairs(in: result).subtracting(before)
+            if covered.isEmpty { return result }
+            // A node can also be pushed by a parent that grew
+            var tooLarge: Set<String> = []
+            for pair in covered {
+                for end in [pair.first, pair.second] {
+                    var next: String? = end
+                    var visited: Set<String> = []
+                    while let id = next, visited.insert(id).inserted {
+                        if grown[id] != nil { tooLarge.insert(id) }
+                        next = doc.nodes[id]?.parentId
+                    }
+                }
+            }
+            guard !tooLarge.isEmpty else { break }
+            for id in tooLarge { grown[id] = nil }
+            if grown.isEmpty { return doc }
+            result = applying(grown)
+        }
+        return overlappingPairs(in: result).isSubset(of: before) ? result : doc
+    }
+
+    private struct NodePair: Hashable {
+        let first: String
+        let second: String
+
+        init(_ a: String, _ b: String) {
+            (first, second) = a < b ? (a, b) : (b, a)
+        }
+    }
+
+    /// Visible nodes that cover each other, found in one pass from top to bottom.
+    private static func overlappingPairs(in doc: MindmapDocument) -> Set<NodePair> {
+        let boxes = visibleNodeIds(in: doc)
+            .compactMap { id in doc.nodes[id].map { (id: id, rect: LayoutEngine.nodeRect(for: $0)) } }
+            .sorted { $0.rect.top < $1.rect.top }
+        var pairs: Set<NodePair> = []
+        var open: [Int] = []
+        for i in boxes.indices {
+            let rect = boxes[i].rect
+            open.removeAll { boxes[$0].rect.bottom <= rect.top }
+            for other in open where rect.intersects(boxes[other].rect, tolerance: 0.5) {
+                pairs.insert(NodePair(boxes[i].id, boxes[other].id))
+            }
+            open.append(i)
+        }
+        return pairs
     }
 
     private static func estimatedSize(of node: MindmapNode, depth: Int, hasProgressPill: Bool) -> CanvasSize {

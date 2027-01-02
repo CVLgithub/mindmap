@@ -868,6 +868,11 @@ final class CrossLinkActionBarView: NSView {
 
     override var isFlipped: Bool { true }
 
+    override func layout() {
+        super.layout()
+        letOverflow()
+    }
+
     func sizeToFitBar() {
         let labelW = ceil(labelButton.intrinsicContentSize.width)
         let deleteW = ceil(deleteButton.intrinsicContentSize.width)

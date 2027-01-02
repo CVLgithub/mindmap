@@ -314,6 +314,7 @@ final class MainWindowController: NSWindowController,
         ])
 
         updateWindowButtonPlacement()
+        canvasView.updateOverlaySafeInsets(canvasOverlayInsets(), animated: false)
     }
 
     private func currentSidebarWidth() -> CGFloat {
@@ -323,6 +324,13 @@ final class MainWindowController: NSWindowController,
     private func leadingCapsuleLeftOffset() -> CGFloat {
         let gap = DesignMetrics.shellGap
         return gap + currentSidebarWidth() + gap
+    }
+
+    private func canvasOverlayInsets() -> NSEdgeInsets {
+        let gap = DesignMetrics.shellGap
+        let left = gap + currentSidebarWidth() + 12
+        let right = isInspectorVisible ? (gap + DesignMetrics.inspectorWidth + 12) : 16
+        return NSEdgeInsets(top: 56, left: left, bottom: 72, right: right)
     }
 
     private func updateWindowButtonPlacement() {
@@ -1524,6 +1532,7 @@ final class MainWindowController: NSWindowController,
         if state.isSidebarVisible, !state.isDemoMode { state.refreshTrash() }
         updateWindowButtonPlacement()
         sidebarView.setCollapsed(!state.isSidebarVisible, animated: shouldAnimate)
+        canvasView.updateOverlaySafeInsets(canvasOverlayInsets(), animated: shouldAnimate)
         updateSidebarIfVisible()
         updateOutlineIfVisible()
         updateTopbarBackdropCapsules()
@@ -1562,6 +1571,7 @@ final class MainWindowController: NSWindowController,
         updateInspectorIfVisible()
         inspectorView.isHidden = !isInspectorVisible
         inspectorToggleButton.isActive = isInspectorVisible
+        canvasView.updateOverlaySafeInsets(canvasOverlayInsets(), animated: false)
         updateOutlineIfVisible()
         window?.contentView?.layoutSubtreeIfNeeded()
         if isInspectorVisible { revealSelectedNodeIfNeeded() }

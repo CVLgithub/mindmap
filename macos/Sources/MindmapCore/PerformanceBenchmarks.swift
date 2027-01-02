@@ -648,6 +648,17 @@ public enum PerformanceBenchmarks {
         return (value * 10_000.0).rounded() / 10_000.0
     }
 
+    /// The same map with the tighter sizes the Web app saves.
+    static func webSized(_ doc: MindmapDocument) -> MindmapDocument {
+        var result = doc
+        for (id, node) in doc.nodes {
+            result.nodes[id]?.size = CanvasSize(
+                width: max(56, (node.size.width * 0.82).rounded()), height: max(34, (node.size.height * 0.88).rounded())
+            )
+        }
+        return LayoutEngine.computeLayout(result)
+    }
+
     /// Runs the complete Core benchmark suite across the provided synthetic map bundles.
     public static func runCoreBenchmarks(
         bundles: [SyntheticMapBundle],
@@ -680,6 +691,24 @@ public enum PerformanceBenchmarks {
                 let laidOut = LayoutEngine.computeLayout(doc)
                 sinkCount &+= laidOut.nodes.count
             })
+
+            // 1b. Opening a map from the Web app, without and with nodes placed by hand
+            let webDoc = webSized(doc)
+            var manualDoc = webDoc
+            for (i, id) in webDoc.nodes.keys.sorted().enumerated() where i % 20 == 0 && id != doc.rootId {
+                manualDoc.nodes[id]?.manualPosition = true
+            }
+            for (name, source) in [("ops.ensureSizes.web", webDoc), ("ops.ensureSizes.manual", manualDoc)] {
+                results.append(measure(
+                    category: "core",
+                    name: name,
+                    nodeCount: n,
+                    warmup: warm,
+                    iterations: iters
+                ) {
+                    sinkCount &+= MindmapOperations.ensureMinimumNodeSizes(in: source).nodes.count
+                })
+            }
 
             // 2. MindmapOperations: addChild
             var addCounter = 0

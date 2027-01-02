@@ -541,6 +541,72 @@ final class PanelSelfCheck {
         content.layoutSubtreeIfNeeded()
         expect(toolbar.frame.midX < wideToolbarMidX, "toolbar did not recenter when sidebar collapsed at 900pt")
         expect(abs(toolbar.frame.midX - 450.0) <= 1.5, "toolbar not centered in 900pt window when collapsed: \(toolbar.frame.midX)")
+
+        // 7. Interplay: cross-link action bar & inline editor vs sidebar (wide, collapsed, animated) + glass budget
+        win.setContentSize(NSSize(width: 1280, height: 800))
+        if !controller.state.isSidebarVisible { controller.toggleSidebar() }
+        content.layoutSubtreeIfNeeded()
+        if let firstLink = controller.state.currentDocument.crossLinks.first {
+            controller.state.selectCrossLink(firstLink.id)
+            content.layoutSubtreeIfNeeded()
+            // Pan the map far left so the cross-link midpoint would sit behind the wide sidebar
+            canvas.checkPanBy(dx: -700, dy: 0)
+            let wideSidebarWin = sidebar.convert(sidebar.bounds, to: nil)
+            let leadingWin = leading.convert(leading.bounds, to: nil)
+            if let barWide = canvas.checkLinkActionBarFrameInWindow {
+                expect(barWide.minX >= wideSidebarWin.maxX, "cross-link bar overlaps wide sidebar: \(barWide) vs \(wideSidebarWin)")
+                expect(barWide.maxY <= leadingWin.minY, "cross-link bar overlaps topbar: \(barWide) vs \(leadingWin)")
+            } else {
+                expect(false, "cross-link action bar not visible when cross-link selected")
+            }
+
+            // Collapse sidebar: bar relaxes leftwards while remaining clear of collapsed rail
+            controller.toggleSidebar()
+            content.layoutSubtreeIfNeeded()
+            let collapsedSidebarWin = sidebar.convert(sidebar.bounds, to: nil)
+            if let barCollapsed = canvas.checkLinkActionBarFrameInWindow {
+                expect(barCollapsed.minX >= collapsedSidebarWin.maxX, "cross-link bar overlaps collapsed sidebar: \(barCollapsed) vs \(collapsedSidebarWin)")
+                expect(barCollapsed.minX < wideSidebarWin.maxX, "cross-link bar did not relax leftwards when sidebar collapsed")
+                expect(barCollapsed.maxY <= leadingWin.minY, "cross-link bar overlaps topbar when collapsed: \(barCollapsed) vs \(leadingWin)")
+            } else {
+                expect(false, "cross-link action bar vanished when sidebar collapsed")
+            }
+
+            // Animated expand pushes the bar smoothly with the sidebar spring
+            Motion.forcedReduced = false
+            controller.toggleSidebar()
+            CATransaction.flush()
+            expect(canvas.checkLinkActionBarIsMoving, "cross-link action bar did not glide when pushed by expanding sidebar")
+            Motion.forcedReduced = true
+
+            // Inline link editor stays clear of both wide and collapsed sidebar and commits cleanly
+            canvas.beginInlineLinkEditing(linkId: firstLink.id)
+            if let editorWide = canvas.checkLinkEditorFrameInWindow {
+                expect(editorWide.minX >= wideSidebarWin.maxX, "cross-link editor overlaps wide sidebar: \(editorWide) vs \(wideSidebarWin)")
+                expect(editorWide.maxY <= leadingWin.minY, "cross-link editor overlaps topbar: \(editorWide) vs \(leadingWin)")
+            } else {
+                expect(false, "cross-link inline editor not visible")
+            }
+            controller.toggleSidebar() // collapse while editing
+            content.layoutSubtreeIfNeeded()
+            if let editorCollapsed = canvas.checkLinkEditorFrameInWindow {
+                expect(editorCollapsed.minX >= collapsedSidebarWin.maxX, "cross-link editor overlaps collapsed sidebar: \(editorCollapsed) vs \(collapsedSidebarWin)")
+                expect(editorCollapsed.minX < wideSidebarWin.maxX, "cross-link editor did not relax leftwards when collapsed")
+            } else {
+                expect(false, "cross-link inline editor vanished when sidebar collapsed")
+            }
+            canvas.finishInlineLinkEditing(commit: true)
+            expect(canvas.checkLinkEditorFrameInWindow == nil, "cross-link editor did not close on commit")
+
+            // Glass budget remains <= 5 even with cross-link action bar visible
+            func countEffectViews(_ view: NSView) -> Int {
+                (view is NSVisualEffectView ? 1 : 0) + view.subviews.reduce(0) { $0 + countEffectViews($1) }
+            }
+            expect(countEffectViews(content) <= 5, "glass budget exceeded with cross-link bar: \(countEffectViews(content))")
+
+            controller.state.selectCrossLink(nil)
+            controller.fitCanvasToVisibleArea()
+        }
     }
 }
 #endif

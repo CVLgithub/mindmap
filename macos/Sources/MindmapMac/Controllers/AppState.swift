@@ -1306,6 +1306,7 @@ final class AppState {
         saveStatus = currentSaveStatus()
         if resetHistory {
             history.reset(to: prepared)
+            selectedLinkId = nil
             selectedNodeId = prepared.rootId
             lastSelectedNodeId = prepared.rootId
         }
@@ -2240,7 +2241,7 @@ final class AppState {
             restored.revision = self.currentDocument.revision
             restored.createdAt = self.currentDocument.createdAt
             restored.updatedAt = MindmapIdentifiers.isoTimestamp()
-            self.applyDocumentEdit(restored)
+            self.applyDocumentEdit(MindmapOperations.ensureMinimumNodeSizes(in: restored))
             self.postUndoToast(message: "Stand von \(MindmapIdentifiers.formatGermanMoment(version.updatedAt)) wiederhergestellt")
             completion(nil)
         }

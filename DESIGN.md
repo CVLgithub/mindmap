@@ -494,9 +494,9 @@ d  = "M P0 C P1 P2 P3"
 
 ### 4.4 Querverbindungen
 
-- Kurve: kubische Bézier zwischen den nächstgelegenen Seitenmitten beider Knoten; Kontrollpunkte 40 % der Distanz senkrecht aus der jeweiligen Seite heraus, damit die Linie nicht durch Knoten schneidet.
+- Kurve: kubische Bézier zwischen den passenden Seiten beider Knoten, in Web und macOS gleich berechnet (`crossLinks.ts`, `BezierCurve.swift`, gemeinsame Testfälle). Mehrere Verbindungen an einer Seite verteilen sich, parallele laufen in getrennten Bögen, und die Linie weicht Knoten dazwischen aus, soweit das einfach möglich ist.
 - Strich 1,5 px, `--mm-link`, `stroke-dasharray: 6 4`, runde Enden. Optional Pfeilspitze am Ziel: offenes Dreieck, 8 × 8 px, 1,5 px, gleiche Farbe.
-- Beschriftung (optional, max. 40 Zeichen): Pill bei t = 0,5 der Kurve, `--mm-text-meta` 12/16 px, 500, Padding 2 / 8 px, Radius Pill, Grund `--mm-link-label-bg`, 1 px `--mm-border-subtle`, Text `--mm-link-label-text` (7,0:1 hell / 6,4:1 dunkel). Die Linie wird unter der Pill unterbrochen (Pill ist deckend).
+- Beschriftung (optional, max. 40 Zeichen): Pill bei t = 0,5 der Kurve, bei Platzmangel etwas daneben, `--mm-text-meta` 12/16 px, 500, Padding 2 / 8 px, Radius Pill, Grund `--mm-link-label-bg`, 1 px `--mm-border-subtle`, Text `--mm-link-label-text` (7,0:1 hell / 6,4:1 dunkel). Die Linie wird unter der Pill unterbrochen (Pill ist deckend).
 - Selektierte Verbindung: Strich 2,5 px, `--mm-node-selected-ring`, Griffe (Ø 12 px, Fläche `--mm-surface`, 2 px Ring) an beiden Enden.
 - Neue Verbindung anlegen: „Verbindung“ wählen → Hinweis-Toast („Zielknoten anklicken · Esc zum Abbrechen“ am Desktop, „Tippe auf das Ziel“ am iPhone; an den Verbindungsmodus gekoppelt) → gestrichelte Vorschaulinie folgt dem Finger/Zeiger → Klick/Tippen auf Zielknoten (auch in der Gliederung). Esc / „Abbrechen“ beendet. Im Details-Panel springt ein Klick auf die Verbindung zum anderen Knoten, der Stift bearbeitet die Beschriftung.
 
@@ -758,6 +758,7 @@ Grundlage ist `paperless-mac/docs/GLASS-DESIGN.md`. Wo diese Datei nichts sagt, 
 
 - `NSWindow` mit `.fullSizeContentView`, `titlebarAppearsTransparent = true`, `titleVisibility = .hidden`. Mindestgröße 900 × 600 pt. Fensterrahmen (`setFrameAutosaveName("MainWindow")`), Ansicht (Mindmap/Gliederung) und Details-Leiste werden in `UserDefaults` gemerkt.
 - Hierarchie (unten → oben): `MindmapCanvasView` / `OutlineView` (ganzes Fenster) → Seitenleiste → Topbar-Gruppen → schwebende Werkzeugleiste → Details-Leiste → Toast.
+- **Seitenleiste:** klappt auf eine schmale Leiste mit Kürzeln ein, sie verschwindet nie ganz. Fensterknöpfe und Einklapp-Knopf (⌥⌘S) stehen darin untereinander auf derselben Achse und bewegen sich beim Ein- und Ausklappen nicht. Im Vollbild rückt der Knopf an die Stelle der Fensterknöpfe.
 - **Canvas:** selbst zeichnende `NSView` (`MindmapCanvasView`, `wantsLayer = true`, `layerContentsRedrawPolicy = .onSetNeedsDisplay`) mit eigener Kamera (`zoomScale`, `canvasOrigin`, Mathematik in `CameraMath` in `MindmapCore`). Zoom von Hand 0,25 – 3,0, „Einpassen“ bis 0,10, erste Ansicht ≥ 0,60 auf den Mittelknoten. Punktraster, Bézier-Äste, Querverbindungen, Knoten, Checkboxen, Fortschritts-Pills, Einklapp-Badges, Anhänge und Paperless-Chips werden direkt über CoreGraphics in `draw(_:)` gezeichnet; VoiceOver-Knotenzeilen (`NSAccessibilityElement`) entstehen nur auf Abfrage.
 - **Knotentext:** direkte Zeichnung im Canvas, Bearbeitung über einen wiederverwendeten `InlineEditorTextView` (`NSTextView`) als Overlay in gleicher Schrift und wachsender Größe bei festem Eltern-Anker. Schrift: `NSFont.systemFont(ofSize:weight:)` 21/17/16 pt (Systemschrift ist kein Marken-Asset; Inter wird auf dem Mac nicht mitgeliefert, damit Ziffern/Breiten nativ wirken). Layout misst in `LayoutEngine` (`MindmapCore`).
 - **Farben:** zentrale Tokens in `DesignTokens.swift` (`MindmapPalette`, `BranchColorTokens`, exakt die Hexwerte aus Abschnitt 2 und 3) sowie dynamische `NSColor(name:dynamicProvider:)` (ab 10.15) über `MindmapTheme` für Live-Wechsel zwischen Hell und Dunkel.
@@ -767,7 +768,7 @@ Grundlage ist `paperless-mac/docs/GLASS-DESIGN.md`. Wo diese Datei nichts sagt, 
 
 | Fläche | Glasart | `material` | Form / Radius | Dahinter |
 |---|---|---|---|---|
-| Seitenleiste | `panel` | `.sidebar` | 240 pt breit, Rand 10 pt, Radius 22, Zeilen Radius 11 | Canvas |
+| Seitenleiste | `panel` | `.sidebar` | 232 pt breit, eingeklappt 68 pt, Rand 10 pt, Radius 22, Zeilen Radius 11 | Canvas |
 | Topbar-Gruppen (links Titel/Status, rechts Undo/Redo/Theme) | `bar` | `.hudWindow` | Kapseln 34 hoch, **eine** gemeinsame Materialansicht, auf die Umrisse maskiert (`GlassBackdropView`) | Canvas |
 | Zoom-/Werkzeugleiste | `bar` | `.hudWindow` | Kapsel 38 hoch, unten mittig, 16 pt über dem Fensterrand | Canvas |
 | Inspektor | `panel` | `.sidebar` | 300 pt, schwebend Radius 12 (= 22 − 10), als Spalte 22 | Canvas |
@@ -786,13 +787,12 @@ Lichtkante, Lichtsaum, Haarlinie und zweiteilige Schatten exakt nach GLASS-DESIG
 
 | Ansicht | Dauerhaft | Höchstens |
 |---|---|---|
-| Canvas | 3 (Seitenleiste, Topbar, Werkzeugleiste) | 5 mit Inspektor und Toast |
-| Canvas, Seitenleiste zu | 2 | 4 |
+| Canvas, Seitenleiste breit oder schmal | 3 (Seitenleiste, Topbar, Werkzeugleiste) | 5 mit Inspektor und Toast |
 | Papierkorb / Übersicht (ohne Canvas) | 1 (Seitenleiste); Topbar dort **deckend** (`bgSidebarSolid` = `#f2f2f5` / `#222226`), da nichts dahinter liegt | 3 |
 
-Die Demo-Prüfung `checkGlass` (übernehmen) zählt mit. **Keine Kontextleiste am Knoten** auf dem Mac – sie wäre die sechste Fläche. Statt dessen:
+Die Demo-Prüfung `checkGlass` (übernehmen) zählt mit. **Keine Kontextleiste am Knoten** auf dem Mac – sie wäre die sechste Fläche. Die Leiste „Beschriften / Löschen“ an einer gewählten Querverbindung ist deshalb deckend; sie und das Beschriftungsfeld halten Abstand zu Seitenleiste, Topbar, Werkzeugleiste und Inspektor. Statt dessen:
 
-- Die **Werkzeugleiste** unten hat immer dieselben Knöpfe in derselben Reihenfolge und Breite: `[−] [100 %] [+] [Einpassen] [Automatisch anordnen] │ [Kind] [Daneben] [Bearbeiten] [Erledigt] [Farbe ▾] [Einklappen] [Verbindung] [Löschen]`. Inhalt wechselt nicht mit der Auswahl, nicht verfügbare Knöpfe werden ausgegraut. Ausnahme: „Kind“ bleibt ohne Auswahl aktiv und legt einen Hauptast an (Tooltip „Hauptast anlegen“). Knöpfe 30 × 30 pt, Radius Kapsel, Tooltip mit Kürzel. Die Mitte liegt bei `max(Fensterbreite / 2, 495)`, unabhängig vom Zustand der Seitenleiste; der Inspektor endet immer 64 pt über dem Fensterrand.
+- Die **Werkzeugleiste** unten hat immer dieselben Knöpfe in derselben Reihenfolge und Breite: `[−] [100 %] [+] [Einpassen] [Automatisch anordnen] │ [Kind] [Daneben] [Bearbeiten] [Erledigt] [Farbe ▾] [Einklappen] [Verbindung] [Löschen]`. Inhalt wechselt nicht mit der Auswahl, nicht verfügbare Knöpfe werden ausgegraut. Ausnahme: „Kind“ bleibt ohne Auswahl aktiv und legt einen Hauptast an (Tooltip „Hauptast anlegen“). Knöpfe 30 × 30 pt, Radius Kapsel, Tooltip mit Kürzel. Sie steht in der Fenstermitte und weicht nur so weit aus, dass sie die Seitenleiste nicht berührt (`CameraMath.toolbarCenterX`); der Inspektor endet immer 64 pt über dem Fensterrand.
 - **Rechtsklick** → `NSMenu` (Systemmaterial, eigenes Fenster, zählt nicht).
 - **Hauptmenü** mit allen Kürzeln aus 6.4 (`keyEquivalent`), dort gilt ⌘N = Neue Mindmap, ⇧⌘N = Schnellnotiz.
 

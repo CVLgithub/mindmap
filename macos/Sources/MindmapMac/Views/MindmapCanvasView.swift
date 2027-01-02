@@ -82,6 +82,50 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     private var linkBarView: CrossLinkActionBarView?
     private var linkInvalidHintView: CrossLinkHintPillView?
 
+    /// Safe screen-space insets keeping cross-link overlays clear of sidebar, topbar, bottom toolbar, and inspector.
+    var overlaySafeInsets = NSEdgeInsets(top: 56, left: 16, bottom: 72, right: 16) {
+        didSet {
+            guard oldValue.top != overlaySafeInsets.top
+                || oldValue.left != overlaySafeInsets.left
+                || oldValue.bottom != overlaySafeInsets.bottom
+                || oldValue.right != overlaySafeInsets.right else { return }
+            syncCrossLinkOverlays()
+        }
+    }
+
+    /// Updates `overlaySafeInsets` and glides any shifted cross-link overlay with the sidebar spring.
+    func updateOverlaySafeInsets(_ insets: NSEdgeInsets, animated: Bool) {
+        let oldBarX = (linkBarView?.isHidden == false) ? linkBarView?.frame.minX : nil
+        let oldEditorX = (linkEditorField?.superview != nil) ? linkEditorField?.frame.minX : nil
+        overlaySafeInsets = insets
+        guard animated else { return }
+        if let oldX = oldBarX, let bar = linkBarView, !bar.isHidden {
+            let shift = oldX - bar.frame.minX
+            if abs(shift) > 0.5 { Motion.glide(bar, fromX: shift, with: .shell) }
+        }
+        if let oldX = oldEditorX, let editor = linkEditorField, editor.superview != nil {
+            let shift = oldX - editor.frame.minX
+            if abs(shift) > 0.5 { Motion.glide(editor, fromX: shift, with: .shell) }
+        }
+    }
+
+    #if DEBUG
+    var checkLinkActionBarFrameInWindow: NSRect? {
+        guard let bar = linkBarView, !bar.isHidden else { return nil }
+        return bar.convert(bar.bounds, to: nil)
+    }
+    var checkLinkEditorFrameInWindow: NSRect? {
+        guard let field = linkEditorField, field.superview != nil else { return nil }
+        return field.convert(field.bounds, to: nil)
+    }
+    var checkLinkActionBarIsMoving: Bool {
+        Motion.isMoving(linkBarView?.layer)
+    }
+    func checkPanBy(dx: CGFloat, dy: CGFloat) {
+        moveCanvas(by: CGPoint(x: dx, y: dy))
+    }
+    #endif
+
     // Pan / drag state
     private var isPanning = false
     private var panStartPoint: CGPoint = .zero
@@ -1963,8 +2007,12 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         let pt = canvasToView(worldPoint)
         let w: CGFloat = 190
         let h: CGFloat = 28
-        let x = max(16, min(bounds.width - w - 16, pt.x - w / 2))
-        let y = max(56, min(bounds.height - h - 72, pt.y - h / 2))
+        let minX = overlaySafeInsets.left
+        let maxX = max(minX, bounds.width - w - overlaySafeInsets.right)
+        let minY = overlaySafeInsets.top
+        let maxY = max(minY, bounds.height - h - overlaySafeInsets.bottom)
+        let x = max(minX, min(maxX, pt.x - w / 2))
+        let y = max(minY, min(maxY, pt.y - h / 2))
         field.frame = NSRect(x: x.rounded(), y: y.rounded(), width: w, height: h)
     }
 
@@ -2023,8 +2071,12 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         ]
 
         func clampOrigin(center: CGPoint) -> CGPoint {
-            let x = max(16, min(bounds.width - barW - 16, center.x - barHalfW))
-            let y = max(56, min(bounds.height - barH - 72, center.y - barHalfH))
+            let minX = overlaySafeInsets.left
+            let maxX = max(minX, bounds.width - barW - overlaySafeInsets.right)
+            let minY = overlaySafeInsets.top
+            let maxY = max(minY, bounds.height - barH - overlaySafeInsets.bottom)
+            let x = max(minX, min(maxX, center.x - barHalfW))
+            let y = max(minY, min(maxY, center.y - barHalfH))
             return CGPoint(x: x, y: y)
         }
 
@@ -2072,8 +2124,12 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         pill.update(text: message, appearance: effectiveAppearance)
         let w = pill.frame.width
         let h = pill.frame.height
-        let x = max(16, min(bounds.width - w - 16, point.x - w / 2))
-        let y = max(56, min(bounds.height - h - 72, point.y - h - 18))
+        let minX = overlaySafeInsets.left
+        let maxX = max(minX, bounds.width - w - overlaySafeInsets.right)
+        let minY = overlaySafeInsets.top
+        let maxY = max(minY, bounds.height - h - overlaySafeInsets.bottom)
+        let x = max(minX, min(maxX, point.x - w / 2))
+        let y = max(minY, min(maxY, point.y - h - 18))
         pill.setFrameOrigin(NSPoint(x: x.rounded(), y: y.rounded()))
     }
 

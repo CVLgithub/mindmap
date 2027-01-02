@@ -270,4 +270,56 @@ final class CrossLinkSharedFixturesTests: XCTestCase {
         let showcase = DemoStore.buildCrossLinksShowcaseMap()
         XCTAssertEqual(MindmapOperations.ensureMinimumNodeSizes(in: showcase), showcase)
     }
+
+    func testEnsureMinimumNodeSizesDoesNotCoverNodesPlacedByHand() throws {
+        var doc = MindmapOperations.createMindmap(id: "web-manual", title: "Plan", now: "2026-12-29T12:00:00.000Z")
+        func add(_ text: String, at position: CanvasPoint?) throws -> String {
+            let added = try XCTUnwrap(MindmapOperations.addChild(in: doc, parentId: doc.rootId, text: text))
+            doc = added.document
+            doc.nodes[added.newNodeId]?.size = CanvasSize(width: 150, height: 36)
+            if let position = position {
+                doc.nodes[added.newNodeId]?.manualPosition = true
+                doc.nodes[added.newNodeId]?.position = position
+            }
+            return added.newNodeId
+        }
+        // Side by side with 10 pt between them, as placed in the Web app
+        let left = try add("Erster langer Knotentext", at: CanvasPoint(x: 600, y: 400))
+        let right = try add("Zweiter langer Knotentext", at: CanvasPoint(x: 760, y: 400))
+        // Far away from everything
+        let free = try add("Dritter langer Knotentext", at: CanvasPoint(x: -900, y: -500))
+        doc = LayoutEngine.computeLayout(doc)
+
+        let opened = MindmapOperations.ensureMinimumNodeSizes(in: doc)
+        func rect(_ id: String) throws -> CanvasRect { LayoutEngine.nodeRect(for: try XCTUnwrap(opened.nodes[id])) }
+
+        XCTAssertFalse(try rect(left).intersects(rect(right)))
+        XCTAssertEqual(opened.nodes[left]?.size, CanvasSize(width: 150, height: 36))
+        XCTAssertEqual(opened.nodes[left]?.position, CanvasPoint(x: 600, y: 400))
+        XCTAssertEqual(opened.nodes[right]?.position, CanvasPoint(x: 760, y: 400))
+        XCTAssertGreaterThan(try XCTUnwrap(opened.nodes[free]).size.width, 150)
+        XCTAssertEqual(MindmapOperations.ensureMinimumNodeSizes(in: opened), opened)
+    }
+
+    func testEnsureMinimumNodeSizesKeepsOverlapsOutOfLargeWebMaps() {
+        var doc = PerformanceBenchmarks.webSized(SyntheticMindmapGenerator.generate(nodeCount: 1000).document)
+        for (n, id) in doc.nodes.keys.sorted().enumerated() where n % 9 == 0 && id != doc.rootId {
+            doc.nodes[id]?.manualPosition = true
+        }
+        func visiblePairs(_ doc: MindmapDocument) -> Set<String> {
+            let ids = MindmapOperations.visibleNodeIds(in: doc).sorted()
+            let rects = ids.map { LayoutEngine.nodeRect(for: doc.nodes[$0]!) }
+            var pairs: Set<String> = []
+            for i in ids.indices {
+                for j in ids.indices where j > i && rects[i].intersects(rects[j], tolerance: 0.5) {
+                    pairs.insert("\(ids[i])|\(ids[j])")
+                }
+            }
+            return pairs
+        }
+        let opened = MindmapOperations.ensureMinimumNodeSizes(in: doc)
+        XCTAssertTrue(visiblePairs(opened).isSubset(of: visiblePairs(doc)))
+        XCTAssertEqual(opened.revision, doc.revision)
+        XCTAssertEqual(opened.updatedAt, doc.updatedAt)
+    }
 }
