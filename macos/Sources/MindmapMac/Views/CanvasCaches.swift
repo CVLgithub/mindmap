@@ -169,44 +169,73 @@ final class NodeText {
 
     init(_ key: Key) {
         self.key = key
-        let font = CanvasFonts.node[key.depth]
+        let baseFont = CanvasFonts.node[key.depth]
+        let baseFormulaFont = CanvasFonts.formula[key.depth]
         let paragraph = key.isCentered ? CanvasFonts.wrappedCentered : CanvasFonts.wrapped
-        func part(_ string: String, _ font: NSFont, _ color: RGBAColor) -> NSAttributedString {
-            NSAttributedString(string: string, attributes: [
-                .font: font, .foregroundColor: color.nsColor, .paragraphStyle: paragraph
-            ])
-        }
-
         let segments = MathSupport.parseMathSegments(key.text)
-        var hasDisplayMath = false
-        var hasError = false
-        if segments.contains(where: { $0.isMath }) {
-            let built = NSMutableAttributedString(string: "")
-            for segment in segments {
-                switch segment {
-                case .text(let string):
-                    built.append(part(string, font, key.color))
-                case .inlineMath(let latex), .displayMath(let latex):
-                    if case .displayMath = segment { hasDisplayMath = true }
-                    if MathSupport.validateLatex(latex) == nil {
-                        built.append(part(MathSupport.renderMath(latex) ?? segment.raw, CanvasFonts.formula[key.depth], key.color))
-                    } else {
-                        hasError = true
-                        built.append(part(segment.raw, CanvasFonts.formula[key.depth], key.errorColor))
+        let hasMath = segments.contains(where: { $0.isMath })
+
+        func build(font: NSFont, formulaFont: NSFont) -> (NSAttributedString, Bool, Bool) {
+            func part(_ string: String, _ font: NSFont, _ color: RGBAColor) -> NSAttributedString {
+                NSAttributedString(string: string, attributes: [
+                    .font: font, .foregroundColor: color.nsColor, .paragraphStyle: paragraph
+                ])
+            }
+            var hasDisplayMath = false
+            var hasError = false
+            if hasMath {
+                let built = NSMutableAttributedString(string: "")
+                for segment in segments {
+                    switch segment {
+                    case .text(let string):
+                        built.append(part(string, font, key.color))
+                    case .inlineMath(let latex), .displayMath(let latex):
+                        if case .displayMath = segment { hasDisplayMath = true }
+                        if MathSupport.validateLatex(latex) == nil {
+                            built.append(part(MathSupport.renderMath(latex) ?? segment.raw, formulaFont, key.color))
+                        } else {
+                            hasError = true
+                            built.append(part(segment.raw, formulaFont, key.errorColor))
+                        }
                     }
                 }
+                return (built, hasDisplayMath, hasError)
             }
-            attributed = built
-        } else {
-            attributed = part(key.text, font, key.color)
+            return (part(key.text, font, key.color), false, false)
         }
-        self.hasDisplayMath = hasDisplayMath
-        self.hasError = hasError
 
-        let measured = attributed.boundingRect(
-            with: NSSize(width: key.width, height: key.height + 24),
+        var (built, hasDisplayMath, hasError) = build(font: baseFont, formulaFont: baseFormulaFont)
+        var measured = built.boundingRect(
+            with: NSSize(width: key.width, height: key.height + 48),
             options: [.usesLineFragmentOrigin, .usesFontLeading]
         )
+
+        // Safety net for unexpectedly narrow boxes (e.g. wide glyphs or foreign-font sizes): step the font
+        // down gently instead of silently clipping the last line off the bottom of the node box.
+        if ceil(measured.height) > key.height {
+            let weight: NSFont.Weight = key.depth <= 1 ? .semibold : .regular
+            for scale in [CGFloat(0.92), 0.85, 0.78, 0.70] {
+                let size = max(11, (baseFont.pointSize * scale).rounded(.down))
+                let smaller = NSFont.systemFont(ofSize: size, weight: weight)
+                let smallerFormula = hasMath
+                    ? NSFontManager.shared.convert(smaller, toHaveTrait: .italicFontMask)
+                    : smaller
+                let candidate = build(font: smaller, formulaFont: smallerFormula)
+                let candidateRect = candidate.0.boundingRect(
+                    with: NSSize(width: key.width, height: key.height + 48),
+                    options: [.usesLineFragmentOrigin, .usesFontLeading]
+                )
+                built = candidate.0
+                hasDisplayMath = candidate.1
+                hasError = candidate.2
+                measured = candidateRect
+                if ceil(measured.height) <= key.height { break }
+            }
+        }
+
+        self.attributed = built
+        self.hasDisplayMath = hasDisplayMath
+        self.hasError = hasError
         height = min(key.height, ceil(measured.height))
     }
 }

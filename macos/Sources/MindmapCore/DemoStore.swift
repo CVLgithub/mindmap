@@ -626,26 +626,26 @@ public final class DemoStore {
         place("root", parent: nil, children: [
             "stack_top", "stack_bot", "side_left", "side_right",
             "diag_a", "diag_b", "obs_top", "obs_mid", "obs_bot"
-        ], text: "Querverbindungen", side: .center, x: 0, y: 0, w: 200, h: 56)
+        ], text: "Querverbindungen", side: .center, x: 0, y: 0, w: 240, h: 58)
 
         // 1. Directly stacked vertically (upper -> lower)
-        place("stack_top", parent: "root", text: "Oben (Kraft)", color: .blue, side: .right, x: 270, y: -150)
-        place("stack_bot", parent: "root", text: "Unten (Impuls)", side: .right, x: 270, y: -10)
+        place("stack_top", parent: "root", text: "Oben (Kraft)", color: .blue, side: .right, x: 300, y: -150)
+        place("stack_bot", parent: "root", text: "Unten (Impuls)", side: .right, x: 300, y: -10)
 
         // 2. Side-by-side horizontally (left -> right)
-        place("side_left", parent: "root", text: "Links (Ursache)", color: .teal, side: .left, x: -350, y: -140)
-        place("side_right", parent: "root", text: "Rechts (Wirkung)", side: .left, x: -60, y: -140)
+        place("side_left", parent: "root", text: "Links (Ursache)", color: .teal, side: .left, x: -420, y: -140)
+        place("side_right", parent: "root", text: "Rechts (Wirkung)", side: .left, x: -80, y: -140)
 
         // 3. Diagonal pair (bottom-left -> bottom-right)
-        place("diag_a", parent: "root", text: "Schräg oben", color: .purple, side: .left, x: -290, y: 70)
-        place("diag_b", parent: "root", text: "Schräg unten", side: .left, x: -60, y: 200)
+        place("diag_a", parent: "root", text: "Schräg oben", color: .purple, side: .left, x: -330, y: 70)
+        place("diag_b", parent: "root", text: "Schräg unten", side: .left, x: -80, y: 200)
 
         // 4. Stacked with obstacle between them (routes cleanly around)
-        place("obs_top", parent: "root", text: "Start oben", color: .green, side: .right, x: 270, y: 80)
-        place("obs_mid", parent: "root", text: "Dazwischen", side: .right, x: 270, y: 160)
-        place("obs_bot", parent: "root", text: "Ziel unten", side: .right, x: 270, y: 240)
+        place("obs_top", parent: "root", text: "Start oben", color: .green, side: .right, x: 300, y: 80)
+        place("obs_mid", parent: "root", text: "Dazwischen", side: .right, x: 300, y: 160)
+        place("obs_bot", parent: "root", text: "Ziel unten", side: .right, x: 300, y: 240)
 
-        return MindmapDocument(
+        var doc = MindmapDocument(
             formatVersion: mindmapFormatVersion,
             id: "demo-querverbindungen",
             title: "Querverbindungen",
@@ -662,6 +662,8 @@ public final class DemoStore {
                 CrossLink(id: "link_obs", fromId: "obs_top", toId: "obs_bot", label: "umgeht Knoten", color: .green)
             ]
         )
+        MindmapOperations.recalculateAllSizes(in: &doc)
+        return doc
     }
 }
 

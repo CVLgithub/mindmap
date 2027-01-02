@@ -835,7 +835,7 @@ final class CrossLinkActionBarView: NSView {
     private let divider = NSView()
     private let deleteButton = CustomButton(
         icon: .trash, iconSize: 13, title: "Löschen",
-        tooltip: "Löschen (⌫)", style: .pillDanger, cornerRadius: 13
+        tooltip: "Löschen (⌫)", style: .glassDanger, cornerRadius: 13
     )
 
     var onEditLabel: (() -> Void)?

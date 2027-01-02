@@ -229,4 +229,45 @@ final class CrossLinkSharedFixturesTests: XCTestCase {
         XCTAssertNotNil(scene.crossLinkRoute(l1.linkId))
         XCTAssertEqual(scene.boundsIncludingCrossLinks, LayoutEngine.boundingBoxIncludingCrossLinks(of: doc))
     }
+
+    func testEnsureMinimumNodeSizesExpandsUndersizedWebMapsWithoutTouchingMetadata() throws {
+        var doc = MindmapOperations.createMindmap(id: "web-map", title: "Querverbindungen", now: "2026-12-29T12:00:00.000Z")
+        let child = try XCTUnwrap(MindmapOperations.addChild(in: doc, parentId: doc.rootId, text: "Rechts (Wirkung)"))
+        doc = child.document
+        let manual = try XCTUnwrap(MindmapOperations.addChild(in: doc, parentId: doc.rootId, text: "Manuell platzierter Knoten"))
+        doc = manual.document
+        doc.nodes[manual.newNodeId]?.manualPosition = true
+        doc.nodes[manual.newNodeId]?.position = CanvasPoint(x: -240, y: 120)
+
+        // Simulate tight sizes saved by packages/core/src/layout.ts (Web estimateNodeSize)
+        doc.nodes[doc.rootId]?.size = CanvasSize(width: 196, height: 48)
+        doc.nodes[child.newNodeId]?.size = CanvasSize(width: 160, height: 36)
+        doc.nodes[manual.newNodeId]?.size = CanvasSize(width: 150, height: 36)
+        doc.revision = 7
+        let originalUpdatedAt = doc.updatedAt
+
+        let normalized = MindmapOperations.ensureMinimumNodeSizes(in: doc)
+        let expectedRoot = LayoutEngine.estimateNodeSize(text: "Querverbindungen", depth: 0)
+        let expectedChild = LayoutEngine.estimateNodeSize(text: "Rechts (Wirkung)", depth: 1)
+
+        XCTAssertGreaterThanOrEqual(normalized.nodes[doc.rootId]!.size.width, expectedRoot.width)
+        XCTAssertGreaterThanOrEqual(normalized.nodes[doc.rootId]!.size.height, expectedRoot.height)
+        XCTAssertGreaterThanOrEqual(normalized.nodes[child.newNodeId]!.size.width, expectedChild.width)
+        XCTAssertGreaterThanOrEqual(normalized.nodes[child.newNodeId]!.size.height, expectedChild.height)
+        // Manual node keeps its exact position
+        XCTAssertEqual(normalized.nodes[manual.newNodeId]?.position, CanvasPoint(x: -240, y: 120))
+        // Metadata stays untouched (no phantom dirty revision)
+        XCTAssertEqual(normalized.revision, 7)
+        XCTAssertEqual(normalized.updatedAt, originalUpdatedAt)
+
+        // Idempotent when sizes are already sufficient (and never shrinks larger custom sizes)
+        var wide = normalized
+        wide.nodes[child.newNodeId]?.size = CanvasSize(width: 340, height: 80)
+        let secondPass = MindmapOperations.ensureMinimumNodeSizes(in: wide)
+        XCTAssertEqual(secondPass, wide)
+
+        // Demo showcase map also has full readable node sizes
+        let showcase = DemoStore.buildCrossLinksShowcaseMap()
+        XCTAssertEqual(MindmapOperations.ensureMinimumNodeSizes(in: showcase), showcase)
+    }
 }

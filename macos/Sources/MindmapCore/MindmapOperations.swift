@@ -210,6 +210,29 @@ public enum MindmapOperations {
         }
     }
 
+    /// Ensures every node is at least as large as macOS's `LayoutEngine.estimateNodeSize`, so maps
+    /// created or saved in the Web app (with smaller estimates or other OS font metrics) never lose
+    /// text when opened or exported on macOS. Preserves larger sizes, manual positions, revision, and
+    /// timestamps; only re-runs automatic layout when at least one node actually grew.
+    public static func ensureMinimumNodeSizes(in doc: MindmapDocument) -> MindmapDocument {
+        guard !doc.nodes.isEmpty else { return doc }
+        let metrics = computeTreeMetrics(for: doc)
+        var updated = doc
+        var anyGrew = false
+        for (id, m) in metrics {
+            guard let node = updated.nodes[id] else { continue }
+            let needed = estimatedSize(of: node, depth: m.depth, hasProgressPill: m.progress.total > 0)
+            let targetW = max(node.size.width, needed.width)
+            let targetH = max(node.size.height, needed.height)
+            if targetW > node.size.width + 0.5 || targetH > node.size.height + 0.5 {
+                updated.nodes[id]?.size = CanvasSize(width: targetW, height: targetH)
+                anyGrew = true
+            }
+        }
+        guard anyGrew else { return doc }
+        return LayoutEngine.computeLayout(updated)
+    }
+
     private static func estimatedSize(of node: MindmapNode, depth: Int, hasProgressPill: Bool) -> CanvasSize {
         LayoutEngine.estimateNodeSize(
             text: node.text,

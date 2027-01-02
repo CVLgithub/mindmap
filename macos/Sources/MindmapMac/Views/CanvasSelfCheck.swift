@@ -31,8 +31,34 @@ final class CanvasSelfCheck {
         check.run(appearance: .aqua, zoom: 0.8, nodeCount: 30, name: "hell")
         check.run(appearance: .darkAqua, zoom: 0.5, nodeCount: 100, name: "dunkel")
         check.run(appearance: .aqua, zoom: 0.2, nodeCount: 100, name: "klein")
+        check.checkNodeTextNoClipping()
         fputs("[canvas-check] \(check.comparisons) comparisons, \(check.failures) failures\n", stderr)
         return check.failures == 0
+    }
+
+    /// Verifies that tight node boxes (e.g. maps saved in Web with narrower font metrics) never silently clip text lines.
+    private func checkNodeTextNoClipping() {
+        label = "node-text"
+        let cases: [(String, Int, CGFloat, CGFloat)] = [
+            ("Querverbindungen", 0, 160, 28),
+            ("Rechts (Wirkung)", 1, 128, 24)
+        ]
+        for (text, depth, w, h) in cases {
+            let key = NodeText.Key(
+                text: text, depth: depth,
+                color: RGBAColor(0x111111), errorColor: RGBAColor(0xCC2222),
+                isCentered: depth == 0, width: w, height: h
+            )
+            let built = NodeText(key)
+            let full = built.attributed.boundingRect(
+                with: NSSize(width: w, height: h + 120),
+                options: [.usesLineFragmentOrigin, .usesFontLeading]
+            )
+            comparisons += 1
+            if ceil(full.height) > h + 1 {
+                fail("text '\(text)' clipped: needed \(ceil(full.height)) pt in \(h) pt box")
+            }
+        }
     }
 
     private init(directory: URL) {

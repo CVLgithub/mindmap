@@ -43,6 +43,7 @@ final class CustomButton: NSView {
     enum Style {
         case glassSubtle
         case glassAccent
+        case glassDanger
         case pillNeutral
         case pillPrimary
         case pillDanger
@@ -439,6 +440,14 @@ final class CustomButton: NSView {
                 bg = palette.glassBtnHover
             }
             fg = palette.textOnGlass
+
+        case .glassDanger:
+            if isPressed || isActive {
+                bg = palette.glassBtnActive
+            } else if isHovered {
+                bg = palette.glassBtnHover
+            }
+            fg = palette.danger
 
         case .glassAccent:
             if isPressed {

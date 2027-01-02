@@ -1289,22 +1289,25 @@ final class AppState {
     private func setCurrentDocument(_ doc: MindmapDocument, resetHistory: Bool) {
         willReplaceDocument?()
         if doc.id != currentDocument.id { sendOpenChanges() }
-        currentDocument = doc
+        let prepared = (resetHistory && doc.id != Self.noDocument.id)
+            ? MindmapOperations.ensureMinimumNodeSizes(in: doc)
+            : doc
+        currentDocument = prepared
         changeCount += 1
         freshlyCreatedNodeId = nil
-        if let linkId = selectedLinkId, !doc.crossLinks.contains(where: { $0.id == linkId }) {
+        if let linkId = selectedLinkId, !prepared.crossLinks.contains(where: { $0.id == linkId }) {
             selectedLinkId = nil
         }
-        if doc.id != Self.noDocument.id {
+        if prepared.id != Self.noDocument.id {
             placeholder = nil
             failedMapId = nil
             rememberOpenMap()
         }
         saveStatus = currentSaveStatus()
         if resetHistory {
-            history.reset(to: doc)
-            selectedNodeId = doc.rootId
-            lastSelectedNodeId = doc.rootId
+            history.reset(to: prepared)
+            selectedNodeId = prepared.rootId
+            lastSelectedNodeId = prepared.rootId
         }
     }
 

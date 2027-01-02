@@ -2121,6 +2121,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         if didExpand {
             expanded = LayoutEngine.computeLayout(expanded)
         }
+        expanded = MindmapOperations.ensureMinimumNodeSizes(in: expanded)
 
         let box = LayoutEngine.boundingBoxIncludingCrossLinks(of: expanded)
         let pad: CGFloat = 64
