@@ -84,14 +84,6 @@ export interface MindmapCanvasHandle {
   insertFormulaSnippet: (snippet: FormulaSnippet) => void;
   /** What is visible, to open the map there again. null while the map is still being placed. */
   getView: () => ViewAnchor | null;
-  /** `source`: pass the newest document when calling while rendering, before the canvas has it. */
-  getNodeScreenRect: (nodeId: string, source?: MindmapDocument) => {
-    left: number;
-    top: number;
-    right: number;
-    bottom: number;
-    centerX: number;
-  } | null;
 }
 
 export interface MindmapCanvasProps {
@@ -137,12 +129,10 @@ export interface MindmapCanvasProps {
   onNodeContextMenu: (nodeId: string, x: number, y: number) => void;
   onMeasuredSizes: (updates: Array<{ id: string; size: Size }>) => void;
   onZoomChange: (zoom: number) => void;
-  onInteractingChange?: (interacting: boolean) => void;
   /** Height of the bar docked at the bottom on desktop. */
   getDockHeight: () => number;
   /** iPhone: bars above the keyboard, only there while a node is edited. */
   editorStackRef: React.RefObject<HTMLDivElement>;
-  onCameraChange?: (camera: CameraState) => void;
 }
 
 /** Upper limit for keeping a just opened map hidden while fonts load. */
@@ -729,10 +719,8 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
       onNodeContextMenu,
       onMeasuredSizes,
       onZoomChange,
-      onInteractingChange,
       getDockHeight,
       editorStackRef,
-      onCameraChange,
     },
     ref,
   ) {
@@ -754,7 +742,6 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
     const nodeElementsRef = useRef<Map<string, HTMLDivElement>>(new Map());
     const pendingSizeUpdatesRef = useRef<Map<string, Size>>(new Map());
     const sizeRafRef = useRef<number | null>(null);
-    const interactEndTimerRef = useRef<number | null>(null);
     /** Set while a node is edited, see below. */
     const editCameraRef = useRef<{ before: CameraState; own: CameraState } | null>(null);
     const editorActionsRef = useRef<{
@@ -785,27 +772,8 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
         setAnimateCamera(animate);
         setCamera(next);
         onZoomChange(next.zoom);
-        onCameraChange?.(next);
       },
-      [onCameraChange, onZoomChange],
-    );
-
-    const markInteracting = useCallback(
-      (active: boolean) => {
-        if (interactEndTimerRef.current !== null) {
-          window.clearTimeout(interactEndTimerRef.current);
-          interactEndTimerRef.current = null;
-        }
-        if (active) {
-          onInteractingChange?.(true);
-        } else {
-          interactEndTimerRef.current = window.setTimeout(() => {
-            interactEndTimerRef.current = null;
-            onInteractingChange?.(false);
-          }, 200);
-        }
-      },
-      [onInteractingChange],
+      [onZoomChange],
     );
 
     const searchingRef = useRef(false);
@@ -932,25 +900,6 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
       [commitCamera, getCanvasInsets],
     );
 
-    const getNodeScreenRect = useCallback((nodeId: string, source = docRef.current) => {
-      const node = source.nodes[nodeId];
-      const el = containerRef.current;
-      if (!node || !el) return null;
-      const rect = el.getBoundingClientRect();
-      const cam = cameraRef.current;
-      const hw = (node.size.width * cam.zoom) / 2;
-      const hh = (node.size.height * cam.zoom) / 2;
-      const cx = rect.left + node.position.x * cam.zoom + cam.tx;
-      const cy = rect.top + node.position.y * cam.zoom + cam.ty;
-      return {
-        left: cx - hw,
-        top: cy - hh,
-        right: cx + hw,
-        bottom: cy + hh,
-        centerX: cx,
-      };
-    }, []);
-
     useImperativeHandle(
       ref,
       () => ({
@@ -986,7 +935,6 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
         insertFormulaSnippet: (snippet: FormulaSnippet) => {
           editorActionsRef.current?.insertSnippet(snippet);
         },
-        getNodeScreenRect,
         getView: () => {
           const el = containerRef.current;
           const shown = docRef.current;
@@ -1001,7 +949,7 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
           );
         },
       }),
-      [editingNodeId, fitView, getNodeScreenRect, panToNode, settledMapId, zoomAroundScreenPoint],
+      [editingNodeId, fitView, panToNode, settledMapId, zoomAroundScreenPoint],
     );
 
     // Turning the phone keeps the middle of the map in the middle
@@ -1280,7 +1228,6 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
       const onWheel = (e: WheelEvent) => {
         e.preventDefault();
         userInteractedForMapRef.current = true;
-        markInteracting(true);
         const rect = el.getBoundingClientRect();
         const sx = e.clientX - rect.left;
         const sy = e.clientY - rect.top;
@@ -1303,12 +1250,11 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
             false,
           );
         }
-        markInteracting(false);
       };
 
       el.addEventListener('wheel', onWheel, { passive: false });
       return () => el.removeEventListener('wheel', onWheel);
-    }, [commitCamera, markInteracting, zoomAroundScreenPoint]);
+    }, [commitCamera, zoomAroundScreenPoint]);
 
     // Unified Pointer / Touch Gesture State
     const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
@@ -1510,12 +1456,11 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
           e.preventDefault();
           e.stopImmediatePropagation();
           clearNodeDrag();
-          markInteracting(false);
         }
       };
       window.addEventListener('keydown', onKey, true);
       return () => window.removeEventListener('keydown', onKey, true);
-    }, [clearNodeDrag, dragState, markInteracting]);
+    }, [clearNodeDrag, dragState]);
 
     const handlePointerDownCanvas = (e: React.PointerEvent<HTMLDivElement>) => {
       if (e.button === 2) return;
@@ -1541,7 +1486,6 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
           origTx: cameraRef.current.tx,
           origTy: cameraRef.current.ty,
         };
-        markInteracting(true);
         return;
       }
 
@@ -1626,7 +1570,6 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
             );
             nodeDragRef.current.latestState = st;
             setDragState(st);
-            markInteracting(true);
             if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
               navigator.vibrate(8);
             }
@@ -1639,7 +1582,6 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
         computeDropHit,
         connectFromId,
         editingNodeId,
-        markInteracting,
         onCompleteConnect,
         screenToWorld,
         spaceHeld,
@@ -1701,13 +1643,11 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
                 origTy: cameraRef.current.ty,
                 moved: true,
               };
-              markInteracting(true);
             }
             return;
           } else if (moveDist > 5) {
             nd.active = true;
             userInteractedForMapRef.current = true;
-            markInteracting(true);
           } else {
             return;
           }
@@ -1735,7 +1675,6 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
         if (!pan.moved && Math.hypot(dx, dy) > 4) {
           pan.moved = true;
           userInteractedForMapRef.current = true;
-          markInteracting(true);
         }
         if (pan.moved) {
           commitCamera(
@@ -1755,7 +1694,6 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
 
       if (pinchRef.current && pointersRef.current.size < 2) {
         pinchRef.current = null;
-        markInteracting(false);
       }
 
       // Finish node tap or drag
@@ -1773,7 +1711,6 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
         setDragState(null);
 
         if (wasActive && latest) {
-          markInteracting(false);
           if (e.type === 'pointercancel') {
             // The system took over the gesture: the node stays where it was
           } else if (latest.dropTargetId) {
@@ -1820,9 +1757,7 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
       if (pan && pan.pointerId === e.pointerId) {
         const moved = pan.moved;
         panAnchorRef.current = null;
-        if (moved) {
-          markInteracting(false);
-        } else {
+        if (!moved) {
           // Empty canvas tap -> deselect; double-tap -> zoom 100% at tap point (DESIGN.md §5.2)
           const now = Date.now();
           const prev = lastCanvasTapRef.current;
