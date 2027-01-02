@@ -1188,6 +1188,51 @@ final class ImageSelfCheck {
                 fail("could not sample export shadow")
             }
 
+            // Also verify the real PNG ExportPicture path (unflipped CGContext with scaleBy y: -2).
+            do {
+                let pngURL = folder.appendingPathComponent("shadow-export.png")
+                let exportView = MindmapCanvasView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+                    .makeExportCanvasView(of: doc, images: [:])
+                if let pic = ExportPicture(drawing: exportView) {
+                    var writeOk = false
+                    let done = DispatchSemaphore(value: 0)
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        writeOk = (try? pic.writePNG(to: pngURL)) != nil
+                        done.signal()
+                    }
+                    wait { done.wait(timeout: .now()) == .success }
+                    if writeOk,
+                       let src = CGImageSourceCreateWithURL(pngURL as CFURL, nil),
+                       let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) {
+                        let rep = NSBitmapImageRep(cgImage: cg)
+                        let size = exportView.bounds.size
+                        let scaleX = CGFloat(rep.pixelsWide) / max(1, size.width)
+                        let scaleY = CGFloat(rep.pixelsHigh) / max(1, size.height)
+                        let r = LayoutEngine.nodeRect(for: subNode)
+                        let box = LayoutEngine.boundingBoxIncludingCrossLinks(of: doc)
+                        let origin = CGPoint(x: size.width / 2 - CGFloat(box.midX), y: size.height / 2 - CGFloat(box.midY))
+                        let cx = Int((origin.x + CGFloat(r.midX)) * scaleX)
+                        let aboveY = Int((origin.y + CGFloat(r.top) - 3) * scaleY)
+                        let belowY = Int((origin.y + CGFloat(r.bottom) + 3) * scaleY)
+                        func avgLum(_ y: Int) -> Double {
+                            var s = 0.0, c = 0
+                            for dx in -12...12 {
+                                if let col = rep.colorAt(x: max(0, min(rep.pixelsWide - 1, cx + dx)), y: max(0, min(rep.pixelsHigh - 1, y)))?.usingColorSpace(.sRGB) {
+                                    s += Double(col.redComponent * 0.2126 + col.greenComponent * 0.7152 + col.blueComponent * 0.0722)
+                                    c += 1
+                                }
+                            }
+                            return c > 0 ? s / Double(c) : 1.0
+                        }
+                        let aLum = avgLum(aboveY), bLum = avgLum(belowY)
+                        expect(bLum < aLum - 0.002, "PNG export shadow did not fall downward (above=\(aLum), below=\(bLum))")
+                    } else {
+                        fail("could not render PNG export shadow")
+                    }
+                    try? FileManager.default.removeItem(at: pngURL)
+                }
+            }
+
             // Screen 9-slice ShadowImage directly onto white bitmap (flipped context matching canvas).
             let shadow = ShadowImage(theme: .light, radius: 10)
             let w = 240, h = 160
@@ -1285,8 +1330,14 @@ final class ImageSelfCheck {
         // 4. F6-01: Demo duplicate copies attached asset bytes to new map id.
         do {
             let store = DemoStore()
-            if let first = store.listMaps().first {
+            if let first = store.listMaps().first, var doc = store.getMap(id: first.id) {
                 let bytes = Data([0x89, 0x50, 0x4E, 0x47, 0x01, 0x02])
+                let att = NodeAttachment(
+                    id: "att-dup", type: .image, filename: "dup-check.png", mimeType: "image/png",
+                    width: 40, height: 40, alt: nil, createdAt: MindmapIdentifiers.isoTimestamp()
+                )
+                doc = MindmapOperations.addAttachment(in: doc, nodeId: doc.rootId, attachment: att)
+                _ = store.saveMap(doc)
                 store.saveAssetData(mapId: first.id, filename: "dup-check.png", data: bytes)
                 if let copy = store.duplicateMap(id: first.id) {
                     expect(store.loadAssetData(mapId: copy.id, filename: "dup-check.png") == bytes, "demo duplicate lost image bytes")

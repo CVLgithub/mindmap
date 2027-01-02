@@ -983,12 +983,32 @@ final class MainWindowController: NSWindowController,
                 let e = exports == 1 ? "Ein Export läuft" : "\(exports) Exporte laufen"
                 message = "\(e) noch. Wenn du jetzt beendest, wird die Datei nicht vollständig geschrieben."
             }
+            var dialogResolved = false
+            // If all ongoing work finishes while the confirmation sheet is visible, close it and quit cleanly.
+            self.activeWorkObservers.append { [weak self] in
+                guard !dialogResolved, let self = self else { return }
+                guard self.state.activeUploadCount == 0 && self.activeExportCount == 0 else { return }
+                dialogResolved = true
+                self.activeWorkObservers.removeAll()
+                if let sheetWin = self.activeConfirmSheet?.window {
+                    if let parent = sheetWin.sheetParent {
+                        parent.endSheet(sheetWin)
+                    } else {
+                        sheetWin.close()
+                    }
+                }
+                self.activeConfirmSheet = nil
+                self.finishAndQuit(completion: completion)
+            }
             self.confirm(
                 title: "Trotzdem beenden?",
                 message: message,
                 confirmTitle: "Trotzdem beenden"
             ) { [weak self] quitAnyway in
-                guard let self = self, quitAnyway else { return completion(false) }
+                guard !dialogResolved, let self = self else { return }
+                dialogResolved = true
+                self.activeWorkObservers.removeAll()
+                guard quitAnyway else { return completion(false) }
                 self.finishServerBeforeQuitting(completion: completion)
             }
         }

@@ -425,9 +425,10 @@ struct CanvasPainter {
             let hasImage = !isExport && color.value.alpha >= 1
                 && caches.shadow(theme: theme, radius: radius).draw(around: rect, in: ctx, alpha: alpha * strength)
             if !hasImage {
-                // Shadow offset uses base pixel space (+Y is up), so negative height casts downward
+                // Shadow offset uses base pixel space; follow the sign of user-space +Y (downward) into device space.
+                let shadowSign: CGFloat = ctx.userSpaceToDeviceSpaceTransform.d < 0 ? -1 : 1
                 ctx.setShadow(
-                    offset: CGSize(width: 0, height: -theme.shadowOffset * zoom),
+                    offset: CGSize(width: 0, height: shadowSign * theme.shadowOffset * zoom),
                     blur: theme.shadowBlur * zoom,
                     color: strength < 1 ? theme.shadow.cg.copy(alpha: theme.shadow.cg.alpha * strength) : theme.shadow.cg
                 )

@@ -54,12 +54,10 @@ public final class DemoStore {
         copy.createdAt = now
         copy.updatedAt = now
         copy.revision = 1
-        for node in existing.nodes.values {
-            for att in node.attachments {
-                if let data = assetsByKey["\(existing.id)/\(att.filename)"] {
-                    assetsByKey["\(copy.id)/\(att.filename)"] = data
-                }
-            }
+        let prefix = "\(existing.id)/"
+        for (key, data) in assetsByKey where key.hasPrefix(prefix) {
+            let filename = String(key.dropFirst(prefix.count))
+            assetsByKey["\(copy.id)/\(filename)"] = data
         }
         maps[copy.id] = copy
         changedIds.insert(copy.id)
