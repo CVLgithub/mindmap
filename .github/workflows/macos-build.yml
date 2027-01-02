@@ -83,6 +83,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Check Catalina 10.15 compatibility
         run: python3 scripts/check_catalina.py
@@ -312,6 +314,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Download app
         uses: actions/download-artifact@v4

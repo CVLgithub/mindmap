@@ -149,7 +149,7 @@ Für ältere Intel-Macs (macOS 10.15 Catalina, `x86_64`) liegt unter `macos/` ei
 
 ### Build & Download über GitHub Actions
 
-Um private GitHub-Actions-Minuten zu sparen, läuft der macOS-Build (`.github/workflows/macos-build.yml`) **nicht** bei normalen Pushes, sondern ausschließlich:
+Um GitHub-Actions-Laufzeit zu sparen, läuft der macOS-Build (`.github/workflows/macos-build.yml`) **nicht** bei normalen Pushes, sondern ausschließlich:
 
 - manuell in GitHub unter **Actions → Build & Package macOS 10.15 MindmapMac → Run workflow**, oder
 - automatisch beim Pushen eines Release-Tags (`v*`).
@@ -187,7 +187,6 @@ npm test
 
 # Pakete bauen
 npm run build
-npm run build --workspace=apps/web
 
 # Entwicklungsserver starten (API auf Port 8109)
 npm run dev:server
