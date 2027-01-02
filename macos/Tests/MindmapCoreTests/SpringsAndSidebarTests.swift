@@ -49,7 +49,8 @@ final class SpringsAndSidebarTests: XCTestCase {
         XCTAssertEqual(labels.count, titles.count)
         XCTAssertEqual(Set(labels).count, titles.count, "All labels should be distinct: \(labels)")
         XCTAssertEqual(labels[2], "A")
-        XCTAssertEqual(labels[3], "S")
+        // "Schnellnotizen" shares first letter "S" with "Steuer 2025"/"Steuer 2026" -> expanded to "Sc"
+        XCTAssertEqual(labels[3], "Sc")
         XCTAssertEqual(labels[4], "25")
         XCTAssertEqual(labels[5], "26")
     }
