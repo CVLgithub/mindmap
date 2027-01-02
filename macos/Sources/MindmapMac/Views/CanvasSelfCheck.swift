@@ -82,11 +82,17 @@ final class CanvasSelfCheck {
         canvas.update(document: document, selectedNodeId: nil)
         compare("color-back")
 
-        // Selection
+        // Selection (nodes and cross-links)
         canvas.update(document: document, selectedNodeId: first.id)
         compare("selected")
         canvas.update(document: document, selectedNodeId: second.id)
         compare("other-selected")
+        if let firstLink = document.crossLinks.first {
+            canvas.update(document: document, selectedNodeId: nil, selectedLinkId: firstLink.id)
+            compare("link-selected")
+            canvas.update(document: document, selectedNodeId: second.id, selectedLinkId: nil)
+            compare("link-deselected")
+        }
 
         // Drop on another node
         let target = viewPoint(of: second)
@@ -437,6 +443,13 @@ private final class Recorder: MindmapCanvasDelegate {
     func canvasDidSetColor(_ nodeId: String, color: NodeColorId?) {}
     func canvasDidRequestStartCrossLink(from nodeId: String) {}
     func canvasDidCancelCrossLink() {}
+    func canvasDidSelectCrossLink(_ linkId: String?) {
+        guard let canvas = canvas else { return }
+        canvas.update(document: document ?? canvas.document, selectedNodeId: nil, selectedLinkId: linkId)
+    }
+    func canvasDidUpdateCrossLinkLabel(_ linkId: String, label: String) {}
+    func canvasDidReconnectCrossLink(_ linkId: String, end: CrossLinkEnd, toNodeId: String) {}
+    func canvasDidDeleteCrossLink(_ linkId: String) {}
     func canvasDidRequestFit() {}
     func canvasDidRequestShortcutsHelp() {}
     func canvasDidClickAttachment(nodeId: String, attachment: NodeAttachment) {}

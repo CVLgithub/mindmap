@@ -397,3 +397,53 @@ export function NodeContextMenu({
     </Menu>
   );
 }
+
+export interface CrossLinkContextMenuProps {
+  x: number;
+  y: number;
+  onClose: () => void;
+  onEditLabel: () => void;
+  onDelete: () => void;
+}
+
+export function CrossLinkContextMenu({
+  x,
+  y,
+  onClose,
+  onEditLabel,
+  onDelete,
+}: CrossLinkContextMenuProps): React.ReactElement {
+  const clampedX = Math.min(x, Math.max(12, window.innerWidth - 210));
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState(0);
+  useLayoutEffect(() => setHeight(menuRef.current!.offsetHeight));
+  const clampedY = Math.max(MENU_MARGIN, Math.min(y, window.innerHeight - MENU_MARGIN - height));
+
+  return (
+    <Menu
+      className="mm-context-menu"
+      style={{
+        left: `${clampedX}px`,
+        top: `${clampedY}px`,
+        maxHeight: `${window.innerHeight - 2 * MENU_MARGIN}px`,
+      }}
+      frameRef={menuRef}
+      onClose={onClose}
+    >
+      <MenuItem
+        icon={<IconEdit size={15} />}
+        label="Beschriften"
+        shortcut="↵"
+        onSelect={onEditLabel}
+      />
+      <div className="mm-menu-divider" />
+      <MenuItem
+        icon={<IconTrash size={15} />}
+        label="Löschen"
+        shortcut="⌫"
+        danger
+        onSelect={onDelete}
+      />
+    </Menu>
+  );
+}

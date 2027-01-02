@@ -24,9 +24,14 @@ public struct CanvasScene {
     public private(set) var items: [Item] = []
     /// Positions of collapsed nodes in `items`.
     public private(set) var collapsed: [Int] = []
+    /// Precomputed routes of all visible cross-links, built once per document change.
+    public private(set) var crossLinkRoutes: [CrossLinkRoute] = []
     /// Same as `LayoutEngine.boundingBox`.
     public private(set) var bounds = CanvasRect(left: -100, top: -50, right: 100, bottom: 50)
+    /// Bounding box covering all visible nodes and all visible cross-link routes and labels.
+    public private(set) var boundsIncludingCrossLinks = CanvasRect(left: -100, top: -50, right: 100, bottom: 50)
     private var indexById: [String: Int] = [:]
+    private var crossLinkIndexById: [String: Int] = [:]
     private var grid = Grid()
 
     /// - Parameter previous: The scene before the change. If it shows the same nodes, its order is reused.
@@ -120,11 +125,32 @@ public struct CanvasScene {
         bounds = items[0].rect
         for item in items { bounds = bounds.union(item.rect) }
         grid = Grid(items: items, bounds: bounds)
+
+        boundsIncludingCrossLinks = bounds
+        if !document.crossLinks.isEmpty {
+            var nodeRects: [String: CanvasRect] = [:]
+            nodeRects.reserveCapacity(items.count)
+            for item in items { nodeRects[item.node.id] = item.rect }
+            crossLinkRoutes = CrossLinkGeometry.computeRoutes(links: document.crossLinks, nodeRects: nodeRects)
+            crossLinkIndexById.reserveCapacity(crossLinkRoutes.count)
+            for (idx, route) in crossLinkRoutes.enumerated() {
+                crossLinkIndexById[route.id] = idx
+                boundsIncludingCrossLinks = boundsIncludingCrossLinks.union(route.bounds)
+            }
+        }
     }
 
     public func index(of nodeId: String) -> Int? { indexById[nodeId] }
 
     public func item(_ nodeId: String) -> Item? { indexById[nodeId].map { items[$0] } }
+
+    public func crossLinkRoute(_ linkId: String) -> CrossLinkRoute? {
+        crossLinkIndexById[linkId].map { crossLinkRoutes[$0] }
+    }
+
+    public func hitCrossLink(at point: CanvasPoint, worldTolerance: Double) -> String? {
+        CrossLinkGeometry.hitTest(point: point, routes: crossLinkRoutes, worldTolerance: worldTolerance)
+    }
 
     /// Items that touch `area`, in drawing order.
     public func items(in area: CanvasRect) -> [Int] {

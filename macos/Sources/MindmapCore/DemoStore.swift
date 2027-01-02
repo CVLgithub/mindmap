@@ -585,6 +585,84 @@ public final class DemoStore {
         MindmapOperations.recalculateAllSizes(in: &updated)
         return updated
     }
+
+    /// Showcase map with stacked, side-by-side, diagonal, and obstacle-routed cross-links for visual verification.
+    public static func buildCrossLinksShowcaseMap() -> MindmapDocument {
+        let ts = "2026-12-29T12:00:00.000Z"
+        var nodes: [String: MindmapNode] = [:]
+
+        func place(
+            _ id: String,
+            parent: String?,
+            children: [String] = [],
+            text: String,
+            color: NodeColorId? = nil,
+            side: NodeSide? = nil,
+            x: Double,
+            y: Double,
+            w: Double = 160,
+            h: Double = 44
+        ) {
+            nodes[id] = MindmapNode(
+                id: id,
+                parentId: parent,
+                childIds: children,
+                text: text,
+                color: color,
+                collapsed: false,
+                side: side,
+                task: nil,
+                position: CanvasPoint(x: x, y: y),
+                manualPosition: parent != nil ? true : nil,
+                size: CanvasSize(width: w, height: h),
+                attachments: [],
+                paperlessLinks: [],
+                note: nil,
+                createdAt: ts,
+                updatedAt: ts
+            )
+        }
+
+        place("root", parent: nil, children: [
+            "stack_top", "stack_bot", "side_left", "side_right",
+            "diag_a", "diag_b", "obs_top", "obs_mid", "obs_bot"
+        ], text: "Querverbindungen", side: .center, x: 0, y: 0, w: 200, h: 56)
+
+        // 1. Directly stacked vertically (upper -> lower)
+        place("stack_top", parent: "root", text: "Oben (Kraft)", color: .blue, side: .right, x: 270, y: -150)
+        place("stack_bot", parent: "root", text: "Unten (Impuls)", side: .right, x: 270, y: -10)
+
+        // 2. Side-by-side horizontally (left -> right)
+        place("side_left", parent: "root", text: "Links (Ursache)", color: .teal, side: .left, x: -350, y: -140)
+        place("side_right", parent: "root", text: "Rechts (Wirkung)", side: .left, x: -60, y: -140)
+
+        // 3. Diagonal pair (bottom-left -> bottom-right)
+        place("diag_a", parent: "root", text: "Schräg oben", color: .purple, side: .left, x: -290, y: 70)
+        place("diag_b", parent: "root", text: "Schräg unten", side: .left, x: -60, y: 200)
+
+        // 4. Stacked with obstacle between them (routes cleanly around)
+        place("obs_top", parent: "root", text: "Start oben", color: .green, side: .right, x: 270, y: 80)
+        place("obs_mid", parent: "root", text: "Dazwischen", side: .right, x: 270, y: 160)
+        place("obs_bot", parent: "root", text: "Ziel unten", side: .right, x: 270, y: 240)
+
+        return MindmapDocument(
+            formatVersion: mindmapFormatVersion,
+            id: "demo-querverbindungen",
+            title: "Querverbindungen",
+            createdAt: ts,
+            updatedAt: ts,
+            revision: 1,
+            rootId: "root",
+            layout: .default,
+            nodes: nodes,
+            crossLinks: [
+                CrossLink(id: "link_stack", fromId: "stack_top", toId: "stack_bot", label: "direkt übereinander", color: .blue),
+                CrossLink(id: "link_side", fromId: "side_left", toId: "side_right", label: "nebeneinander", color: .teal),
+                CrossLink(id: "link_diag", fromId: "diag_a", toId: "diag_b", label: "schräg verbunden", color: .purple),
+                CrossLink(id: "link_obs", fromId: "obs_top", toId: "obs_bot", label: "umgeht Knoten", color: .green)
+            ]
+        )
+    }
 }
 
 private extension NodeColorId {

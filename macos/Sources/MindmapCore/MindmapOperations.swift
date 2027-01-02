@@ -922,6 +922,84 @@ public enum MindmapOperations {
         return updated
     }
 
+    public enum CrossLinkReconnectReason: String, Equatable {
+        case sameNode = "same-node"
+        case duplicate = "duplicate"
+        case missing = "missing"
+    }
+
+    public struct CrossLinkReconnectValidation: Equatable {
+        public let ok: Bool
+        public let unchanged: Bool
+        public let reason: CrossLinkReconnectReason?
+        public let message: String?
+
+        public init(ok: Bool, unchanged: Bool = false, reason: CrossLinkReconnectReason? = nil, message: String? = nil) {
+            self.ok = ok
+            self.unchanged = unchanged
+            self.reason = reason
+            self.message = message
+        }
+    }
+
+    public static func validateCrossLinkReconnect(
+        in doc: MindmapDocument,
+        linkId: String,
+        end: CrossLinkEnd,
+        targetNodeId: String
+    ) -> CrossLinkReconnectValidation {
+        guard let link = doc.crossLinks.first(where: { $0.id == linkId }), doc.nodes[targetNodeId] != nil else {
+            return CrossLinkReconnectValidation(ok: false, reason: .missing, message: "Verbindung oder Zielknoten nicht gefunden.")
+        }
+        let nextFromId = end == .from ? targetNodeId : link.fromId
+        let nextToId = end == .to ? targetNodeId : link.toId
+        if nextFromId == link.fromId && nextToId == link.toId {
+            return CrossLinkReconnectValidation(ok: true, unchanged: true)
+        }
+        if nextFromId == nextToId {
+            return CrossLinkReconnectValidation(
+                ok: false,
+                reason: .sameNode,
+                message: "Ein Knoten kann nicht mit sich selbst verbunden werden."
+            )
+        }
+        let duplicate = doc.crossLinks.contains { other in
+            other.id != linkId && (
+                (other.fromId == nextFromId && other.toId == nextToId) ||
+                (other.fromId == nextToId && other.toId == nextFromId)
+            )
+        }
+        if duplicate {
+            return CrossLinkReconnectValidation(
+                ok: false,
+                reason: .duplicate,
+                message: "Zwischen diesen Knoten besteht schon eine Querverbindung."
+            )
+        }
+        return CrossLinkReconnectValidation(ok: true)
+    }
+
+    public static func reconnectCrossLink(
+        in doc: MindmapDocument,
+        linkId: String,
+        end: CrossLinkEnd,
+        toNodeId targetNodeId: String,
+        now: String = MindmapIdentifiers.isoTimestamp()
+    ) -> MindmapDocument? {
+        let check = validateCrossLinkReconnect(in: doc, linkId: linkId, end: end, targetNodeId: targetNodeId)
+        guard check.ok else { return nil }
+        if check.unchanged { return doc }
+        guard let idx = doc.crossLinks.firstIndex(where: { $0.id == linkId }) else { return nil }
+        var updated = doc
+        if end == .from {
+            updated.crossLinks[idx].fromId = targetNodeId
+        } else {
+            updated.crossLinks[idx].toId = targetNodeId
+        }
+        updated.updatedAt = now
+        return updated
+    }
+
     public static func removeCrossLink(
         in doc: MindmapDocument,
         linkId: String,
@@ -1750,6 +1828,17 @@ public enum MindmapOperations {
         }
 
         return parts.joined(separator: ", ")
+    }
+
+    /// Spoken label for a cross-link in VoiceOver, identical to `formatCrossLinkAccessibleLabel` in `@mindmap/core`.
+    public static func accessibleCrossLinkLabel(in doc: MindmapDocument, link: CrossLink) -> String {
+        let fromText = readableNodeText(doc.nodes[link.fromId]?.text ?? "")
+        let toText = readableNodeText(doc.nodes[link.toId]?.text ?? "")
+        let trimmed = link.label.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            return "Querverbindung von \(fromText) zu \(toText), Beschriftung: \(trimmed)"
+        }
+        return "Querverbindung von \(fromText) zu \(toText)"
     }
 
     /// Splits a tooltip like "Rückgängig (⌘Z)" into clean VoiceOver label "Rückgängig" and help "⌘Z" (S7-04).

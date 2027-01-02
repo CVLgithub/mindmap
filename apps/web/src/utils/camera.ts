@@ -1,4 +1,9 @@
-import type { MindmapDocument } from '@mindmap/core';
+import {
+  computeCrossLinkRoutes,
+  rectOfNode,
+  type MindmapDocument,
+  type Rect,
+} from '@mindmap/core';
 
 export interface CameraState {
   tx: number;
@@ -137,15 +142,25 @@ export function computeFitCamera({
   let maxX = -Infinity;
   let maxY = -Infinity;
 
+  const nodeRects = new Map<string, Rect>();
   for (const id of visibleIds) {
     const n = doc.nodes[id];
     if (!n) continue;
-    const hw = n.size.width / 2;
-    const hh = n.size.height / 2;
-    minX = Math.min(minX, n.position.x - hw);
-    minY = Math.min(minY, n.position.y - hh);
-    maxX = Math.max(maxX, n.position.x + hw);
-    maxY = Math.max(maxY, n.position.y + hh);
+    const r = rectOfNode(n);
+    nodeRects.set(id, r);
+    minX = Math.min(minX, r.left);
+    minY = Math.min(minY, r.top);
+    maxX = Math.max(maxX, r.right);
+    maxY = Math.max(maxY, r.bottom);
+  }
+
+  if (doc.crossLinks.length > 0 && nodeRects.size > 0) {
+    for (const route of computeCrossLinkRoutes(doc.crossLinks, nodeRects)) {
+      minX = Math.min(minX, route.bounds.left);
+      minY = Math.min(minY, route.bounds.top);
+      maxX = Math.max(maxX, route.bounds.right);
+      maxY = Math.max(maxY, route.bounds.bottom);
+    }
   }
 
   if (!Number.isFinite(minX)) {

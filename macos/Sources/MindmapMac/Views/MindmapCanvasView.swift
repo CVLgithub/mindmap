@@ -29,6 +29,10 @@ protocol MindmapCanvasDelegate: AnyObject {
     func canvasDidCreateCrossLink(from fromId: String, to toId: String)
     func canvasDidRequestStartCrossLink(from nodeId: String)
     func canvasDidCancelCrossLink()
+    func canvasDidSelectCrossLink(_ linkId: String?)
+    func canvasDidUpdateCrossLinkLabel(_ linkId: String, label: String)
+    func canvasDidReconnectCrossLink(_ linkId: String, end: CrossLinkEnd, toNodeId: String)
+    func canvasDidDeleteCrossLink(_ linkId: String)
     func canvasDidRequestFit()
     func canvasDidRequestShortcutsHelp()
     func canvasDidClickAttachment(nodeId: String, attachment: NodeAttachment)
@@ -53,9 +57,11 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
 
     private(set) var document: MindmapDocument
     /// Visible nodes with everything needed to draw and hit them. Belongs to `document`.
-    private var scene: CanvasScene
+    fileprivate var scene: CanvasScene
     private let caches = CanvasCaches()
     private(set) var selectedNodeId: String?
+    private(set) var selectedLinkId: String?
+    private var hoveredLinkId: String?
     private(set) var zoomScale: CGFloat = 1.0
     private var canvasOrigin: CGPoint = .zero
     private var hasInitializedOrigin = false
@@ -63,9 +69,18 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     private var isExportMode = false
     var isDrawnInStrips = false
 
-    // Cross-link creation state
+    // Cross-link creation, editing, floating bar & endpoint-handle dragging state
     private(set) var linkingFromNodeId: String?
     private var currentPointerInView: CGPoint = .zero
+    private var draggingLinkEnd: (linkId: String, end: CrossLinkEnd, fixedNodeId: String)?
+    private var draggingLinkHoverNodeId: String?
+    private var draggingLinkInvalidMessage: String?
+    private var dragLinkPreferredSides: [String: CrossLinkPreferredSides] = [:]
+    private(set) var editingLinkId: String?
+    private var editingLinkOriginalLabel: String = ""
+    private var linkEditorField: CrossLinkInlineEditorField?
+    private var linkBarView: CrossLinkActionBarView?
+    private var linkInvalidHintView: CrossLinkHintPillView?
 
     // Pan / drag state
     private var isPanning = false
@@ -106,6 +121,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     private var resignActiveObserver: NSObjectProtocol?
     /// Built lazily on demand for VoiceOver and cleared when the map changes (zero cost when off, S7-04).
     private var cachedAccessibilityRows: (all: [CanvasNodeAccessibilityElement], byId: [String: CanvasNodeAccessibilityElement])?
+    private var cachedAccessibilityLinks: [CanvasCrossLinkAccessibilityElement]?
 
     override init(frame frameRect: NSRect) {
         let empty = MindmapOperations.createMindmap(title: "Mindmap")
@@ -151,32 +167,46 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
 
     // MARK: - Public Updates
 
-    func update(document: MindmapDocument, selectedNodeId: String?) {
+    func update(document: MindmapDocument, selectedNodeId: String?, selectedLinkId: String? = nil) {
         let previous = self.document
         let previousSelection = self.selectedNodeId
+        let previousLinkSelection = self.selectedLinkId
         let mapChanged = previous.id != document.id
         // Every letter of a note changes the document, but nothing on the canvas.
         let change = document.canvasChange(since: previous)
         let contentChanged = change != .none
         self.document = document
         self.selectedNodeId = selectedNodeId
+        self.selectedLinkId = selectedLinkId.flatMap { id in
+            document.crossLinks.contains(where: { $0.id == id }) ? id : nil
+        }
         if contentChanged {
             if mapChanged { caches.removeTexts() }
             scene = CanvasScene(document: document, previous: mapChanged ? nil : scene)
             caches.trim(to: scene)
             cachedAccessibilityRows = nil
+            cachedAccessibilityLinks = nil
         }
         if mapChanged {
             resetDragState()
+            resetLinkDragState()
             finishInlineEditing(commit: false)
+            finishInlineLinkEditing(commit: false)
             linkingFromNodeId = nil
+            hoveredLinkId = nil
             hasInitializedOrigin = false
         } else {
             if let editId = editingNodeId, document.nodes[editId] == nil {
                 finishInlineEditing(commit: false)
             }
+            if let editLink = editingLinkId, !document.crossLinks.contains(where: { $0.id == editLink }) {
+                finishInlineLinkEditing(commit: false)
+            }
             if let fromId = linkingFromNodeId, document.nodes[fromId] == nil {
                 cancelCrossLinkMode()
+            }
+            if let hov = hoveredLinkId, !document.crossLinks.contains(where: { $0.id == hov }) {
+                hoveredLinkId = nil
             }
         }
 
@@ -196,7 +226,12 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
                 redrawNode(previousSelection)
                 redrawNode(selectedNodeId)
             }
+            if previousLinkSelection != self.selectedLinkId {
+                redrawCrossLink(previousLinkSelection)
+                redrawCrossLink(self.selectedLinkId)
+            }
         }
+        syncCrossLinkOverlays()
         if previousSelection != selectedNodeId {
             previousSelection.flatMap { cachedAccessibilityRows?.byId[$0] }?.setAccessibilitySelected(false)
             selectedNodeId.flatMap { cachedAccessibilityRows?.byId[$0] }?.setAccessibilitySelected(true)
@@ -229,6 +264,17 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         if isDraggingNode { movingNodesView?.needsDisplay = true }
     }
 
+    /// Redraws the exact bounding area of one cross-link (curve, halo, handles and label pill).
+    private func redrawCrossLink(_ linkId: String?) {
+        guard let linkId = linkId, let route = scene.crossLinkRoute(linkId) else { return }
+        let pad = max(24.0, 24.0 / max(0.25, zoomScale))
+        let area = worldRectToViewRect(CGRect(route.bounds).insetBy(dx: -pad, dy: -pad)).insetBy(dx: -4, dy: -4).integral
+        guard area.intersects(bounds) else { return }
+        setNeedsDisplay(area)
+        linesView?.setNeedsDisplay(area)
+        restingNodesView?.setNeedsDisplay(area)
+    }
+
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         if let nodeId = editingNodeId, let container = editorContainer, let tv = editorTextView {
@@ -241,6 +287,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             tv.placeholderColor = (depth == 0 ? palette.nodeRootText.withAlpha(0.5) : palette.textTertiary).nsColor
             tv.needsDisplay = true
         }
+        linkEditorField?.applyAppearance(effectiveAppearance)
         redraw()
     }
 
@@ -298,7 +345,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     func fitToBounds(insets: NSEdgeInsets) {
         guard bounds.width > 40, bounds.height > 40 else { return }
         cancelCameraAnimation()
-        let contentBounds = document.crossLinks.isEmpty ? scene.bounds : LayoutEngine.boundingBoxIncludingCrossLinks(of: document)
+        let contentBounds = document.crossLinks.isEmpty ? scene.bounds : scene.boundsIncludingCrossLinks
         let cam = CameraMath.fitCamera(
             bounds: contentBounds,
             viewport: CanvasSize(width: Double(bounds.width), height: Double(bounds.height)),
@@ -317,7 +364,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     func applyInitialView(insets: NSEdgeInsets) {
         guard bounds.width > 40, bounds.height > 40 else { return }
         cancelCameraAnimation()
-        let contentBounds = document.crossLinks.isEmpty ? scene.bounds : LayoutEngine.boundingBoxIncludingCrossLinks(of: document)
+        let contentBounds = document.crossLinks.isEmpty ? scene.bounds : scene.boundsIncludingCrossLinks
         let cam = CameraMath.initialCamera(
             for: document,
             docBounds: contentBounds,
@@ -459,7 +506,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
 
     // MARK: - Coordinate Helpers
 
-    private func canvasToView(_ point: CanvasPoint) -> CGPoint {
+    fileprivate func canvasToView(_ point: CanvasPoint) -> CGPoint {
         CGPoint(
             x: CGFloat(point.x) * zoomScale + canvasOrigin.x,
             y: CGFloat(point.y) * zoomScale + canvasOrigin.y
@@ -525,6 +572,12 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         painter.selectedNodeId = selectedNodeId
         painter.editingNodeId = editingNodeId
         painter.dropTargetNodeId = dropTargetNodeId
+        painter.invalidDropTargetNodeId = (draggingLinkInvalidMessage != nil) ? draggingLinkHoverNodeId : nil
+        painter.selectedLinkId = selectedLinkId
+        painter.hoveredLinkId = hoveredLinkId
+        painter.editingLinkId = editingLinkId
+        painter.hiddenLinkId = draggingLinkEnd?.linkId
+        painter.liveCrossLinkRoutes = isDraggingNode ? computeLiveCrossLinkRoutesForDrag() : nil
         painter.drag = currentDrag
         painter.imageProvider = assetImageProvider
         painter.isStrip = isDrawnInStrips
@@ -551,11 +604,16 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             painter.drawCrossLinks(in: area)
         }
         if part == .everything || part == .lines {
-            if let line = linkPreviewLine() { painter.drawLinkPreview(from: line.start, to: line.end) }
+            if let preview = currentLinkPreview() {
+                painter.drawLinkPreview(preview.preview, isInvalid: preview.isInvalid)
+            }
             painter.drawInsertLine()
         }
         if part == .everything || part == .restingNodes || part == .movingNodes {
             painter.drawNodes(part, in: area)
+            if part == .everything || part == .restingNodes {
+                painter.drawSelectedCrossLinkHandles(in: area)
+            }
         }
         ctx.restoreGState()
     }
@@ -575,13 +633,68 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     }
     #endif
 
-    private func linkPreviewLine() -> (start: CGPoint, end: CGPoint)? {
-        guard let item = linkingFromNodeId.flatMap({ scene.item($0) }) else { return nil }
-        let pointer = viewToCanvas(currentPointerInView)
-        return (
-            CGPoint(x: CGFloat(item.rect.midX), y: CGFloat(item.rect.midY)),
-            CGPoint(x: CGFloat(pointer.x), y: CGFloat(pointer.y))
+    private func computeLiveCrossLinkRoutesForDrag() -> [CrossLinkRoute] {
+        guard !document.crossLinks.isEmpty else { return [] }
+        var nodeRects: [String: CanvasRect] = [:]
+        nodeRects.reserveCapacity(scene.items.count)
+        let moving = dragState?.isMoving
+        for index in scene.items.indices {
+            let item = scene.items[index]
+            var r = item.rect
+            if let moving = moving, moving[index] {
+                r = CanvasRect(
+                    left: r.left + Double(dragDeltaWorld.x),
+                    top: r.top + Double(dragDeltaWorld.y),
+                    right: r.right + Double(dragDeltaWorld.x),
+                    bottom: r.bottom + Double(dragDeltaWorld.y)
+                )
+            }
+            nodeRects[item.node.id] = r
+        }
+        if dragLinkPreferredSides.isEmpty {
+            for route in scene.crossLinkRoutes {
+                dragLinkPreferredSides[route.id] = CrossLinkPreferredSides(fromSide: route.fromSide, toSide: route.toSide)
+            }
+        }
+        let routes = CrossLinkGeometry.computeRoutes(
+            links: document.crossLinks,
+            nodeRects: nodeRects,
+            preferredSides: dragLinkPreferredSides
         )
+        var nextPref: [String: CrossLinkPreferredSides] = [:]
+        nextPref.reserveCapacity(routes.count)
+        for route in routes {
+            nextPref[route.id] = CrossLinkPreferredSides(fromSide: route.fromSide, toSide: route.toSide)
+        }
+        dragLinkPreferredSides = nextPref
+        return routes
+    }
+
+    private func currentLinkPreview() -> (preview: CrossLinkPreview, isInvalid: Bool)? {
+        if let dragEnd = draggingLinkEnd, let fixedItem = scene.item(dragEnd.fixedNodeId) {
+            let pointer = viewToCanvas(currentPointerInView)
+            let targetRect = draggingLinkHoverNodeId.flatMap { scene.item($0)?.rect }
+            let preview = CrossLinkGeometry.computePreview(
+                fixedRect: fixedItem.rect,
+                cursorPoint: pointer,
+                targetRect: targetRect,
+                draggingEnd: dragEnd.end
+            )
+            return (preview, draggingLinkInvalidMessage != nil)
+        }
+        if let fromId = linkingFromNodeId, let fromItem = scene.item(fromId) {
+            let pointer = viewToCanvas(currentPointerInView)
+            let hovered = hitNode(at: currentPointerInView)
+            let targetRect = (hovered != nil && hovered != fromId) ? hovered.flatMap { scene.item($0)?.rect } : nil
+            let preview = CrossLinkGeometry.computePreview(
+                fixedRect: fromItem.rect,
+                cursorPoint: pointer,
+                targetRect: targetRect,
+                draggingEnd: .to
+            )
+            return (preview, false)
+        }
+        return nil
     }
 
     // MARK: - Views on Top During Drags and While Linking
@@ -597,7 +710,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
 
     /// Adds, places or removes these views to match the current state and redraws them.
     private func updateInteractionViews() {
-        let isNeeded = isDraggingNode || linkingFromNodeId != nil
+        let isNeeded = isDraggingNode || linkingFromNodeId != nil || draggingLinkEnd != nil
         if restingNodesView != nil, !isNeeded || isDraggingNode != (movingNodesView != nil) {
             for view in [linesView, restingNodesView, movingNodesView] { view?.removeFromSuperview() }
             linesView = nil
@@ -665,12 +778,8 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             if let line = dropInsertLine { area = area.union(line) }
             return worldRectToViewRect(area).insetBy(dx: -6 * zoomScale - 4, dy: -6 * zoomScale - 4)
         }
-        guard let line = linkPreviewLine() else { return .null }
-        let area = CGRect(
-            x: min(line.start.x, line.end.x), y: min(line.start.y, line.end.y),
-            width: abs(line.end.x - line.start.x), height: abs(line.end.y - line.start.y)
-        )
-        return worldRectToViewRect(area).insetBy(dx: -2 * zoomScale - 2, dy: -2 * zoomScale - 2)
+        guard let preview = currentLinkPreview() else { return .null }
+        return worldRectToViewRect(CGRect(preview.preview.bounds)).insetBy(dx: -8, dy: -8)
     }
 
     /// After the pointer moved: redraws the lines that follow it, at the old and the new place.
@@ -747,6 +856,19 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         return found
     }
 
+    private func hitSelectedLinkHandle(at point: CGPoint) -> CrossLinkEnd? {
+        guard let selId = selectedLinkId,
+              let route = scene.crossLinkRoute(selId) else { return nil }
+        let worldRadius = Double(max(10.0, 10.0 / max(0.25, zoomScale)))
+        return CrossLinkGeometry.hitTestHandle(point: viewToCanvas(point), route: route, worldRadius: worldRadius)
+    }
+
+    private func hitCrossLink(at point: CGPoint) -> String? {
+        guard !document.crossLinks.isEmpty else { return nil }
+        let worldTolerance = CrossLinkGeometry.hitTolerancePt / Double(max(0.1, zoomScale))
+        return scene.hitCrossLink(at: viewToCanvas(point), worldTolerance: worldTolerance)
+    }
+
     // MARK: - Benchmark Helpers (used only by `--run-benchmarks`)
 
     func benchmarkPan(dx: CGFloat, dy: CGFloat) {
@@ -767,8 +889,47 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     // MARK: - Mouse & Trackpad Events
 
     override func mouseMoved(with event: NSEvent) {
-        currentPointerInView = convert(event.locationInWindow, from: nil)
-        if linkingFromNodeId != nil { redrawLinesFollowingPointer() }
+        let point = convert(event.locationInWindow, from: nil)
+        currentPointerInView = point
+        if linkingFromNodeId != nil {
+            redrawLinesFollowingPointer()
+            return
+        }
+        guard !isDraggingNode, !isPanning, draggingLinkEnd == nil, !isSpaceHeld else { return }
+
+        if hitSelectedLinkHandle(at: point) != nil {
+            if hoveredLinkId != nil {
+                let prev = hoveredLinkId
+                hoveredLinkId = nil
+                redrawCrossLink(prev)
+            }
+            NSCursor.openHand.set()
+            return
+        }
+
+        // Nodes always have priority over cross-links
+        if hitNode(at: point) != nil {
+            if hoveredLinkId != nil {
+                let prev = hoveredLinkId
+                hoveredLinkId = nil
+                redrawCrossLink(prev)
+            }
+            NSCursor.arrow.set()
+            return
+        }
+
+        let nextHover = hitCrossLink(at: point)
+        if nextHover != hoveredLinkId {
+            let prev = hoveredLinkId
+            hoveredLinkId = nextHover
+            redrawCrossLink(prev)
+            redrawCrossLink(nextHover)
+        }
+        if nextHover != nil {
+            NSCursor.pointingHand.set()
+        } else {
+            NSCursor.arrow.set()
+        }
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -779,6 +940,9 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
 
         if editingNodeId != nil {
             finishInlineEditing(commit: true)
+        }
+        if editingLinkId != nil {
+            finishInlineLinkEditing(commit: true)
         }
 
         // Space + drag pans anywhere, even over nodes (S5-08 / DESIGN.md §4.1)
@@ -802,6 +966,21 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             } else {
                 cancelCrossLinkMode()
             }
+            return
+        }
+
+        // 0. Endpoint handle drag on the currently selected cross-link
+        if let selLinkId = selectedLinkId,
+           let link = document.crossLinks.first(where: { $0.id == selLinkId }),
+           let end = hitSelectedLinkHandle(at: point) {
+            let fixedNodeId = (end == .from) ? link.toId : link.fromId
+            draggingLinkEnd = (linkId: link.id, end: end, fixedNodeId: fixedNodeId)
+            draggingLinkHoverNodeId = nil
+            draggingLinkInvalidMessage = nil
+            hoveredLinkId = nil
+            NSCursor.closedHand.set()
+            syncCrossLinkOverlays()
+            redraw()
             return
         }
 
@@ -849,6 +1028,15 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
             return
         }
 
+        // 3b. Cross-link click / double-click (nodes always checked first above!)
+        if let linkId = hitCrossLink(at: point) {
+            delegate?.canvasDidSelectCrossLink(linkId)
+            if event.clickCount == 2 {
+                beginInlineLinkEditing(linkId: linkId)
+            }
+            return
+        }
+
         // 4. Empty space: double-click zooms to 100%, drag pans (only click without movement > 3 pt deselects)
         if event.clickCount == 2 {
             setZoom(1.0, anchorViewPoint: point)
@@ -865,6 +1053,36 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     override func mouseDragged(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         currentPointerInView = point
+
+        if let dragEnd = draggingLinkEnd {
+            let prevTarget = draggingLinkHoverNodeId
+            let hovered = hitNode(at: point)
+            var invalidMsg: String? = nil
+            var validTarget: String? = nil
+            if let hovered = hovered {
+                let check = MindmapOperations.validateCrossLinkReconnect(
+                    in: document,
+                    linkId: dragEnd.linkId,
+                    end: dragEnd.end,
+                    targetNodeId: hovered
+                )
+                if check.ok {
+                    validTarget = check.unchanged ? nil : hovered
+                } else {
+                    invalidMsg = check.message
+                }
+            }
+            draggingLinkHoverNodeId = hovered
+            draggingLinkInvalidMessage = invalidMsg
+            dropTargetNodeId = validTarget
+            redrawLinesFollowingPointer()
+            if prevTarget != hovered {
+                redrawRestingNode(prevTarget)
+                redrawRestingNode(hovered)
+            }
+            updateLinkInvalidHint(at: point, message: invalidMsg)
+            return
+        }
 
         if isPanning {
             if hypot(point.x - panStartPoint.x, point.y - panStartPoint.y) > 3 {
@@ -1015,6 +1233,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         dragDeltaWorld = .zero
         dragMoveSubtree = true
         dragState = nil
+        dragLinkPreferredSides.removeAll()
         dropTargetNodeId = nil
         dropTargetSide = nil
         dropInsertParentId = nil
@@ -1023,7 +1242,30 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         if restingNodesView != nil { redraw() }
     }
 
+    private func resetLinkDragState() {
+        let wasDragging = draggingLinkEnd != nil
+        draggingLinkEnd = nil
+        draggingLinkHoverNodeId = nil
+        draggingLinkInvalidMessage = nil
+        dropTargetNodeId = nil
+        updateLinkInvalidHint(at: .zero, message: nil)
+        if wasDragging {
+            NSCursor.arrow.set()
+            syncCrossLinkOverlays()
+            redraw()
+        }
+    }
+
     override func mouseUp(with event: NSEvent) {
+        if let dragEnd = draggingLinkEnd {
+            let targetId = draggingLinkHoverNodeId
+            resetLinkDragState()
+            if let targetId = targetId {
+                delegate?.canvasDidReconnectCrossLink(dragEnd.linkId, end: dragEnd.end, toNodeId: targetId)
+            }
+            return
+        }
+
         if isDraggingNode, let draggedId = draggingNodeId, let orig = document.nodes[draggedId] {
             if let targetId = dropTargetNodeId {
                 let side = dropTargetSide
@@ -1046,7 +1288,10 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         } else {
             let clickedEmptySpace = isPanning && panStartedOnEmptySpace && !panMoved
             resetDragState()
-            if clickedEmptySpace { delegate?.canvasDidSelectNode(nil) }
+            if clickedEmptySpace {
+                delegate?.canvasDidSelectNode(nil)
+                delegate?.canvasDidSelectCrossLink(nil)
+            }
         }
         if isSpaceHeld { NSCursor.openHand.set() }
     }
@@ -1128,6 +1373,10 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     override func menu(for event: NSEvent) -> NSMenu? {
         let point = convert(event.locationInWindow, from: nil)
         guard let nodeId = hitNode(at: point), let node = document.nodes[nodeId] else {
+            if let linkId = hitCrossLink(at: point) {
+                delegate?.canvasDidSelectCrossLink(linkId)
+                return makeCrossLinkContextMenu(for: linkId)
+            }
             let menu = NSMenu(title: "Mindmap")
             menu.autoenablesItems = false
             func addCanvasItem(_ title: String, action: Selector, enabled: Bool = true) {
@@ -1264,6 +1513,31 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         if let id = sender.representedObject as? String { delegate?.canvasDidDeleteNode(id) }
     }
 
+    fileprivate func makeCrossLinkContextMenu(for linkId: String) -> NSMenu {
+        let menu = NSMenu(title: "Querverbindung")
+        menu.autoenablesItems = false
+        let editItem = NSMenuItem(title: "Beschriften", action: #selector(ctxEditCrossLink(_:)), keyEquivalent: "\r")
+        editItem.keyEquivalentModifierMask = []
+        editItem.target = self
+        editItem.representedObject = linkId
+        menu.addItem(editItem)
+        menu.addItem(.separator())
+        let deleteItem = NSMenuItem(title: "Löschen", action: #selector(ctxDeleteCrossLink(_:)), keyEquivalent: "\u{08}")
+        deleteItem.keyEquivalentModifierMask = []
+        deleteItem.target = self
+        deleteItem.representedObject = linkId
+        menu.addItem(deleteItem)
+        return menu
+    }
+
+    @objc private func ctxEditCrossLink(_ sender: NSMenuItem) {
+        if let id = sender.representedObject as? String { beginInlineLinkEditing(linkId: id) }
+    }
+
+    @objc private func ctxDeleteCrossLink(_ sender: NSMenuItem) {
+        if let id = sender.representedObject as? String { delegate?.canvasDidDeleteCrossLink(id) }
+    }
+
     // MARK: - Keyboard Shortcuts (DESIGN.md §6.4 & S5-08)
 
     override func keyDown(with event: NSEvent) {
@@ -1275,10 +1549,14 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
 
         if event.keyCode == 53 { // Escape
-            if isDraggingNode {
+            if draggingLinkEnd != nil {
+                resetLinkDragState()
+            } else if isDraggingNode {
                 resetDragState()
             } else if linkingFromNodeId != nil {
                 cancelCrossLinkMode()
+            } else if selectedLinkId != nil {
+                delegate?.canvasDidSelectCrossLink(nil)
             } else {
                 delegate?.canvasDidSelectNode(nil)
             }
@@ -1293,6 +1571,19 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         if flags == .shift && event.keyCode == 18 { // Shift+1 -> Fit
             delegate?.canvasDidRequestFit()
             return
+        }
+
+        // Cross-link selection shortcuts: Backspace/Delete deletes, Enter/F2 edits label inline
+        if let linkId = selectedLinkId, selectedNodeId == nil,
+           document.crossLinks.contains(where: { $0.id == linkId }) {
+            if event.keyCode == 51 || event.keyCode == 117 {
+                delegate?.canvasDidDeleteCrossLink(linkId)
+                return
+            }
+            if (event.keyCode == 36 || event.keyCode == 76 || event.keyCode == 120) && flags.isEmpty {
+                beginInlineLinkEditing(linkId: linkId)
+                return
+            }
         }
 
         // Space held: pan mode on drag; tapping Space opens editor on keyUp (S5-08)
@@ -1582,6 +1873,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     }
 
     private func repositionInlineEditorIfNeeded() {
+        syncCrossLinkOverlays()
         guard let nodeId = editingNodeId,
               let node = document.nodes[nodeId],
               let container = editorContainer,
@@ -1615,6 +1907,174 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
 
     func textDidEndEditing(_ notification: Notification) {
         finishInlineEditing(commit: true)
+    }
+
+    // MARK: - Inline Cross-Link Label Editor, Floating Bar & Invalid Target Hint
+
+    func beginInlineLinkEditing(linkId: String) {
+        guard let link = document.crossLinks.first(where: { $0.id == linkId }),
+              let route = scene.crossLinkRoute(linkId) else { return }
+        finishInlineEditing(commit: true)
+        finishInlineLinkEditing(commit: true)
+
+        editingLinkId = linkId
+        editingLinkOriginalLabel = link.label
+        syncCrossLinkOverlays()
+
+        let field = CrossLinkInlineEditorField(frame: .zero)
+        field.stringValue = link.label
+        field.placeholderString = "Beschriftung…"
+        field.setAccessibilityLabel("Beschriftung der Querverbindung")
+        field.applyAppearance(effectiveAppearance)
+        field.onCommit = { [weak self] in self?.finishInlineLinkEditing(commit: true) }
+        field.onEscape = { [weak self] in self?.finishInlineLinkEditing(commit: true) }
+        addSubview(field)
+        linkEditorField = field
+        positionLinkEditorField(at: route.labelPoint)
+
+        window?.makeFirstResponder(field)
+        field.currentEditor()?.selectAll(nil)
+        redrawCrossLink(linkId)
+    }
+
+    func finishInlineLinkEditing(commit: Bool) {
+        guard let linkId = editingLinkId, let field = linkEditorField else { return }
+        let typed = field.stringValue
+        let original = editingLinkOriginalLabel
+        editingLinkId = nil
+        linkEditorField = nil
+        field.onCommit = nil
+        field.onEscape = nil
+        field.removeFromSuperview()
+
+        if commit {
+            let next = MindmapOperations.crossLinkLabel(typed: typed, before: original)
+            if next != original {
+                delegate?.canvasDidUpdateCrossLinkLabel(linkId, label: next)
+            }
+        }
+        window?.makeFirstResponder(self)
+        syncCrossLinkOverlays()
+        redrawCrossLink(linkId)
+    }
+
+    private func positionLinkEditorField(at worldPoint: CanvasPoint) {
+        guard let field = linkEditorField else { return }
+        let pt = canvasToView(worldPoint)
+        let w: CGFloat = 190
+        let h: CGFloat = 28
+        let x = max(16, min(bounds.width - w - 16, pt.x - w / 2))
+        let y = max(56, min(bounds.height - h - 72, pt.y - h / 2))
+        field.frame = NSRect(x: x.rounded(), y: y.rounded(), width: w, height: h)
+    }
+
+    private func syncCrossLinkOverlays() {
+        if let editId = editingLinkId, let route = scene.crossLinkRoute(editId) {
+            positionLinkEditorField(at: route.labelPoint)
+        }
+
+        let shouldShowBar = !isExportMode
+            && selectedLinkId != nil
+            && editingLinkId == nil
+            && draggingLinkEnd == nil
+            && !isDraggingNode
+            && linkingFromNodeId == nil
+
+        guard shouldShowBar,
+              let selId = selectedLinkId,
+              let route = scene.crossLinkRoute(selId) else {
+            linkBarView?.isHidden = true
+            return
+        }
+
+        let bar: CrossLinkActionBarView
+        if let existing = linkBarView {
+            bar = existing
+        } else {
+            let created = CrossLinkActionBarView(frame: .zero)
+            created.onEditLabel = { [weak self] in
+                if let id = self?.selectedLinkId { self?.beginInlineLinkEditing(linkId: id) }
+            }
+            created.onDelete = { [weak self] in
+                if let id = self?.selectedLinkId { self?.delegate?.canvasDidDeleteCrossLink(id) }
+            }
+            addSubview(created)
+            linkBarView = created
+            bar = created
+        }
+
+        bar.sizeToFitBar()
+        let pt = canvasToView(route.labelPoint)
+        let startPt = canvasToView(route.curve.start)
+        let endPt = canvasToView(route.curve.end)
+        let barW = bar.frame.width
+        let barH = bar.frame.height
+        let barHalfW = barW / 2
+        let barHalfH = barH / 2
+        let labelHalfW: CGFloat = route.labelRect.map { CGFloat($0.width) * zoomScale / 2 } ?? 12
+        let labelHalfH: CGFloat = route.labelRect != nil ? 14 : 6
+        let handlePad: CGFloat = 16
+
+        let candidates: [CGPoint] = [
+            CGPoint(x: pt.x, y: pt.y - labelHalfH - barHalfH - 10),
+            CGPoint(x: pt.x, y: pt.y + labelHalfH + barHalfH + 10),
+            CGPoint(x: pt.x + labelHalfW + barHalfW + 12, y: pt.y),
+            CGPoint(x: pt.x - labelHalfW - barHalfW - 12, y: pt.y)
+        ]
+
+        func clampOrigin(center: CGPoint) -> CGPoint {
+            let x = max(16, min(bounds.width - barW - 16, center.x - barHalfW))
+            let y = max(56, min(bounds.height - barH - 72, center.y - barHalfH))
+            return CGPoint(x: x, y: y)
+        }
+
+        var bestOrigin = clampOrigin(center: candidates[0])
+        var bestScore = CGFloat.greatestFiniteMagnitude
+        for (i, cand) in candidates.enumerated() {
+            let origin = clampOrigin(center: cand)
+            let cx = origin.x + barHalfW
+            let cy = origin.y + barHalfH
+            var score = CGFloat(i)
+            if abs(startPt.x - cx) <= barHalfW + handlePad && abs(startPt.y - cy) <= barHalfH + handlePad {
+                score += 100
+            }
+            if abs(endPt.x - cx) <= barHalfW + handlePad && abs(endPt.y - cy) <= barHalfH + handlePad {
+                score += 100
+            }
+            if abs(pt.x - cx) <= barHalfW + labelHalfW + 4 && abs(pt.y - cy) <= barHalfH + labelHalfH + 4 {
+                score += 80
+            }
+            score += hypot(cx - cand.x, cy - cand.y) * 0.2
+            if score < bestScore {
+                bestScore = score
+                bestOrigin = origin
+            }
+        }
+        bar.setFrameOrigin(NSPoint(x: bestOrigin.x.rounded(), y: bestOrigin.y.rounded()))
+        bar.isHidden = false
+    }
+
+    private func updateLinkInvalidHint(at point: CGPoint, message: String?) {
+        guard let message = message, !message.isEmpty else {
+            linkInvalidHintView?.removeFromSuperview()
+            linkInvalidHintView = nil
+            return
+        }
+        let pill: CrossLinkHintPillView
+        if let existing = linkInvalidHintView {
+            pill = existing
+        } else {
+            let created = CrossLinkHintPillView(frame: .zero)
+            addSubview(created)
+            linkInvalidHintView = created
+            pill = created
+        }
+        pill.update(text: message, appearance: effectiveAppearance)
+        let w = pill.frame.width
+        let h = pill.frame.height
+        let x = max(16, min(bounds.width - w - 16, point.x - w / 2))
+        let y = max(56, min(bounds.height - h - 72, point.y - h - 18))
+        pill.setFrameOrigin(NSPoint(x: x.rounded(), y: y.rounded()))
     }
 
     // MARK: - Clipboard Actions (⌘C, ⌘X, ⌘V on Canvas, S5-11)
@@ -1703,8 +2163,29 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
         return (all, byId)
     }
 
+    private func accessibilityLinksBuiltIfNeeded() -> [CanvasCrossLinkAccessibilityElement] {
+        if let cached = cachedAccessibilityLinks { return cached }
+        var result: [CanvasCrossLinkAccessibilityElement] = []
+        result.reserveCapacity(scene.crossLinkRoutes.count)
+        let byId = Dictionary(uniqueKeysWithValues: document.crossLinks.map { ($0.id, $0) })
+        for route in scene.crossLinkRoutes {
+            guard let link = byId[route.id] else { continue }
+            result.append(CanvasCrossLinkAccessibilityElement(
+                link: link,
+                route: route,
+                document: document,
+                canvas: self
+            ))
+        }
+        cachedAccessibilityLinks = result
+        return result
+    }
+
     override func accessibilityChildren() -> [Any]? {
-        accessibilityRowsBuiltIfNeeded().all
+        var children: [Any] = accessibilityRowsBuiltIfNeeded().all
+        children.append(contentsOf: accessibilityLinksBuiltIfNeeded())
+        if let bar = linkBarView, !bar.isHidden { children.append(bar) }
+        return children
     }
 
     override func accessibilityRows() -> [Any]? {
@@ -1793,6 +2274,132 @@ private final class CanvasNodeAccessibilityElement: NSAccessibilityElement {
         guard let canvas = canvas else { return false }
         canvas.delegate?.canvasDidSelectNode(nodeId)
         return true
+    }
+}
+
+/// A cross-link for VoiceOver (built lazily only when queried).
+private final class CanvasCrossLinkAccessibilityElement: NSAccessibilityElement {
+    private let linkId: String
+    private let rect: CGRect
+    private weak var canvas: MindmapCanvasView?
+
+    init(link: CrossLink, route: CrossLinkRoute, document: MindmapDocument, canvas: MindmapCanvasView) {
+        linkId = link.id
+        rect = CGRect(route.bounds)
+        self.canvas = canvas
+        super.init()
+        setAccessibilityRole(.button)
+        setAccessibilityParent(canvas)
+        setAccessibilityLabel(MindmapOperations.accessibleCrossLinkLabel(in: document, link: link))
+    }
+
+    override func accessibilityFrame() -> NSRect {
+        canvas?.accessibilityFrame(ofNode: rect) ?? .zero
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard let canvas = canvas else { return false }
+        canvas.delegate?.canvasDidSelectCrossLink(linkId)
+        return true
+    }
+
+    override func accessibilityPerformShowMenu() -> Bool {
+        guard let canvas = canvas, let route = canvas.scene.crossLinkRoute(linkId) else { return false }
+        canvas.delegate?.canvasDidSelectCrossLink(linkId)
+        let menu = canvas.makeCrossLinkContextMenu(for: linkId)
+        let pt = canvas.canvasToView(route.labelPoint)
+        menu.popUp(positioning: nil, at: pt, in: canvas)
+        return true
+    }
+}
+
+private final class CrossLinkInlineEditorField: NSTextField, NSTextFieldDelegate {
+    var onCommit: (() -> Void)?
+    var onEscape: (() -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        isBordered = false
+        drawsBackground = false
+        focusRingType = .none
+        alignment = .center
+        font = NSFont.systemFont(ofSize: 12.5, weight: .medium)
+        maximumNumberOfLines = 1
+        cell?.usesSingleLineMode = true
+        cell?.isScrollable = true
+        layer?.cornerRadius = 14
+        layer?.cornerCurve = .continuous
+        layer?.borderWidth = 2
+        layer?.shadowOpacity = 0.16
+        layer?.shadowRadius = 8
+        layer?.shadowOffset = CGSize(width: 0, height: -2)
+        delegate = self
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
+
+    func applyAppearance(_ appearance: NSAppearance) {
+        let palette = MindmapTheme.palette(for: appearance)
+        layer?.backgroundColor = palette.surface.cgColor
+        layer?.borderColor = palette.nodeSelectedRing.cgColor
+        layer?.shadowColor = NSColor.black.cgColor
+        textColor = palette.text.nsColor
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+            onCommit?()
+            return true
+        }
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            onEscape?()
+            return true
+        }
+        return false
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) {
+        onCommit?()
+    }
+}
+
+private final class CrossLinkHintPillView: NSView {
+    private let label = NSTextField(labelWithString: "")
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = 13
+        layer?.cornerCurve = .continuous
+        layer?.borderWidth = 1
+        layer?.shadowOpacity = 0.14
+        layer?.shadowRadius = 6
+        layer?.shadowOffset = CGSize(width: 0, height: -2)
+
+        label.font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        label.isSelectable = false
+        addSubview(label)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func update(text: String, appearance: NSAppearance) {
+        let isDark = MindmapTheme.isDark(appearance)
+        let palette = MindmapTheme.palette(for: appearance)
+        layer?.backgroundColor = GlassKind.bar.solid(isDark: isDark).cgColor
+        layer?.borderColor = palette.dangerBorder.cgColor
+        layer?.shadowColor = NSColor.black.cgColor
+        label.textColor = palette.danger.nsColor
+        label.stringValue = text
+        label.sizeToFit()
+        let w = ceil(label.frame.width) + 20
+        let h: CGFloat = 26
+        label.frame = NSRect(x: 10, y: floor((h - label.frame.height) / 2), width: ceil(label.frame.width), height: ceil(label.frame.height))
+        setFrameSize(NSSize(width: w, height: h))
     }
 }
 

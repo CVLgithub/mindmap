@@ -24,6 +24,9 @@ import {
   toggleNodeTask,
   toggleTaskChecked,
   updateCrossLink,
+  validateCrossLinkReconnect,
+  type CrossLinkEnd,
+  type CrossLinkReconnectValidation,
   type MindmapDocument,
   type NodeColorId,
   type PaperlessLink,
@@ -164,6 +167,8 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
   const [waitingMaps, setWaitingMaps] = useState<WaitingMap[]>([]);
   const [canUndo, setCanUndo] = useState<boolean>(false);
   const [canRedo, setCanRedo] = useState<boolean>(false);
+  const [undoActionName, setUndoActionName] = useState<string | null>(null);
+  const [redoActionName, setRedoActionName] = useState<string | null>(null);
 
   const historyRef = useRef<HistoryStack<MindmapDocument> | null>(null);
   const latestDocRef = useRef<MindmapDocument | null>(null);
@@ -182,6 +187,8 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     const h = historyRef.current;
     setCanUndo(Boolean(h && h.canUndo));
     setCanRedo(Boolean(h && h.canRedo));
+    setUndoActionName(h?.undoActionName ?? null);
+    setRedoActionName(h?.redoActionName ?? null);
   }, []);
 
   const showSaveState = useCallback((state: SaveState) => {
@@ -543,12 +550,15 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
   }, [dropDocument, saver]);
 
   const commitChange = useCallback(
-    (updater: (current: MindmapDocument) => MindmapDocument): MindmapDocument | null => {
+    (
+      updater: (current: MindmapDocument) => MindmapDocument,
+      actionName?: string,
+    ): MindmapDocument | null => {
       const current = latestDocRef.current;
       if (!current) return null;
       const next = updater(current);
       if (next === current) return current;
-      historyRef.current?.push(next);
+      historyRef.current?.push(next, actionName);
       latestDocRef.current = next;
       setDoc(next);
       syncUndoFlags();
@@ -883,7 +893,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
         const res = addCrossLink(current, fromId, toId, label, null);
         createdLinkId = res.linkId;
         return res.doc;
-      });
+      }, 'Verbindung anlegen');
       return createdLinkId;
     },
     [commitChange],
@@ -891,14 +901,44 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
 
   const updateCrossLinkEdge = useCallback(
     (linkId: string, label: string) => {
-      commitChange((current) => updateCrossLink(current, linkId, { label }));
+      commitChange((current) => {
+        const existing = current.crossLinks.find((l) => l.id === linkId);
+        if (!existing || existing.label === label) return current;
+        return updateCrossLink(current, linkId, { label });
+      }, 'Verbindung beschriften');
+    },
+    [commitChange],
+  );
+
+  const reconnectCrossLinkEdge = useCallback(
+    (
+      linkId: string,
+      end: CrossLinkEnd,
+      targetNodeId: string,
+    ): CrossLinkReconnectValidation => {
+      const current = latestDocRef.current;
+      if (!current) {
+        return { ok: false, reason: 'missing', message: 'Mindmap nicht geladen.' };
+      }
+      const check = validateCrossLinkReconnect(current, linkId, end, targetNodeId);
+      if (!check.ok || check.unchanged) return check;
+      commitChange(
+        (docNow) =>
+          updateCrossLink(
+            docNow,
+            linkId,
+            end === 'from' ? { fromId: targetNodeId } : { toId: targetNodeId },
+          ),
+        'Verbindung umhängen',
+      );
+      return check;
     },
     [commitChange],
   );
 
   const removeCrossLinkEdge = useCallback(
     (linkId: string) => {
-      commitChange((current) => removeCrossLink(current, linkId));
+      commitChange((current) => removeCrossLink(current, linkId), 'Verbindung löschen');
     },
     [commitChange],
   );
@@ -1210,6 +1250,8 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     setConflictDialogOpen,
     canUndo,
     canRedo,
+    undoActionName,
+    redoActionName,
     openMap,
     createLocalMap,
     closeMap,
@@ -1240,6 +1282,7 @@ export function useMindmapSession(callbacks: SessionCallbacks) {
     setNodeNoteText,
     addCrossLinkEdge,
     updateCrossLinkEdge,
+    reconnectCrossLinkEdge,
     removeCrossLinkEdge,
     changeMap,
     removeNodeAttachment,

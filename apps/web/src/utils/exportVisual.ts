@@ -12,10 +12,10 @@ import {
   CHECKBOX_SPACE,
   CHIP_FONT,
   CHIP_HEIGHT,
+  exportCrossLinkRoutes,
   exportScale,
   LABEL_FONT,
   layoutForExport,
-  linkArch,
   PILL_FONT,
   pillWidth,
   tierOf,
@@ -151,10 +151,7 @@ async function renderMindmapToCanvas(
   const colors = EXPORT_COLORS;
   const effectiveColors = computeEffectiveColors(doc);
   const branchOf = (id: string) => EXPORT_BRANCH_COLORS[effectiveColors.get(id) ?? 'slate'];
-  const visible = new Set(ids);
-  const links = doc.crossLinks
-    .filter(({ fromId, toId }) => visible.has(fromId) && visible.has(toId))
-    .map((link) => ({ ...linkArch(doc, link.fromId, link.toId), label: link.label }));
+  const links = exportCrossLinkRoutes(doc, ids);
 
   const xs: number[] = [];
   const ys: number[] = [];
@@ -164,10 +161,15 @@ async function renderMindmapToCanvas(
     xs.push(position.x - size.width / 2 - badge, position.x + size.width / 2 + badge);
     ys.push(position.y - size.height / 2, position.y + size.height / 2);
   }
-  for (const { middle, apexY, label } of links) {
-    const half = label ? measure(label, LABEL_FONT) / 2 + 8 : 0;
-    xs.push(middle.x - half, middle.x + half);
-    ys.push(middle.y - 11, middle.y + 11, apexY);
+  for (const { link, route } of links) {
+    xs.push(route.bounds.left, route.bounds.right);
+    ys.push(route.bounds.top, route.bounds.bottom);
+    const trimmed = link.label.trim();
+    if (trimmed) {
+      const half = measure(trimmed, LABEL_FONT) / 2 + 10;
+      xs.push(route.labelPoint.x - half, route.labelPoint.x + half);
+      ys.push(route.labelPoint.y - 12, route.labelPoint.y + 12);
+    }
   }
   const smallest = (values: number[]) => values.reduce((a, b) => Math.min(a, b));
   const largest = (values: number[]) => values.reduce((a, b) => Math.max(a, b));
@@ -226,32 +228,48 @@ async function renderMindmapToCanvas(
   }
 
   // 2. Cross links
-  for (const { start, end, controlY, middle, label } of links) {
-    ctx.strokeStyle = colors['--mm-link'];
+  for (const { link, route } of links) {
+    const { start, control1, control2, end } = route.curve;
+    const strokeColor = link.color ? EXPORT_BRANCH_COLORS[link.color].line : colors['--mm-link'];
+    ctx.strokeStyle = strokeColor;
     ctx.lineWidth = 1.5;
     ctx.setLineDash([6, 4]);
     ctx.beginPath();
     ctx.moveTo(start.x, start.y);
-    ctx.bezierCurveTo(start.x, controlY, end.x, controlY, end.x, end.y);
+    ctx.bezierCurveTo(control1.x, control1.y, control2.x, control2.y, end.x, end.y);
     ctx.stroke();
     ctx.setLineDash([]);
 
-    const tip = end.y >= controlY ? -8 : 8;
     ctx.beginPath();
-    ctx.moveTo(end.x - 4.2, end.y + tip);
+    ctx.moveTo(route.arrowLeft.x, route.arrowLeft.y);
     ctx.lineTo(end.x, end.y);
-    ctx.lineTo(end.x + 4.2, end.y + tip);
+    ctx.lineTo(route.arrowRight.x, route.arrowRight.y);
     ctx.stroke();
 
-    if (label) {
-      const labelWidth = measure(label, LABEL_FONT) + 16;
-      drawRoundedRect(ctx, middle.x - labelWidth / 2, middle.y - 11, labelWidth, 22, 11);
+    const trimmed = link.label.trim();
+    if (trimmed) {
+      const labelWidth = measure(trimmed, LABEL_FONT) + 16;
+      drawRoundedRect(
+        ctx,
+        route.labelPoint.x - labelWidth / 2,
+        route.labelPoint.y - 11,
+        labelWidth,
+        22,
+        11,
+      );
       ctx.fillStyle = colors['--mm-link-label-bg'];
       ctx.fill();
       ctx.strokeStyle = colors['--mm-node-border'];
       ctx.lineWidth = 1;
       ctx.stroke();
-      drawCentered(ctx, label, middle.x, middle.y, LABEL_FONT, colors['--mm-link-label-text']);
+      drawCentered(
+        ctx,
+        trimmed,
+        route.labelPoint.x,
+        route.labelPoint.y,
+        LABEL_FONT,
+        colors['--mm-link-label-text'],
+      );
     }
   }
 

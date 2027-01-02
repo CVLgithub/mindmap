@@ -123,6 +123,12 @@ struct CanvasPainter {
     var selectedNodeId: String?
     var editingNodeId: String?
     var dropTargetNodeId: String?
+    var invalidDropTargetNodeId: String?
+    var selectedLinkId: String?
+    var hoveredLinkId: String?
+    var editingLinkId: String?
+    var hiddenLinkId: String?
+    var liveCrossLinkRoutes: [CrossLinkRoute]?
     var drag: CanvasDrag?
     var imageProvider: ((String, NodeAttachment) -> NSImage?)?
 
@@ -211,39 +217,60 @@ struct CanvasPainter {
 
     func drawCrossLinks(in area: CanvasRect) {
         guard !document.crossLinks.isEmpty else { return }
-        let rootRect = scene.index(of: document.rootId).map { CanvasRect(rect($0)) }
+        let routes = liveCrossLinkRoutes ?? scene.crossLinkRoutes
+        guard !routes.isEmpty else { return }
+        var linkById: [String: CrossLink] = [:]
+        linkById.reserveCapacity(document.crossLinks.count)
+        for link in document.crossLinks { linkById[link.id] = link }
 
-        for link in document.crossLinks {
-            guard let from = scene.index(of: link.fromId), let to = scene.index(of: link.toId) else { continue }
+        let nearby = area.expanded(by: 24 + 2 / Double(zoom))
+        for route in routes {
+            if route.id == hiddenLinkId { continue }
+            guard let link = linkById[route.id] else { continue }
+            if !drawsEverything && !route.bounds.touches(nearby) { continue }
+
+            let curve = route.curve
+            let isSelected = !isExport && selectedLinkId == link.id
+            let isHovered = !isExport && !isSelected && hoveredLinkId == link.id
             let trimmed = link.label.trimmingCharacters(in: .whitespacesAndNewlines)
-            let arch = CrossLinkArch.compute(
-                from: CanvasRect(rect(from)),
-                to: CanvasRect(rect(to)),
-                rootRect: rootRect,
-                label: trimmed
-            )
-            let curve = arch.curve
-            let p2 = CGPoint(curve.control2)
-            let p3 = CGPoint(curve.end)
+            let hideLabel = !isExport && editingLinkId == link.id
+            let label = (trimmed.isEmpty || hideLabel) ? nil : caches.label(trimmed, style: .link, color: theme.linkLabelText)
 
-            // Label pill at t = 0.5
-            let label = trimmed.isEmpty ? nil : caches.label(trimmed, style: .link, color: theme.linkLabelText)
-            var pill = CGRect.null
-            if let label = label {
-                let mid = CGPoint(arch.midpoint)
-                let size = CGSize(width: label.size.width + 16, height: label.size.height + 6)
-                pill = CGRect(x: mid.x - size.width / 2, y: mid.y - size.height / 2, width: size.width, height: size.height)
+            let strokeColor: CGColor
+            if isSelected || isHovered {
+                strokeColor = theme.selectedRing.cg
+            } else if let c = link.color {
+                strokeColor = theme.branch(c).line.cg
+            } else {
+                strokeColor = theme.link.cg
             }
 
-            // Room for the arrowhead and half of the line
-            let nearby = area.expanded(by: 24 + 2 / Double(zoom))
-            if !drawsEverything && !curve.bounds.touches(nearby) && !(label != nil && CanvasRect(pill).touches(nearby)) { continue }
+            let baseWidth: CGFloat = isSelected
+                ? (isHighContrast ? 3.2 : 2.5)
+                : (isHovered ? 2.1 : 1.5)
+            let lineWidth = zoom < 0.5 ? (baseWidth * 0.5 / max(0.25, zoom)) : baseWidth
+            let pieces = drawsEverything ? [BezierCurve.Piece(curve: curve, offset: 0)] : curve.pieces(touching: nearby)
 
             ctx.saveGState()
-            ctx.setStrokeColor((link.color.map { theme.branch($0).line } ?? theme.link).cg)
-            ctx.setLineWidth(1.5)
             ctx.setLineCap(.round)
-            for piece in drawsEverything ? [BezierCurve.Piece(curve: curve, offset: 0)] : curve.pieces(touching: nearby) {
+
+            if isSelected || isHovered {
+                let haloAlpha: CGFloat = isSelected ? 0.22 : 0.14
+                let haloColor = theme.selectedRing.cg.copy(alpha: haloAlpha) ?? theme.selectedRing.cg
+                ctx.setStrokeColor(haloColor)
+                ctx.setLineWidth((isSelected ? 7.5 : 5.5) / max(0.5, zoom))
+                ctx.setLineDash(phase: 0, lengths: [])
+                for piece in pieces {
+                    ctx.beginPath()
+                    ctx.move(to: CGPoint(piece.curve.start))
+                    ctx.addCurve(to: CGPoint(piece.curve.end), control1: CGPoint(piece.curve.control1), control2: CGPoint(piece.curve.control2))
+                    ctx.strokePath()
+                }
+            }
+
+            ctx.setStrokeColor(strokeColor)
+            ctx.setLineWidth(lineWidth)
+            for piece in pieces {
                 ctx.setLineDash(phase: CGFloat(piece.offset.truncatingRemainder(dividingBy: 10)), lengths: [6, 4])
                 ctx.beginPath()
                 ctx.move(to: CGPoint(piece.curve.start))
@@ -251,47 +278,78 @@ struct CanvasPainter {
                 ctx.strokePath()
             }
 
-            // Open triangle arrowhead at p3
-            let angle = atan2(p3.y - p2.y, p3.x - p2.x)
-            let arrowLen: CGFloat = 8
-            let spread: CGFloat = .pi / 6.0
-            let leftWing = CGPoint(x: p3.x - arrowLen * cos(angle - spread), y: p3.y - arrowLen * sin(angle - spread))
-            let rightWing = CGPoint(x: p3.x - arrowLen * cos(angle + spread), y: p3.y - arrowLen * sin(angle + spread))
-
+            // Open triangle arrowhead aligned with exact arrival tangent
             ctx.setLineDash(phase: 0, lengths: [])
+            ctx.setLineJoin(.round)
             ctx.beginPath()
-            ctx.move(to: leftWing)
-            ctx.addLine(to: p3)
-            ctx.addLine(to: rightWing)
+            ctx.move(to: CGPoint(route.arrowLeft))
+            ctx.addLine(to: CGPoint(curve.end))
+            ctx.addLine(to: CGPoint(route.arrowRight))
             ctx.strokePath()
             ctx.restoreGState()
 
             guard let text = label else { continue }
-            // The opaque pill cleanly interrupts the dashed stroke
+            let mid = CGPoint(route.labelPoint)
+            let size = CGSize(width: text.size.width + 16, height: text.size.height + 6)
+            let pill = CGRect(x: mid.x - size.width / 2, y: mid.y - size.height / 2, width: size.width, height: size.height)
             let pillPath = CGPath(roundedRect: pill, cornerWidth: pill.height / 2, cornerHeight: pill.height / 2, transform: nil)
             ctx.saveGState()
             ctx.addPath(pillPath)
             ctx.setFillColor(theme.linkLabelBg.cg)
             ctx.fillPath()
             ctx.addPath(pillPath)
-            ctx.setStrokeColor(theme.borderMedium.cg)
-            ctx.setLineWidth(1.0)
+            ctx.setStrokeColor((isSelected || isHovered ? theme.selectedRing : theme.borderMedium).cg)
+            ctx.setLineWidth(isSelected ? 1.8 : 1.0)
             ctx.strokePath()
             ctx.restoreGState()
             if showsDetails { text.draw(centeredIn: pill) }
         }
     }
 
-    /// Dashed line from the node a link starts at to the pointer.
-    func drawLinkPreview(from start: CGPoint, to end: CGPoint) {
+    /// Draws the two draggable endpoint handles of the selected cross-link above nodes.
+    func drawSelectedCrossLinkHandles(in area: CanvasRect) {
+        guard !isExport, let selId = selectedLinkId, selId != hiddenLinkId else { return }
+        let routes = liveCrossLinkRoutes ?? scene.crossLinkRoutes
+        guard let route = routes.first(where: { $0.id == selId }) else { return }
+        let radius = max(6.0, min(12.0, 6.0 / zoom))
+        let nearby = area.expanded(by: Double(radius + 6))
+        guard route.bounds.touches(nearby) else { return }
+
         ctx.saveGState()
-        ctx.setStrokeColor(theme.selectedRing.cg)
+        for pt in [CGPoint(route.curve.start), CGPoint(route.curve.end)] {
+            let circle = CGRect(x: pt.x - radius, y: pt.y - radius, width: radius * 2, height: radius * 2)
+            ctx.setFillColor(theme.surface.cg)
+            ctx.fillEllipse(in: circle)
+            ctx.setStrokeColor(theme.selectedRing.cg)
+            ctx.setLineWidth(max(2.0, 2.0 / max(0.5, zoom)))
+            ctx.strokeEllipse(in: circle)
+        }
+        ctx.restoreGState()
+    }
+
+    /// Curved dashed preview while creating a new link or dragging a link endpoint.
+    func drawLinkPreview(_ preview: CrossLinkPreview, isInvalid: Bool = false) {
+        let color = (isInvalid ? theme.danger : theme.selectedRing).cg
+        ctx.saveGState()
+        ctx.setStrokeColor(color)
         ctx.setLineWidth(2.0)
         ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
         ctx.setLineDash(phase: 0, lengths: [6, 4])
         ctx.beginPath()
-        ctx.move(to: start)
-        ctx.addLine(to: end)
+        ctx.move(to: CGPoint(preview.curve.start))
+        ctx.addCurve(
+            to: CGPoint(preview.curve.end),
+            control1: CGPoint(preview.curve.control1),
+            control2: CGPoint(preview.curve.control2)
+        )
+        ctx.strokePath()
+
+        ctx.setLineDash(phase: 0, lengths: [])
+        ctx.beginPath()
+        ctx.move(to: CGPoint(preview.arrowLeft))
+        ctx.addLine(to: CGPoint(preview.curve.end))
+        ctx.addLine(to: CGPoint(preview.arrowRight))
         ctx.strokePath()
         ctx.restoreGState()
     }
@@ -336,6 +394,7 @@ struct CanvasPainter {
         let geometry = NodeGeometry(node: node, depth: depth, rect: rect)
         let isSelected = selectedNodeId == node.id
         let isDropTarget = dropTargetNodeId == node.id
+        let isInvalidDrop = invalidDropTargetNodeId == node.id
         let radius = geometry.radius
         let nodePath = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
         let branch = theme.branch(item.color ?? .slate)
@@ -345,7 +404,12 @@ struct CanvasPainter {
         let border: ResolvedColor?
         let borderWidth: CGFloat
         let textColor: ResolvedColor
-        if isDropTarget {
+        if isInvalidDrop {
+            background = theme.dangerSoft
+            border = theme.danger
+            borderWidth = 2.0
+            textColor = (depth == 0) ? theme.rootText : theme.nodeText
+        } else if isDropTarget {
             background = theme.dropBg
             border = theme.dropBorder
             borderWidth = 2.0
@@ -399,7 +463,7 @@ struct CanvasPainter {
             ctx.addPath(nodePath)
             ctx.setStrokeColor(stroke.cg)
             ctx.setLineWidth(borderWidth)
-            if isDropTarget { ctx.setLineDash(phase: 0, lengths: [5, 4]) }
+            if isDropTarget || isInvalidDrop { ctx.setLineDash(phase: 0, lengths: [5, 4]) }
             ctx.strokePath()
             ctx.restoreGState()
         }

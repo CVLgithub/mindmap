@@ -935,17 +935,36 @@ textarea:focus-visible {
 }
 
 /* Cross-links (DESIGN.md §4.4) */
+.mm-canvas.is-link-hover {
+  cursor: pointer;
+}
+
+.mm-canvas.is-link-dragging {
+  cursor: grabbing;
+}
+
 .mm-crosslink-hit {
   fill: none;
   stroke: transparent;
-  stroke-width: 16;
   pointer-events: stroke;
   cursor: pointer;
 }
 
+.mm-crosslink-halo {
+  fill: none;
+  stroke: var(--mm-accent-ring);
+  stroke-linecap: round;
+  pointer-events: none;
+  opacity: 0.55;
+}
+
+.mm-crosslink-group.is-hovered .mm-crosslink-halo {
+  opacity: 0.35;
+}
+
 .mm-crosslink-path {
   fill: none;
-  stroke: var(--mm-link);
+  stroke: var(--mm-branch-line, var(--mm-link));
   stroke-dasharray: 6 4;
   stroke-linecap: round;
   pointer-events: none;
@@ -953,31 +972,41 @@ textarea:focus-visible {
 
 .mm-crosslink-arrow {
   fill: none;
-  stroke: var(--mm-link);
+  stroke: var(--mm-branch-line, var(--mm-link));
   stroke-width: 1.5;
   stroke-linecap: round;
   stroke-linejoin: round;
   pointer-events: none;
 }
 
+.mm-crosslink-group.is-hovered .mm-crosslink-path,
+.mm-crosslink-group.is-hovered .mm-crosslink-arrow,
 .mm-crosslink-group.is-selected .mm-crosslink-path,
 .mm-crosslink-group.is-selected .mm-crosslink-arrow {
   stroke: var(--mm-node-selected-ring);
 }
 
-.mm-crosslink-handle {
-  fill: var(--mm-surface);
+.mm-crosslink-preview {
+  fill: none;
   stroke: var(--mm-node-selected-ring);
   stroke-width: 2;
-  pointer-events: none;
-}
-
-.mm-crosslink-preview {
-  stroke: var(--mm-node-selected-ring);
-  stroke-width: 1.5;
   stroke-dasharray: 6 4;
   stroke-linecap: round;
   pointer-events: none;
+}
+
+.mm-crosslink-preview-arrow {
+  fill: none;
+  stroke: var(--mm-node-selected-ring);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.mm-crosslink-preview-group.is-invalid .mm-crosslink-preview,
+.mm-crosslink-preview-group.is-invalid .mm-crosslink-preview-arrow {
+  stroke: var(--mm-danger);
 }
 
 .mm-crosslink-label {
@@ -996,11 +1025,178 @@ textarea:focus-visible {
   max-width: 240px;
   overflow: hidden;
   text-overflow: ellipsis;
+  cursor: pointer;
   z-index: 5;
 }
 
+.mm-crosslink-label.is-hovered,
 .mm-crosslink-label.is-selected {
   border-color: var(--mm-node-selected-ring);
+  box-shadow: 0 0 0 1px var(--mm-node-selected-ring);
+}
+
+.mm-crosslink-a11y-btn {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: var(--mm-radius-pill);
+  border: 2px solid transparent;
+  background: transparent;
+  opacity: 0;
+  cursor: pointer;
+  z-index: 4;
+}
+
+.mm-crosslink-a11y-btn:focus-visible {
+  opacity: 1;
+  background: var(--mm-surface);
+  border-color: var(--mm-node-selected-ring);
+  outline: none;
+}
+
+.mm-crosslink-handle-btn {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  cursor: grab;
+  z-index: 12;
+  touch-action: none;
+}
+
+.mm-crosslink-handle-btn.is-touch {
+  width: var(--mm-hit);
+  height: var(--mm-hit);
+}
+
+.mm-crosslink-handle-btn:active {
+  cursor: grabbing;
+}
+
+.mm-crosslink-handle-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: var(--mm-radius-pill);
+  background: var(--mm-surface);
+  border: 2px solid var(--mm-node-selected-ring);
+  box-shadow: var(--mm-shadow-node);
+  transition: transform var(--mm-dur-fast) var(--mm-ease-out);
+}
+
+.mm-crosslink-handle-btn.is-touch .mm-crosslink-handle-dot {
+  width: 15px;
+  height: 15px;
+}
+
+.mm-crosslink-handle-btn:hover .mm-crosslink-handle-dot,
+.mm-crosslink-handle-btn:focus-visible .mm-crosslink-handle-dot {
+  transform: scale(1.2);
+}
+
+.mm-crosslink-bar {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--mm-radius-pill);
+  z-index: 14;
+}
+
+.mm-crosslink-bar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--mm-radius-pill);
+  border: none;
+  background: transparent;
+  color: var(--mm-text);
+  font-size: var(--mm-text-callout);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.mm-crosslink-bar-btn:hover {
+  background: var(--mm-surface-hover);
+}
+
+.mm-crosslink-bar-btn--danger {
+  color: var(--mm-danger);
+}
+
+.mm-crosslink-bar-btn--danger:hover {
+  background: var(--mm-danger-soft);
+}
+
+.mm-crosslink-bar-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--mm-border-subtle);
+}
+
+.mm-crosslink-inline-editor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  min-width: 150px;
+  max-width: 260px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--mm-radius-pill);
+  background: var(--mm-surface);
+  border: 2px solid var(--mm-node-selected-ring);
+  color: var(--mm-text);
+  font-family: var(--mm-font-sans);
+  font-size: var(--mm-text-callout);
+  font-weight: 500;
+  text-align: center;
+  box-shadow: var(--mm-shadow-panel);
+  z-index: 15;
+  outline: none;
+}
+
+.mm-mobile .mm-crosslink-inline-editor {
+  height: 36px;
+  font-size: 16px;
+}
+
+.mm-crosslink-invalid-hint {
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding: 5px 11px;
+  border-radius: var(--mm-radius-pill);
+  border-color: var(--mm-danger-border);
+  color: var(--mm-danger);
+  font-size: var(--mm-text-meta);
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 16;
+}
+
+.mm-node.is-invalid-drop-target {
+  background: var(--mm-danger-soft) !important;
+  border: 2px dashed var(--mm-danger) !important;
+}
+
+.mm-actionbar-btn--danger {
+  color: var(--mm-danger);
 }
 
 /* ================= NODES (DESIGN.md §4.2) ================= */

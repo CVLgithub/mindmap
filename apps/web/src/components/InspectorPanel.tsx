@@ -1,10 +1,12 @@
 import React, { useLayoutEffect, useMemo, useRef } from 'react';
-import type {
-  CrossLink,
-  MindmapDocument,
-  MindmapNode,
-  NodeAttachment,
-  NodeColorId,
+import {
+  MAX_CROSS_LINK_LABEL,
+  crossLinkLabelAfterEdit,
+  type CrossLink,
+  type MindmapDocument,
+  type MindmapNode,
+  type NodeAttachment,
+  type NodeColorId,
 } from '@mindmap/core';
 import { assetUrl } from '../api/client';
 import { BRANCH_COLORS, extractNoteLinks, formatDateTime, isTouchDevice } from '../utils/format';
@@ -30,6 +32,7 @@ interface InspectorPanelProps {
   open: boolean;
   doc: MindmapDocument;
   node: MindmapNode | null;
+  selectedLink?: CrossLink | null;
   onClose: () => void;
   onSetColor: (nodeId: string, color: NodeColorId | null) => void;
   onToggleTask: (nodeId: string) => void;
@@ -41,6 +44,7 @@ interface InspectorPanelProps {
   onStartConnect: (nodeId: string) => void;
   onJumpToNode: (nodeId: string) => void;
   onEditCrossLink: (link: CrossLink) => void;
+  onUpdateCrossLinkLabel?: (linkId: string, label: string) => void;
   onDeleteCrossLink: (linkId: string) => void;
   onPickImage: (nodeId: string) => void;
   onPickCamera: (nodeId: string) => void;
@@ -56,6 +60,7 @@ export function InspectorPanel({
   open,
   doc,
   node,
+  selectedLink = null,
   onClose,
   onSetColor,
   onToggleTask,
@@ -66,6 +71,7 @@ export function InspectorPanel({
   onStartConnect,
   onJumpToNode,
   onEditCrossLink,
+  onUpdateCrossLinkLabel,
   onDeleteCrossLink,
   onPickImage,
   onPickCamera,
@@ -113,7 +119,71 @@ export function InspectorPanel({
         </button>
       </div>
 
-      {!node ? (
+      {!node && selectedLink ? (
+        <div className="mm-inspector-body">
+          <section className="mm-inspector-section">
+            <div className="mm-inspector-label">Querverbindung</div>
+            <div className="mm-inspector-links">
+              <button
+                type="button"
+                className="mm-inspector-link-main"
+                onClick={() => onJumpToNode(selectedLink.fromId)}
+              >
+                <span className="mm-inspector-link-target">
+                  Von: {doc.nodes[selectedLink.fromId]?.text || 'Knoten'}
+                </span>
+              </button>
+              <button
+                type="button"
+                className="mm-inspector-link-main"
+                onClick={() => onJumpToNode(selectedLink.toId)}
+              >
+                <span className="mm-inspector-link-target">
+                  Zu: {doc.nodes[selectedLink.toId]?.text || 'Knoten'}
+                </span>
+              </button>
+            </div>
+          </section>
+
+          <section className="mm-inspector-section">
+            <label htmlFor="mm-inspector-link-label" className="mm-inspector-label">
+              Beschriftung
+            </label>
+            <input
+              id="mm-inspector-link-label"
+              key={selectedLink.id}
+              type="text"
+              className="mm-input"
+              maxLength={Math.max(MAX_CROSS_LINK_LABEL, selectedLink.label.length)}
+              defaultValue={selectedLink.label}
+              placeholder="z. B. hängt ab von"
+              onBlur={(e) => {
+                const next = crossLinkLabelAfterEdit(e.currentTarget.value, selectedLink.label);
+                if (next !== selectedLink.label) {
+                  onUpdateCrossLinkLabel?.(selectedLink.id, next);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === 'Escape') {
+                  e.preventDefault();
+                  e.currentTarget.blur();
+                }
+              }}
+            />
+          </section>
+
+          <section className="mm-inspector-section">
+            <button
+              type="button"
+              className="mm-btn mm-btn--danger"
+              onClick={() => onDeleteCrossLink(selectedLink.id)}
+            >
+              <IconTrash size={15} />
+              <span>Löschen</span>
+            </button>
+          </section>
+        </div>
+      ) : !node ? (
         <div className="mm-inspector-empty">
           Wähle einen Knoten aus, um Farbe, Aufgabe, Notiz und Verbindungen zu bearbeiten.
         </div>

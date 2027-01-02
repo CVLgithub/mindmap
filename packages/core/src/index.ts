@@ -111,8 +111,37 @@ export { summarizeDocument, type DocumentSummary } from './summary.js';
 export { parseTextLines, type TextLine } from './textLines.js';
 export { withWholeCharacters, withWholeCharactersInside } from './wholeCharacters.js';
 export {
+  formatCrossLinkAccessibleLabel,
   formatNodeAccessibleLabel,
   getNodeSiblingPosition,
   readableNodeText,
   type NodeAccessibleOptions,
 } from './accessibility.js';
+
+export {
+  CROSS_LINK_DIRECTION_HYSTERESIS,
+  CROSS_LINK_HANDLE_RADIUS_PT,
+  CROSS_LINK_HIT_TOLERANCE_PT,
+  CROSS_LINK_SIDE_HYSTERESIS,
+  CROSS_LINK_TOUCH_HIT_TOLERANCE_PT,
+  bezierDerivative,
+  bezierExactBounds,
+  bezierPoint,
+  bezierSvgPath,
+  computeCrossLinkPreview,
+  computeCrossLinkRoutes,
+  distancePointToBezier,
+  hitTestCrossLinkHandle,
+  hitTestCrossLinks,
+  rectOfNode,
+  validateCrossLinkReconnect,
+  type BezierCurveData,
+  type ComputeCrossLinkRoutesOptions,
+  type CrossLinkEnd,
+  type CrossLinkInput,
+  type CrossLinkPreferredSides,
+  type CrossLinkReconnectReason,
+  type CrossLinkReconnectValidation,
+  type CrossLinkRoute,
+  type PortSide,
+} from './crossLinks.js';

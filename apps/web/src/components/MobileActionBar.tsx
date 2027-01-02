@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import type { MindmapNode, NodeColorId } from '@mindmap/core';
+import type { CrossLink, MindmapNode, NodeColorId } from '@mindmap/core';
 import { BRANCH_COLORS } from '../utils/format';
 import { softDisabled } from '../utils/softDisabled';
 import {
@@ -35,12 +35,17 @@ import { Sheet } from './Sheet';
 interface MobileActionBarProps {
   visible: boolean;
   selectedNode: MindmapNode | null;
+  selectedLink?: CrossLink | null;
   isRootSelected: boolean;
   canUndo: boolean;
   canRedo: boolean;
+  undoActionName?: string | null;
+  redoActionName?: string | null;
   lastUsedColor: NodeColorId | null;
   onUndo: () => void;
   onRedo: () => void;
+  onEditLink?: () => void;
+  onDeleteLink?: () => void;
   onAddMainBranch: () => void;
   onAddChild: () => void;
   onAddSibling: () => void;
@@ -73,12 +78,17 @@ interface MobileActionBarProps {
 export function MobileActionBar({
   visible,
   selectedNode,
+  selectedLink = null,
   isRootSelected,
   canUndo,
   canRedo,
+  undoActionName = null,
+  redoActionName = null,
   lastUsedColor,
   onUndo,
   onRedo,
+  onEditLink,
+  onDeleteLink,
   onAddMainBranch,
   onAddChild,
   onAddSibling,
@@ -141,7 +151,7 @@ export function MobileActionBar({
             type="button"
             className="mm-actionbar-icon-only"
             {...softDisabled(!canUndo, onUndo)}
-            aria-label="Rückgängig"
+            aria-label={undoActionName ? `Rückgängig: ${undoActionName}` : 'Rückgängig'}
           >
             <IconUndo size={20} />
           </button>
@@ -149,7 +159,7 @@ export function MobileActionBar({
             type="button"
             className="mm-actionbar-icon-only"
             {...softDisabled(!canRedo, onRedo)}
-            aria-label="Wiederholen"
+            aria-label={redoActionName ? `Wiederholen: ${redoActionName}` : 'Wiederholen'}
           >
             <IconRedo size={20} />
           </button>
@@ -157,7 +167,28 @@ export function MobileActionBar({
 
         <span className="mm-actionbar-divider" aria-hidden="true" />
 
-        {selectedNode ? (
+        {selectedLink && !selectedNode ? (
+          <div className="mm-actionbar-actions mm-actionbar-actions--empty">
+            <button
+              type="button"
+              className="mm-actionbar-btn mm-actionbar-btn--wide"
+              onClick={onEditLink}
+              aria-label="Querverbindung beschriften"
+            >
+              <IconEdit size={21} />
+              <span>Beschriften</span>
+            </button>
+            <button
+              type="button"
+              className="mm-actionbar-btn mm-actionbar-btn--wide mm-actionbar-btn--danger"
+              onClick={onDeleteLink}
+              aria-label="Querverbindung löschen"
+            >
+              <IconTrash size={21} className="mm-icon-danger" />
+              <span>Löschen</span>
+            </button>
+          </div>
+        ) : selectedNode ? (
           <div className="mm-actionbar-actions">
             <button
               type="button"
