@@ -941,6 +941,30 @@ final class MapSaverTests: XCTestCase {
         XCTAssertEqual(store.drafts["m"]?.expectedRevision, server.maps["m"]?.revision)
     }
 
+    /// F9-05: A background `track` call while an open-field draft is staged must keep `openTextMap` and its stamp
+    /// so `clearOpenText` after Esc still deletes the draft on disk and never sends aborted text after restart.
+    func testBackgroundTrackDoesNotOrphanStagedOpenTextDraft() {
+        saver.stageOpenText(write(base, "ABGEBROCHEN"))
+        XCTAssertEqual(stored(), "ABGEBROCHEN")
+
+        // Background poll reports offline and then online again while the user is still typing
+        saver.track(base, problem: .offline)
+        XCTAssertEqual(status(), .disconnected)
+        saver.track(base, problem: nil)
+        XCTAssertEqual(status(), .saved)
+
+        // User cancels/reverts the open field: disk draft must be removed cleanly
+        saver.clearOpenText(mapId: "m")
+        XCTAssertNil(stored())
+
+        // After restart, nothing aborted is sent to the server
+        saver = start()
+        saver.resume()
+        XCTAssertNil(saver.unsent(mapId: "m"))
+        XCTAssertTrue(server.received.isEmpty)
+        XCTAssertEqual(server.rootText(), "Start")
+    }
+
     /// F3-03: 409 alreadyExists followed by 404 notFound keeps the map as new and retries once clear.
     func testHalfFolderConflictFollowedByNotFoundKeepsNewMapUntilCreated() {
         var fresh = MindmapOperations.createMindmap(id: "neu", title: "Klausur")

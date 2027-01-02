@@ -236,10 +236,19 @@ public final class MapSaver {
     // MARK: - Changes
 
     /// Call after loading a map without unsent changes, with the problem if it came from the local cache.
-    /// Never replaces an entry that already has unsent local changes.
+    /// Never replaces an entry that already has unsent local changes or an open-field draft on disk (F9-05).
     public func track(mapId: String, version: SavedVersion, problem: SaveProblem? = nil, error: MindmapAPIError? = nil) {
-        guard self.entry(mapId)?.isDirty != true else { return }
-        entries[mapId]?.stopTimers()
+        if let existing = self.entry(mapId) {
+            guard !existing.isDirty else { return }
+            if existing.openTextMap != nil {
+                existing.stopTimers()
+                existing.base = version
+                existing.problem = problem
+                existing.error = error
+                return
+            }
+            existing.stopTimers()
+        }
         let entry = Entry(mapId: mapId, base: version)
         entry.problem = problem
         entry.error = error
