@@ -97,7 +97,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         controller.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
-        probe?.start(controller)
+        if let probe = probe {
+            probe.start(controller)
+        } else {
+            AppUpdater.shared.start()
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -147,6 +151,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let appItem = NSMenuItem()
         let appMenu = NSMenu(title: "Mindmap")
         appMenu.addItem(withTitle: "Über Mindmap", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        let updates = NSMenuItem(title: "Nach Updates suchen…", action: #selector(menuCheckForUpdates), keyEquivalent: "")
+        updates.target = self
+        appMenu.addItem(updates)
         appMenu.addItem(.separator())
         let prefs = NSMenuItem(title: "Einstellungen…", action: #selector(menuOpenSettings), keyEquivalent: ",")
         prefs.target = self
@@ -377,6 +384,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
 
         if sheetOpen { return false }
+        if action == #selector(AppDelegate.menuCheckForUpdates) { return AppUpdater.shared.isAvailable }
         if Self.requiresMapActions.contains(action) && !state.isMapOpen { return false }
         if Self.canvasActions.contains(action) && mainWindowController?.isCanvasShown != true { return false }
 
@@ -395,6 +403,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @objc private func menuDuplicateNode() { mainWindowController?.duplicateSelectedNode() }
 
+    @objc private func menuCheckForUpdates() { AppUpdater.shared.check() }
     @objc private func menuOpenSettings() { mainWindowController?.openServerSettings() }
     @objc private func menuNewMap() { mainWindowController?.createNewMap() }
     @objc private func menuQuickNote() { mainWindowController?.createQuickNote() }

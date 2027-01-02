@@ -1,7 +1,15 @@
 name: Build & Package macOS 10.15 MindmapMac
 
-# Läuft nur von Hand (workflow_dispatch) und bei Release-Tags (v*), nicht bei jedem Push: Ein Lauf dauert mehrere
-# Minuten. Das Repo ist öffentlich, auch Protokolle und Artefakte kann jeder sehen.
+# Läuft nur von Hand (workflow_dispatch) und bei Release-Tags der Mac-App (macos-v*), nicht bei jedem Push:
+# Ein Lauf dauert mehrere Minuten. Das Repo ist öffentlich, auch Protokolle und Artefakte kann jeder sehen.
+#
+# Monorepo: Das Repo enthält auch die Web-App. Die Mac-App hat deshalb eigene Tags "macos-v<Version>", eigene
+# Dateinamen "MindmapMac-v<Version>-macos10.15-x86_64.zip" und eine eigene, feste Veröffentlichung "macos-updates",
+# in der nur die Update-Liste appcast.xml liegt (UPDATE_FEED in macos/scripts/package_app.sh). Ein Tag v* löst
+# nichts mehr aus und ändert nie die Updates der Mac-App.
+#
+# Ein Lauf mit Tag baut, testet (inklusive echtem Update der App), signiert mit dem Secret SPARKLE_PRIVATE_KEY und
+# veröffentlicht im eigenen Tag-Job. Ein manueller Lauf macht dasselbe, nur ohne Signierung und ohne Veröffentlichung.
 on:
   workflow_dispatch:
     inputs:
@@ -32,9 +40,9 @@ on:
         type: string
   push:
     tags:
-      - 'v*'
+      - 'macos-v*'
 
-# Mehr braucht kein Job, auch nicht die Artefakte
+# Standardmäßig nur Leserechte; Schreibrechte erhält ausschließlich der Tag-Release-Job `publish-release`.
 permissions:
   contents: read
 
@@ -76,6 +84,9 @@ jobs:
     name: Build x86_64 (macOS 10.15 Catalina) & Package
     runs-on: macos-15
     timeout-minutes: 40
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.release.outputs.version }}
     defaults:
       run:
         working-directory: macos
@@ -97,6 +108,54 @@ jobs:
           xcodebuild -version
           swift --version
 
+      - name: Work out tag and version
+        id: release
+        run: |
+          DEFAULT_VERSION="$(sed -n 's/^APP_VERSION="${APP_VERSION:-\(.*\)}"$/\1/p' scripts/package_app.sh)"
+          if [[ -z "${DEFAULT_VERSION}" ]]; then
+            echo "::error::APP_VERSION could not be read from macos/scripts/package_app.sh."
+            exit 1
+          fi
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            if [[ ! "${TAG}" =~ ^macos-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::The tag ${TAG} is not of the form macos-v<major>.<minor>.<patch>."
+              exit 1
+            fi
+            VERSION="${TAG#macos-v}"
+            if [[ "${VERSION}" != "${DEFAULT_VERSION}" ]]; then
+              echo "::error::The tag says ${VERSION}, but macos/scripts/package_app.sh has ${DEFAULT_VERSION}. Raise APP_VERSION and APP_BUILD_NUMBER there first."
+              exit 1
+            fi
+          else
+            VERSION="${DEFAULT_VERSION}"
+            TAG="macos-v${VERSION}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Check the key and the notes for updates
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          # On a tag every problem stops the run; on a manual run it only warns, as nothing is published.
+          problem() {
+            if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then echo "::error::$1"; exit 1; fi
+            echo "::warning::$1"
+          }
+          PUBLIC_KEY="$(sed -n 's/^UPDATE_PUBLIC_KEY="\(.*\)"$/\1/p' scripts/package_app.sh)"
+          if [[ "${PUBLIC_KEY}" == PLATZHALTER* ]]; then
+            problem "UPDATE_PUBLIC_KEY in macos/scripts/package_app.sh is still the placeholder: no app could check an update. Create the key pair on a Mac (swift macos/scripts/update_key.swift new)."
+          elif [[ -z "${SPARKLE_PRIVATE_KEY}" ]]; then
+            problem "The secret SPARKLE_PRIVATE_KEY is missing; the update could not be signed."
+          else
+            swift scripts/update_key.swift matches "${PUBLIC_KEY}" || problem "SPARKLE_PRIVATE_KEY does not fit UPDATE_PUBLIC_KEY in macos/scripts/package_app.sh."
+          fi
+          if [[ ! -s "docs/releases/v${VERSION}.md" ]]; then
+            problem "macos/docs/releases/v${VERSION}.md is missing; the app shows it before an update."
+          fi
+
       - name: Run MindmapCore unit tests
         run: swift test --verbose
 
@@ -104,6 +163,8 @@ jobs:
         run: swift build -c release --arch x86_64
 
       - name: Package MindmapMac.app & verify 10.15 / x86_64 binary
+        env:
+          APP_VERSION: ${{ steps.release.outputs.version }}
         run: |
           chmod +x scripts/package_app.sh
           ./scripts/package_app.sh .build/x86_64-apple-macosx/release/MindmapMac
@@ -136,6 +197,12 @@ jobs:
           path: macos/.build/x86_64-apple-macosx/release/MindmapMac
           retention-days: 90
           if-no-files-found: error
+
+      - name: Let the app update itself (real update from a server on the runner)
+        timeout-minutes: 8
+        run: |
+          chmod +x scripts/test_update.sh
+          ./scripts/test_update.sh
 
       # Node wie im Dockerfile. Nur für die Sicherung, die App braucht es nicht.
       - name: Set up Node for the server
@@ -300,6 +367,109 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+      # Nur bei Release-Tags macos-v*: signiert ZIP und erzeugt appcast.xml; veröffentlicht wird erst im Tag-Job.
+      - name: Sign the update and list it for installed apps
+        if: ${{ github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/macos-v') }}
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          TAG: ${{ steps.release.outputs.tag }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          ZIP="MindmapMac-v${VERSION}-macos10.15-x86_64.zip"
+          cp dist/MindmapMac-macos10.15-x86_64.zip "dist/${ZIP}"
+          (cd dist && shasum -a 256 "${ZIP}" > "${ZIP}.sha256")
+
+          SITE="https://github.com/${GITHUB_REPOSITORY}/releases"
+          PREVIOUS=()
+          STATUS="$(curl -sL -o previous.xml -w '%{http_code}' "${SITE}/download/macos-updates/appcast.xml")"
+          case "${STATUS}" in
+            200) PREVIOUS=(--previous previous.xml) ;;
+            404) echo "No earlier release with updates." ;;
+            *) echo "::error::The list of updates could not be loaded (${STATUS})."; exit 1 ;;
+          esac
+          python3 scripts/make_appcast.py \
+            --app dist/MindmapMac.app \
+            --zip "dist/${ZIP}" \
+            --url "${SITE}/download/${TAG}/${ZIP}" \
+            --notes "docs/releases/v${VERSION}.md" \
+            ${PREVIOUS[@]+"${PREVIOUS[@]}"} \
+            --output dist/appcast.xml
+
+      - name: Upload signed release assets for tag job
+        if: ${{ github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/macos-v') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-release-assets
+          path: |
+            macos/dist/MindmapMac-v${{ steps.release.outputs.version }}-macos10.15-x86_64.zip
+            macos/dist/MindmapMac-v${{ steps.release.outputs.version }}-macos10.15-x86_64.zip.sha256
+            macos/dist/appcast.xml
+          retention-days: 1
+          if-no-files-found: error
+
+  # Einziger Job mit Schreibrechten; läuft garantiert ausschließlich bei Release-Tags macos-v* nach grünem Build & Tests.
+  publish-release:
+    name: Publish macOS Release & Appcast
+    needs: [check-js, build-macos]
+    if: ${{ github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/macos-v') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Download signed release assets
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-release-assets
+          path: macos/dist
+
+      - name: Publish GitHub Release of the macOS app
+        working-directory: macos
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.build-macos.outputs.tag }}
+          VERSION: ${{ needs.build-macos.outputs.version }}
+        run: |
+          ZIP="dist/MindmapMac-v${VERSION}-macos10.15-x86_64.zip"
+          SHA="${ZIP}.sha256"
+          {
+            cat "docs/releases/v${VERSION}.md"
+            printf '\n### Technische Angaben\n\n'
+            printf -- '- **Zielplattform:** macOS 10.15 Catalina oder neuer (`x86_64`)\n'
+            printf -- '- **App-Version:** `%s`\n' "${VERSION}"
+            printf -- '- **Signatur:** Ad-hoc signiert (bei Erststart ggf. per Rechtsklick → Öffnen)\n'
+            printf -- '- **SHA-256:** `%s`\n' "$(awk '{print $1}' "${SHA}")"
+          } > release-notes.md
+
+          if gh release view "${TAG}" > /dev/null 2>&1; then
+            gh release edit "${TAG}" --title "Mindmap für macOS v${VERSION}" --notes-file release-notes.md
+            gh release upload "${TAG}" "${ZIP}" "${SHA}" dist/appcast.xml --clobber
+          else
+            gh release create "${TAG}" "${ZIP}" "${SHA}" dist/appcast.xml \
+              --title "Mindmap für macOS v${VERSION}" \
+              --notes-file release-notes.md
+          fi
+
+      # Erst jetzt, wenn die ZIP-Datei erreichbar ist, zeigt die Update-Liste der installierten Apps auf sie.
+      - name: Point installed apps to the new version
+        working-directory: macos
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view macos-updates > /dev/null 2>&1; then
+            gh release upload macos-updates dist/appcast.xml --clobber
+          else
+            gh release create macos-updates dist/appcast.xml \
+              --prerelease --latest=false \
+              --title "Mindmap für macOS: Liste der Updates" \
+              --notes "Hier liegt nur die Liste appcast.xml, die die Mac-App nach Updates fragt. Sie wird bei jeder Veröffentlichung ersetzt; die Versionen stehen unter den Tags macos-v*."
+          fi
+
   # Misst genau das Paket von oben. Ein Rechner je Gruppe, drei nebeneinander, weil die Ruhemessungen allein rund 25 Minuten warten.
   efficiency:
     name: Measure efficiency (${{ matrix.group }})
@@ -371,8 +541,10 @@ jobs:
           fi
           git merge-base --is-ancestor "${COMPARE_REF}" HEAD
           git worktree add --detach "${RUNNER_TEMP}/old" "${COMPARE_REF}"
-          # Beide gleich verpacken, auch ohne lokale Symbole
-          cp macos/scripts/package_app.sh "${RUNNER_TEMP}/old/macos/scripts/package_app.sh"
+          # Beide gleich verpacken, sofern der alte Stand ebenfalls Sparkle einbindet
+          if grep -q 'Sparkle' "${RUNNER_TEMP}/old/macos/Package.swift"; then
+            cp macos/scripts/package_app.sh "${RUNNER_TEMP}/old/macos/scripts/package_app.sh"
+          fi
 
       - name: Build both
         run: |

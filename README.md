@@ -152,9 +152,9 @@ Für ältere Intel-Macs (macOS 10.15 Catalina, `x86_64`) liegt unter `macos/` ei
 Um GitHub-Actions-Laufzeit zu sparen, läuft der macOS-Build (`.github/workflows/macos-build.yml`) **nicht** bei normalen Pushes, sondern ausschließlich:
 
 - manuell in GitHub unter **Actions → Build & Package macOS 10.15 MindmapMac → Run workflow**, oder
-- automatisch beim Pushen eines Release-Tags (`v*`).
+- automatisch beim Pushen eines Release-Tags der Mac-App (`macos-v*`, z. B. `macos-v1.2.0`). Das Repo enthält auch die Web-App; Tags `v*` lösen deshalb nichts mehr aus.
 
-Lade nach dem Lauf das ZIP-Artifact (`MindmapMac-macos10.15-x86_64.zip`) herunter, entpacke es und schiebe `MindmapMac.app` in `/Applications`.
+Lade nach einem manuellen Lauf das ZIP-Artifact (`MindmapMac-macos10.15-x86_64.zip`) herunter, entpacke es und schiebe `MindmapMac.app` in den Ordner **Programme**. Veröffentlichte Versionen liegen unter *Releases* (`MindmapMac-v<Version>-macos10.15-x86_64.zip`, Tag `macos-v<Version>`).
 
 ### Gatekeeper-Freigabe beim ersten Start
 
@@ -165,6 +165,23 @@ Da die App ad-hoc signiert ist (ohne kostenpflichtigen Apple-Notarisierungs-Acco
   ```bash
   xattr -dr com.apple.quarantine /Applications/MindmapMac.app
   ```
+
+### Updates
+
+Die App sucht einmal am Tag bei GitHub nach einer neuen Version ([Sparkle](https://sparkle-project.org) 2.9.6, die letzte Reihe für Catalina). „Installieren“ lädt sie, ersetzt die alte und startet neu. Von Hand geht es über **Mindmap → Nach Updates suchen…**, die Schalter stehen unter **Einstellungen → Updates**.
+
+- Dafür muss die App im Ordner **Programme** liegen.
+- Wegen der Ad-hoc-Signatur kann macOS nach einem Update einmal nach dem Schlüsselbund fragen: Mac-Passwort eingeben und **Immer erlauben** wählen.
+- Versionen bis 1.1.0 kennen noch keine Updates und müssen einmal von Hand ersetzt werden.
+- Solange in `macos/scripts/package_app.sh` noch der Platzhalter für den öffentlichen Schlüssel steht, bleiben Updates in der App aus (Menüpunkt grau, „Hier nicht verfügbar“).
+
+**Einmalig einrichten (auf einem Mac):**
+
+1. `swift macos/scripts/update_key.swift new` erzeugt ein Schlüsselpaar. Zeile 1 ist der **private**, Zeile 2 der **öffentliche** Schlüssel.
+2. Den privaten Schlüssel als GitHub-Secret `SPARKLE_PRIVATE_KEY` speichern (*Settings → Secrets and variables → Actions*) und zusätzlich im Passwortmanager sichern. Nie committen. Geht er verloren, müssen alle Nutzer einmal von Hand aktualisieren.
+3. Den öffentlichen Schlüssel als `UPDATE_PUBLIC_KEY` in `macos/scripts/package_app.sh` eintragen und committen. Ein späterer Tausch schneidet alle installierten Apps von Updates ab.
+
+**Veröffentlichen:** In `macos/scripts/package_app.sh` Version **und** Build-Nummer erhöhen, die Neuerungen auf Deutsch in `macos/docs/releases/v<Version>.md` schreiben (die App zeigt sie vor dem Update), auf `main` bringen und den Tag `macos-v<Version>` pushen. `macos-build.yml` baut, prüft den öffentlichen Schlüssel gegen das Secret, lässt eine echte App sich auf dem Runner selbst aktualisieren und signiert dann ZIP und `appcast.xml`. Das Release `macos-v<Version>` enthält die ZIP-Datei; die Update-Liste `appcast.xml` liegt zusätzlich im festen Release `macos-updates`, das die App abfragt. So kann die Web-App eigene Releases haben, ohne die Updates der Mac-App zu stören. Tag und Version in `package_app.sh` müssen übereinstimmen, sonst bricht der Lauf ab.
 
 ### Lokale Catalina-Kompatibilitätsprüfung
 

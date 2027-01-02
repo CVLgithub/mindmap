@@ -442,15 +442,29 @@ private final class AppearanceCallbackView: NSView {
 }
 
 final class ServerSettingsSheetController: NSWindowController {
-    private static let panelSize = NSSize(width: 520, height: 432)
+    private static let panelSize = NSSize(width: 520, height: 526)
+
+    private static let updateDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "de_DE")
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        formatter.doesRelativeDateFormatting = true
+        return formatter
+    }()
 
     private let state: AppState
+    private let updater = AppUpdater.shared
     private let urlBox = PaddedTextFieldBox(placeholder: "https://mindmap.example", showSearchIcon: false, isOnGlass: false)
     private let demoToggle = CustomToggleSwitch(title: "Lokalen Demo-Modus verwenden (ohne Server)")
     private let statusCard = AppearanceCallbackView()
     private let statusDot = NSView()
     private let statusLabel = NSTextField(wrappingLabelWithString: "")
     private let testButton: CustomButton
+    private let updateCheckToggle = CustomToggleSwitch(title: "Täglich nach Updates suchen")
+    private let updateInstallToggle = CustomToggleSwitch(title: "Updates ohne Nachfrage installieren")
+    private let updateButton: CustomButton
+    private let updateStatusLabel = NSTextField(wrappingLabelWithString: "")
     private let saveAnywayButton: CustomButton
     private let cancelButton: CustomButton
     private let saveButton: CustomButton
@@ -471,6 +485,7 @@ final class ServerSettingsSheetController: NSWindowController {
         self.onSave = onSave
         self.onDismiss = onDismiss
         self.testButton = CustomButton(title: "Verbindung testen", style: .pillNeutral, cornerRadius: 16)
+        self.updateButton = CustomButton(title: "Jetzt suchen", style: .pillNeutral, cornerRadius: 16)
         self.saveAnywayButton = CustomButton(title: "Trotzdem speichern", style: .pillNeutral, cornerRadius: 17)
         self.cancelButton = CustomButton(title: "Abbrechen", style: .pillNeutral, cornerRadius: 17)
         self.saveButton = CustomButton(title: "Speichern", style: .pillPrimary, cornerRadius: 17)
@@ -481,6 +496,16 @@ final class ServerSettingsSheetController: NSWindowController {
         panel.onConfirm = { [weak self] in self?.handleSave() }
         panel.onCancel = { [weak self] in self?.closeSheet() }
         buildUI(in: panel)
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleUpdaterDidChange),
+            name: AppUpdater.didChange,
+            object: updater
+        )
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
@@ -551,6 +576,14 @@ final class ServerSettingsSheetController: NSWindowController {
         statusCard.addSubview(statusDot)
         statusCard.addSubview(statusLabel)
 
+        let updatesCaption = NSTextField(labelWithString: "Updates")
+        updatesCaption.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        updatesCaption.textColor = MindmapTheme.textOnGlassSecondary
+        updatesCaption.isSelectable = false
+        updatesCaption.translatesAutoresizingMaskIntoConstraints = false
+
+        configureUpdateControls()
+
         saveAnywayButton.isHidden = true
         saveAnywayButton.onClick = { [weak self] in self?.handleSaveAnyway() }
         cancelButton.onClick = { [weak self] in self?.closeSheet() }
@@ -562,7 +595,11 @@ final class ServerSettingsSheetController: NSWindowController {
             btn.heightAnchor.constraint(equalToConstant: 34).isActive = true
         }
 
-        for view in [title, urlCaption, urlBox, demoToggle, testButton, statusCard, saveAnywayButton, cancelButton, saveButton] {
+        for view in [
+            title, urlCaption, urlBox, demoToggle, testButton, statusCard,
+            updatesCaption, updateCheckToggle, updateInstallToggle, updateButton, updateStatusLabel,
+            saveAnywayButton, cancelButton, saveButton
+        ] {
             content.addSubview(view)
         }
 
@@ -602,6 +639,27 @@ final class ServerSettingsSheetController: NSWindowController {
             statusLabel.topAnchor.constraint(equalTo: statusCard.topAnchor, constant: 10),
             statusLabel.bottomAnchor.constraint(lessThanOrEqualTo: statusCard.bottomAnchor, constant: -8),
 
+            updatesCaption.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+            updatesCaption.topAnchor.constraint(equalTo: statusCard.bottomAnchor, constant: 16),
+
+            updateCheckToggle.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+            updateCheckToggle.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            updateCheckToggle.topAnchor.constraint(equalTo: updatesCaption.bottomAnchor, constant: 8),
+            updateCheckToggle.heightAnchor.constraint(equalToConstant: 24),
+
+            updateInstallToggle.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+            updateInstallToggle.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            updateInstallToggle.topAnchor.constraint(equalTo: updateCheckToggle.bottomAnchor, constant: 10),
+            updateInstallToggle.heightAnchor.constraint(equalToConstant: 24),
+
+            updateButton.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+            updateButton.topAnchor.constraint(equalTo: updateInstallToggle.bottomAnchor, constant: 12),
+            updateButton.heightAnchor.constraint(equalToConstant: 32),
+
+            updateStatusLabel.leadingAnchor.constraint(equalTo: updateButton.trailingAnchor, constant: 12),
+            updateStatusLabel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            updateStatusLabel.centerYAnchor.constraint(equalTo: updateButton.centerYAnchor),
+
             saveAnywayButton.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
             saveAnywayButton.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20),
 
@@ -614,7 +672,10 @@ final class ServerSettingsSheetController: NSWindowController {
 
         urlBox.textField.nextKeyView = demoToggle
         demoToggle.nextKeyView = testButton
-        testButton.nextKeyView = cancelButton
+        testButton.nextKeyView = updateCheckToggle
+        updateCheckToggle.nextKeyView = updateInstallToggle
+        updateInstallToggle.nextKeyView = updateButton
+        updateButton.nextKeyView = cancelButton
         cancelButton.nextKeyView = saveButton
         saveButton.nextKeyView = urlBox.textField
 
@@ -676,6 +737,53 @@ final class ServerSettingsSheetController: NSWindowController {
         saveAnywayButton.isEnabled = !busy
     }
 
+    // MARK: Updates
+
+    private func configureUpdateControls() {
+        updateCheckToggle.isOn = updater.checksByItself
+        updateInstallToggle.isOn = updater.checksByItself && updater.installsByItself
+        updateCheckToggle.onToggle = { [weak self] _ in self?.refreshUpdateControls() }
+        for toggle in [updateCheckToggle, updateInstallToggle] {
+            toggle.translatesAutoresizingMaskIntoConstraints = false
+        }
+
+        updateButton.horizontalPadding = 14
+        updateButton.translatesAutoresizingMaskIntoConstraints = false
+        updateButton.onClick = { [weak self] in self?.updater.check() }
+
+        updateStatusLabel.font = NSFont.systemFont(ofSize: 12)
+        updateStatusLabel.textColor = MindmapTheme.textOnGlassSecondary
+        updateStatusLabel.isSelectable = false
+        updateStatusLabel.translatesAutoresizingMaskIntoConstraints = false
+        refreshUpdateControls()
+    }
+
+    @objc private func handleUpdaterDidChange() {
+        DispatchQueue.main.async { [weak self] in
+            self?.refreshUpdateControls()
+        }
+    }
+
+    private func applyUpdateSettings() {
+        guard updater.isAvailable else { return }
+        updater.checksByItself = updateCheckToggle.isOn
+        if updateCheckToggle.isOn { updater.installsByItself = updateInstallToggle.isOn }
+    }
+
+    private func refreshUpdateControls() {
+        let isAvailable = updater.isAvailable
+        updateCheckToggle.isEnabled = isAvailable
+        updateInstallToggle.isEnabled = isAvailable && updateCheckToggle.isOn
+        updateButton.isEnabled = isAvailable
+        if !isAvailable {
+            updateStatusLabel.stringValue = "Hier nicht verfügbar"
+        } else if let date = updater.lastCheck {
+            updateStatusLabel.stringValue = "Zuletzt gesucht: \(Self.updateDateFormatter.string(from: date))"
+        } else {
+            updateStatusLabel.stringValue = "Noch nicht gesucht"
+        }
+    }
+
     private func handleTestConnection() {
         guard !isTesting, let normalized = normalizeFieldAddress() else { return }
         saveAnywayButton.isHidden = true
@@ -717,6 +825,7 @@ final class ServerSettingsSheetController: NSWindowController {
             } else {
                 addressToKeep = state.serverURLString
             }
+            applyUpdateSettings()
             closeSheet()
             // Close without reload if nothing changed (S6-04 point 5).
             if addressToKeep != state.serverURLString || wantsDemo != state.isDemoMode {
@@ -730,6 +839,7 @@ final class ServerSettingsSheetController: NSWindowController {
 
         // No change -> just close without reloading (S6-04 point 5).
         if normalized == state.serverURLString && !state.isDemoMode {
+            applyUpdateSettings()
             closeSheet()
             return
         }
@@ -742,6 +852,7 @@ final class ServerSettingsSheetController: NSWindowController {
             self.setBusy(false)
             switch result {
             case .success(let check):
+                self.applyUpdateSettings()
                 self.closeSheet()
                 self.onSave(check.redirectedBaseURL ?? normalized, false)
             case .failure(let err):
@@ -754,6 +865,7 @@ final class ServerSettingsSheetController: NSWindowController {
 
     private func handleSaveAnyway() {
         guard !isTesting, let address = pendingSaveAddress ?? normalizeFieldAddress() else { return }
+        applyUpdateSettings()
         closeSheet()
         onSave(address, false)
     }
