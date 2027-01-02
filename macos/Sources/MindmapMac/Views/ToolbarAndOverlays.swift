@@ -283,7 +283,13 @@ final class FloatingToolbarView: NSView {
 
     /// Fixed buttons in fixed order and width (S6-02 / DESIGN.md §7.2):
     /// nothing is ever hidden or shifted when selection changes; unavailable actions are dimmed instead.
-    func update(zoom: CGFloat, selectedNode: MindmapNode?, isRoot: Bool, hasManualPositions: Bool = false) {
+    func update(
+        zoom: CGFloat,
+        selectedNode: MindmapNode?,
+        isRoot: Bool,
+        hasManualPositions: Bool = false,
+        selectedLink: CrossLink? = nil
+    ) {
         updateZoom(zoom)
         autoLayoutBtn.isEnabled = hasManualPositions
         autoLayoutBtn.toolTip = hasManualPositions
@@ -300,6 +306,8 @@ final class FloatingToolbarView: NSView {
         if let node = selectedNode {
             siblingBtn.isEnabled = !isRoot
             editBtn.isEnabled = true
+            editBtn.toolTip = "Bearbeiten (Leertaste)"
+            editBtn.setAccessibilityLabel("Bearbeiten")
             checkBtn.isEnabled = true
             colorBtn.isEnabled = true
             collapseBtn.isEnabled = !node.childIds.isEmpty
@@ -308,9 +316,28 @@ final class FloatingToolbarView: NSView {
             checkBtn.isActive = (node.task?.checked == true)
             linkBtn.isEnabled = true
             deleteBtn.isEnabled = !isRoot
+            deleteBtn.toolTip = "Löschen (⌫)"
+            deleteBtn.setAccessibilityLabel("Löschen")
+        } else if selectedLink != nil {
+            siblingBtn.isEnabled = false
+            editBtn.isEnabled = true
+            editBtn.toolTip = "Querverbindung beschriften (↵)"
+            editBtn.setAccessibilityLabel("Querverbindung beschriften")
+            checkBtn.isEnabled = false
+            checkBtn.setIcon(.checkCircle)
+            checkBtn.isActive = false
+            colorBtn.isEnabled = false
+            collapseBtn.isEnabled = false
+            collapseBtn.setIcon(.collapse)
+            linkBtn.isEnabled = false
+            deleteBtn.isEnabled = true
+            deleteBtn.toolTip = "Querverbindung löschen (⌫)"
+            deleteBtn.setAccessibilityLabel("Querverbindung löschen")
         } else {
             siblingBtn.isEnabled = false
             editBtn.isEnabled = false
+            editBtn.toolTip = "Bearbeiten (Leertaste)"
+            editBtn.setAccessibilityLabel("Bearbeiten")
             checkBtn.isEnabled = false
             checkBtn.setIcon(.checkCircle)
             checkBtn.isActive = false
@@ -319,6 +346,8 @@ final class FloatingToolbarView: NSView {
             collapseBtn.setIcon(.collapse)
             linkBtn.isEnabled = false
             deleteBtn.isEnabled = false
+            deleteBtn.toolTip = "Löschen (⌫)"
+            deleteBtn.setAccessibilityLabel("Löschen")
         }
     }
 
@@ -793,5 +822,76 @@ final class InMapSearchBarView: NSView {
         layer?.shadowColor = NSColor.black.cgColor
         countLabel.textColor = palette.textSecondary.nsColor
         searchBox.applyColors()
+    }
+}
+
+// MARK: - Compact Opaque Floating Action Bar for Selected Cross-Link (Zero NSVisualEffectView, keeps Glass Budget <= 5)
+
+final class CrossLinkActionBarView: NSView {
+    private let labelButton = CustomButton(
+        icon: .edit, iconSize: 13, title: "Beschriften",
+        tooltip: "Beschriften (↵)", style: .glassSubtle, cornerRadius: 13
+    )
+    private let divider = NSView()
+    private let deleteButton = CustomButton(
+        icon: .trash, iconSize: 13, title: "Löschen",
+        tooltip: "Löschen (⌫)", style: .glassDanger, cornerRadius: 13
+    )
+
+    var onEditLabel: (() -> Void)?
+    var onDelete: (() -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = 17
+        layer?.cornerCurve = .continuous
+        layer?.borderWidth = 1
+        layer?.shadowOpacity = 0.16
+        layer?.shadowRadius = 8
+        layer?.shadowOffset = CGSize(width: 0, height: -3)
+
+        labelButton.horizontalPadding = 9
+        labelButton.onClick = { [weak self] in self?.onEditLabel?() }
+        deleteButton.horizontalPadding = 9
+        deleteButton.onClick = { [weak self] in self?.onDelete?() }
+
+        divider.wantsLayer = true
+        for view in [labelButton, divider, deleteButton] { addSubview(view) }
+        setAccessibilityRole(.toolbar)
+        setAccessibilityLabel("Querverbindung-Aktionen")
+        applyColors()
+        sizeToFitBar()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
+
+    override var isFlipped: Bool { true }
+
+    func sizeToFitBar() {
+        let labelW = ceil(labelButton.intrinsicContentSize.width)
+        let deleteW = ceil(deleteButton.intrinsicContentSize.width)
+        let h: CGFloat = 34
+        let btnH: CGFloat = 26
+        let pad: CGFloat = 4
+        let gap: CGFloat = 4
+        labelButton.frame = NSRect(x: pad, y: (h - btnH) / 2, width: labelW, height: btnH)
+        divider.frame = NSRect(x: labelButton.frame.maxX + gap, y: 9, width: 1, height: 16)
+        deleteButton.frame = NSRect(x: divider.frame.maxX + gap, y: (h - btnH) / 2, width: deleteW, height: btnH)
+        setFrameSize(NSSize(width: deleteButton.frame.maxX + pad, height: h))
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyColors()
+    }
+
+    private func applyColors() {
+        let isDark = MindmapTheme.isDark(effectiveAppearance)
+        let palette = MindmapTheme.palette(for: effectiveAppearance)
+        layer?.backgroundColor = GlassKind.bar.solid(isDark: isDark).cgColor
+        layer?.borderColor = palette.borderMedium.cgColor
+        layer?.shadowColor = NSColor.black.cgColor
+        divider.layer?.backgroundColor = palette.borderSubtle.cgColor
     }
 }

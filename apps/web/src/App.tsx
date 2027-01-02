@@ -101,6 +101,7 @@ import { hasUnescapedDollar } from './utils/math';
 import { SpaceTap } from './utils/spaceTap';
 import { isDialogOpen } from './utils/dialogStack';
 import {
+  CrossLinkContextMenu,
   DesktopContextBar,
   NodeContextMenu,
 } from './components/DesktopContextBar';
@@ -219,7 +220,14 @@ export function App(): React.ReactElement {
   const [editingDraft, setEditingDraft] = useState<string>('');
   const [desktopFormulaBarOpen, setDesktopFormulaBarOpen] = useState<boolean>(false);
   const [connectFromId, setConnectFromId] = useState<string | null>(null);
+  const [selectedLinkId, setSelectedLinkId] = useState<string | null>(null);
+  const [editingLinkId, setEditingLinkId] = useState<string | null>(null);
   const [editingCrossLink, setEditingCrossLink] = useState<CrossLink | null>(null);
+  const [linkContextMenu, setLinkContextMenu] = useState<{
+    linkId: string;
+    x: number;
+    y: number;
+  } | null>(null);
   const [contextMenu, setContextMenu] = useState<{
     nodeId: string;
     x: number;
@@ -598,9 +606,12 @@ export function App(): React.ReactElement {
     const field = document.activeElement;
     if (field instanceof HTMLElement && field.matches('.mm-topbar-title-input')) field.blur();
     setConnectFromId(null);
+    setSelectedLinkId(null);
+    setEditingLinkId(null);
     setSearchOpen(false);
     setSearchQuery('');
     setContextMenu(null);
+    setLinkContextMenu(null);
     setEditingCrossLink(null);
     setLightboxState(null);
     setPaperlessNodeId(null);
@@ -1020,6 +1031,16 @@ export function App(): React.ReactElement {
   const activeDoc = session.doc;
   const selectedNode =
     activeDoc && selectedNodeId ? activeDoc.nodes[selectedNodeId] ?? null : null;
+  const selectedLink = useMemo(
+    () => (activeDoc && selectedLinkId ? activeDoc.crossLinks.find((l) => l.id === selectedLinkId) ?? null : null),
+    [activeDoc, selectedLinkId],
+  );
+  useEffect(() => {
+    if (selectedLinkId && activeDoc && !activeDoc.crossLinks.some((l) => l.id === selectedLinkId)) {
+      setSelectedLinkId(null);
+      setEditingLinkId(null);
+    }
+  }, [activeDoc, selectedLinkId]);
   const selectedEffectiveColor = useMemo(() => {
     if (!activeDoc || !selectedNodeId) return null;
     return computeEffectiveColors(activeDoc).get(selectedNodeId) ?? null;
@@ -1449,7 +1470,7 @@ export function App(): React.ReactElement {
         (target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
           target.isContentEditable);
-      if (inInput || editingNodeId !== null) return;
+      if (inInput || editingNodeId !== null || editingLinkId !== null) return;
       // Nothing here has ⌃ on the Mac, without this ⌃↵ would do the same as ↵
       if (e.ctrlKey && !mod) return;
       if (!mod && !e.altKey && (e.key === '?' || (e.shiftKey && e.key === '/'))) {
@@ -1515,7 +1536,7 @@ export function App(): React.ReactElement {
         return;
       }
 
-      if (inInput || editingNodeId !== null) return;
+      if (inInput || editingNodeId !== null || editingLinkId !== null) return;
       // Nothing here has ⌃ on the Mac, without this ⌃↵ would do the same as ↵
       if (e.ctrlKey && !mod) return;
 
@@ -1532,12 +1553,14 @@ export function App(): React.ReactElement {
           setSearchQuery('');
         } else if (onMap) {
           setSelectedNodeId(null);
+          setSelectedLinkId(null);
+          setEditingLinkId(null);
         }
         return;
       }
 
       // Typing must not change the node behind a menu
-      if (contextMenu) return;
+      if (contextMenu || linkContextMenu) return;
 
       // Undo / Redo
       if (mod && e.key.toLowerCase() === 'z') {
@@ -1582,6 +1605,26 @@ export function App(): React.ReactElement {
 
       // Node shortcuts apply only when focus is on the map/outline itself (S7-02)
       if (!onMap) return;
+
+      // Cross-link selection shortcuts (Enter/F2 = edit label inline, Backspace/Delete = delete)
+      if (!inOutline && selectedLinkId && !selectedNodeId) {
+        const activeLink = activeDoc.crossLinks.find((l) => l.id === selectedLinkId);
+        if (activeLink) {
+          if (e.key === 'Delete' || e.key === 'Backspace') {
+            e.preventDefault();
+            session.removeCrossLinkEdge(activeLink.id);
+            setSelectedLinkId(null);
+            setEditingLinkId(null);
+            showUndoToast('Querverbindung entfernt');
+            return;
+          }
+          if (e.key === 'Enter' || e.key === 'F2') {
+            e.preventDefault();
+            setEditingLinkId(activeLink.id);
+            return;
+          }
+        }
+      }
 
       // Node-dependent shortcuts
       if (!selectedNodeId || !activeDoc.nodes[selectedNodeId]) {
@@ -1749,6 +1792,7 @@ export function App(): React.ReactElement {
     connectFromId,
     contextMenu,
     dismissToast,
+    editingLinkId,
     editingNodeId,
     handleAddChild,
     handleAddSibling,
@@ -1761,9 +1805,12 @@ export function App(): React.ReactElement {
     handleStartConnect,
     handleStartEditing,
     handleUndo,
+    linkContextMenu,
     searchOpen,
+    selectedLinkId,
     selectedNodeId,
     session,
+    showUndoToast,
     view,
     viewMode,
   ]);
@@ -1978,7 +2025,8 @@ export function App(): React.ReactElement {
                   selectedNodeId={selectedNodeId}
                   editingNodeId={editingNodeId}
                   editingInitialText={editingInitialText}
-                  selectedLinkId={editingCrossLink?.id ?? null}
+                  selectedLinkId={selectedLinkId}
+                  editingLinkId={editingLinkId}
                   connectFromId={connectFromId}
                   openFocusNodeId={openFocusNodeId === selectedNodeId ? openFocusNodeId : null}
                   searchMatchIds={searchMatchSet}
@@ -1988,7 +2036,12 @@ export function App(): React.ReactElement {
                   inspectorOpen={!isMobile && inspectorOpen}
                   onSelectNode={(id) => {
                     setContextMenu(null);
+                    setLinkContextMenu(null);
                     setSelectedNodeId(id);
+                    if (id !== null) {
+                      setSelectedLinkId(null);
+                      setEditingLinkId(null);
+                    }
                   }}
                   onStartEditing={handleStartEditing}
                   onCommitEdit={handleCommitEdit}
@@ -2004,7 +2057,45 @@ export function App(): React.ReactElement {
                     session.setNodePositionAt(nodeId, position, moveSubtree)
                   }
                   onCompleteConnect={handleCompleteConnect}
-                  onSelectLink={(link) => setEditingCrossLink(link)}
+                  onSelectLink={(linkId) => {
+                    setContextMenu(null);
+                    setLinkContextMenu(null);
+                    setSelectedLinkId(linkId);
+                    if (linkId !== null) {
+                      setSelectedNodeId(null);
+                      if (editingLinkId && editingLinkId !== linkId) setEditingLinkId(null);
+                    } else {
+                      setEditingLinkId(null);
+                    }
+                  }}
+                  onStartEditingLink={(linkId) => {
+                    setLinkContextMenu(null);
+                    setSelectedNodeId(null);
+                    setSelectedLinkId(linkId);
+                    setEditingLinkId(linkId);
+                  }}
+                  onCommitLinkLabel={(linkId, label) => {
+                    session.updateCrossLinkEdge(linkId, label);
+                  }}
+                  onCancelEditingLink={() => setEditingLinkId(null)}
+                  onReconnectLink={(linkId, end, targetNodeId) => {
+                    const res = session.reconnectCrossLinkEdge(linkId, end, targetNodeId);
+                    if (!res.ok) {
+                      showToast(res.message ?? 'Ungültiges Ziel für diese Querverbindung.');
+                    }
+                  }}
+                  onDeleteLink={(linkId) => {
+                    session.removeCrossLinkEdge(linkId);
+                    setSelectedLinkId(null);
+                    setEditingLinkId(null);
+                    showUndoToast('Querverbindung entfernt');
+                  }}
+                  onLinkContextMenu={(linkId, x, y) => {
+                    setContextMenu(null);
+                    setSelectedNodeId(null);
+                    setSelectedLinkId(linkId);
+                    setLinkContextMenu({ linkId, x, y });
+                  }}
                   uploads={uploads}
                   onOpenAttachment={(nodeId, attachment) =>
                     setLightboxState({ nodeId, attachment })
@@ -2093,6 +2184,8 @@ export function App(): React.ReactElement {
                 lastSavedAt={session.lastSavedAt}
                 canUndo={session.canUndo}
                 canRedo={session.canRedo}
+                undoActionName={session.undoActionName}
+                redoActionName={session.redoActionName}
                 hasManualPositions={docHasManualPositions}
                 zoom={zoom}
                 sidebarOpen={!isMobile && sidebarOpen}
@@ -2282,6 +2375,29 @@ export function App(): React.ReactElement {
                 />
               )}
 
+              {/* Desktop Right-click Context Menu (Cross-link) */}
+              {linkContextMenu && (
+                <CrossLinkContextMenu
+                  x={linkContextMenu.x}
+                  y={linkContextMenu.y}
+                  onClose={() => setLinkContextMenu(null)}
+                  onEditLabel={() => {
+                    const id = linkContextMenu.linkId;
+                    setLinkContextMenu(null);
+                    setSelectedLinkId(id);
+                    setEditingLinkId(id);
+                  }}
+                  onDelete={() => {
+                    const id = linkContextMenu.linkId;
+                    setLinkContextMenu(null);
+                    session.removeCrossLinkEdge(id);
+                    setSelectedLinkId(null);
+                    setEditingLinkId(null);
+                    showUndoToast('Querverbindung entfernt');
+                  }}
+                />
+              )}
+
               {/* Desktop Optional Inspector Panel */}
               {!isMobile && (
                 <div
@@ -2295,6 +2411,7 @@ export function App(): React.ReactElement {
                     open={inspectorOpen}
                     doc={activeDoc}
                     node={selectedNode}
+                    selectedLink={selectedLink}
                     onClose={() => setInspectorOpen(false)}
                     onSetColor={handleSetColor}
                     onToggleTask={(id) => session.toggleNodeTaskFlag(id)}
@@ -2305,8 +2422,15 @@ export function App(): React.ReactElement {
                     onStartConnect={handleStartConnect}
                     onJumpToNode={revealNode}
                     onEditCrossLink={(link) => setEditingCrossLink(link)}
+                    onUpdateCrossLinkLabel={(linkId, label) => {
+                      session.updateCrossLinkEdge(linkId, label);
+                    }}
                     onDeleteCrossLink={(linkId) => {
                       session.removeCrossLinkEdge(linkId);
+                      if (selectedLinkId === linkId) {
+                        setSelectedLinkId(null);
+                        setEditingLinkId(null);
+                      }
                       showUndoToast('Querverbindung entfernt');
                     }}
                     onPickImage={(id) => triggerImagePicker(id, false)}
@@ -2329,14 +2453,27 @@ export function App(): React.ReactElement {
               {/* Mobile Floating Bottom Action Bar */}
               {isMobile && (
                 <MobileActionBar
-                  visible={editingNodeId === null}
+                  visible={editingNodeId === null && editingLinkId === null}
                   selectedNode={selectedNode}
+                  selectedLink={selectedLink}
                   isRootSelected={isRootSelected}
                   canUndo={session.canUndo}
                   canRedo={session.canRedo}
+                  undoActionName={session.undoActionName}
+                  redoActionName={session.redoActionName}
                   lastUsedColor={lastUsedColor}
                   onUndo={handleUndo}
                   onRedo={handleRedo}
+                  onEditLink={() => {
+                    if (selectedLink) setEditingLinkId(selectedLink.id);
+                  }}
+                  onDeleteLink={() => {
+                    if (!selectedLink) return;
+                    session.removeCrossLinkEdge(selectedLink.id);
+                    setSelectedLinkId(null);
+                    setEditingLinkId(null);
+                    showUndoToast('Querverbindung entfernt');
+                  }}
                   onAddMainBranch={() => handleAddChild(activeDoc.rootId)}
                   onAddChild={() => handleAddChild()}
                   onAddSibling={() => handleAddSibling('after')}

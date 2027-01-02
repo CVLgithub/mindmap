@@ -103,6 +103,7 @@ final class AppState {
     private var knownManualPositions: Bool?
     private(set) var history: DocumentUndoHistory
     private(set) var selectedNodeId: String?
+    private(set) var selectedLinkId: String?
     /// Last non-nil selection so pressing a key without selection restores it (DESIGN.md §6.4).
     private(set) var lastSelectedNodeId: String?
     /// Newly created empty node whose first text merges into its creation undo step (S5-08).
@@ -211,7 +212,17 @@ final class AppState {
         if let mechanik = demoStore.getMap(id: "demo-mechanik-1") {
             setCurrentDocument(mechanik, resetHistory: true)
             selectedNodeId = "b_dyn"
+            selectedLinkId = nil
         }
+        notifyChange()
+    }
+
+    func activateCrossLinksShowcaseForScreenshots() {
+        isDemoMode = true
+        let showcase = DemoStore.buildCrossLinksShowcaseMap()
+        setCurrentDocument(showcase, resetHistory: true)
+        selectedNodeId = nil
+        selectedLinkId = "link_stack"
         notifyChange()
     }
 
@@ -1231,7 +1242,20 @@ final class AppState {
 
     func selectNode(_ nodeId: String?) {
         selectedNodeId = nodeId
-        if let id = nodeId { lastSelectedNodeId = id }
+        if let id = nodeId {
+            lastSelectedNodeId = id
+            selectedLinkId = nil
+        }
+        notifyChange()
+    }
+
+    func selectCrossLink(_ linkId: String?) {
+        if let id = linkId, currentDocument.crossLinks.contains(where: { $0.id == id }) {
+            selectedLinkId = id
+            selectedNodeId = nil
+        } else {
+            selectedLinkId = nil
+        }
         notifyChange()
     }
 
@@ -1265,19 +1289,25 @@ final class AppState {
     private func setCurrentDocument(_ doc: MindmapDocument, resetHistory: Bool) {
         willReplaceDocument?()
         if doc.id != currentDocument.id { sendOpenChanges() }
-        currentDocument = doc
+        let prepared = (resetHistory && doc.id != Self.noDocument.id)
+            ? MindmapOperations.ensureMinimumNodeSizes(in: doc)
+            : doc
+        currentDocument = prepared
         changeCount += 1
         freshlyCreatedNodeId = nil
-        if doc.id != Self.noDocument.id {
+        if let linkId = selectedLinkId, !prepared.crossLinks.contains(where: { $0.id == linkId }) {
+            selectedLinkId = nil
+        }
+        if prepared.id != Self.noDocument.id {
             placeholder = nil
             failedMapId = nil
             rememberOpenMap()
         }
         saveStatus = currentSaveStatus()
         if resetHistory {
-            history.reset(to: doc)
-            selectedNodeId = doc.rootId
-            lastSelectedNodeId = doc.rootId
+            history.reset(to: prepared)
+            selectedNodeId = prepared.rootId
+            lastSelectedNodeId = prepared.rootId
         }
     }
 
@@ -1318,6 +1348,9 @@ final class AppState {
         changeCount += 1
         selectedNodeId = afterSel
         if let id = afterSel { lastSelectedNodeId = id }
+        if let linkId = selectedLinkId, !next.crossLinks.contains(where: { $0.id == linkId }) {
+            selectedLinkId = nil
+        }
         saveCurrentDocument()
         notifyChange()
     }
@@ -1755,21 +1788,50 @@ final class AppState {
         guard let res = MindmapOperations.addCrossLink(in: currentDocument, fromId: fromId, toId: toId, label: label) else {
             return false
         }
-        applyDocumentEdit(res.document, actionName: "Verbindung")
+        applyDocumentEdit(res.document, actionName: "Verbindung anlegen")
         return true
     }
 
     func updateCrossLink(id linkId: String, label: String, color: NodeColorId? = nil) {
         freshlyCreatedNodeId = nil
-        let next = MindmapOperations.updateCrossLink(in: currentDocument, linkId: linkId, label: label, color: color)
-        applyDocumentEdit(next, actionName: "Verbindung")
+        guard let existing = currentDocument.crossLinks.first(where: { $0.id == linkId }) else { return }
+        let targetColor = color ?? existing.color
+        guard existing.label != label || existing.color != targetColor else { return }
+        let next = MindmapOperations.updateCrossLink(in: currentDocument, linkId: linkId, label: label, color: targetColor)
+        applyDocumentEdit(next, actionName: "Verbindung beschriften")
+    }
+
+    @discardableResult
+    func reconnectCrossLink(id linkId: String, end: CrossLinkEnd, toNodeId targetNodeId: String) -> MindmapOperations.CrossLinkReconnectValidation {
+        freshlyCreatedNodeId = nil
+        let check = MindmapOperations.validateCrossLinkReconnect(
+            in: currentDocument,
+            linkId: linkId,
+            end: end,
+            targetNodeId: targetNodeId
+        )
+        guard check.ok else { return check }
+        if check.unchanged { return check }
+        guard let next = MindmapOperations.reconnectCrossLink(
+            in: currentDocument,
+            linkId: linkId,
+            end: end,
+            toNodeId: targetNodeId
+        ) else {
+            return check
+        }
+        selectedLinkId = linkId
+        selectedNodeId = nil
+        applyDocumentEdit(next, actionName: "Verbindung umhängen")
+        return check
     }
 
     func removeCrossLink(id linkId: String) {
         freshlyCreatedNodeId = nil
         let next = MindmapOperations.removeCrossLink(in: currentDocument, linkId: linkId)
         guard next != currentDocument else { return }
-        applyDocumentEdit(next, actionName: "Verbindung entfernen")
+        if selectedLinkId == linkId { selectedLinkId = nil }
+        applyDocumentEdit(next, actionName: "Verbindung löschen")
         postUndoToast(message: "Querverbindung entfernt")
     }
 
@@ -2263,6 +2325,9 @@ final class AppState {
             selectedNodeId = step.value.rootId
             lastSelectedNodeId = step.value.rootId
         }
+        if let linkId = selectedLinkId, !step.value.crossLinks.contains(where: { $0.id == linkId }) {
+            selectedLinkId = nil
+        }
         saveCurrentDocument()
         notifyChange()
     }
@@ -2278,6 +2343,9 @@ final class AppState {
         } else if let sel = selectedNodeId, step.value.nodes[sel] == nil {
             selectedNodeId = step.value.rootId
             lastSelectedNodeId = step.value.rootId
+        }
+        if let linkId = selectedLinkId, !step.value.crossLinks.contains(where: { $0.id == linkId }) {
+            selectedLinkId = nil
         }
         saveCurrentDocument()
         notifyChange()

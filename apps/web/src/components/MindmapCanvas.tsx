@@ -9,19 +9,34 @@ import React, {
   useState,
 } from 'react';
 import {
+  CROSS_LINK_HIT_TOLERANCE_PT,
+  CROSS_LINK_TOUCH_HIT_TOLERANCE_PT,
+  MAX_CROSS_LINK_LABEL,
+  bezierSvgPath,
+  computeCrossLinkPreview,
+  computeCrossLinkRoutes,
+  crossLinkLabelAfterEdit,
+  formatCrossLinkAccessibleLabel,
   formatNodeAccessibleLabel,
   getAllTaskProgress,
   getHiddenDescendantCount,
   getNodeSiblingPosition,
   getSubtreeIds,
   getVisibleNodeIds,
+  hitTestCrossLinks,
   isDescendant,
+  rectOfNode,
+  validateCrossLinkReconnect,
   type CrossLink,
+  type CrossLinkEnd,
+  type CrossLinkPreferredSides,
+  type CrossLinkRoute,
   type MindmapDocument,
   type MindmapNode,
   type NodeAttachment,
   type NodeColorId,
   type Point,
+  type Rect,
   type Size,
   type TaskProgress,
 } from '@mindmap/core';
@@ -72,7 +87,7 @@ import type { ImageUpload } from '../state/useImageUploads';
 import { UploadTiles } from './UploadTiles';
 import { RichNodeText } from './RichNodeText';
 import { PaperlessAnchor } from './PaperlessAnchor';
-import { IconCheck, IconDocument, IconNote } from './Icons';
+import { IconCheck, IconDocument, IconEdit, IconNote, IconTrash } from './Icons';
 
 export interface MindmapCanvasHandle {
   fitView: (animate?: boolean) => void;
@@ -92,6 +107,7 @@ export interface MindmapCanvasProps {
   editingNodeId: string | null;
   editingInitialText: string | null;
   selectedLinkId: string | null;
+  editingLinkId: string | null;
   connectFromId: string | null;
   /** Node to center instead of the whole map when a map opens (e.g. a search hit). */
   openFocusNodeId: string | null;
@@ -120,7 +136,13 @@ export interface MindmapCanvasProps {
     moveSubtree?: boolean,
   ) => void;
   onCompleteConnect: (targetNodeId: string) => void;
-  onSelectLink: (link: CrossLink) => void;
+  onSelectLink: (linkId: string | null) => void;
+  onStartEditingLink: (linkId: string) => void;
+  onCommitLinkLabel: (linkId: string, label: string) => void;
+  onCancelEditingLink: () => void;
+  onReconnectLink: (linkId: string, end: CrossLinkEnd, targetNodeId: string) => void;
+  onDeleteLink: (linkId: string) => void;
+  onLinkContextMenu: (linkId: string, x: number, y: number) => void;
   /** Images on their way to the server, by node. */
   uploads: ReadonlyMap<string, ImageUpload[]>;
   onOpenAttachment: (nodeId: string, attachment: NodeAttachment) => void;
@@ -142,87 +164,89 @@ const KEYBOARD_WAIT_MS = 350;
 /** Between the bars and the keyboard, see .mm-mobile-editor-stack. */
 const EDITOR_STACK_GAP = 8;
 
-function getCrossLinkGeometry(
-  from: MindmapNode,
-  to: MindmapNode,
-  rootNode: MindmapNode | null,
-): {
-  d: string;
-  midX: number;
-  midY: number;
-  arrowPoints: string;
-  p0x: number;
-  p0y: number;
-  p3x: number;
-  p3y: number;
-} {
-  // Always anchor on the free top or bottom center of nodes (left/right edges hold tree branches)
-  const rootX = rootNode ? rootNode.position.x : 0;
-  const rootY = rootNode ? rootNode.position.y : 0;
-  const rootTop = rootNode ? rootNode.position.y - rootNode.size.height / 2 : -28;
-  const rootBottom = rootNode ? rootNode.position.y + rootNode.size.height / 2 : 28;
+interface LinkDragState {
+  linkId: string;
+  end: CrossLinkEnd;
+  fixedNodeId: string;
+  pointerId: number;
+  cursor: Point;
+  hoveredNodeId: string | null;
+  invalidMessage: string | null;
+}
 
-  const bothBelowRoot = from.position.y > rootY + 32 && to.position.y > rootY + 32;
-  const archDown = bothBelowRoot;
+interface CrossLinkInlineEditorProps {
+  linkId: string;
+  initialLabel: string;
+  x: number;
+  y: number;
+  onCommit: (linkId: string, label: string) => void;
+  onDone: () => void;
+}
 
-  const p0x = from.position.x;
-  const p0y = archDown
-    ? from.position.y + from.size.height / 2
-    : from.position.y - from.size.height / 2;
+function CrossLinkInlineEditor({
+  linkId,
+  initialLabel,
+  x,
+  y,
+  onCommit,
+  onDone,
+}: CrossLinkInlineEditorProps): React.ReactElement {
+  const [draft, setDraft] = useState(initialLabel);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const committedRef = useRef(false);
 
-  const p3x = to.position.x;
-  const p3y = archDown
-    ? to.position.y + to.size.height / 2
-    : to.position.y - to.size.height / 2;
+  useEffect(() => {
+    setDraft(initialLabel);
+    committedRef.current = false;
+  }, [linkId, initialLabel]);
 
-  const dist = Math.hypot(p3x - p0x, p3y - p0y);
-  const arch = Math.max(64, dist * 0.22);
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    el.select();
+  }, [linkId]);
 
-  // Check if horizontal span crosses over the root node so the arch cleanly clears root
-  const crossesRootX =
-    (p0x <= rootX && p3x >= rootX) || (p3x <= rootX && p0x >= rootX);
+  const finish = useCallback(
+    (value: string) => {
+      if (committedRef.current) return;
+      committedRef.current = true;
+      const next = crossLinkLabelAfterEdit(value, initialLabel);
+      if (next !== initialLabel) onCommit(linkId, next);
+      onDone();
+    },
+    [initialLabel, linkId, onCommit, onDone],
+  );
 
-  let ctrlY: number;
-  if (archDown) {
-    const base = crossesRootX ? Math.max(p0y, p3y, rootBottom) : Math.max(p0y, p3y);
-    ctrlY = base + arch;
-  } else {
-    const base = crossesRootX ? Math.min(p0y, p3y, rootTop) : Math.min(p0y, p3y);
-    ctrlY = base - arch;
-  }
-
-  const p1x = p0x;
-  const p1y = ctrlY;
-  const p2x = p3x;
-  const p2y = ctrlY;
-
-  // Midpoint at t = 0.5 on cubic Bezier
-  const midX = 0.125 * p0x + 0.375 * p1x + 0.375 * p2x + 0.125 * p3x;
-  const midY = 0.125 * p0y + 0.375 * p1y + 0.375 * p2y + 0.125 * p3y;
-
-  // Tangent at t = 1 is along (p3 - p2)
-  const tx = p3x - p2x;
-  const ty = p3y - p2y;
-  const tLen = Math.hypot(tx, ty) || 1;
-  const ux = tx / tLen;
-  const uy = ty / tLen;
-  const arrowLen = 8;
-  const arrowHalf = 4.2;
-  const ax1 = p3x - ux * arrowLen - uy * arrowHalf;
-  const ay1 = p3y - uy * arrowLen + ux * arrowHalf;
-  const ax2 = p3x - ux * arrowLen + uy * arrowHalf;
-  const ay2 = p3y - uy * arrowLen - ux * arrowHalf;
-
-  return {
-    d: `M ${p0x} ${p0y} C ${p1x} ${p1y} ${p2x} ${p2y} ${p3x} ${p3y}`,
-    midX,
-    midY,
-    arrowPoints: `${ax1},${ay1} ${p3x},${p3y} ${ax2},${ay2}`,
-    p0x,
-    p0y,
-    p3x,
-    p3y,
-  };
+  return (
+    <input
+      ref={inputRef}
+      type="text"
+      className="mm-crosslink-inline-editor"
+      style={{ transform: `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%)` }}
+      value={draft}
+      maxLength={Math.max(MAX_CROSS_LINK_LABEL, initialLabel.length)}
+      placeholder="Beschriftung…"
+      aria-label="Beschriftung der Querverbindung"
+      enterKeyHint="done"
+      onPointerDown={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={(e) => {
+        if (!isWindowBlur(e.currentTarget)) finish(draft);
+      }}
+      onKeyDown={(e) => {
+        if (isSearchShortcut(e)) return;
+        e.stopPropagation();
+        if (isComposing(e)) return;
+        if (e.key === 'Enter' || e.key === 'Escape') {
+          e.preventDefault();
+          finish(draft);
+        }
+      }}
+    />
+  );
 }
 
 interface DragState {
@@ -260,6 +284,7 @@ interface NodeCardProps {
   isEditing: boolean;
   editingInitialText: string | null;
   isDropTarget: boolean;
+  isInvalidDropTarget: boolean;
   isDragging: boolean;
   isSubtreeDragging: boolean;
   isReparenting: boolean;
@@ -333,6 +358,7 @@ const NodeCard = React.memo(function NodeCard({
   isEditing,
   editingInitialText,
   isDropTarget,
+  isInvalidDropTarget,
   isDragging,
   isSubtreeDragging,
   isReparenting,
@@ -462,6 +488,7 @@ const NodeCard = React.memo(function NodeCard({
     isSelected ? 'is-selected' : '',
     isEditing ? 'is-editing' : '',
     isDropTarget ? 'is-drop-target' : '',
+    isInvalidDropTarget ? 'is-invalid-drop-target' : '',
     isDragging ? 'is-dragging' : '',
     isSubtreeDragging ? 'is-subtree-dragging' : '',
     isReparenting ? 'is-reparenting' : '',
@@ -694,6 +721,7 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
       editingNodeId,
       editingInitialText,
       selectedLinkId,
+      editingLinkId,
       connectFromId,
       openFocusNodeId,
       searchMatchIds,
@@ -713,6 +741,12 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
       onSetNodePosition,
       onCompleteConnect,
       onSelectLink,
+      onStartEditingLink,
+      onCommitLinkLabel,
+      onCancelEditingLink,
+      onReconnectLink,
+      onDeleteLink,
+      onLinkContextMenu,
       uploads,
       onOpenAttachment,
       onOpenNote,
@@ -733,8 +767,13 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
 
     const [animateCamera, setAnimateCamera] = useState(false);
     const [dragState, setDragState] = useState<DragState | null>(null);
+    const [linkDragState, setLinkDragState] = useState<LinkDragState | null>(null);
+    const [hoveredLinkId, setHoveredLinkId] = useState<string | null>(null);
     const [connectCursor, setConnectCursor] = useState<{ x: number; y: number } | null>(null);
     const [spaceHeld, setSpaceHeld] = useState(false);
+    const dragPreferredSidesRef = useRef<Map<string, CrossLinkPreferredSides>>(new Map());
+    const lastLinkTapRef = useRef<{ linkId: string; time: number; x: number; y: number } | null>(null);
+    const visibleRoutesRef = useRef<CrossLinkRoute[]>([]);
 
     const [measuredMapId, setMeasuredMapId] = useState<string | null>(null);
     const [settledMapId, setSettledMapId] = useState<string | null>(null);
@@ -1447,20 +1486,66 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
       setDragState(null);
     }, []);
 
-    // Cancel active node drag on Escape
+    // Cancel active node drag or link-end drag on Escape
     useEffect(() => {
-      if (!dragState) return;
+      if (!dragState && !linkDragState) return;
       const onKey = (e: KeyboardEvent) => {
         if (e.key === 'Escape') {
           // Only the drag ends, the selection stays
           e.preventDefault();
           e.stopImmediatePropagation();
           clearNodeDrag();
+          setLinkDragState(null);
         }
       };
       window.addEventListener('keydown', onKey, true);
       return () => window.removeEventListener('keydown', onKey, true);
-    }, [clearNodeDrag, dragState]);
+    }, [clearNodeDrag, dragState, linkDragState]);
+
+    const findNodeAtWorldPoint = useCallback((worldX: number, worldY: number, pad = 6): string | null => {
+      const currentDoc = docRef.current;
+      const vis = getVisibleNodeIds(currentDoc);
+      for (let i = vis.length - 1; i >= 0; i--) {
+        const id = vis[i]!;
+        const n = currentDoc.nodes[id];
+        if (!n) continue;
+        if (
+          worldX >= n.position.x - n.size.width / 2 - pad &&
+          worldX <= n.position.x + n.size.width / 2 + pad &&
+          worldY >= n.position.y - n.size.height / 2 - pad &&
+          worldY <= n.position.y + n.size.height / 2 + pad
+        ) {
+          return id;
+        }
+      }
+      return null;
+    }, []);
+
+    const handlePointerDownLinkHandle = useCallback(
+      (e: React.PointerEvent, link: CrossLink, end: CrossLinkEnd) => {
+        if (e.button !== 0 && e.pointerType === 'mouse') return;
+        e.stopPropagation();
+        userInteractedForMapRef.current = true;
+        try {
+          containerRef.current?.setPointerCapture(e.pointerId);
+        } catch {
+          /* ignore */
+        }
+        const cursor = screenToWorld(e.clientX, e.clientY);
+        const fixedNodeId = end === 'from' ? link.toId : link.fromId;
+        setHoveredLinkId(null);
+        setLinkDragState({
+          linkId: link.id,
+          end,
+          fixedNodeId,
+          pointerId: e.pointerId,
+          cursor,
+          hoveredNodeId: null,
+          invalidMessage: null,
+        });
+      },
+      [screenToWorld],
+    );
 
     const handlePointerDownCanvas = (e: React.PointerEvent<HTMLDivElement>) => {
       if (e.button === 2) return;
@@ -1594,8 +1679,52 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
         setConnectCursor(w);
       }
 
+      if (linkDragState && linkDragState.pointerId === e.pointerId) {
+        const cursor = screenToWorld(e.clientX, e.clientY);
+        const hoveredNodeId = findNodeAtWorldPoint(cursor.x, cursor.y, isMobile ? 12 : 6);
+        let invalidMessage: string | null = null;
+        if (hoveredNodeId) {
+          const check = validateCrossLinkReconnect(
+            docRef.current,
+            linkDragState.linkId,
+            linkDragState.end,
+            hoveredNodeId,
+          );
+          if (!check.ok) invalidMessage = check.message ?? 'Ungültiges Ziel.';
+        }
+        setLinkDragState((prev) =>
+          prev
+            ? { ...prev, cursor, hoveredNodeId, invalidMessage }
+            : null,
+        );
+        return;
+      }
+
       if (pointersRef.current.has(e.pointerId)) {
         pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      }
+
+      // Passive hover feedback for cross-links (nodes always take priority)
+      if (
+        e.pointerType === 'mouse' &&
+        pointersRef.current.size === 0 &&
+        !dragState &&
+        !connectFromId &&
+        !editingNodeId &&
+        !editingLinkId
+      ) {
+        const overNode = e.target instanceof Element && Boolean(e.target.closest('.mm-node'));
+        if (overNode) {
+          if (hoveredLinkId !== null) setHoveredLinkId(null);
+        } else {
+          const w = screenToWorld(e.clientX, e.clientY);
+          const hit = hitTestCrossLinks(
+            w,
+            visibleRoutesRef.current,
+            CROSS_LINK_HIT_TOLERANCE_PT / cameraRef.current.zoom,
+          );
+          if (hit !== hoveredLinkId) setHoveredLinkId(hit);
+        }
       }
 
       // 2-finger pinch zoom & pan
@@ -1690,6 +1819,15 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
     };
 
     const handlePointerUpOrCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+      if (linkDragState && linkDragState.pointerId === e.pointerId) {
+        const finished = linkDragState;
+        setLinkDragState(null);
+        if (e.type !== 'pointercancel' && finished.hoveredNodeId) {
+          onReconnectLink(finished.linkId, finished.end, finished.hoveredNodeId);
+        }
+        return;
+      }
+
       pointersRef.current.delete(e.pointerId);
 
       if (pinchRef.current && pointersRef.current.size < 2) {
@@ -1758,6 +1896,32 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
         const moved = pan.moved;
         panAnchorRef.current = null;
         if (!moved) {
+          // Check cross-links first (nodes already intercepted via stopPropagation so nodes win priority)
+          const w = screenToWorld(e.clientX, e.clientY);
+          const hitTol =
+            (e.pointerType === 'touch' || isMobile
+              ? CROSS_LINK_TOUCH_HIT_TOLERANCE_PT
+              : CROSS_LINK_HIT_TOLERANCE_PT) / cameraRef.current.zoom;
+          const hitLinkId = hitTestCrossLinks(w, visibleRoutesRef.current, hitTol);
+          if (hitLinkId) {
+            const now = Date.now();
+            const prevLink = lastLinkTapRef.current;
+            if (
+              prevLink &&
+              prevLink.linkId === hitLinkId &&
+              now - prevLink.time < (e.pointerType === 'touch' ? 340 : 500) &&
+              Math.hypot(e.clientX - prevLink.x, e.clientY - prevLink.y) < 28
+            ) {
+              lastLinkTapRef.current = null;
+              onSelectLink(hitLinkId);
+              onStartEditingLink(hitLinkId);
+            } else {
+              lastLinkTapRef.current = { linkId: hitLinkId, time: now, x: e.clientX, y: e.clientY };
+              onSelectLink(hitLinkId);
+            }
+            return;
+          }
+
           // Empty canvas tap -> deselect; double-tap -> zoom 100% at tap point (DESIGN.md §5.2)
           const now = Date.now();
           const prev = lastCanvasTapRef.current;
@@ -1783,6 +1947,7 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
               // Clicking outside commits editing naturally via blur
             }
             onSelectNode(null);
+            onSelectLink(null);
           }
         }
       }
@@ -1895,23 +2060,95 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
       visibleSet,
     ]);
 
-    // Visible cross-links
+    // Visible cross-links via shared @mindmap/core smart routing engine (with anti-flicker hysteresis while dragging)
     const visibleCrossLinks = useMemo(() => {
-      const rawRoot = doc.nodes[doc.rootId] ?? null;
-      const rootNode = rawRoot ? { ...rawRoot, position: displayPosOf(rawRoot) } : null;
-      return doc.crossLinks
-        .filter((l) => visibleSet.has(l.fromId) && visibleSet.has(l.toId))
-        .map((link) => {
-          const rawFrom = doc.nodes[link.fromId]!;
-          const rawTo = doc.nodes[link.toId]!;
-          const from = { ...rawFrom, position: displayPosOf(rawFrom) };
-          const to = { ...rawTo, position: displayPosOf(rawTo) };
-          return {
-            link,
-            geom: getCrossLinkGeometry(from, to, rootNode),
-          };
-        });
-    }, [displayPosOf, doc.crossLinks, doc.nodes, doc.rootId, visibleSet]);
+      const nodeRects = new Map<string, Rect>();
+      for (const id of visibleIds) {
+        const raw = doc.nodes[id];
+        if (!raw) continue;
+        const pos = displayPosOf(raw);
+        nodeRects.set(id, rectOfNode({ position: pos, size: raw.size }));
+      }
+      const preferredSides = dragState ? dragPreferredSidesRef.current : undefined;
+      const routes = computeCrossLinkRoutes(doc.crossLinks, nodeRects, { preferredSides });
+      visibleRoutesRef.current = routes;
+      if (dragState) {
+        const nextPref = new Map<string, CrossLinkPreferredSides>();
+        for (const r of routes) {
+          nextPref.set(r.id, { fromSide: r.fromSide, toSide: r.toSide });
+        }
+        dragPreferredSidesRef.current = nextPref;
+      } else if (dragPreferredSidesRef.current.size > 0) {
+        dragPreferredSidesRef.current = new Map();
+      }
+      const byId = new Map(doc.crossLinks.map((l) => [l.id, l]));
+      return routes
+        .map((route) => {
+          const link = byId.get(route.id);
+          return link ? { link, route } : null;
+        })
+        .filter((entry): entry is { link: CrossLink; route: CrossLinkRoute } => entry !== null);
+    }, [displayPosOf, doc.crossLinks, doc.nodes, dragState, visibleIds]);
+
+    const selectedLinkEntry = useMemo(
+      () => (selectedLinkId ? visibleCrossLinks.find((e) => e.link.id === selectedLinkId) ?? null : null),
+      [selectedLinkId, visibleCrossLinks],
+    );
+    const editingLinkEntry = useMemo(
+      () => (editingLinkId ? visibleCrossLinks.find((e) => e.link.id === editingLinkId) ?? null : null),
+      [editingLinkId, visibleCrossLinks],
+    );
+
+    // Live preview curve for connect mode or endpoint-handle dragging
+    const linkPreview = useMemo(() => {
+      if (linkDragState) {
+        const fixedNode = doc.nodes[linkDragState.fixedNodeId];
+        if (!fixedNode) return null;
+        const fixedRect = rectOfNode({ position: displayPosOf(fixedNode), size: fixedNode.size });
+        const targetNode = linkDragState.hoveredNodeId ? doc.nodes[linkDragState.hoveredNodeId] : null;
+        const targetRect = targetNode
+          ? rectOfNode({ position: displayPosOf(targetNode), size: targetNode.size })
+          : null;
+        return {
+          preview: computeCrossLinkPreview(fixedRect, linkDragState.cursor, targetRect, linkDragState.end),
+          invalid: Boolean(linkDragState.invalidMessage),
+        };
+      }
+      if (connectFromId && connectCursor) {
+        const sourceNode = doc.nodes[connectFromId];
+        if (!sourceNode) return null;
+        const sourceRect = rectOfNode({ position: displayPosOf(sourceNode), size: sourceNode.size });
+        const hoveredId = findNodeAtWorldPoint(connectCursor.x, connectCursor.y, 4);
+        const targetNode = hoveredId && hoveredId !== connectFromId ? doc.nodes[hoveredId] : null;
+        const targetRect = targetNode
+          ? rectOfNode({ position: displayPosOf(targetNode), size: targetNode.size })
+          : null;
+        return {
+          preview: computeCrossLinkPreview(sourceRect, connectCursor, targetRect, 'to'),
+          invalid: false,
+        };
+      }
+      return null;
+    }, [connectCursor, connectFromId, displayPosOf, doc.nodes, findNodeAtWorldPoint, linkDragState]);
+
+    // Screen coordinates for selected link's handles, floating action bar, and inline editor
+    const canvasRect = containerRef.current?.getBoundingClientRect() ?? null;
+    const worldToScreen = (pt: Point): Point => ({
+      x: pt.x * camera.zoom + camera.tx,
+      y: pt.y * camera.zoom + camera.ty,
+    });
+    const clampScreenPoint = (pt: Point, padX: number, padY: number): Point => {
+      if (!canvasRect) return pt;
+      const insets = getCanvasInsets();
+      const minX = insets.left + padX;
+      const maxX = Math.max(minX, canvasRect.width - insets.right - padX);
+      const minY = insets.top + padY;
+      const maxY = Math.max(minY, canvasRect.height - insets.bottom - padY);
+      return {
+        x: Math.max(minX, Math.min(maxX, pt.x)),
+        y: Math.max(minY, Math.min(maxY, pt.y)),
+      };
+    };
 
     // Dot grid opacity (fades from 0.5 -> 0.35 to 0, DESIGN.md §4.1)
     const dotOpacity =
@@ -1925,13 +2162,67 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
     const showMajorDots = camera.zoom >= 0.75;
 
     const nonScaling = camera.zoom < 0.5;
-    const connectSourceNode = connectFromId ? doc.nodes[connectFromId] ?? null : null;
     const isReparentingDrag = Boolean(dragState?.dropTargetId || dragState?.insertLine);
+    const hitStrokeWidth =
+      (isMobile ? CROSS_LINK_TOUCH_HIT_TOLERANCE_PT : CROSS_LINK_HIT_TOLERANCE_PT) *
+      2 /
+      Math.max(0.1, camera.zoom);
+
+    const floatingBarPos = useMemo(() => {
+      if (!selectedLinkEntry || editingLinkId === selectedLinkEntry.link.id || linkDragState || dragState || isMobile) {
+        return null;
+      }
+      const raw = worldToScreen(selectedLinkEntry.route.labelPoint);
+      const startPt = worldToScreen(selectedLinkEntry.route.curve.start);
+      const endPt = worldToScreen(selectedLinkEntry.route.curve.end);
+      const barHalfW = 98;
+      const barHalfH = 19;
+      const labelHalfW = selectedLinkEntry.route.labelRect
+        ? ((selectedLinkEntry.route.labelRect.right - selectedLinkEntry.route.labelRect.left) * camera.zoom) / 2
+        : 12;
+      const labelHalfH = selectedLinkEntry.route.labelRect ? 14 : 6;
+      const handlePad = 16;
+
+      const candidates: Point[] = [
+        { x: raw.x, y: raw.y - labelHalfH - barHalfH - 10 },
+        { x: raw.x, y: raw.y + labelHalfH + barHalfH + 10 },
+        { x: raw.x + labelHalfW + barHalfW + 12, y: raw.y },
+        { x: raw.x - labelHalfW - barHalfW - 12, y: raw.y },
+      ];
+
+      let best = clampScreenPoint(candidates[0]!, barHalfW, barHalfH + 4);
+      let bestScore = Infinity;
+
+      const rectHitsPoint = (cx: number, cy: number, pt: Point, pad: number) =>
+        Math.abs(pt.x - cx) <= barHalfW + pad && Math.abs(pt.y - cy) <= barHalfH + pad;
+      const rectHitsLabel = (cx: number, cy: number) =>
+        Math.abs(raw.x - cx) <= barHalfW + labelHalfW + 4 &&
+        Math.abs(raw.y - cy) <= barHalfH + labelHalfH + 4;
+
+      for (let i = 0; i < candidates.length; i++) {
+        const clamped = clampScreenPoint(candidates[i]!, barHalfW, barHalfH + 4);
+        let score = i;
+        if (rectHitsPoint(clamped.x, clamped.y, startPt, handlePad)) score += 100;
+        if (rectHitsPoint(clamped.x, clamped.y, endPt, handlePad)) score += 100;
+        if (rectHitsLabel(clamped.x, clamped.y)) score += 80;
+        score += Math.hypot(clamped.x - candidates[i]!.x, clamped.y - candidates[i]!.y) * 0.2;
+        if (score < bestScore) {
+          bestScore = score;
+          best = clamped;
+        }
+      }
+      return best;
+    }, [camera.tx, camera.ty, camera.zoom, dragState, editingLinkId, getCanvasInsets, isMobile, linkDragState, selectedLinkEntry, canvasRect]);
+
+    const inlineEditorPos = useMemo(() => {
+      if (!editingLinkEntry) return null;
+      return clampScreenPoint(worldToScreen(editingLinkEntry.route.labelPoint), 110, 24);
+    }, [camera.tx, camera.ty, camera.zoom, editingLinkEntry, getCanvasInsets, canvasRect]);
 
     return (
       <div
         ref={containerRef}
-        className={`mm-canvas${settledMapId !== doc.id ? ' is-settling' : ''}${spaceHeld ? ' is-pan-cursor' : ''}${connectFromId ? ' is-connect-mode' : ''}`}
+        className={`mm-canvas${settledMapId !== doc.id ? ' is-settling' : ''}${spaceHeld ? ' is-pan-cursor' : ''}${connectFromId ? ' is-connect-mode' : ''}${hoveredLinkId && !spaceHeld ? ' is-link-hover' : ''}${linkDragState ? ' is-link-dragging' : ''}`}
         role="tree"
         tabIndex={0}
         aria-label={doc.title}
@@ -1942,7 +2233,11 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
         }
         onPointerDownCapture={(e) => {
           userInteractedForMapRef.current = true;
-          if (!editingNodeId && !(e.target instanceof Element && e.target.closest('input, textarea'))) {
+          if (
+            !editingNodeId &&
+            !editingLinkId &&
+            !(e.target instanceof Element && e.target.closest('input, textarea, .mm-crosslink-bar'))
+          ) {
             containerRef.current?.focus({ preventScroll: true });
           }
         }}
@@ -1950,7 +2245,20 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
         onPointerMove={handlePointerMoveCanvas}
         onPointerUp={handlePointerUpOrCancel}
         onPointerCancel={handlePointerUpOrCancel}
-        onContextMenu={(e) => e.preventDefault()}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          if (e.target instanceof Element && e.target.closest('.mm-node')) return;
+          const w = screenToWorld(e.clientX, e.clientY);
+          const hitId = hitTestCrossLinks(
+            w,
+            visibleRoutesRef.current,
+            CROSS_LINK_HIT_TOLERANCE_PT / cameraRef.current.zoom,
+          );
+          if (hitId) {
+            onSelectLink(hitId);
+            onLinkContextMenu(hitId, e.clientX, e.clientY);
+          }
+        }}
         onScroll={(e) => {
           // Browsers scroll even this to show a focused node. The camera takes over, nothing moves
           const el = e.currentTarget;
@@ -2009,71 +2317,124 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
             ))}
 
             {/* Cross-links */}
-            {visibleCrossLinks.map(({ link, geom }) => {
+            {visibleCrossLinks.map(({ link, route }) => {
+              if (linkDragState?.linkId === link.id) return null;
               const isLinkSelected = selectedLinkId === link.id;
+              const isLinkHovered = hoveredLinkId === link.id && !isLinkSelected;
+              const d = bezierSvgPath(route.curve);
+              const arrowPoints = `${route.arrowLeft.x},${route.arrowLeft.y} ${route.curve.end.x},${route.curve.end.y} ${route.arrowRight.x},${route.arrowRight.y}`;
+              const colorClass = link.color ? getBranchColorClass(link.color) : '';
               return (
-                <g key={link.id} className={`mm-crosslink-group${isLinkSelected ? ' is-selected' : ''}`}>
+                <g
+                  key={link.id}
+                  className={`mm-crosslink-group ${colorClass}${isLinkSelected ? ' is-selected' : ''}${isLinkHovered ? ' is-hovered' : ''}`}
+                >
                   <path
-                    d={geom.d}
+                    d={d}
                     className="mm-crosslink-hit"
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onSelectLink(link);
-                    }}
+                    strokeWidth={hitStrokeWidth}
                   />
+                  {(isLinkSelected || isLinkHovered) && (
+                    <path
+                      d={d}
+                      className="mm-crosslink-halo"
+                      strokeWidth={(isLinkSelected ? 8 : 6) / Math.max(0.5, camera.zoom)}
+                    />
+                  )}
                   <path
-                    d={geom.d}
+                    d={d}
                     className="mm-crosslink-path"
-                    strokeWidth={isLinkSelected ? 2.5 : 1.5}
+                    strokeWidth={isLinkSelected ? 2.5 : isLinkHovered ? 2.1 : 1.5}
                     vectorEffect={nonScaling ? 'non-scaling-stroke' : undefined}
                   />
                   <polyline
-                    points={geom.arrowPoints}
+                    points={arrowPoints}
                     className="mm-crosslink-arrow"
+                    strokeWidth={isLinkSelected ? 2.2 : isLinkHovered ? 1.9 : 1.5}
                   />
-                  {isLinkSelected && (
-                    <>
-                      <circle cx={geom.p0x} cy={geom.p0y} r="6" className="mm-crosslink-handle" />
-                      <circle cx={geom.p3x} cy={geom.p3y} r="6" className="mm-crosslink-handle" />
-                    </>
-                  )}
                 </g>
               );
             })}
 
-            {/* Connect-mode preview line */}
-            {connectSourceNode && connectCursor && (
-              <line
-                x1={connectSourceNode.position.x}
-                y1={connectSourceNode.position.y}
-                x2={connectCursor.x}
-                y2={connectCursor.y}
-                className="mm-crosslink-preview"
-              />
+            {/* Connect-mode & handle-reconnect preview curve */}
+            {linkPreview && (
+              <g className={`mm-crosslink-preview-group${linkPreview.invalid ? ' is-invalid' : ''}`}>
+                <path
+                  d={bezierSvgPath(linkPreview.preview.curve)}
+                  className="mm-crosslink-preview"
+                />
+                <polyline
+                  points={`${linkPreview.preview.arrowLeft.x},${linkPreview.preview.arrowLeft.y} ${linkPreview.preview.curve.end.x},${linkPreview.preview.curve.end.y} ${linkPreview.preview.arrowRight.x},${linkPreview.preview.arrowRight.y}`}
+                  className="mm-crosslink-preview-arrow"
+                />
+              </g>
             )}
           </svg>
 
-          {/* Cross-link label pills (HTML so crisp text & opaque pill interrupts line) */}
-          {visibleCrossLinks.map(({ link, geom }) =>
-            link.label ? (
+          {/* Cross-link label pills & screen-reader accessible controls */}
+          {visibleCrossLinks.map(({ link, route }) => {
+            if (linkDragState?.linkId === link.id) return null;
+            if (editingLinkId === link.id) return null;
+            const isLinkSelected = selectedLinkId === link.id;
+            const isLinkHovered = hoveredLinkId === link.id;
+            const accessibleLabel = formatCrossLinkAccessibleLabel(doc, link);
+            const hasLabel = link.label.trim().length > 0;
+            return (
               <button
                 key={`label-${link.id}`}
                 type="button"
-                className={`mm-crosslink-label${selectedLinkId === link.id ? ' is-selected' : ''}`}
+                className={
+                  hasLabel
+                    ? `mm-crosslink-label${isLinkSelected ? ' is-selected' : ''}${isLinkHovered ? ' is-hovered' : ''}`
+                    : `mm-crosslink-a11y-btn${isLinkSelected ? ' is-selected' : ''}`
+                }
                 style={{
-                  transform: `translate3d(${geom.midX}px, ${geom.midY}px, 0) translate(-50%, -50%)`,
+                  transform: `translate3d(${route.labelPoint.x}px, ${route.labelPoint.y}px, 0) translate(-50%, -50%)`,
                 }}
+                aria-label={accessibleLabel}
+                aria-pressed={isLinkSelected}
                 onPointerDown={(e) => e.stopPropagation()}
+                onPointerEnter={() => setHoveredLinkId(link.id)}
+                onPointerLeave={() =>
+                  setHoveredLinkId((prev) => (prev === link.id ? null : prev))
+                }
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onSelectLink(link.id);
+                  onLinkContextMenu(link.id, e.clientX, e.clientY);
+                }}
                 onClick={(e) => {
                   e.stopPropagation();
-                  onSelectLink(link);
+                  if (isMobile && isLinkSelected) {
+                    onStartEditingLink(link.id);
+                    return;
+                  }
+                  const now = Date.now();
+                  const prevTap = lastLinkTapRef.current;
+                  if (
+                    prevTap &&
+                    prevTap.linkId === link.id &&
+                    now - prevTap.time < 500
+                  ) {
+                    lastLinkTapRef.current = null;
+                    onSelectLink(link.id);
+                    onStartEditingLink(link.id);
+                  } else {
+                    lastLinkTapRef.current = { linkId: link.id, time: now, x: e.clientX, y: e.clientY };
+                    onSelectLink(link.id);
+                  }
+                }}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  onSelectLink(link.id);
+                  onStartEditingLink(link.id);
                 }}
               >
-                {link.label}
+                {hasLabel ? link.label : ''}
               </button>
-            ) : null,
-          )}
+            );
+          })}
 
           {/* Sibling reorder insert line */}
           {dragState?.insertLine && (
@@ -2104,6 +2465,12 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
             const isSubtreeDragged = Boolean(
               dragState && !isDraggedRoot && dragState.movingIds.has(id),
             );
+            const isValidLinkDrop = Boolean(
+              linkDragState && linkDragState.hoveredNodeId === id && !linkDragState.invalidMessage,
+            );
+            const isInvalidLinkDrop = Boolean(
+              linkDragState && linkDragState.hoveredNodeId === id && linkDragState.invalidMessage,
+            );
 
             return (
               <NodeCard
@@ -2123,7 +2490,8 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
                 isSelected={selectedNodeId === id}
                 isEditing={editingNodeId === id}
                 editingInitialText={editingNodeId === id ? editingInitialText : null}
-                isDropTarget={dragState?.dropTargetId === id}
+                isDropTarget={dragState?.dropTargetId === id || isValidLinkDrop}
+                isInvalidDropTarget={isInvalidLinkDrop}
                 isDragging={isDraggedRoot}
                 isSubtreeDragging={isSubtreeDragged}
                 isReparenting={isDraggedRoot && isReparentingDrag}
@@ -2147,6 +2515,114 @@ export const MindmapCanvas = forwardRef<MindmapCanvasHandle, MindmapCanvasProps>
             );
           })}
         </div>
+
+        {/* Selected cross-link draggable endpoint handles (screen-space so size & hit area stay constant across zoom) */}
+        {selectedLinkEntry && !linkDragState && !dragState && (
+          <>
+            {(['from', 'to'] as const).map((end) => {
+              const pt = worldToScreen(
+                end === 'from'
+                  ? selectedLinkEntry.route.curve.start
+                  : selectedLinkEntry.route.curve.end,
+              );
+              return (
+                <button
+                  key={`handle-${selectedLinkEntry.link.id}-${end}`}
+                  type="button"
+                  className={`mm-crosslink-handle-btn${isMobile ? ' is-touch' : ''}`}
+                  style={{
+                    transform: `translate3d(${pt.x}px, ${pt.y}px, 0) translate(-50%, -50%)`,
+                  }}
+                  aria-label={
+                    end === 'from'
+                      ? 'Startpunkt der Querverbindung verschieben'
+                      : 'Endpunkt der Querverbindung verschieben'
+                  }
+                  title={end === 'from' ? 'Startpunkt auf anderen Knoten ziehen' : 'Endpunkt auf anderen Knoten ziehen'}
+                  onPointerDown={(e) =>
+                    handlePointerDownLinkHandle(e, selectedLinkEntry.link, end)
+                  }
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <span className="mm-crosslink-handle-dot" />
+                </button>
+              );
+            })}
+          </>
+        )}
+
+        {/* Small opaque floating action bar right at the selected cross-link (Desktop) */}
+        {selectedLinkEntry && floatingBarPos && (
+          <div
+            className="mm-crosslink-bar mm-menu-surface"
+            role="toolbar"
+            aria-label="Querverbindung-Aktionen"
+            style={{
+              transform: `translate3d(${floatingBarPos.x}px, ${floatingBarPos.y}px, 0) translate(-50%, -50%)`,
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              className="mm-crosslink-bar-btn"
+              title="Beschriften (↵)"
+              onClick={() => onStartEditingLink(selectedLinkEntry.link.id)}
+            >
+              <IconEdit size={14} />
+              <span>Beschriften</span>
+            </button>
+            <span className="mm-crosslink-bar-divider" aria-hidden="true" />
+            <button
+              type="button"
+              className="mm-crosslink-bar-btn mm-crosslink-bar-btn--danger"
+              title="Löschen (⌫)"
+              onClick={() => onDeleteLink(selectedLinkEntry.link.id)}
+            >
+              <IconTrash size={14} />
+              <span>Löschen</span>
+            </button>
+          </div>
+        )}
+
+        {/* Inline cross-link label editor right at the midpoint on the line */}
+        {editingLinkEntry && inlineEditorPos && (
+          <CrossLinkInlineEditor
+            linkId={editingLinkEntry.link.id}
+            initialLabel={editingLinkEntry.link.label}
+            x={inlineEditorPos.x}
+            y={inlineEditorPos.y}
+            onCommit={onCommitLinkLabel}
+            onDone={() => {
+              onCancelEditingLink();
+              containerRef.current?.focus({ preventScroll: true });
+            }}
+          />
+        )}
+
+        {/* Clear live rejection hint while dragging an endpoint onto an invalid node */}
+        {linkDragState?.invalidMessage && (() => {
+          const hintPos = clampScreenPoint(
+            {
+              x: linkDragState.cursor.x * camera.zoom + camera.tx,
+              y: linkDragState.cursor.y * camera.zoom + camera.ty - 32,
+            },
+            130,
+            24,
+          );
+          return (
+            <div
+              className="mm-crosslink-invalid-hint mm-menu-surface"
+              role="status"
+              style={{
+                transform: `translate3d(${hintPos.x}px, ${hintPos.y}px, 0) translate(-50%, -50%)`,
+              }}
+            >
+              {linkDragState.invalidMessage}
+            </div>
+          );
+        })()}
       </div>
     );
   },

@@ -38,6 +38,8 @@ export interface TopbarProps {
   lastSavedAt: string | null;
   canUndo: boolean;
   canRedo: boolean;
+  undoActionName?: string | null;
+  redoActionName?: string | null;
   hasManualPositions: boolean;
   zoom: number;
   sidebarOpen: boolean;
@@ -115,6 +117,8 @@ export function Topbar({
   lastSavedAt,
   canUndo,
   canRedo,
+  undoActionName = null,
+  redoActionName = null,
   hasManualPositions,
   zoom,
   sidebarOpen,
@@ -548,8 +552,12 @@ export function Topbar({
           className="mm-glass-btn mm-glass-btn--circle"
           onMouseDown={keepEditorFocus}
           {...softDisabled(!canUndo, onUndo)}
-          aria-label="Rückgängig"
-          title={`Rückgängig (${kuerzel('mod+Z')})`}
+          aria-label={undoActionName ? `Rückgängig: ${undoActionName}` : 'Rückgängig'}
+          title={
+            undoActionName
+              ? `Rückgängig: ${undoActionName} (${kuerzel('mod+Z')})`
+              : `Rückgängig (${kuerzel('mod+Z')})`
+          }
         >
           <IconUndo size={17} />
         </button>
@@ -558,8 +566,12 @@ export function Topbar({
           className="mm-glass-btn mm-glass-btn--circle"
           onMouseDown={keepEditorFocus}
           {...softDisabled(!canRedo, onRedo)}
-          aria-label="Wiederholen"
-          title={`Wiederholen (${kuerzel('mod+shift+Z')})`}
+          aria-label={redoActionName ? `Wiederholen: ${redoActionName}` : 'Wiederholen'}
+          title={
+            redoActionName
+              ? `Wiederholen: ${redoActionName} (${kuerzel('mod+shift+Z')})`
+              : `Wiederholen (${kuerzel('mod+shift+Z')})`
+          }
         >
           <IconRedo size={17} />
         </button>

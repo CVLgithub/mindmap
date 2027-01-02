@@ -1,5 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { getVisibleNodeIds, type MindmapDocument } from '@mindmap/core';
+import {
+  bezierSvgPath,
+  computeCrossLinkRoutes,
+  getVisibleNodeIds,
+  rectOfNode,
+  type MindmapDocument,
+  type Rect,
+} from '@mindmap/core';
 import type { ConflictState } from '../state/useMindmapSession';
 import { compareVersions } from '../utils/compareVersions';
 import { errorText } from '../utils/errorText';
@@ -30,21 +37,30 @@ function MiniMapPreview({
 }): React.ReactElement {
   const visibleIds = useMemo(() => getVisibleNodeIds(doc), [doc]);
 
-  const { viewBox, edges } = useMemo(() => {
+  const { viewBox, edges, crossLinkPaths } = useMemo(() => {
     let minX = Infinity;
     let minY = Infinity;
     let maxX = -Infinity;
     let maxY = -Infinity;
 
+    const nodeRects = new Map<string, Rect>();
     for (const id of visibleIds) {
       const n = doc.nodes[id];
       if (!n) continue;
-      const hw = n.size.width / 2;
-      const hh = n.size.height / 2;
-      if (n.position.x - hw < minX) minX = n.position.x - hw;
-      if (n.position.y - hh < minY) minY = n.position.y - hh;
-      if (n.position.x + hw > maxX) maxX = n.position.x + hw;
-      if (n.position.y + hh > maxY) maxY = n.position.y + hh;
+      const r = rectOfNode(n);
+      nodeRects.set(id, r);
+      if (r.left < minX) minX = r.left;
+      if (r.top < minY) minY = r.top;
+      if (r.right > maxX) maxX = r.right;
+      if (r.bottom > maxY) maxY = r.bottom;
+    }
+
+    const routes = doc.crossLinks.length > 0 ? computeCrossLinkRoutes(doc.crossLinks, nodeRects) : [];
+    for (const route of routes) {
+      if (route.bounds.left < minX) minX = route.bounds.left;
+      if (route.bounds.top < minY) minY = route.bounds.top;
+      if (route.bounds.right > maxX) maxX = route.bounds.right;
+      if (route.bounds.bottom > maxY) maxY = route.bounds.bottom;
     }
 
     if (!Number.isFinite(minX)) {
@@ -76,7 +92,11 @@ function MiniMapPreview({
       });
     }
 
-    return { viewBox: vb, edges: edgeList };
+    return {
+      viewBox: vb,
+      edges: edgeList,
+      crossLinkPaths: routes.map((r) => ({ id: r.id, d: bezierSvgPath(r.curve) })),
+    };
   }, [doc, visibleIds]);
 
   return (
@@ -84,6 +104,14 @@ function MiniMapPreview({
       <svg viewBox={viewBox} preserveAspectRatio="xMidYMid meet" className="mm-conflict-svg">
         {edges.map((e) => (
           <path key={e.id} d={e.d} className="mm-conflict-edge" />
+        ))}
+        {crossLinkPaths.map((l) => (
+          <path
+            key={l.id}
+            d={l.d}
+            className="mm-conflict-edge"
+            strokeDasharray="6 4"
+          />
         ))}
         {visibleIds.map((id) => {
           const n = doc.nodes[id];

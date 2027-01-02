@@ -1,0 +1,268 @@
+{
+  "description": "Shared cross-link smart routing, obstacle avoidance, port spreading, parallel separation, hysteresis, bounds, and hit-testing test cases for TypeScript (@mindmap/core) and Swift (MindmapCore).",
+  "cases": [
+    {
+      "name": "stacked-vertically-downward",
+      "nodes": [
+        { "id": "top", "left": -70, "top": -120, "right": 70, "bottom": -80 },
+        { "id": "bot", "left": -70, "top": 40, "right": 70, "bottom": 80 }
+      ],
+      "links": [
+        { "id": "l1", "fromId": "top", "toId": "bot", "label": "direkt darunter" }
+      ],
+      "expect": {
+        "routes": [
+          {
+            "id": "l1",
+            "fromSide": "bottom",
+            "toSide": "top",
+            "start": { "x": 0, "y": -80 },
+            "end": { "x": 0, "y": 40 },
+            "arrowPointsDown": true,
+            "neverEntersOwnNodes": true
+          }
+        ],
+        "hitTests": [
+          { "point": { "x": 0, "y": -55 }, "zoom": 1.0, "expectId": "l1" },
+          { "point": { "x": 7.5, "y": -55 }, "zoom": 1.0, "expectId": "l1" },
+          { "point": { "x": 12, "y": -55 }, "zoom": 1.0, "expectId": null },
+          { "point": { "x": 28, "y": -55 }, "zoom": 0.25, "expectId": "l1" },
+          { "point": { "x": 36, "y": -55 }, "zoom": 0.25, "expectId": null },
+          { "point": { "x": 3.5, "y": -55 }, "zoom": 2.0, "expectId": "l1" },
+          { "point": { "x": 6, "y": -55 }, "zoom": 2.0, "expectId": null },
+          { "point": { "x": 35, "y": -20 }, "zoom": 1.0, "expectId": "l1" }
+        ],
+        "handleTests": [
+          { "linkId": "l1", "point": { "x": 0, "y": -80 }, "radius": 10, "expectEnd": "from" },
+          { "linkId": "l1", "point": { "x": 0, "y": 40 }, "radius": 10, "expectEnd": "to" },
+          { "linkId": "l1", "point": { "x": 50, "y": -20 }, "radius": 10, "expectEnd": null }
+        ]
+      }
+    },
+    {
+      "name": "stacked-vertically-upward",
+      "nodes": [
+        { "id": "top", "left": -70, "top": -120, "right": 70, "bottom": -80 },
+        { "id": "bot", "left": -70, "top": 40, "right": 70, "bottom": 80 }
+      ],
+      "links": [
+        { "id": "l1", "fromId": "bot", "toId": "top", "label": "nach oben" }
+      ],
+      "expect": {
+        "routes": [
+          {
+            "id": "l1",
+            "fromSide": "top",
+            "toSide": "bottom",
+            "start": { "x": 0, "y": 40 },
+            "end": { "x": 0, "y": -80 },
+            "arrowPointsUp": true,
+            "neverEntersOwnNodes": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "side-by-side-rightward",
+      "nodes": [
+        { "id": "a", "left": -200, "top": -20, "right": -60, "bottom": 20 },
+        { "id": "b", "left": 60, "top": -20, "right": 200, "bottom": 20 }
+      ],
+      "links": [
+        { "id": "l1", "fromId": "a", "toId": "b", "label": "daneben" }
+      ],
+      "expect": {
+        "routes": [
+          {
+            "id": "l1",
+            "fromSide": "right",
+            "toSide": "left",
+            "start": { "x": -60, "y": 0 },
+            "end": { "x": 60, "y": 0 },
+            "arrowPointsRight": true,
+            "neverEntersOwnNodes": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "side-by-side-leftward",
+      "nodes": [
+        { "id": "a", "left": -200, "top": -20, "right": -60, "bottom": 20 },
+        { "id": "b", "left": 60, "top": -10, "right": 200, "bottom": 30 }
+      ],
+      "links": [
+        { "id": "l1", "fromId": "b", "toId": "a", "label": "" }
+      ],
+      "expect": {
+        "routes": [
+          {
+            "id": "l1",
+            "fromSide": "left",
+            "toSide": "right",
+            "start": { "x": 60, "y": 10 },
+            "end": { "x": -60, "y": 0 },
+            "arrowPointsLeft": true,
+            "neverEntersOwnNodes": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "diagonal-horizontal-dominant",
+      "nodes": [
+        { "id": "a", "left": 0, "top": 0, "right": 120, "bottom": 40 },
+        { "id": "b", "left": 280, "top": 100, "right": 400, "bottom": 140 }
+      ],
+      "links": [
+        { "id": "l1", "fromId": "a", "toId": "b", "label": "schräg flach" }
+      ],
+      "expect": {
+        "routes": [
+          {
+            "id": "l1",
+            "fromSide": "right",
+            "toSide": "left",
+            "start": { "x": 120, "y": 20 },
+            "end": { "x": 280, "y": 120 },
+            "arrowPointsRight": true,
+            "neverEntersOwnNodes": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "diagonal-vertical-dominant",
+      "nodes": [
+        { "id": "a", "left": 0, "top": 0, "right": 120, "bottom": 40 },
+        { "id": "b", "left": 160, "top": 200, "right": 280, "bottom": 240 }
+      ],
+      "links": [
+        { "id": "l1", "fromId": "a", "toId": "b", "label": "schräg steil" }
+      ],
+      "expect": {
+        "routes": [
+          {
+            "id": "l1",
+            "fromSide": "bottom",
+            "toSide": "top",
+            "start": { "x": 60, "y": 40 },
+            "end": { "x": 220, "y": 200 },
+            "arrowPointsDown": true,
+            "neverEntersOwnNodes": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "hysteresis-prevents-diagonal-flicker",
+      "nodes": [
+        { "id": "a", "left": 0, "top": 0, "right": 100, "bottom": 40 },
+        { "id": "b", "left": 160, "top": 110, "right": 260, "bottom": 150 }
+      ],
+      "links": [
+        { "id": "l1", "fromId": "a", "toId": "b", "label": "" }
+      ],
+      "preferredSides": {
+        "l1": { "fromSide": "right", "toSide": "left" }
+      },
+      "expect": {
+        "routes": [
+          {
+            "id": "l1",
+            "fromSide": "right",
+            "toSide": "left",
+            "neverEntersOwnNodes": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "hysteresis-switches-when-clearly-past-threshold",
+      "nodes": [
+        { "id": "a", "left": 0, "top": 0, "right": 100, "bottom": 40 },
+        { "id": "b", "left": 160, "top": 140, "right": 260, "bottom": 180 }
+      ],
+      "links": [
+        { "id": "l1", "fromId": "a", "toId": "b", "label": "" }
+      ],
+      "preferredSides": {
+        "l1": { "fromSide": "right", "toSide": "left" }
+      },
+      "expect": {
+        "routes": [
+          {
+            "id": "l1",
+            "fromSide": "bottom",
+            "toSide": "top",
+            "neverEntersOwnNodes": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "stacked-with-obstacle-routes-around-cleanly",
+      "nodes": [
+        { "id": "top", "left": 200, "top": -120, "right": 340, "bottom": -80 },
+        { "id": "mid", "left": 200, "top": -20, "right": 340, "bottom": 20 },
+        { "id": "bot", "left": 200, "top": 80, "right": 340, "bottom": 120 }
+      ],
+      "links": [
+        { "id": "l1", "fromId": "top", "toId": "bot", "label": "umgeht Mitte" }
+      ],
+      "expect": {
+        "routes": [
+          {
+            "id": "l1",
+            "fromSide": "right",
+            "toSide": "right",
+            "neverEntersOwnNodes": true,
+            "avoidsObstacles": ["mid"]
+          }
+        ]
+      }
+    },
+    {
+      "name": "multiple-links-same-side-spread-ports",
+      "nodes": [
+        { "id": "src", "left": -100, "top": -140, "right": 100, "bottom": -100 },
+        { "id": "t1", "left": -180, "top": 60, "right": -40, "bottom": 100 },
+        { "id": "t2", "left": -30, "top": 60, "right": 110, "bottom": 100 },
+        { "id": "t3", "left": 120, "top": 60, "right": 260, "bottom": 100 }
+      ],
+      "links": [
+        { "id": "l1", "fromId": "src", "toId": "t1", "label": "eins" },
+        { "id": "l2", "fromId": "src", "toId": "t2", "label": "zwei" },
+        { "id": "l3", "fromId": "src", "toId": "t3", "label": "drei" }
+      ],
+      "expect": {
+        "distinctStartPoints": ["l1", "l2", "l3"],
+        "nonOverlappingLabels": ["l1", "l2", "l3"],
+        "routes": [
+          { "id": "l1", "fromSide": "bottom", "toSide": "top", "neverEntersOwnNodes": true },
+          { "id": "l2", "fromSide": "bottom", "toSide": "top", "neverEntersOwnNodes": true },
+          { "id": "l3", "fromSide": "bottom", "toSide": "top", "neverEntersOwnNodes": true }
+        ]
+      }
+    },
+    {
+      "name": "parallel-links-same-pair-separate-curves-and-labels",
+      "nodes": [
+        { "id": "a", "left": -220, "top": -25, "right": -80, "bottom": 25 },
+        { "id": "b", "left": 80, "top": -25, "right": 220, "bottom": 25 }
+      ],
+      "links": [
+        { "id": "l1", "fromId": "a", "toId": "b", "label": "Hinweg" },
+        { "id": "l2", "fromId": "b", "toId": "a", "label": "Rückweg" }
+      ],
+      "expect": {
+        "distinctMidpoints": ["l1", "l2"],
+        "nonOverlappingLabels": ["l1", "l2"],
+        "routes": [
+          { "id": "l1", "fromSide": "right", "toSide": "left", "neverEntersOwnNodes": true },
+          { "id": "l2", "fromSide": "left", "toSide": "right", "neverEntersOwnNodes": true }
+        ]
+      }
+    }
+  ]
+}

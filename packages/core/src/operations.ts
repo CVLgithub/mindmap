@@ -1193,6 +1193,17 @@ export function updateCrossLink(
   if (nextFromId === nextToId) {
     throw new Error('CrossLink cannot connect a node to itself.');
   }
+  if (nextFromId !== current.fromId || nextToId !== current.toId) {
+    const duplicate = doc.crossLinks.some(
+      (l) =>
+        l.id !== linkId &&
+        ((l.fromId === nextFromId && l.toId === nextToId) ||
+          (l.fromId === nextToId && l.toId === nextFromId)),
+    );
+    if (duplicate) {
+      throw new Error('A cross-link between these nodes already exists.');
+    }
+  }
 
   const updated: CrossLink = {
     ...current,

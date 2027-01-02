@@ -4,7 +4,9 @@ export const DEFAULT_HISTORY_LIMIT = 150;
 
 export class HistoryStack<T = MindmapDocument> {
   private past: T[] = [];
+  private pastLabels: Array<string | null> = [];
   private future: T[] = [];
+  private futureLabels: Array<string | null> = [];
   private current: T;
   private readonly maxSize: number;
 
@@ -28,6 +30,14 @@ export class HistoryStack<T = MindmapDocument> {
     return this.future.length > 0;
   }
 
+  get undoActionName(): string | null {
+    return this.pastLabels.length > 0 ? this.pastLabels[this.pastLabels.length - 1] ?? null : null;
+  }
+
+  get redoActionName(): string | null {
+    return this.futureLabels.length > 0 ? this.futureLabels[this.futureLabels.length - 1] ?? null : null;
+  }
+
   get pastCount(): number {
     return this.past.length;
   }
@@ -40,20 +50,26 @@ export class HistoryStack<T = MindmapDocument> {
     return this.maxSize;
   }
 
-  push(next: T): void {
+  push(next: T, actionName?: string): void {
     this.past.push(this.current);
+    this.pastLabels.push(actionName ?? null);
     if (this.past.length > this.maxSize) {
-      this.past.splice(0, this.past.length - this.maxSize);
+      const drop = this.past.length - this.maxSize;
+      this.past.splice(0, drop);
+      this.pastLabels.splice(0, drop);
     }
     this.current = next;
     this.future = [];
+    this.futureLabels = [];
   }
 
   undo(): T | null {
     if (this.past.length === 0) {
       return null;
     }
+    const label = this.pastLabels.pop() ?? null;
     this.future.push(this.current);
+    this.futureLabels.push(label);
     this.current = this.past.pop()!;
     return this.current;
   }
@@ -62,9 +78,13 @@ export class HistoryStack<T = MindmapDocument> {
     if (this.future.length === 0) {
       return null;
     }
+    const label = this.futureLabels.pop() ?? null;
     this.past.push(this.current);
+    this.pastLabels.push(label);
     if (this.past.length > this.maxSize) {
-      this.past.splice(0, this.past.length - this.maxSize);
+      const drop = this.past.length - this.maxSize;
+      this.past.splice(0, drop);
+      this.pastLabels.splice(0, drop);
     }
     this.current = this.future.pop()!;
     return this.current;
@@ -86,17 +106,21 @@ export class HistoryStack<T = MindmapDocument> {
     const index = this.past.lastIndexOf(base);
     if (index === -1 || this.past.length - index > maxSteps) return false;
     this.past.length = index + 1;
+    this.pastLabels.length = index + 1;
     return true;
   }
 
   /** Forgets the last undo step without changing the present, for a step that ended up changing nothing. */
   dropLastStep(): void {
     this.past.pop();
+    this.pastLabels.pop();
   }
 
   reset(initial: T): void {
     this.past = [];
+    this.pastLabels = [];
     this.future = [];
+    this.futureLabels = [];
     this.current = initial;
   }
 }

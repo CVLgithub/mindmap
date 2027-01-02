@@ -1,5 +1,5 @@
 import { getHiddenDescendantCount, getTaskProgress } from './operations.js';
-import type { MindmapDocument, MindmapNode, TaskProgress } from './types.js';
+import type { CrossLink, MindmapDocument, MindmapNode, TaskProgress } from './types.js';
 
 /** Strips LaTeX dollar delimiters so formulas read cleanly via their LaTeX text. */
 export function readableNodeText(text: string): string {
@@ -69,4 +69,18 @@ export function getNodeSiblingPosition(
     posInSet: idx >= 0 ? idx + 1 : 1,
     setSize: parent.childIds.length,
   };
+}
+
+/** Spoken label for a cross-link in VoiceOver / screen readers (web & macOS identical). */
+export function formatCrossLinkAccessibleLabel(
+  doc: MindmapDocument,
+  link: CrossLink,
+): string {
+  const fromText = readableNodeText(doc.nodes[link.fromId]?.text ?? '');
+  const toText = readableNodeText(doc.nodes[link.toId]?.text ?? '');
+  const trimmed = link.label.trim();
+  if (trimmed.length > 0) {
+    return `Querverbindung von ${fromText} zu ${toText}, Beschriftung: ${trimmed}`;
+  }
+  return `Querverbindung von ${fromText} zu ${toText}`;
 }

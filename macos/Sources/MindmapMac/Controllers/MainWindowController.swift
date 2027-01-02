@@ -685,11 +685,13 @@ final class MainWindowController: NSWindowController,
         updateOutlineIfVisible()
         updateSidebarIfVisible()
         updateInspectorIfVisible()
+        let selLink = state.selectedLinkId.flatMap { id in doc.crossLinks.first(where: { $0.id == id }) }
         bottomToolbar.update(
             zoom: canvasView.zoomScale,
             selectedNode: selNode,
             isRoot: selId == doc.rootId,
-            hasManualPositions: state.hasManualPositions
+            hasManualPositions: state.hasManualPositions,
+            selectedLink: selLink
         )
 
         if window?.firstResponder !== mapTitleField.currentEditor(), mapTitleField.stringValue != doc.title {
@@ -791,7 +793,11 @@ final class MainWindowController: NSWindowController,
             imageSource = state.images
             canvasView.forgetImages()
         }
-        canvasView.update(document: state.currentDocument, selectedNodeId: state.selectedNodeId)
+        canvasView.update(
+            document: state.currentDocument,
+            selectedNodeId: state.selectedNodeId,
+            selectedLinkId: state.selectedLinkId
+        )
     }
 
     /// For everything that uses the canvas while the outline may be on screen.
@@ -1337,11 +1343,19 @@ final class MainWindowController: NSWindowController,
 
     @objc func deleteSelectedNode() {
         commitPendingEdits()
+        if let linkId = state.selectedLinkId, state.selectedNodeId == nil {
+            state.removeCrossLink(id: linkId)
+            return
+        }
         guard let target = state.selectedNodeId else { return }
         state.deleteNode(target)
     }
 
     @objc func editSelectedNode() {
+        if let linkId = state.selectedLinkId, state.selectedNodeId == nil, displayMode == .mindmap {
+            canvasView.beginInlineLinkEditing(linkId: linkId)
+            return
+        }
         guard let target = state.selectedNodeId else { return }
         if displayMode == .mindmap {
             canvasView.reveal(nodeId: target, insets: visibleCanvasInsets())
@@ -2362,6 +2376,21 @@ final class MainWindowController: NSWindowController,
         toastView.setNotice(nil)
         updateNotice()
     }
+    func canvasDidSelectCrossLink(_ linkId: String?) {
+        state.selectCrossLink(linkId)
+    }
+    func canvasDidUpdateCrossLinkLabel(_ linkId: String, label: String) {
+        state.updateCrossLink(id: linkId, label: label)
+    }
+    func canvasDidReconnectCrossLink(_ linkId: String, end: CrossLinkEnd, toNodeId: String) {
+        let res = state.reconnectCrossLink(id: linkId, end: end, toNodeId: toNodeId)
+        if !res.ok {
+            toastView.show(message: res.message ?? "Ungültiges Ziel für diese Querverbindung.")
+        }
+    }
+    func canvasDidDeleteCrossLink(_ linkId: String) {
+        state.removeCrossLink(id: linkId)
+    }
 
     override func cancelOperation(_ sender: Any?) {
         if canvasView.isInCrossLinkMode {
@@ -2768,6 +2797,7 @@ final class MainWindowController: NSWindowController,
             appearance: NSAppearance.Name,
             showInspector: Bool,
             selectedNodeId: String?,
+            selectedLinkId: String? = nil,
             mode: DisplayMode = .mindmap,
             sidebarCollapsed: Bool = false,
             next: @escaping () -> Void
@@ -2780,7 +2810,11 @@ final class MainWindowController: NSWindowController,
             sidebarView.setCollapsed(sidebarCollapsed, animated: false)
             isInspectorVisible = showInspector
             inspectorView.isHidden = !showInspector
-            state.selectNode(selectedNodeId)
+            if let linkId = selectedLinkId {
+                state.selectCrossLink(linkId)
+            } else {
+                state.selectNode(selectedNodeId)
+            }
             updateWindowButtonPlacement()
 
             syncAllViews()
@@ -2987,7 +3021,24 @@ final class MainWindowController: NSWindowController,
                                             renderDialogShot(name: "macos-dialog-history.png", controller: history) {
                                                 let shortcuts = ShortcutsHelpSheetController {}
                                                 renderDialogShot(name: "macos-dialog-shortcuts.png", controller: shortcuts) {
-                                                    finish()
+                                                    self.state.activateCrossLinksShowcaseForScreenshots()
+                                                    renderShot(
+                                                        name: "macos-light-crosslinks.png",
+                                                        appearance: .aqua,
+                                                        showInspector: false,
+                                                        selectedNodeId: nil,
+                                                        selectedLinkId: "link_stack"
+                                                    ) {
+                                                        renderShot(
+                                                            name: "macos-dark-crosslinks.png",
+                                                            appearance: .darkAqua,
+                                                            showInspector: false,
+                                                            selectedNodeId: nil,
+                                                            selectedLinkId: "link_stack"
+                                                        ) {
+                                                            finish()
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }

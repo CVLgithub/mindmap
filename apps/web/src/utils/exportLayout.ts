@@ -1,4 +1,14 @@
-import { computeLayout, getVisibleNodeIds, type MindmapDocument, type Size } from '@mindmap/core';
+import {
+  computeCrossLinkRoutes,
+  computeLayout,
+  getVisibleNodeIds,
+  rectOfNode,
+  type CrossLink,
+  type CrossLinkRoute,
+  type MindmapDocument,
+  type Rect,
+  type Size,
+} from '@mindmap/core';
 import { computeNodeDepths } from './format';
 
 export type MeasureText = (text: string, font: string) => number;
@@ -184,25 +194,24 @@ function shorten(text: string, maxWidth: number, measure: (text: string) => numb
   return `${text.slice(0, end).trimEnd()}…`;
 }
 
-/** Curve of a cross link: an arch over or under both nodes, as on screen. */
-export function linkArch(doc: MindmapDocument, fromId: string, toId: string) {
-  const root = doc.nodes[doc.rootId]!;
-  const from = doc.nodes[fromId]!;
-  const to = doc.nodes[toId]!;
-  const isBelow = from.position.y > root.position.y + 32 && to.position.y > root.position.y + 32;
-  const sign = isBelow ? 1 : -1;
-  const start = { x: from.position.x, y: from.position.y + (sign * from.size.height) / 2 };
-  const end = { x: to.position.x, y: to.position.y + (sign * to.size.height) / 2 };
-  const arch = Math.max(64, Math.hypot(end.x - start.x, end.y - start.y) * 0.22);
-  const crossesRoot = (start.x - root.position.x) * (end.x - root.position.x) <= 0;
-  const edges = [start.y, end.y];
-  if (crossesRoot) edges.push(root.position.y + (sign * root.size.height) / 2);
-  const controlY = (isBelow ? Math.max(...edges) : Math.min(...edges)) + sign * arch;
-  const middle = { x: (start.x + end.x) / 2, y: 0.125 * (start.y + end.y) + 0.75 * controlY };
-  // The curve turns closer to the end that is nearer to the control points, beyond the middle
-  const t = 1 / (1 + Math.sqrt((controlY - end.y) / (controlY - start.y)));
-  const apexY = (1 - t) ** 3 * start.y + t ** 3 * end.y + 3 * t * (1 - t) * controlY;
-  return { start, end, controlY, middle, apexY };
+/** Computes smart cross-link routes for export using the shared @mindmap/core routing engine. */
+export function exportCrossLinkRoutes(
+  doc: MindmapDocument,
+  visibleIds: readonly string[],
+): Array<{ link: CrossLink; route: CrossLinkRoute }> {
+  const nodeRects = new Map<string, Rect>();
+  for (const id of visibleIds) {
+    const node = doc.nodes[id];
+    if (node) nodeRects.set(id, rectOfNode(node));
+  }
+  const routes = computeCrossLinkRoutes(doc.crossLinks, nodeRects);
+  const linkById = new Map(doc.crossLinks.map((l) => [l.id, l]));
+  return routes
+    .map((route) => {
+      const link = linkById.get(route.id);
+      return link ? { link, route } : null;
+    })
+    .filter((entry): entry is { link: CrossLink; route: CrossLinkRoute } => entry !== null);
 }
 
 /**

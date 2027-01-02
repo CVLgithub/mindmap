@@ -394,6 +394,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if Self.canvasActions.contains(action) && mainWindowController?.isCanvasShown != true { return false }
 
         if Self.requiresSelectionActions.contains(action) {
+            if state.selectedNodeId == nil, state.selectedLinkId != nil,
+               (action == #selector(AppDelegate.menuDeleteNode) || action == #selector(AppDelegate.menuEditNode)) {
+                return true
+            }
             guard let selId = state.selectedNodeId, let selNode = state.currentDocument.nodes[selId] else {
                 return false
             }

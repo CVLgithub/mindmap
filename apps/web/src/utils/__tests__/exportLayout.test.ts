@@ -1,7 +1,13 @@
 import { readFileSync } from 'node:fs';
-import { addChild, addCrossLink, createMindmap, type MindmapDocument } from '@mindmap/core';
+import {
+  addChild,
+  addCrossLink,
+  bezierPoint,
+  createMindmap,
+  type MindmapDocument,
+} from '@mindmap/core';
 import { describe, expect, it } from 'vitest';
-import { exportScale, layoutForExport, linkArch, wrapText } from '../exportLayout';
+import { exportCrossLinkRoutes, exportScale, layoutForExport, wrapText } from '../exportLayout';
 import { EXPORT_BRANCH_COLORS, EXPORT_COLORS } from '../exportVisual';
 
 const measure = (text: string) => text.length * 10;
@@ -60,30 +66,34 @@ describe('layoutForExport', () => {
   });
 });
 
-describe('linkArch', () => {
-  it('leads over both nodes', () => {
+describe('exportCrossLinkRoutes', () => {
+  it('connects facing borders cleanly without crossing own nodes', () => {
     const { doc, a, b } = sample();
     const linked = addCrossLink(doc, a, b, 'siehe').doc;
-    const { start, end, middle } = linkArch(linked, a, b);
-    expect(middle.y).toBeLessThan(Math.min(start.y, end.y));
+    const routes = exportCrossLinkRoutes(linked, Object.keys(linked.nodes));
+    expect(routes).toHaveLength(1);
+    const { route } = routes[0]!;
+    expect(route.fromSide).toBe('right');
+    expect(route.toSide).toBe('left');
+    expect(route.curve.start.x).toBeGreaterThan(linked.nodes[a]!.position.x);
+    expect(route.curve.end.x).toBeLessThan(linked.nodes[b]!.position.x);
   });
 
-  it('knows its highest or lowest point, also if one end is much further away', () => {
+  it('includes every curve point inside its exact bounds even for steep curves', () => {
     const { doc, a, b } = sample();
-    const at = (ya: number, yb: number) => {
-      const nodes = { ...doc.nodes };
+    const linked = addCrossLink(doc, a, b, 'Test').doc;
+    for (const [ya, yb] of [[-300, -1500], [-1500, -300], [-200, -200], [300, 1500], [1500, 300]] as const) {
+      const nodes = { ...linked.nodes };
       nodes[a] = { ...nodes[a]!, position: { x: 500, y: ya } };
       nodes[b] = { ...nodes[b]!, position: { x: 700, y: yb } };
-      const { start, end, controlY, apexY } = linkArch({ ...doc, nodes }, a, b);
-      const curve = Array.from({ length: 2001 }, (_, i) => {
-        const t = i / 2000;
-        return (1 - t) ** 3 * start.y + 3 * t * (1 - t) * controlY + t ** 3 * end.y;
-      });
-      return [apexY, ya > 0 ? Math.max(...curve) : Math.min(...curve)] as const;
-    };
-    for (const [ya, yb] of [[-300, -1500], [-1500, -300], [-200, -200], [300, 1500], [1500, 300]] as const) {
-      const [apex, sampled] = at(ya, yb);
-      expect(Math.abs(apex - sampled)).toBeLessThan(0.01);
+      const route = exportCrossLinkRoutes({ ...linked, nodes }, Object.keys(nodes))[0]!.route;
+      for (let i = 0; i <= 100; i++) {
+        const pt = bezierPoint(route.curve, i / 100);
+        expect(pt.x).toBeGreaterThanOrEqual(route.bounds.left);
+        expect(pt.x).toBeLessThanOrEqual(route.bounds.right);
+        expect(pt.y).toBeGreaterThanOrEqual(route.bounds.top);
+        expect(pt.y).toBeLessThanOrEqual(route.bounds.bottom);
+      }
     }
   });
 });

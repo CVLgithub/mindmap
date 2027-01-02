@@ -160,33 +160,22 @@ public enum LayoutEngine {
         return CanvasRect(left: minX, top: minY, right: maxX, bottom: maxY)
     }
 
-    /// Bounding box covering all visible nodes AND all visible cross-link arches and label pills (F6-11).
+    /// Bounding box covering all visible nodes AND all visible cross-link routes and label pills.
     public static func boundingBoxIncludingCrossLinks(of doc: MindmapDocument) -> CanvasRect {
         var box = boundingBox(of: doc)
         guard !doc.crossLinks.isEmpty else { return box }
 
-        var visible: Set<String> = []
-        visible.reserveCapacity(doc.nodes.count)
+        var nodeRects: [String: CanvasRect] = [:]
+        nodeRects.reserveCapacity(doc.nodes.count)
         var stack: [String] = [doc.rootId]
         while let id = stack.popLast() {
-            guard let node = doc.nodes[id], visible.insert(id).inserted else { continue }
+            guard nodeRects[id] == nil, let node = doc.nodes[id] else { continue }
+            nodeRects[id] = nodeRect(for: node)
             if !node.collapsed { stack.append(contentsOf: node.childIds) }
         }
-        let rootRect = doc.nodes[doc.rootId].map { nodeRect(for: $0) }
-        for link in doc.crossLinks where visible.contains(link.fromId) && visible.contains(link.toId) {
-            guard let from = doc.nodes[link.fromId], let to = doc.nodes[link.toId] else { continue }
-            let arch = CrossLinkArch.compute(
-                from: nodeRect(for: from),
-                to: nodeRect(for: to),
-                rootRect: rootRect,
-                label: link.label
-            )
-            box = CanvasRect(
-                left: min(box.left, arch.bounds.left),
-                top: min(box.top, arch.bounds.top),
-                right: max(box.right, arch.bounds.right),
-                bottom: max(box.bottom, arch.bounds.bottom)
-            )
+        let routes = CrossLinkGeometry.computeRoutes(links: doc.crossLinks, nodeRects: nodeRects)
+        for route in routes {
+            box = box.union(route.bounds)
         }
         return box
     }
