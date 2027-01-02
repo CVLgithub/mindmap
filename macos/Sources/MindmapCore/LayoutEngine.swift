@@ -94,7 +94,7 @@ public enum LayoutEngine {
     }
 
     /// Number of characters in each line. `\r\n` counts as one line break.
-    private static func lineLengths(of text: String) -> [Int] {
+    static func lineLengths(of text: String) -> [Int] {
         var isASCII = true
         var hasBreak = false
         for byte in text.utf8 {
@@ -102,13 +102,20 @@ public enum LayoutEngine {
             if byte == 10 || byte == 13 { hasBreak = true }
         }
         guard hasBreak else { return [isASCII ? text.utf8.count : text.count] }
-        guard isASCII else {
-            return text.replacingOccurrences(of: "\r\n", with: "\n")
-                .components(separatedBy: "\n")
-                .map { $0.count }
-        }
         var lengths: [Int] = []
         var current = 0
+        guard isASCII else {
+            for character in text {
+                if character == "\n" || character == "\r\n" {
+                    lengths.append(current)
+                    current = 0
+                } else {
+                    current += 1
+                }
+            }
+            lengths.append(current)
+            return lengths
+        }
         var previousWasCR = false
         for byte in text.utf8 {
             if byte == 10 {

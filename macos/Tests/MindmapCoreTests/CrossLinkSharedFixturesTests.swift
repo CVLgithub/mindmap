@@ -322,4 +322,10 @@ final class CrossLinkSharedFixturesTests: XCTestCase {
         XCTAssertEqual(opened.revision, doc.revision)
         XCTAssertEqual(opened.updatedAt, doc.updatedAt)
     }
+
+    func testLineLengthsCountLineBreaksOfAllSystems() {
+        XCTAssertEqual(LayoutEngine.lineLengths(of: "ab\r\ncde\n"), [2, 3, 0])
+        XCTAssertEqual(LayoutEngine.lineLengths(of: "äb\r\ncüe\n\nß"), [2, 3, 0, 1])
+        XCTAssertEqual(LayoutEngine.lineLengths(of: "Größe"), [5])
+    }
 }

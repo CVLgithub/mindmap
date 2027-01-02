@@ -217,13 +217,28 @@ public enum MindmapOperations {
     /// The layout makes no room around nodes that were placed by hand. Where growing would cover a neighbour that
     /// was free before, the nodes involved keep their saved size; the canvas then uses a slightly smaller font.
     public static func ensureMinimumNodeSizes(in doc: MindmapDocument) -> MindmapDocument {
+        let metrics = computeTreeMetrics(for: doc)
+        let nodes = doc.nodes.compactMap { id, node in metrics[id].map { (id: id, node: node, metrics: $0) } }
+        // Formulas take most of the time, so large maps use several cores
+        var needed = [CanvasSize](repeating: CanvasSize(width: 0, height: 0), count: nodes.count)
+        let chunk = 250
+        needed.withUnsafeMutableBufferPointer { buffer in
+            let sizes = buffer
+            DispatchQueue.concurrentPerform(iterations: (nodes.count + chunk - 1) / chunk) { part in
+                for i in (part * chunk)..<min((part + 1) * chunk, nodes.count) {
+                    let (_, node, metrics) = nodes[i]
+                    sizes[i] = estimatedSize(
+                        of: node, depth: metrics.depth, hasProgressPill: metrics.progress.total > 0
+                    )
+                }
+            }
+        }
         var grown: [String: CanvasSize] = [:]
-        for (id, metrics) in computeTreeMetrics(for: doc) {
-            guard let node = doc.nodes[id] else { continue }
-            let needed = estimatedSize(of: node, depth: metrics.depth, hasProgressPill: metrics.progress.total > 0)
-            if needed.width > node.size.width + 0.5 || needed.height > node.size.height + 0.5 {
-                grown[id] = CanvasSize(
-                    width: max(node.size.width, needed.width), height: max(node.size.height, needed.height)
+        for (i, entry) in nodes.enumerated() {
+            let size = entry.node.size
+            if needed[i].width > size.width + 0.5 || needed[i].height > size.height + 0.5 {
+                grown[entry.id] = CanvasSize(
+                    width: max(size.width, needed[i].width), height: max(size.height, needed[i].height)
                 )
             }
         }
@@ -246,10 +261,10 @@ public enum MindmapOperations {
             if covered.isEmpty { return result }
             // A node can also be pushed by a parent that grew
             var tooLarge: Set<String> = []
+            var visited: Set<String> = []
             for pair in covered {
                 for end in [pair.first, pair.second] {
                     var next: String? = end
-                    var visited: Set<String> = []
                     while let id = next, visited.insert(id).inserted {
                         if grown[id] != nil { tooLarge.insert(id) }
                         next = doc.nodes[id]?.parentId
@@ -275,18 +290,28 @@ public enum MindmapOperations {
 
     /// Visible nodes that cover each other, found in one pass from top to bottom.
     private static func overlappingPairs(in doc: MindmapDocument) -> Set<NodePair> {
-        let boxes = visibleNodeIds(in: doc)
-            .compactMap { id in doc.nodes[id].map { (id: id, rect: LayoutEngine.nodeRect(for: $0)) } }
-            .sorted { $0.rect.top < $1.rect.top }
+        let ids = Array(visibleNodeIds(in: doc))
+        let rects = ids.map { id in doc.nodes[id].map { LayoutEngine.nodeRect(for: $0) } }
+        // Only numbers in the sorted list, moving the ids around would take longer than the search itself
+        var boxes: [(index: Int, rect: CanvasRect)] = []
+        boxes.reserveCapacity(ids.count)
+        for (index, rect) in rects.enumerated() {
+            if let rect = rect { boxes.append((index, rect)) }
+        }
+        boxes.sort { $0.rect.top < $1.rect.top }
         var pairs: Set<NodePair> = []
-        var open: [Int] = []
-        for i in boxes.indices {
-            let rect = boxes[i].rect
-            open.removeAll { boxes[$0].rect.bottom <= rect.top }
-            for other in open where rect.intersects(boxes[other].rect, tolerance: 0.5) {
-                pairs.insert(NodePair(boxes[i].id, boxes[other].id))
+        var open: [(index: Int, rect: CanvasRect)] = []
+        for box in boxes {
+            var kept = 0
+            for k in open.indices where open[k].rect.bottom > box.rect.top {
+                if box.rect.intersects(open[k].rect, tolerance: 0.5) {
+                    pairs.insert(NodePair(ids[box.index], ids[open[k].index]))
+                }
+                open[kept] = open[k]
+                kept += 1
             }
-            open.append(i)
+            open.removeSubrange(kept...)
+            open.append(box)
         }
         return pairs
     }
