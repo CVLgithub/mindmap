@@ -910,6 +910,14 @@ final class MainWindowController: NSWindowController,
         return false
     }
 
+    /// Dismisses a non-blocking sheet (such as Settings after clicking "Jetzt suchen") before showing a quit prompt,
+    /// so `applicationShouldTerminate` (.terminateLater) never queues invisibly behind it during a Sparkle relaunch.
+    private func dismissNonBlockingSheetBeforeQuitPrompt() {
+        guard activeConfirmSheet == nil, activeDecisionSheet == nil,
+              let sheet = window?.attachedSheet as? CustomDialogPanel else { return }
+        sheet.onCancel?()
+    }
+
     /// Calls `completion` right away if there is nothing to wait for.
     func prepareToQuit(completion: @escaping (_ mayQuit: Bool) -> Void) {
         if let sketch = activeSketchSheet, sketch.hasChanges {
@@ -919,6 +927,7 @@ final class MainWindowController: NSWindowController,
         }
         commitPendingEdits()
         if !state.changedDemoMaps.isEmpty {
+            dismissNonBlockingSheetBeforeQuitPrompt()
             offerDemoExport(when: "Beim Beenden") { [weak self] mayLeave in
                 guard let self = self, mayLeave else { return completion(false) }
                 self.finishAndQuit(completion: completion)
@@ -972,6 +981,7 @@ final class MainWindowController: NSWindowController,
                 return
             }
             self.window?.makeKeyAndOrderFront(nil)
+            self.dismissNonBlockingSheetBeforeQuitPrompt()
             let message: String
             if uploads > 0 && exports > 0 {
                 let u = uploads == 1 ? "1 Bild wird" : "\(uploads) Bilder werden"
@@ -1021,6 +1031,7 @@ final class MainWindowController: NSWindowController,
                 return
             }
             self.window?.makeKeyAndOrderFront(nil)
+            self.dismissNonBlockingSheetBeforeQuitPrompt()
             self.confirm(
                 title: "Trotzdem beenden?",
                 message: "Deine letzten Änderungen sind nicht gesichert: Der Speicher ist voll und der Server nicht erreichbar.",

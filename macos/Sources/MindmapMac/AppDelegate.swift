@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import MindmapCore
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
@@ -50,8 +51,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             || CommandLine.arguments.contains("--smoke-test")
         if !isHeadless, let bundleId = Bundle.main.bundleIdentifier {
             let myPid = ProcessInfo.processInfo.processIdentifier
+            // Ignore stale or already-exiting LaunchServices entries (e.g. right after a Sparkle update relaunch).
             if let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleId)
-                .first(where: { $0.processIdentifier != myPid }) {
+                .first(where: { $0.processIdentifier != myPid && !$0.isTerminated && kill($0.processIdentifier, 0) == 0 }) {
                 running.activate(options: [.activateIgnoringOtherApps])
                 NSApp.terminate(nil)
                 return
@@ -100,7 +102,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if let probe = probe {
             probe.start(controller)
         } else {
-            AppUpdater.shared.start()
+            // Defer past the first window paint so startup stays snappy; headless/probe modes never start Sparkle.
+            DispatchQueue.main.async {
+                AppUpdater.shared.start()
+            }
         }
     }
 

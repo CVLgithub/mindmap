@@ -45,7 +45,7 @@ SPARKLE_PRIVATE_KEY="${PRIVATE_KEY}" python3 "${ROOT_DIR}/scripts/make_appcast.p
 
 python3 -u -m http.server "${PORT}" --bind 127.0.0.1 --directory "${WORK}/site" > "${SERVER_LOG}" 2>&1 &
 SERVER=$!
-trap 'kill "${SERVER}" 2>/dev/null || true; pkill -x MindmapMac || true' EXIT
+trap 'kill "${SERVER}" 2>/dev/null || true; pkill -x MindmapMac || true; defaults delete "${ID}" > /dev/null 2>&1 || true; rm -rf "${HOME}/Library/Caches/${ID}"' EXIT
 
 installed_version() { plutil -extract CFBundleShortVersionString raw "${INSTALLED}/Contents/Info.plist" 2>/dev/null || true; }
 
