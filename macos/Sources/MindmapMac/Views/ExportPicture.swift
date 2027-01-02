@@ -23,6 +23,7 @@ final class ExportPicture {
             bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
         self.context = context
+        view.isDrawnInStrips = true
         self.view = view
     }
 

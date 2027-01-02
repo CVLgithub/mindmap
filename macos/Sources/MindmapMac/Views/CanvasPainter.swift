@@ -425,14 +425,23 @@ struct CanvasPainter {
             let hasImage = !isExport && color.value.alpha >= 1
                 && caches.shadow(theme: theme, radius: radius).draw(around: rect, in: ctx, alpha: alpha * strength)
             if !hasImage {
-                // CGContext.setShadow uses base space (before ctx.ctm): negative ctm.d (ExportPicture/PDF) has +Y upward,
-                // positive ctm.d (flipped AppKit backing) has +Y downward.
-                let shadowSign: CGFloat = ctx.ctm.d < 0 ? -1 : 1
-                ctx.setShadow(
-                    offset: CGSize(width: 0, height: shadowSign * theme.shadowOffset * zoom),
-                    blur: theme.shadowBlur * zoom,
-                    color: strength < 1 ? theme.shadow.cg.copy(alpha: theme.shadow.cg.alpha * strength) : theme.shadow.cg
-                )
+                // `isStrip` draws into an unflipped bitmap CGContext (+Y upward) where `ctm.d` carries the bitmap scale
+                // (-2x in ExportPicture, -1x in NSBitmapImageRep with 2x baseCTM). AppKit NSView contexts flip base space (+Y downward).
+                let shadowColor = strength < 1 ? theme.shadow.cg.copy(alpha: theme.shadow.cg.alpha * strength) : theme.shadow.cg
+                if isStrip {
+                    let scale = max(0.01, abs(ctx.ctm.d))
+                    ctx.setShadow(
+                        offset: CGSize(width: 0, height: -theme.shadowOffset * scale),
+                        blur: theme.shadowBlur * scale,
+                        color: shadowColor
+                    )
+                } else {
+                    ctx.setShadow(
+                        offset: CGSize(width: 0, height: theme.shadowOffset * zoom),
+                        blur: theme.shadowBlur * zoom,
+                        color: shadowColor
+                    )
+                }
             }
         }
         ctx.addPath(path)

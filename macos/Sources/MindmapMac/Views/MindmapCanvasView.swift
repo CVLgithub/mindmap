@@ -61,7 +61,7 @@ final class MindmapCanvasView: NSView, NSTextViewDelegate {
     private var hasInitializedOrigin = false
     /// Export / print rendering: always light, no dot grid, all branches expanded (S6-11).
     private var isExportMode = false
-    private var isDrawnInStrips = false
+    var isDrawnInStrips = false
 
     // Cross-link creation state
     private(set) var linkingFromNodeId: String?
