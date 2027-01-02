@@ -1,9 +1,10 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import Fastify from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../app.js';
-import { isFromForeignPage } from '../foreignPages.js';
+import { isFromForeignPage, keepOutForeignPages } from '../foreignPages.js';
 
 describe('isFromForeignPage', () => {
   it.each<[string, Record<string, string>, boolean]>([
@@ -80,14 +81,31 @@ describe('pages of others', () => {
     expect(response.statusCode).toBe(415);
   });
 
-  it('can show the app inside of them, for example in a dashboard', async () => {
-    for (const url of ['/', '/api/maps', '/m/unterseite']) {
+  it('cannot embed the app in foreign frames, while same-origin frames stay allowed', async () => {
+    for (const url of ['/', '/api/maps', '/api/health', '/m/unterseite', '/api/unbekannt']) {
       const { headers } = await app.inject({ method: 'GET', url });
-      expect([headers['content-security-policy'], headers['x-frame-options']], url).toEqual([undefined, undefined]);
+      expect(headers['content-security-policy'], url).toBe("frame-ancestors 'self'");
+      expect(headers['x-frame-options'], url).toBe('SAMEORIGIN');
     }
   });
 
-  it('an image opened on its own can do nothing, also if the browser has it already', async () => {
+  it('merges frame-ancestors into responses that already carry a CSP', async () => {
+    const custom = Fastify();
+    keepOutForeignPages(custom);
+    custom.get('/custom-csp', async (_request, reply) => {
+      reply.header('Content-Security-Policy', "default-src 'none'");
+      return { ok: true };
+    });
+    try {
+      const { headers } = await custom.inject({ method: 'GET', url: '/custom-csp' });
+      expect(headers['content-security-policy']).toBe("default-src 'none'; frame-ancestors 'self'");
+      expect(headers['x-frame-options']).toBe('SAMEORIGIN');
+    } finally {
+      await custom.close();
+    }
+  });
+
+  it('an image opened on its own can do nothing and cannot be framed by foreign pages, also on 304', async () => {
     const svg = '<svg xmlns="http://www.w3.org/2000/svg"><script>fetch("/api/maps")</script></svg>';
     const { url } = (await app.inject({ method: 'POST', url: '/api/maps/m/assets', payload: { svg } })).json();
     await new Promise((resolve) => setTimeout(resolve, 130));
@@ -96,7 +114,9 @@ describe('pages of others', () => {
     expect([first.statusCode, again.statusCode]).toEqual([200, 304]);
     for (const { headers } of [first, again]) {
       expect(headers['content-security-policy']).toContain("default-src 'none'");
+      expect(headers['content-security-policy']).toContain("frame-ancestors 'self'");
       expect(headers['content-security-policy']).toMatch(/; sandbox$/);
+      expect(headers['x-frame-options']).toBe('SAMEORIGIN');
     }
     // It is stored as it was sent
     expect(first.body).toBe(svg);

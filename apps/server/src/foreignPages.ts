@@ -34,12 +34,31 @@ export function isFromForeignPage({ headers }: Pick<FastifyRequest, 'headers'>):
 }
 
 const IS_READING = new Set(['GET', 'HEAD', 'OPTIONS']);
+const FRAME_ANCESTORS = "frame-ancestors 'self'";
 
-/** Other pages must not change anything. What they load, browsers do not let them read. */
+/**
+ * Other pages must not change anything or embed the app in a foreign frame.
+ * Same-origin frames (e.g. local previews or SVG assets) stay allowed via `'self'` / `SAMEORIGIN`.
+ */
 export function keepOutForeignPages(app: FastifyInstance): void {
   app.addHook('onRequest', async (request, reply) => {
     if (IS_READING.has(request.method) || !isFromForeignPage(request)) return;
     return reply.code(403).send({ error: 'foreign_page', message: 'Other web pages must not change anything here.' });
+  });
+  app.addHook('onSend', async (_request, reply, payload) => {
+    if (!reply.getHeader('x-frame-options')) {
+      reply.header('X-Frame-Options', 'SAMEORIGIN');
+    }
+    const existing = reply.getHeader('content-security-policy');
+    if (existing === undefined) {
+      reply.header('Content-Security-Policy', FRAME_ANCESTORS);
+    } else {
+      const csp = Array.isArray(existing) ? existing.join(', ') : String(existing);
+      if (!/\bframe-ancestors\b/i.test(csp)) {
+        reply.header('Content-Security-Policy', `${csp}; ${FRAME_ANCESTORS}`);
+      }
+    }
+    return payload;
   });
   // A page can send this without asking for permission first
   app.removeContentTypeParser('text/plain');
