@@ -272,7 +272,7 @@ final class CustomButton: NSView {
     private func defaultFontWeight() -> NSFont.Weight {
         switch style {
         case .glassAccent, .pillPrimary, .pillDanger: return .semibold
-        case .glassSubtle, .pillNeutral, .rowItem: return .medium
+        case .glassSubtle, .glassDanger, .pillNeutral, .rowItem: return .medium
         }
     }
 
@@ -298,7 +298,7 @@ final class CustomButton: NSView {
         switch style {
         case .pillPrimary, .pillNeutral, .pillDanger: height = 34
         case .rowItem: height = 30
-        case .glassSubtle, .glassAccent: height = 30
+        case .glassSubtle, .glassAccent, .glassDanger: height = 30
         }
 
         if hasIcon && hasText {
