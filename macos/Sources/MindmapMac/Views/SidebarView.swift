@@ -1362,7 +1362,6 @@ private final class SidebarInitialsView: NSView {
 
         colorDot.wantsLayer = true
         colorDot.layer?.cornerRadius = 3
-        colorDot.layer?.borderWidth = 1
         addSubview(colorDot)
 
         applyColors()
@@ -1381,7 +1380,7 @@ private final class SidebarInitialsView: NSView {
         super.layout()
         let h: CGFloat = 14
         label.frame = NSRect(x: 0, y: floor((bounds.height - h) / 2), width: bounds.width, height: h)
-        colorDot.frame = NSRect(x: bounds.width - 5, y: -2, width: 6, height: 6)
+        colorDot.frame = NSRect(x: bounds.width - 4, y: -2, width: 6, height: 6)
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -1391,15 +1390,11 @@ private final class SidebarInitialsView: NSView {
 
     private func applyColors() {
         let palette = MindmapTheme.palette(for: effectiveAppearance)
-        let isDark = MindmapTheme.isDark(effectiveAppearance)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer?.backgroundColor = isActive ? NSColor.clear.cgColor : palette.surfaceSubtle.cgColor
         layer?.borderColor = (isActive ? palette.accentOnGlass.withAlpha(0.5) : palette.borderSubtle).cgColor
         colorDot.layer?.backgroundColor = dotColor.cgColor
-        let panelBase = GlassKind.panel.solid(isDark: isDark)
-        let dotHalo = isActive ? palette.glassLens.over(panelBase) : panelBase
-        colorDot.layer?.borderColor = dotHalo.cgColor
         CATransaction.commit()
         label.textColor = (isActive ? palette.accentOnGlass : palette.textOnGlassSecondary).nsColor
     }
