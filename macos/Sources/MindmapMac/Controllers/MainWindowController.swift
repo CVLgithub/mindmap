@@ -55,6 +55,7 @@ final class MainWindowController: NSWindowController,
     private var activeWorkObservers: [() -> Void] = []
 
     // Leading topbar controls
+    private let mapTitleClipView = NSView()
     private let mapTitleField = NSTextField()
     private let saveStatusView = SaveStatusIndicatorView()
 
@@ -348,26 +349,36 @@ final class MainWindowController: NSWindowController,
         mapTitleField.setContentHuggingPriority(.defaultLow, for: .horizontal)
         mapTitleField.translatesAutoresizingMaskIntoConstraints = false
 
+        mapTitleClipView.wantsLayer = true
+        mapTitleClipView.layer?.masksToBounds = true
+        mapTitleClipView.translatesAutoresizingMaskIntoConstraints = false
+        mapTitleClipView.addSubview(mapTitleField)
+
         saveStatusView.wantsLayer = true
         saveStatusView.onClick = { [weak self] in self?.presentDecision() }
 
-        // An editable text field has no intrinsic width, so the title sets it (between 80 and 200 pt),
+        // An editable text field has no intrinsic width, so the title sets it (between 80 and 320 pt),
         // with low compression resistance so the trailing capsule never gets squeezed.
         let titleWidth = mapTitleField.widthAnchor.constraint(equalToConstant: 120)
         titleWidth.priority = .defaultLow
         titleWidth.isActive = true
         mapTitleWidthConstraint = titleWidth
 
-        leadingCapsule.addSubview(mapTitleField)
+        leadingCapsule.addSubview(mapTitleClipView)
         leadingCapsule.addSubview(saveStatusView)
 
         NSLayoutConstraint.activate([
-            mapTitleField.leadingAnchor.constraint(equalTo: leadingCapsule.leadingAnchor, constant: 14),
-            mapTitleField.centerYAnchor.constraint(equalTo: leadingCapsule.centerYAnchor),
+            mapTitleClipView.leadingAnchor.constraint(equalTo: leadingCapsule.leadingAnchor, constant: 14),
+            mapTitleClipView.topAnchor.constraint(equalTo: leadingCapsule.topAnchor),
+            mapTitleClipView.bottomAnchor.constraint(equalTo: leadingCapsule.bottomAnchor),
+
+            mapTitleField.leadingAnchor.constraint(equalTo: mapTitleClipView.leadingAnchor),
+            mapTitleField.trailingAnchor.constraint(equalTo: mapTitleClipView.trailingAnchor),
+            mapTitleField.centerYAnchor.constraint(equalTo: mapTitleClipView.centerYAnchor),
             mapTitleField.widthAnchor.constraint(greaterThanOrEqualToConstant: 80),
             mapTitleField.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
 
-            saveStatusView.leadingAnchor.constraint(equalTo: mapTitleField.trailingAnchor, constant: 10),
+            saveStatusView.leadingAnchor.constraint(equalTo: mapTitleClipView.trailingAnchor, constant: 10),
             saveStatusView.trailingAnchor.constraint(equalTo: leadingCapsule.trailingAnchor, constant: -12),
             saveStatusView.topAnchor.constraint(equalTo: leadingCapsule.topAnchor),
             saveStatusView.bottomAnchor.constraint(equalTo: leadingCapsule.bottomAnchor)
@@ -1514,8 +1525,8 @@ final class MainWindowController: NSWindowController,
                 if abs(statusShift) > 0.5 {
                     Motion.glide(saveStatusView, fromX: statusShift, with: .shell)
                 }
-                if abs(oldTitleWidth - mapTitleField.frame.width) > 0.5, let titleLayer = mapTitleField.layer {
-                    Motion.spring(titleLayer, "bounds.size.width", from: oldTitleWidth, to: mapTitleField.frame.width, with: .shell)
+                if abs(oldTitleWidth - mapTitleClipView.frame.width) > 0.5, let clipLayer = mapTitleClipView.layer {
+                    Motion.spring(clipLayer, "bounds.size.width", from: oldTitleWidth, to: mapTitleClipView.frame.width, with: .shell)
                 }
             }
             let toolbarShift = oldToolbarMinX - bottomToolbar.frame.minX
