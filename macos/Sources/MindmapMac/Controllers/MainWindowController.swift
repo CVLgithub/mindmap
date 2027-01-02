@@ -342,10 +342,13 @@ final class MainWindowController: NSWindowController,
         mapTitleField.usesSingleLineMode = true
         mapTitleField.cell?.allowsUndo = true
         mapTitleField.delegate = self
+        mapTitleField.wantsLayer = true
+        mapTitleField.layer?.masksToBounds = true
         mapTitleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         mapTitleField.setContentHuggingPriority(.defaultLow, for: .horizontal)
         mapTitleField.translatesAutoresizingMaskIntoConstraints = false
 
+        saveStatusView.wantsLayer = true
         saveStatusView.onClick = { [weak self] in self?.presentDecision() }
 
         // An editable text field has no intrinsic width, so the title sets it (between 80 and 200 pt),
@@ -1482,7 +1485,10 @@ final class MainWindowController: NSWindowController,
 
     @objc func toggleSidebar() {
         let oldSidebarWidth = currentSidebarWidth()
-        let oldLeadingMinX = leadingCapsule.frame.minX
+        let oldLeadingFrame = leadingCapsule.frame
+        let oldLeadingBackdropRect = topbarBackdrop.convert(leadingCapsule.bounds, from: leadingCapsule)
+        let oldTitleWidth = mapTitleField.frame.width
+        let oldStatusMinX = saveStatusView.frame.minX
         let oldToolbarMinX = bottomToolbar.frame.minX
         let oldToastMinX = toastView.frame.minX
         let oldOutlineRowX = outlineView.currentRowX
@@ -1499,10 +1505,18 @@ final class MainWindowController: NSWindowController,
 
         if shouldAnimate {
             sidebarView.animateWidth(from: oldSidebarWidth)
-            let leadingShift = oldLeadingMinX - leadingCapsule.frame.minX
-            if abs(leadingShift) > 0.5 {
-                Motion.glide(leadingCapsule, fromX: leadingShift, with: .shell)
-                topbarBackdrop.glideLeading(fromX: leadingShift, with: .shell)
+            let newLeadingFrame = leadingCapsule.frame
+            if oldLeadingFrame != newLeadingFrame {
+                leadingCapsule.animateFrame(from: oldLeadingFrame, with: .shell)
+                let newLeadingBackdropRect = topbarBackdrop.convert(leadingCapsule.bounds, from: leadingCapsule)
+                topbarBackdrop.glideLeading(from: oldLeadingBackdropRect, to: newLeadingBackdropRect, with: .shell)
+                let statusShift = oldStatusMinX - saveStatusView.frame.minX
+                if abs(statusShift) > 0.5 {
+                    Motion.glide(saveStatusView, fromX: statusShift, with: .shell)
+                }
+                if abs(oldTitleWidth - mapTitleField.frame.width) > 0.5, let titleLayer = mapTitleField.layer {
+                    Motion.spring(titleLayer, "bounds.size.width", from: oldTitleWidth, to: mapTitleField.frame.width, with: .shell)
+                }
             }
             let toolbarShift = oldToolbarMinX - bottomToolbar.frame.minX
             if abs(toolbarShift) > 0.5 {

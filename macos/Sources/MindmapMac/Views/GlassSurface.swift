@@ -345,6 +345,25 @@ final class GlassSurfaceView: NSView {
         applyAppearance()
     }
 
+    /// Glides position and width of the capsule smoothly from `oldFrame` to `frame` so a widening
+    /// leading capsule never temporarily overlaps the trailing capsule mid-animation.
+    func animateFrame(from oldFrame: NSRect, with spring: Spring = .shell) {
+        guard !Motion.isReduced else { return }
+        let shiftX = oldFrame.minX - frame.minX
+        if abs(shiftX) > 0.5 {
+            Motion.glide(self, fromX: shiftX, with: spring)
+        }
+        let targetWidth = bounds.width
+        if abs(oldFrame.width - targetWidth) > 0.5 {
+            Motion.spring(fillLayer, "bounds.size.width", from: oldFrame.width, to: targetWidth, with: spring)
+            if let edgeLayer = edge?.layer {
+                let edgeTarget = edgeLayer.bounds.width
+                let edgeOld = edgeTarget - targetWidth + oldFrame.width
+                Motion.spring(edgeLayer, "bounds.size.width", from: edgeOld, to: edgeTarget, with: spring)
+            }
+        }
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         applyAppearance()
@@ -454,21 +473,27 @@ final class GlassBackdropView: NSView {
         updateMask()
     }
 
-    /// Glides the blur mask of the leading topbar group alongside the sidebar animation.
-    func glideLeading(fromX deltaX: CGFloat, with spring: Spring = .shell) {
-        guard !Motion.isReduced, !effectView.isHidden, !leadingRects.isEmpty, abs(deltaX) > 0.5 else { return }
+    /// Glides the blur mask of the leading topbar capsule alongside the sidebar animation.
+    /// Uses a rounded-capsule `NSVisualEffectView` so both position and width spring in lockstep with `leadingCapsule`.
+    func glideLeading(from oldRect: NSRect, to newRect: NSRect, with spring: Spring = .shell) {
+        guard !Motion.isReduced, !effectView.isHidden, !newRect.isEmpty, oldRect != newRect else { return }
         glideTurn += 1
         let turn = glideTurn
         let view = leadingEffectView ?? NSVisualEffectView()
         if leadingEffectView == nil {
             Self.configureEffectView(view)
+            view.layer?.masksToBounds = true
             addSubview(view)
             leadingEffectView = view
         }
-        view.frame = bounds
-        view.maskImage = makeMaskImage(rects: leadingRects)
+        view.maskImage = nil
+        view.frame = newRect
+        view.layer?.cornerRadius = newRect.height / 2
+        view.layer?.cornerCurve = .continuous
         updateMask()
-        Motion.glide(view, fromX: deltaX, with: spring)
+        if let layer = view.layer {
+            Motion.springFrame(layer, from: oldRect, to: newRect, with: spring)
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + spring.settlingTime()) { [weak self] in
             guard let self = self, turn == self.glideTurn else { return }
             self.leadingEffectView?.removeFromSuperview()
@@ -480,9 +505,9 @@ final class GlassBackdropView: NSView {
     override func layout() {
         super.layout()
         effectView.frame = bounds
-        if let leadingView = leadingEffectView {
-            leadingView.frame = bounds
-            leadingView.maskImage = makeMaskImage(rects: leadingRects)
+        if let leadingView = leadingEffectView, let rect = leadingRects.first {
+            leadingView.frame = rect
+            leadingView.layer?.cornerRadius = rect.height / 2
         }
         if bounds.size != cachedSize {
             cachedSize = bounds.size
@@ -494,6 +519,25 @@ final class GlassBackdropView: NSView {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyAppearance()
+    }
+
+    /// Glides position and width of the capsule smoothly from `oldFrame` to `frame` so a widening
+    /// leading capsule never temporarily overlaps the trailing capsule mid-animation.
+    func animateFrame(from oldFrame: NSRect, with spring: Spring = .shell) {
+        guard !Motion.isReduced else { return }
+        let shiftX = oldFrame.minX - frame.minX
+        if abs(shiftX) > 0.5 {
+            Motion.glide(self, fromX: shiftX, with: spring)
+        }
+        let targetWidth = bounds.width
+        if abs(oldFrame.width - targetWidth) > 0.5 {
+            Motion.spring(fillLayer, "bounds.size.width", from: oldFrame.width, to: targetWidth, with: spring)
+            if let edgeLayer = edge?.layer {
+                let edgeTarget = edgeLayer.bounds.width
+                let edgeOld = edgeTarget - targetWidth + oldFrame.width
+                Motion.spring(edgeLayer, "bounds.size.width", from: edgeOld, to: edgeTarget, with: spring)
+            }
+        }
     }
 
     private func applyAppearance() {
@@ -518,8 +562,9 @@ final class GlassBackdropView: NSView {
         cachedMaskRects = rects
         cachedSize = bounds.size
         effectView.maskImage = makeMaskImage(rects: rects)
-        if let leadingView = leadingEffectView {
-            leadingView.maskImage = makeMaskImage(rects: leadingRects)
+        if let leadingView = leadingEffectView, let rect = leadingRects.first {
+            leadingView.frame = rect
+            leadingView.layer?.cornerRadius = rect.height / 2
         }
     }
 
@@ -595,6 +640,7 @@ final class TopbarCapsuleView: NSView {
         layer?.masksToBounds = false
 
         fillLayer.stopImplicitAnimations()
+        fillLayer.anchorPoint = .zero
         fillLayer.cornerCurve = .continuous
         layer?.addSublayer(fillLayer)
 
@@ -627,6 +673,25 @@ final class TopbarCapsuleView: NSView {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyAppearance()
+    }
+
+    /// Glides position and width of the capsule smoothly from `oldFrame` to `frame` so a widening
+    /// leading capsule never temporarily overlaps the trailing capsule mid-animation.
+    func animateFrame(from oldFrame: NSRect, with spring: Spring = .shell) {
+        guard !Motion.isReduced else { return }
+        let shiftX = oldFrame.minX - frame.minX
+        if abs(shiftX) > 0.5 {
+            Motion.glide(self, fromX: shiftX, with: spring)
+        }
+        let targetWidth = bounds.width
+        if abs(oldFrame.width - targetWidth) > 0.5 {
+            Motion.spring(fillLayer, "bounds.size.width", from: oldFrame.width, to: targetWidth, with: spring)
+            if let edgeLayer = edge?.layer {
+                let edgeTarget = edgeLayer.bounds.width
+                let edgeOld = edgeTarget - targetWidth + oldFrame.width
+                Motion.spring(edgeLayer, "bounds.size.width", from: edgeOld, to: edgeTarget, with: spring)
+            }
+        }
     }
 
     private func applyAppearance() {

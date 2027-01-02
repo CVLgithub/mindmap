@@ -1,6 +1,7 @@
 #if DEBUG
 import AppKit
 import MindmapCore
+import QuartzCore
 
 /// Sidebar, inspector and previews keep what has not changed. In the CI screenshot run, one view goes through
 /// many invented changes and has to look like a new view after each of them. Only part of debug builds.
@@ -490,9 +491,18 @@ final class PanelSelfCheck {
         // 4. Live animation + rapid interruption
         Motion.forcedReduced = false
         controller.toggleSidebar() // collapse with animation
+        CATransaction.flush()
         expect(!controller.state.isSidebarVisible, "animated collapse did not update state immediately")
         expect(Motion.isAnyMoving(in: sidebar.layer), "animated collapse did not start sidebar spring")
         expect(Motion.isMoving(leading.layer), "animated collapse did not start leadingCapsule glide")
+        if let leadingPres = leading.layer?.presentation(),
+           let fillPres = leading.layer?.sublayers?.first?.presentation() {
+            let visibleRight = leading.frame.minX + leadingPres.transform.m41 + fillPres.bounds.width
+            expect(
+                visibleRight <= trailing.frame.minX,
+                "leadingCapsule overlaps trailingCapsule mid-animation: \(visibleRight) > \(trailing.frame.minX)"
+            )
+        }
 
         // Immediately interrupt mid-flight 3 times to return to wide
         for _ in 0..<3 {
