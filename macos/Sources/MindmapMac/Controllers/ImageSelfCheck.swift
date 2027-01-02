@@ -306,9 +306,9 @@ final class ImageSelfCheck {
                 expect(max(size.width, size.height) == CGFloat(min(3200, max(shape.width, shape.height))), "\(shape.name) in the lightbox: \(size)")
                 expect(large.size == original.size, "\(shape.name) in the lightbox: \(large.size) instead of \(original.size) points")
 
-                for width in [CanvasCaches.smallThumbnail.width, CanvasCaches.largeThumbnail.width] {
-                    guard let before = CanvasCaches().thumbnail(key: "x", pixelWidth: width, image: { large }).image,
-                          let after = CanvasCaches().thumbnail(key: "x", pixelWidth: width, image: { onMap }).image else {
+                for thumbSize in [CanvasCaches.smallThumbnail, CanvasCaches.largeThumbnail] {
+                    guard let before = CanvasCaches().thumbnail(key: "x", pixelSize: thumbSize, image: { large }).image,
+                          let after = CanvasCaches().thumbnail(key: "x", pixelSize: thumbSize, image: { onMap }).image else {
                         return fail("no small copy of \(shape.name)")
                     }
                     let (old, new) = (bitmap(before), bitmap(after))
@@ -323,10 +323,10 @@ final class ImageSelfCheck {
                     let mean = Double(difference) / Double(old.count / 4 * 3), sharpness = Double(newEdges) / Double(max(1, oldEdges))
                     fputs(String(
                         format: "[image-check] %@ at %d px: mean difference %.2f of 255, edges %.3f of before\n",
-                        shape.name, Int(width), mean, sharpness
+                        shape.name, Int(thumbSize.width), mean, sharpness
                     ), stderr)
-                    expect(mean < 3 && sharpness > 0.93, "\(shape.name) at \(Int(width)) px looks different on the map")
-                    if width > CanvasCaches.smallThumbnail.width { pairs.append((before, after)) }
+                    expect(mean < 3 && sharpness > 0.93, "\(shape.name) at \(Int(thumbSize.width)) px looks different on the map")
+                    if thumbSize.width > CanvasCaches.smallThumbnail.width { pairs.append((before, after)) }
                 }
 
                 // An exported picture has at most 288 x 148 pixels for it
@@ -360,8 +360,16 @@ final class ImageSelfCheck {
         ) else { return }
         for (index, pair) in pairs.enumerated() {
             let y = CGFloat(pairs.count - 1 - index) * (size.height + 16)
-            ctx.draw(pair.0, in: CGRect(origin: CGPoint(x: 0, y: y), size: size))
-            ctx.draw(pair.1, in: CGRect(origin: CGPoint(x: size.width + 16, y: y), size: size))
+            let leftRect = CGRect(PixelSize.aspectFit(
+                imageWidth: Double(pair.0.width), imageHeight: Double(pair.0.height),
+                in: CanvasRect(left: 0, top: Double(y), right: Double(size.width), bottom: Double(y + size.height))
+            ))
+            let rightRect = CGRect(PixelSize.aspectFit(
+                imageWidth: Double(pair.1.width), imageHeight: Double(pair.1.height),
+                in: CanvasRect(left: Double(size.width + 16), top: Double(y), right: Double(size.width * 2 + 16), bottom: Double(y + size.height))
+            ))
+            ctx.draw(pair.0, in: leftRect)
+            ctx.draw(pair.1, in: rightRect)
         }
         guard let image = ctx.makeImage(), let target = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) else { return }
         CGImageDestinationAddImage(target, image, nil)

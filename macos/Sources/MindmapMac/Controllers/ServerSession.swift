@@ -9,6 +9,8 @@ final class ServerSession {
     let saver: MapSaver
     let cache: MapCache
     /// Nil in benchmarks.
+    let drafts: DraftCache?
+    /// Nil in benchmarks.
     let assets: AssetCache?
     /// For settings that belong to this server.
     var key: String { return LocalStorage.folderName(server: address) }
@@ -20,9 +22,10 @@ final class ServerSession {
         self.client = client
         cache = MapCache(server: address)
         assets = AssetCache(server: address)
-        let drafts = DraftCache(server: address)
-        drafts.adoptDraftsWithoutServer()
-        saver = MapSaver(transport: ClientTransport(client: client), store: drafts)
+        let draftCache = DraftCache(server: address)
+        draftCache.adoptDraftsWithoutServer()
+        drafts = draftCache
+        saver = MapSaver(transport: ClientTransport(client: client), store: draftCache)
     }
 
     /// Custom dependency initializer for isolated headless benchmarks (uses temp directories and stub transport).
@@ -31,6 +34,7 @@ final class ServerSession {
         self.client = client
         self.saver = saver
         self.cache = cache
+        drafts = nil
         assets = nil
     }
 }

@@ -422,6 +422,8 @@ private final class Recorder: MindmapCanvasDelegate {
     func canvasDidAddChild(parentId: String) {}
     func canvasDidAddSibling(siblingId: String, before: Bool) {}
     func canvasDidRenameNode(_ nodeId: String, text: String) {}
+    func canvasDidChangeOpenNodeText(_ nodeId: String, text: String) {}
+    func canvasDidEndOpenNodeText() {}
     func canvasDidDiscardEmptyFreshNode(_ nodeId: String) {}
     func canvasIsFreshEmptyNode(_ nodeId: String) -> Bool { false }
     func canvasDidRejectEmptyRename() {}

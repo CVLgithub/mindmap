@@ -130,7 +130,7 @@ final class AppState {
     var isBusyWithMap: (() -> Bool)?
     var openSettings: (() -> Void)?
     /// Counts what happens to the document on screen.
-    private var changeCount = 0
+    private(set) var changeCount = 0
 
     init() {
         let defaults = UserDefaults.standard
@@ -297,7 +297,7 @@ final class AppState {
         session?.saver.onChange = { [weak self] state, saved in
             self?.handleSaveState(state, saved: saved)
         }
-        session?.drafts.onDamagedDraft = { [weak self] _ in
+        session?.drafts?.onDamagedDraft = { [weak self] _ in
             guard let self = self, !self.hasReportedDamagedDraft else { return }
             self.hasReportedDamagedDraft = true
             self.postToast(
