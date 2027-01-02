@@ -109,7 +109,13 @@ def main():
 
     def sign(path, *flags):
         command = [str(tool), "--ed-key-file", "-", *flags, str(path)]
-        result = subprocess.run(command, input=key + "\n", text=True, stdout=subprocess.PIPE)
+        result = subprocess.run(
+            command,
+            input=key + "\n",
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
         if result.returncode:
             # Its messages may repeat the key.
             sys.exit(f"sign_update failed for {path.name}. Is SPARKLE_PRIVATE_KEY complete?")
