@@ -345,25 +345,6 @@ final class GlassSurfaceView: NSView {
         applyAppearance()
     }
 
-    /// Glides position and width of the capsule smoothly from `oldFrame` to `frame` so a widening
-    /// leading capsule never temporarily overlaps the trailing capsule mid-animation.
-    func animateFrame(from oldFrame: NSRect, with spring: Spring = .shell) {
-        guard !Motion.isReduced else { return }
-        let shiftX = oldFrame.minX - frame.minX
-        if abs(shiftX) > 0.5 {
-            Motion.glide(self, fromX: shiftX, with: spring)
-        }
-        let targetWidth = bounds.width
-        if abs(oldFrame.width - targetWidth) > 0.5 {
-            Motion.spring(fillLayer, "bounds.size.width", from: oldFrame.width, to: targetWidth, with: spring)
-            if let edgeLayer = edge?.layer {
-                let edgeTarget = edgeLayer.bounds.width
-                let edgeOld = edgeTarget - targetWidth + oldFrame.width
-                Motion.spring(edgeLayer, "bounds.size.width", from: edgeOld, to: edgeTarget, with: spring)
-            }
-        }
-    }
-
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         applyAppearance()
@@ -519,25 +500,6 @@ final class GlassBackdropView: NSView {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyAppearance()
-    }
-
-    /// Glides position and width of the capsule smoothly from `oldFrame` to `frame` so a widening
-    /// leading capsule never temporarily overlaps the trailing capsule mid-animation.
-    func animateFrame(from oldFrame: NSRect, with spring: Spring = .shell) {
-        guard !Motion.isReduced else { return }
-        let shiftX = oldFrame.minX - frame.minX
-        if abs(shiftX) > 0.5 {
-            Motion.glide(self, fromX: shiftX, with: spring)
-        }
-        let targetWidth = bounds.width
-        if abs(oldFrame.width - targetWidth) > 0.5 {
-            Motion.spring(fillLayer, "bounds.size.width", from: oldFrame.width, to: targetWidth, with: spring)
-            if let edgeLayer = edge?.layer {
-                let edgeTarget = edgeLayer.bounds.width
-                let edgeOld = edgeTarget - targetWidth + oldFrame.width
-                Motion.spring(edgeLayer, "bounds.size.width", from: edgeOld, to: edgeTarget, with: spring)
-            }
-        }
     }
 
     private func applyAppearance() {
