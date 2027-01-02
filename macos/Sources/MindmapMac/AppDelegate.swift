@@ -53,7 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             let myPid = ProcessInfo.processInfo.processIdentifier
             // Ignore stale or already-exiting LaunchServices entries (e.g. right after a Sparkle update relaunch).
             if let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleId)
-                .first(where: { $0.processIdentifier != myPid && !$0.isTerminated && kill($0.processIdentifier, 0) == 0 }) {
+                .first(where: { $0.processIdentifier > 0 && $0.processIdentifier != myPid && !$0.isTerminated && kill($0.processIdentifier, 0) == 0 }) {
                 running.activate(options: [.activateIgnoringOtherApps])
                 NSApp.terminate(nil)
                 return
